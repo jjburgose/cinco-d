@@ -680,7 +680,11 @@ export class SchoolAdminController {
       prisma.tenantModule.findMany({ orderBy: { moduleCode: 'asc' } }),
       this.masterPrisma.tenantModuleEntitlement.findMany({
         where: { tenantId: tenant.id },
-        include: { module: { select: { code: true, category: true, isCore: true, sortOrder: true } } },
+        include: {
+          module: {
+            select: { code: true, category: true, isCore: true, minPlan: true, sortOrder: true },
+          },
+        },
       }),
     ]);
 
@@ -691,6 +695,8 @@ export class SchoolAdminController {
         return {
           ...tm,
           allowedByPlan: ent ? ent.isAllowed : true,
+          planReason: ent?.reason ?? null,
+          minPlan: ent?.module.minPlan ?? 'STARTER',
           isCore: ent?.module.isCore ?? false,
           category: ent?.module.category ?? 'GENERAL',
           sortOrder: ent?.module.sortOrder ?? 99,

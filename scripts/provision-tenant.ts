@@ -54,8 +54,22 @@ const LANDING_TITLES: Record<string, string> = {
   CONTACT_PQRS: 'Contacto y PQRS',
 };
 
+const PLAN_RANK: Record<string, number> = {
+  STARTER: 1,
+  STANDARD: 2,
+  PREMIUM: 3,
+  ENTERPRISE: 4,
+};
+
 async function main(): Promise<void> {
   const rawArgs = parseCliArgs(process.argv.slice(2));
+  const allowedModuleCodes = rawArgs.modules
+    ? rawArgs.modules
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : undefined;
+
   const input = provisionTenantSchema.parse({
     slug: rawArgs.slug,
     name: rawArgs.name,
@@ -66,6 +80,10 @@ async function main(): Promise<void> {
     currencyCode: rawArgs.currency || 'COP',
     timezone: rawArgs.timezone || 'America/Bogota',
     locale: rawArgs.locale || 'es-CO',
+    subscriptionPlan: rawArgs.plan || 'STANDARD',
+    maxStudents: rawArgs['max-students'] ? Number(rawArgs['max-students']) : 1500,
+    storageQuotaMb: rawArgs['storage-mb'] ? Number(rawArgs['storage-mb']) : 10240,
+    allowedModuleCodes,
     adminEmail: rawArgs['admin-email'],
     adminFirstName: rawArgs['admin-first'] || 'Administrador',
     adminLastName: rawArgs['admin-last'] || 'Institucional',
@@ -110,6 +128,9 @@ async function main(): Promise<void> {
       currencyCode: input.currencyCode,
       timezone: input.timezone,
       locale: input.locale,
+      subscriptionPlan: input.subscriptionPlan,
+      maxStudents: input.maxStudents,
+      storageQuotaMb: input.storageQuotaMb,
       dbName,
       dbHost,
       dbPort,
@@ -129,6 +150,9 @@ async function main(): Promise<void> {
       currencyCode: input.currencyCode,
       timezone: input.timezone,
       locale: input.locale,
+      subscriptionPlan: input.subscriptionPlan,
+      maxStudents: input.maxStudents,
+      storageQuotaMb: input.storageQuotaMb,
       dbName,
       dbHost,
       dbPort,
@@ -140,24 +164,37 @@ async function main(): Promise<void> {
     },
   });
 
-  // 3. Habilitar módulos y paquete de plantillas por defecto en db_cincod
+  // 3. Habilitar módulos y paquetes de plantillas según plan o selección inicial en db_cincod
   const globalModules = await masterPrisma.globalModule.findMany();
+  const planRank = PLAN_RANK[input.subscriptionPlan] ?? 2;
+  const selectedSet = input.allowedModuleCodes ? new Set(input.allowedModuleCodes) : null;
+  const allowedByCode = new Map<string, boolean>();
+
   for (const mod of globalModules) {
+    const isAllowed = mod.isCore
+      ? true
+      : selectedSet
+        ? selectedSet.has(mod.code)
+        : (PLAN_RANK[mod.minPlan] ?? 1) <= planRank;
+    allowedByCode.set(mod.code, isAllowed);
+
     await masterPrisma.tenantModuleEntitlement.upsert({
       where: { tenantId_moduleId: { tenantId: tenant.id, moduleId: mod.id } },
-      update: { isAllowed: true },
-      create: { tenantId: tenant.id, moduleId: mod.id, isAllowed: true },
+      update: { isAllowed },
+      create: { tenantId: tenant.id, moduleId: mod.id, isAllowed },
     });
   }
 
-  const defaultPkg = await masterPrisma.templatePackage.findFirst({
-    where: { isDefault: true, isActive: true },
+  const templatePackages = await masterPrisma.templatePackage.findMany({
+    where: { isActive: true, deletedAt: null },
   });
-  if (defaultPkg) {
+  const defaultPkg = templatePackages.find((p) => p.isDefault) ?? templatePackages[0] ?? null;
+  for (const pkg of templatePackages) {
+    const isAllowed = pkg.isDefault || (PLAN_RANK[pkg.minPlan] ?? 1) <= planRank;
     await masterPrisma.tenantTemplateEntitlement.upsert({
-      where: { tenantId_packageId: { tenantId: tenant.id, packageId: defaultPkg.id } },
-      update: { isAllowed: true },
-      create: { tenantId: tenant.id, packageId: defaultPkg.id, isAllowed: true },
+      where: { tenantId_packageId: { tenantId: tenant.id, packageId: pkg.id } },
+      update: { isAllowed },
+      create: { tenantId: tenant.id, packageId: pkg.id, isAllowed },
     });
   }
 
@@ -211,15 +248,16 @@ async function main(): Promise<void> {
       });
     }
 
-    // 5.3 Feature flags de módulos (cfg_modulos)
+    // 5.3 Feature flags de módulos (cfg_modulos) sincronizados con permisos del plan
     for (const mod of globalModules) {
+      const allowed = allowedByCode.get(mod.code) ?? true;
       await tenantPrisma.tenantModule.upsert({
         where: { moduleCode: mod.code },
-        update: {},
+        update: { isEnabled: allowed ? mod.defaultOn : false },
         create: {
           moduleCode: mod.code,
           name: mod.name,
-          isEnabled: mod.defaultOn,
+          isEnabled: allowed ? mod.defaultOn : false,
         },
       });
     }

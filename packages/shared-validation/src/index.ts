@@ -32,6 +32,8 @@ export const hexColorSchema = z
   .trim()
   .regex(/^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/, 'Color hexadecimal inválido (#RRGGBB)');
 
+export const subscriptionPlanSchema = z.enum(['STARTER', 'STANDARD', 'PREMIUM', 'ENTERPRISE']);
+
 export const provisionTenantSchema = z.object({
   slug: tenantSlugSchema,
   name: z.string().trim().min(3).max(200),
@@ -42,6 +44,10 @@ export const provisionTenantSchema = z.object({
   currencyCode: z.string().trim().length(3).toUpperCase().default('COP'),
   timezone: z.string().trim().min(3).max(64).default('America/Bogota'),
   locale: z.string().trim().min(2).max(16).default('es-CO'),
+  subscriptionPlan: subscriptionPlanSchema.default('STANDARD'),
+  maxStudents: z.number().int().min(50).max(100000).default(1500),
+  storageQuotaMb: z.number().int().min(512).max(1048576).default(10240),
+  allowedModuleCodes: z.array(z.string().min(2).max(64)).optional(),
   adminEmail: normalizedEmailSchema,
   adminFirstName: z.string().trim().min(2).max(100),
   adminLastName: z.string().trim().min(2).max(100),
@@ -170,6 +176,80 @@ export const pqrsCreateSchema = z.object({
   subject: z.string().trim().min(4).max(220),
   message: z.string().trim().min(10).max(5000),
 });
+
+export const tenantSubscriptionUpdateSchema = z.object({
+  name: z.string().trim().min(3).max(200).optional(),
+  subscriptionPlan: subscriptionPlanSchema.optional(),
+  subscriptionStartsAt: z.string().datetime().nullable().optional(),
+  subscriptionEndsAt: z.string().datetime().nullable().optional(),
+  maxStudents: z.number().int().min(50).max(100000).optional(),
+  storageQuotaMb: z.number().int().min(512).max(1048576).optional(),
+  customDomain: z.string().trim().max(255).nullable().optional(),
+  contactName: z.string().trim().max(180).nullable().optional(),
+  contactEmail: normalizedEmailSchema.nullable().optional(),
+  contactPhone: z.string().trim().max(40).nullable().optional(),
+  notes: z.string().trim().max(4000).nullable().optional(),
+});
+
+export type TenantSubscriptionUpdateInput = z.infer<typeof tenantSubscriptionUpdateSchema>;
+
+export const tenantEntitlementsUpdateSchema = z.object({
+  entitlements: z.array(
+    z.object({
+      moduleCode: z.string().min(2).max(64),
+      isAllowed: z.boolean(),
+      reason: z.string().trim().max(255).nullable().optional(),
+      enableInTenant: z.boolean().optional(),
+    }),
+  ),
+});
+
+export type TenantEntitlementsUpdateInput = z.infer<typeof tenantEntitlementsUpdateSchema>;
+
+export const tenantTemplatesUpdateSchema = z.object({
+  templates: z.array(
+    z.object({
+      packageId: z.string().uuid(),
+      isAllowed: z.boolean(),
+    }),
+  ),
+});
+
+export type TenantTemplatesUpdateInput = z.infer<typeof tenantTemplatesUpdateSchema>;
+
+export const globalModuleUpdateSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  description: z.string().trim().max(1000).nullable().optional(),
+  category: z.string().trim().min(2).max(64).optional(),
+  minPlan: subscriptionPlanSchema.optional(),
+  defaultOn: z.boolean().optional(),
+});
+
+export type GlobalModuleUpdateInput = z.infer<typeof globalModuleUpdateSchema>;
+
+export const superAdminRoleSchema = z.enum([
+  'ROOT_SUPER_ADMIN',
+  'PLATFORM_OPERATOR',
+  'SUPPORT_AUDITOR',
+]);
+
+export const createSuperAdminSchema = z.object({
+  email: normalizedEmailSchema,
+  fullName: z.string().trim().min(3, 'El nombre completo debe tener al menos 3 caracteres').max(180),
+  role: superAdminRoleSchema.default('PLATFORM_OPERATOR'),
+  password: strongPasswordSchema.optional(),
+});
+
+export type CreateSuperAdminInput = z.infer<typeof createSuperAdminSchema>;
+
+export const updateSuperAdminSchema = z.object({
+  fullName: z.string().trim().min(3).max(180).optional(),
+  role: superAdminRoleSchema.optional(),
+  isActive: z.boolean().optional(),
+  password: strongPasswordSchema.optional(),
+});
+
+export type UpdateSuperAdminInput = z.infer<typeof updateSuperAdminSchema>;
 
 // =============================================================================
 // FASE 4: ESTRUCTURA ACADÉMICA, CARGA DOCENTE Y MATRÍCULAS (SIMAT / SIMPADE)

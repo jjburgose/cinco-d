@@ -2,15 +2,32 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { execFile } from 'child_process';
 import * as path from 'path';
 import { promisify } from 'util';
-import { ErrorCode } from '@cincod/shared-types';
-import type { ProvisionTenantInput } from '@cincod/shared-validation';
+import { ErrorCode, type ResolvedTenantContext } from '@cincod/shared-types';
+import type {
+  CreateSuperAdminInput,
+  GlobalModuleUpdateInput,
+  ProvisionTenantInput,
+  TenantEntitlementsUpdateInput,
+  TenantSubscriptionUpdateInput,
+  TenantTemplatesUpdateInput,
+  UpdateSuperAdminInput,
+} from '@cincod/shared-validation';
 import { AuditService } from '../../core/audit/audit.service';
+import { PasswordService } from '../../core/crypto/password.service';
 import { DomainException } from '../../core/exceptions/domain.exception';
 import { MasterPrismaService } from '../../core/prisma/master-prisma.service';
 import { TenantPrismaManager } from '../../core/prisma/tenant-prisma.manager';
 import { TenantCacheService } from '../../core/tenancy/tenant-cache.service';
 
 const execFileAsync = promisify(execFile);
+
+export interface SuperAdminActor {
+  id: string;
+  email: string;
+  role: string;
+  ipAddress?: string;
+  requestId?: string;
+}
 
 @Injectable()
 export class SuperAdminService {
@@ -19,7 +36,151 @@ export class SuperAdminService {
     private readonly tenantPrismaManager: TenantPrismaManager,
     private readonly tenantCache: TenantCacheService,
     private readonly auditService: AuditService,
+    private readonly passwordService: PasswordService,
   ) {}
+
+  private assertCanOperate(actor: SuperAdminActor): void {
+    if (actor.role === 'SUPPORT_AUDITOR') {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        'El perfil SUPPORT_AUDITOR tiene acceso únicamente de lectura y auditoría.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+  }
+
+  private assertRoot(actor: SuperAdminActor): void {
+    if (actor.role !== 'ROOT_SUPER_ADMIN') {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        'Esta operación está reservada exclusivamente para ROOT_SUPER_ADMIN.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+  }
+
+  private toResolvedContext(t: {
+    id: string;
+    slug: string;
+    name: string;
+    subdomain: string;
+    normativePreset: string;
+    currencyCode: string;
+    timezone: string;
+    locale: string;
+    dbName: string;
+    dbHost: string;
+    dbPort: number;
+    dbUser: string;
+    dbPasswordEncrypted: string;
+    dbKeyVersion: number;
+  }): ResolvedTenantContext {
+    return {
+      id: t.id,
+      slug: t.slug,
+      name: t.name,
+      subdomain: t.subdomain,
+      normativePreset: t.normativePreset as ResolvedTenantContext['normativePreset'],
+      currencyCode: t.currencyCode,
+      timezone: t.timezone,
+      locale: t.locale,
+      dbName: t.dbName,
+      dbHost: t.dbHost,
+      dbPort: t.dbPort,
+      dbUser: t.dbUser,
+      dbPasswordEncrypted: t.dbPasswordEncrypted,
+      dbKeyVersion: t.dbKeyVersion,
+    };
+  }
+
+  async getOverview() {
+    const now = new Date();
+    const in30Days = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+
+    const [tenants, modulesCount, templatesCount, superAdminsCount, latestMigration] =
+      await Promise.all([
+        this.masterPrisma.tenant.findMany({
+          where: { deletedAt: null },
+          select: {
+            id: true,
+            slug: true,
+            name: true,
+            subdomain: true,
+            status: true,
+            subscriptionPlan: true,
+            subscriptionEndsAt: true,
+            maxStudents: true,
+          },
+        }),
+        this.masterPrisma.globalModule.count(),
+        this.masterPrisma.templatePackage.count({ where: { deletedAt: null, isActive: true } }),
+        this.masterPrisma.superAdmin.count({ where: { deletedAt: null, isActive: true } }),
+        this.masterPrisma.migrationRun.findFirst({
+          orderBy: { startedAt: 'desc' },
+          select: {
+            id: true,
+            targetVersion: true,
+            status: true,
+            totalTenants: true,
+            successCount: true,
+            failureCount: true,
+            startedAt: true,
+            finishedAt: true,
+          },
+        }),
+      ]);
+
+    const statusCounts: Record<string, number> = {
+      ACTIVE: 0,
+      SUSPENDED: 0,
+      PROVISIONING: 0,
+      ARCHIVED: 0,
+    };
+    const planCounts: Record<string, number> = {
+      STARTER: 0,
+      STANDARD: 0,
+      PREMIUM: 0,
+      ENTERPRISE: 0,
+    };
+    const expiringSoon: Array<{
+      id: string;
+      slug: string;
+      name: string;
+      subscriptionPlan: string;
+      subscriptionEndsAt: Date;
+      daysRemaining: number;
+    }> = [];
+
+    for (const t of tenants) {
+      statusCounts[t.status] = (statusCounts[t.status] ?? 0) + 1;
+      planCounts[t.subscriptionPlan] = (planCounts[t.subscriptionPlan] ?? 0) + 1;
+      if (t.status === 'ACTIVE' && t.subscriptionEndsAt && t.subscriptionEndsAt <= in30Days) {
+        const diffMs = t.subscriptionEndsAt.getTime() - now.getTime();
+        expiringSoon.push({
+          id: t.id,
+          slug: t.slug,
+          name: t.name,
+          subscriptionPlan: t.subscriptionPlan,
+          subscriptionEndsAt: t.subscriptionEndsAt,
+          daysRemaining: Math.ceil(diffMs / (24 * 60 * 60 * 1000)),
+        });
+      }
+    }
+
+    expiringSoon.sort((a, b) => a.daysRemaining - b.daysRemaining);
+
+    return {
+      totalTenants: tenants.length,
+      statusCounts,
+      planCounts,
+      expiringSoon,
+      activePoolSize: this.tenantPrismaManager.getActivePoolSize(),
+      modulesCount,
+      templatesCount,
+      superAdminsCount,
+      latestMigration,
+    };
+  }
 
   async listTenants() {
     return this.masterPrisma.tenant.findMany({
@@ -36,23 +197,62 @@ export class SuperAdminService {
         calendarType: true,
         currencyCode: true,
         timezone: true,
+        locale: true,
         status: true,
         subscriptionPlan: true,
+        subscriptionStartsAt: true,
+        subscriptionEndsAt: true,
         maxStudents: true,
+        storageQuotaMb: true,
         dbName: true,
+        dbHost: true,
+        dbPort: true,
+        dbKeyVersion: true,
+        contactName: true,
         contactEmail: true,
+        contactPhone: true,
+        notes: true,
         createdAt: true,
         moduleEntitlements: {
-          include: { module: { select: { code: true, name: true } } },
+          select: {
+            id: true,
+            isAllowed: true,
+            reason: true,
+            module: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                category: true,
+                isCore: true,
+                minPlan: true,
+                sortOrder: true,
+              },
+            },
+          },
+        },
+        templateEntitlements: {
+          select: {
+            id: true,
+            isAllowed: true,
+            package: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                minPlan: true,
+                isDefault: true,
+              },
+            },
+          },
         },
       },
     });
   }
 
-  async provisionTenant(
-    dto: ProvisionTenantInput,
-    actor: { id: string; email: string; ipAddress?: string; requestId?: string },
-  ) {
+  async provisionTenant(dto: ProvisionTenantInput, actor: SuperAdminActor) {
+    this.assertCanOperate(actor);
+
     const existing = await this.masterPrisma.tenant.findFirst({
       where: {
         OR: [{ slug: dto.slug }, { subdomain: dto.subdomain ?? dto.slug }],
@@ -69,33 +269,37 @@ export class SuperAdminService {
     const repoRoot = path.resolve(process.cwd(), '../..');
     const pnpmBin = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 
+    const args = [
+      'run',
+      'tenant:provision',
+      '--',
+      `--slug=${dto.slug}`,
+      `--name=${dto.name}`,
+      `--subdomain=${dto.subdomain ?? dto.slug}`,
+      `--preset=${dto.normativePreset}`,
+      `--calendar=${dto.calendarType}`,
+      `--country=${dto.countryCode}`,
+      `--currency=${dto.currencyCode}`,
+      `--timezone=${dto.timezone}`,
+      `--locale=${dto.locale}`,
+      `--plan=${dto.subscriptionPlan}`,
+      `--max-students=${dto.maxStudents}`,
+      `--storage-mb=${dto.storageQuotaMb}`,
+      `--admin-email=${dto.adminEmail}`,
+      `--admin-first=${dto.adminFirstName}`,
+      `--admin-last=${dto.adminLastName}`,
+    ];
+    if (dto.allowedModuleCodes && dto.allowedModuleCodes.length > 0) {
+      args.push(`--modules=${dto.allowedModuleCodes.join(',')}`);
+    }
+
     try {
-      await execFileAsync(
-        pnpmBin,
-        [
-          'run',
-          'tenant:provision',
-          '--',
-          `--slug=${dto.slug}`,
-          `--name=${dto.name}`,
-          `--subdomain=${dto.subdomain ?? dto.slug}`,
-          `--preset=${dto.normativePreset}`,
-          `--calendar=${dto.calendarType}`,
-          `--country=${dto.countryCode}`,
-          `--currency=${dto.currencyCode}`,
-          `--timezone=${dto.timezone}`,
-          `--locale=${dto.locale}`,
-          `--admin-email=${dto.adminEmail}`,
-          `--admin-first=${dto.adminFirstName}`,
-          `--admin-last=${dto.adminLastName}`,
-        ],
-        {
-          cwd: repoRoot,
-          env: process.env,
-          shell: process.platform === 'win32',
-          timeout: 120000,
-        },
-      );
+      await execFileAsync(pnpmBin, args, {
+        cwd: repoRoot,
+        env: process.env,
+        shell: process.platform === 'win32',
+        timeout: 120000,
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       throw new DomainException(
@@ -113,6 +317,8 @@ export class SuperAdminService {
         name: true,
         subdomain: true,
         dbName: true,
+        subscriptionPlan: true,
+        maxStudents: true,
         normativePreset: true,
         status: true,
         createdAt: true,
@@ -133,11 +339,101 @@ export class SuperAdminService {
     return created;
   }
 
+  async updateTenantSubscription(
+    tenantId: string,
+    dto: TenantSubscriptionUpdateInput,
+    actor: SuperAdminActor,
+  ) {
+    this.assertCanOperate(actor);
+
+    const existing = await this.masterPrisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!existing || existing.deletedAt) {
+      throw new DomainException(ErrorCode.TENANT_NOT_FOUND, 'Colegio no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    if (dto.customDomain) {
+      const dup = await this.masterPrisma.tenant.findFirst({
+        where: { customDomain: dto.customDomain, id: { not: tenantId } },
+      });
+      if (dup) {
+        throw new DomainException(
+          ErrorCode.CONFLICT,
+          `El dominio personalizado "${dto.customDomain}" ya pertenece a otro colegio.`,
+          HttpStatus.CONFLICT,
+        );
+      }
+    }
+
+    const updated = await this.masterPrisma.tenant.update({
+      where: { id: tenantId },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.subscriptionPlan !== undefined ? { subscriptionPlan: dto.subscriptionPlan } : {}),
+        ...(dto.subscriptionStartsAt !== undefined
+          ? { subscriptionStartsAt: dto.subscriptionStartsAt ? new Date(dto.subscriptionStartsAt) : null }
+          : {}),
+        ...(dto.subscriptionEndsAt !== undefined
+          ? { subscriptionEndsAt: dto.subscriptionEndsAt ? new Date(dto.subscriptionEndsAt) : null }
+          : {}),
+        ...(dto.maxStudents !== undefined ? { maxStudents: dto.maxStudents } : {}),
+        ...(dto.storageQuotaMb !== undefined ? { storageQuotaMb: dto.storageQuotaMb } : {}),
+        ...(dto.customDomain !== undefined ? { customDomain: dto.customDomain || null } : {}),
+        ...(dto.contactName !== undefined ? { contactName: dto.contactName || null } : {}),
+        ...(dto.contactEmail !== undefined ? { contactEmail: dto.contactEmail || null } : {}),
+        ...(dto.contactPhone !== undefined ? { contactPhone: dto.contactPhone || null } : {}),
+        ...(dto.notes !== undefined ? { notes: dto.notes || null } : {}),
+      },
+      select: {
+        id: true,
+        slug: true,
+        name: true,
+        subdomain: true,
+        customDomain: true,
+        subscriptionPlan: true,
+        subscriptionStartsAt: true,
+        subscriptionEndsAt: true,
+        maxStudents: true,
+        storageQuotaMb: true,
+        contactName: true,
+        contactEmail: true,
+        contactPhone: true,
+        notes: true,
+      },
+    });
+
+    this.tenantCache.invalidateTenant(existing.subdomain, existing.customDomain);
+    if (updated.customDomain && updated.customDomain !== existing.customDomain) {
+      this.tenantCache.invalidateTenant(updated.subdomain, updated.customDomain);
+    }
+
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'SUPERADMIN_UPDATE_SUBSCRIPTION',
+      entityType: 'TENANT',
+      entityId: tenantId,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      before: {
+        subscriptionPlan: existing.subscriptionPlan,
+        maxStudents: existing.maxStudents,
+        storageQuotaMb: existing.storageQuotaMb,
+        subscriptionEndsAt: existing.subscriptionEndsAt,
+        customDomain: existing.customDomain,
+      },
+      after: updated,
+    });
+
+    return updated;
+  }
+
   async updateTenantStatus(
     tenantId: string,
     status: 'ACTIVE' | 'SUSPENDED' | 'ARCHIVED',
-    actor: { id: string; email: string; ipAddress?: string; requestId?: string },
+    actor: SuperAdminActor,
   ) {
+    this.assertCanOperate(actor);
+
     const existing = await this.masterPrisma.tenant.findUnique({ where: { id: tenantId } });
     if (!existing || existing.deletedAt) {
       throw new DomainException(ErrorCode.TENANT_NOT_FOUND, 'Colegio no encontrado.', HttpStatus.NOT_FOUND);
@@ -149,7 +445,6 @@ export class SuperAdminService {
       select: { id: true, slug: true, subdomain: true, name: true, status: true, dbName: true },
     });
 
-    // Invalidar caché y cerrar pool LRU inmediatamente
     this.tenantCache.invalidateTenant(existing.subdomain, existing.customDomain);
     if (status !== 'ACTIVE') {
       await this.tenantPrismaManager.evictTenant(existing.slug, existing.dbName);
@@ -174,28 +469,126 @@ export class SuperAdminService {
     return this.masterPrisma.globalModule.findMany({ orderBy: { sortOrder: 'asc' } });
   }
 
+  async updateGlobalModule(
+    code: string,
+    dto: GlobalModuleUpdateInput,
+    actor: SuperAdminActor,
+  ) {
+    this.assertCanOperate(actor);
+
+    const existing = await this.masterPrisma.globalModule.findUnique({ where: { code } });
+    if (!existing) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        `Módulo global "${code}" no encontrado.`,
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const updated = await this.masterPrisma.globalModule.update({
+      where: { code },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.description !== undefined ? { description: dto.description } : {}),
+        ...(dto.category !== undefined ? { category: dto.category } : {}),
+        ...(dto.minPlan !== undefined ? { minPlan: dto.minPlan } : {}),
+        ...(dto.defaultOn !== undefined ? { defaultOn: dto.defaultOn } : {}),
+      },
+    });
+
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'SUPERADMIN_UPDATE_GLOBAL_MODULE',
+      entityType: 'GLOBAL_MODULE',
+      entityId: updated.id,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      before: existing,
+      after: updated,
+    });
+
+    return updated;
+  }
+
   async updateTenantEntitlements(
     tenantId: string,
-    entitlements: Array<{ moduleCode: string; isAllowed: boolean }>,
-    actor: { id: string; email: string; ipAddress?: string; requestId?: string },
+    entitlements: TenantEntitlementsUpdateInput['entitlements'],
+    actor: SuperAdminActor,
   ) {
+    this.assertCanOperate(actor);
+
     const tenant = await this.masterPrisma.tenant.findUnique({ where: { id: tenantId } });
-    if (!tenant) {
+    if (!tenant || tenant.deletedAt) {
       throw new DomainException(ErrorCode.TENANT_NOT_FOUND, 'Colegio no encontrado.', HttpStatus.NOT_FOUND);
     }
 
     const modules = await this.masterPrisma.globalModule.findMany();
     const byCode = new Map(modules.map((m) => [m.code, m]));
 
+    // Proteger módulos Core (esenciales para la operación del colegio)
+    for (const item of entitlements) {
+      const mod = byCode.get(item.moduleCode);
+      if (mod?.isCore && !item.isAllowed) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `El módulo esencial "${mod.name}" (${mod.code}) no puede bloquearse.`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+    }
+
+    const revokedCodes: string[] = [];
+    const autoEnableCodes: string[] = [];
+
     for (const item of entitlements) {
       const mod = byCode.get(item.moduleCode);
       if (!mod) continue;
       await this.masterPrisma.tenantModuleEntitlement.upsert({
         where: { tenantId_moduleId: { tenantId, moduleId: mod.id } },
-        update: { isAllowed: item.isAllowed },
-        create: { tenantId, moduleId: mod.id, isAllowed: item.isAllowed },
+        update: {
+          isAllowed: item.isAllowed,
+          ...(item.reason !== undefined ? { reason: item.reason } : {}),
+        },
+        create: {
+          tenantId,
+          moduleId: mod.id,
+          isAllowed: item.isAllowed,
+          reason: item.reason ?? null,
+        },
       });
+      if (!item.isAllowed) {
+        revokedCodes.push(mod.code);
+      } else if (item.enableInTenant) {
+        autoEnableCodes.push(mod.code);
+      }
     }
+
+    // Sincronización automática con la BD aislada del colegio (cfg_modulos)
+    let syncedToTenantDb = false;
+    try {
+      const tenantPrisma = this.tenantPrismaManager.getClient(this.toResolvedContext(tenant));
+      if (revokedCodes.length > 0) {
+        await tenantPrisma.tenantModule.updateMany({
+          where: { moduleCode: { in: revokedCodes } },
+          data: { isEnabled: false },
+        });
+      }
+      for (const code of autoEnableCodes) {
+        const mod = byCode.get(code);
+        if (!mod) continue;
+        await tenantPrisma.tenantModule.upsert({
+          where: { moduleCode: code },
+          update: { isEnabled: true },
+          create: { moduleCode: code, name: mod.name, isEnabled: true },
+        });
+      }
+      syncedToTenantDb = true;
+    } catch {
+      syncedToTenantDb = false;
+    }
+
+    this.tenantCache.invalidateTenant(tenant.subdomain, tenant.customDomain);
 
     await this.auditService.logMaster({
       actorId: actor.id,
@@ -205,13 +598,153 @@ export class SuperAdminService {
       entityId: tenantId,
       ipAddress: actor.ipAddress,
       requestId: actor.requestId,
-      after: entitlements,
+      after: { entitlements, syncedToTenantDb },
     });
 
-    return this.masterPrisma.tenantModuleEntitlement.findMany({
+    const updated = await this.masterPrisma.tenantModuleEntitlement.findMany({
       where: { tenantId },
-      include: { module: { select: { code: true, name: true } } },
+      include: {
+        module: {
+          select: { id: true, code: true, name: true, category: true, isCore: true, minPlan: true },
+        },
+      },
     });
+
+    return {
+      syncedToTenantDb,
+      revokedCount: revokedCodes.length,
+      entitlements: updated,
+    };
+  }
+
+  async updateTenantTemplates(
+    tenantId: string,
+    templates: TenantTemplatesUpdateInput['templates'],
+    actor: SuperAdminActor,
+  ) {
+    this.assertCanOperate(actor);
+
+    const tenant = await this.masterPrisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant || tenant.deletedAt) {
+      throw new DomainException(ErrorCode.TENANT_NOT_FOUND, 'Colegio no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const packages = await this.masterPrisma.templatePackage.findMany({
+      where: { deletedAt: null },
+    });
+    const pkgById = new Map(packages.map((p) => [p.id, p]));
+
+    for (const item of templates) {
+      const pkg = pkgById.get(item.packageId);
+      if (!pkg) continue;
+      if (pkg.isDefault && !item.isAllowed) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `El paquete de plantillas predeterminado "${pkg.name}" debe permanecer habilitado.`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      await this.masterPrisma.tenantTemplateEntitlement.upsert({
+        where: { tenantId_packageId: { tenantId, packageId: pkg.id } },
+        update: { isAllowed: item.isAllowed },
+        create: { tenantId, packageId: pkg.id, isAllowed: item.isAllowed },
+      });
+    }
+
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'SUPERADMIN_UPDATE_TEMPLATES',
+      entityType: 'TENANT',
+      entityId: tenantId,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      after: templates,
+    });
+
+    return this.masterPrisma.tenantTemplateEntitlement.findMany({
+      where: { tenantId },
+      include: {
+        package: { select: { id: true, code: true, name: true, minPlan: true, isDefault: true } },
+      },
+    });
+  }
+
+  async getTenantTechnicalHealth(tenantId: string) {
+    const tenant = await this.masterPrisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant || tenant.deletedAt) {
+      throw new DomainException(ErrorCode.TENANT_NOT_FOUND, 'Colegio no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const start = Date.now();
+    try {
+      const tenantPrisma = this.tenantPrismaManager.getClient(this.toResolvedContext(tenant));
+      const [usersCount, campusesCount, enabledModulesCount, storedFilesCount] = await Promise.all([
+        tenantPrisma.user.count({ where: { deletedAt: null } }),
+        tenantPrisma.campus.count({ where: { deletedAt: null, isActive: true } }),
+        tenantPrisma.tenantModule.count({ where: { isEnabled: true } }),
+        tenantPrisma.storedFile.count({ where: { deletedAt: null } }),
+      ]);
+      const latencyMs = Date.now() - start;
+
+      return {
+        reachable: true,
+        latencyMs,
+        dbName: tenant.dbName,
+        dbHost: tenant.dbHost,
+        dbPort: tenant.dbPort,
+        dbKeyVersion: tenant.dbKeyVersion,
+        status: tenant.status,
+        metrics: {
+          usersCount,
+          campusesCount,
+          enabledModulesCount,
+          storedFilesCount,
+        },
+      };
+    } catch (err) {
+      return {
+        reachable: false,
+        latencyMs: Date.now() - start,
+        dbName: tenant.dbName,
+        dbHost: tenant.dbHost,
+        dbPort: tenant.dbPort,
+        dbKeyVersion: tenant.dbKeyVersion,
+        status: tenant.status,
+        error: err instanceof Error ? err.message : 'Error conectando a la BD del colegio.',
+        metrics: null,
+      };
+    }
+  }
+
+  async refreshTenantCache(tenantId: string, actor: SuperAdminActor) {
+    this.assertCanOperate(actor);
+
+    const tenant = await this.masterPrisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant || tenant.deletedAt) {
+      throw new DomainException(ErrorCode.TENANT_NOT_FOUND, 'Colegio no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    this.tenantCache.invalidateTenant(tenant.subdomain, tenant.customDomain);
+    await this.tenantPrismaManager.evictTenant(tenant.slug, tenant.dbName);
+
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'SUPERADMIN_REFRESH_TENANT_CACHE',
+      entityType: 'TENANT',
+      entityId: tenantId,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      after: { slug: tenant.slug, dbName: tenant.dbName },
+    });
+
+    return {
+      tenantId,
+      slug: tenant.slug,
+      refreshed: true,
+      activePoolSize: this.tenantPrismaManager.getActivePoolSize(),
+    };
   }
 
   async listTemplatePackages() {
@@ -219,7 +752,14 @@ export class SuperAdminService {
       where: { deletedAt: null },
       include: {
         items: {
-          select: { id: true, category: true, templateKey: true, name: true, pageFormat: true, orientation: true },
+          select: {
+            id: true,
+            category: true,
+            templateKey: true,
+            name: true,
+            pageFormat: true,
+            orientation: true,
+          },
         },
       },
       orderBy: { createdAt: 'asc' },
@@ -229,12 +769,183 @@ export class SuperAdminService {
   async listMigrations() {
     return this.masterPrisma.migrationRun.findMany({
       orderBy: { startedAt: 'desc' },
-      take: 25,
+      take: 30,
       include: {
+        triggeredBy: { select: { email: true, fullName: true } },
         tenantResults: {
           include: { tenant: { select: { slug: true, name: true, dbName: true } } },
         },
       },
     });
+  }
+
+  async runMigrationsAll(actor: SuperAdminActor) {
+    this.assertCanOperate(actor);
+
+    const repoRoot = path.resolve(process.cwd(), '../..');
+    const pnpmBin = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+
+    try {
+      const { stdout } = await execFileAsync(pnpmBin, ['run', 'tenant:migrate:all'], {
+        cwd: repoRoot,
+        env: process.env,
+        shell: process.platform === 'win32',
+        timeout: 180000,
+      });
+
+      const latest = await this.masterPrisma.migrationRun.findFirst({
+        orderBy: { startedAt: 'desc' },
+      });
+      if (latest && !latest.triggeredById) {
+        await this.masterPrisma.migrationRun.update({
+          where: { id: latest.id },
+          data: { triggeredById: actor.id },
+        });
+      }
+
+      await this.auditService.logMaster({
+        actorId: actor.id,
+        actorEmail: actor.email,
+        action: 'SUPERADMIN_RUN_MIGRATIONS_ALL',
+        entityType: 'MIGRATION_RUN',
+        entityId: latest?.id,
+        ipAddress: actor.ipAddress,
+        requestId: actor.requestId,
+        after: { migrationRunId: latest?.id, status: latest?.status },
+      });
+
+      return {
+        latestRun: latest,
+        output: stdout.trim(),
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new DomainException(
+        ErrorCode.INTERNAL_SERVER_ERROR,
+        `Error ejecutando migraciones en bucle: ${msg}`,
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+  }
+
+  async listMasterAudit() {
+    return this.masterPrisma.masterAuditLog.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      include: {
+        actor: { select: { email: true, fullName: true, role: true } },
+      },
+    });
+  }
+
+  async listSuperAdmins() {
+    return this.masterPrisma.superAdmin.findMany({
+      where: { deletedAt: null },
+      orderBy: [{ role: 'asc' }, { createdAt: 'asc' }],
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        role: true,
+        isActive: true,
+        lastLoginAt: true,
+        createdAt: true,
+      },
+    });
+  }
+
+  async createSuperAdmin(dto: CreateSuperAdminInput, actor: SuperAdminActor) {
+    this.assertRoot(actor);
+
+    const existing = await this.masterPrisma.superAdmin.findUnique({ where: { email: dto.email } });
+    if (existing) {
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        `Ya existe un SuperAdmin registrado con el correo "${dto.email}".`,
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    const passwordHash = dto.password ? this.passwordService.hashPassword(dto.password) : null;
+    const created = await this.masterPrisma.superAdmin.create({
+      data: {
+        email: dto.email,
+        fullName: dto.fullName,
+        role: dto.role,
+        passwordHash,
+        isActive: true,
+      },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        role: true,
+        isActive: true,
+        createdAt: true,
+      },
+    });
+
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'SUPERADMIN_CREATED',
+      entityType: 'SUPER_ADMIN',
+      entityId: created.id,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      after: created,
+    });
+
+    return created;
+  }
+
+  async updateSuperAdmin(id: string, dto: UpdateSuperAdminInput, actor: SuperAdminActor) {
+    this.assertRoot(actor);
+
+    const existing = await this.masterPrisma.superAdmin.findUnique({ where: { id } });
+    if (!existing || existing.deletedAt) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'SuperAdmin no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    if (id === actor.id && (dto.isActive === false || (dto.role && dto.role !== 'ROOT_SUPER_ADMIN'))) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'No puedes desactivar ni degradar tu propia cuenta ROOT_SUPER_ADMIN.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const updated = await this.masterPrisma.superAdmin.update({
+      where: { id },
+      data: {
+        ...(dto.fullName !== undefined ? { fullName: dto.fullName } : {}),
+        ...(dto.role !== undefined ? { role: dto.role } : {}),
+        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        ...(dto.password ? { passwordHash: this.passwordService.hashPassword(dto.password) } : {}),
+      },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        role: true,
+        isActive: true,
+        lastLoginAt: true,
+        createdAt: true,
+      },
+    });
+
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'SUPERADMIN_UPDATED',
+      entityType: 'SUPER_ADMIN',
+      entityId: id,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      before: { fullName: existing.fullName, role: existing.role, isActive: existing.isActive },
+      after: updated,
+    });
+
+    return updated;
   }
 }

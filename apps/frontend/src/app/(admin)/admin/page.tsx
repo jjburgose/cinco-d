@@ -155,6 +155,8 @@ interface TenantModuleItem {
   name: string;
   isEnabled: boolean;
   allowedByPlan: boolean;
+  planReason?: string | null;
+  minPlan?: string;
   category: string;
 }
 
@@ -1873,27 +1875,34 @@ export default function SchoolAdminDashboardPage() {
             {modules.map((mod) => (
               <div
                 key={mod.id}
-                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+                className={`flex items-center justify-between gap-3 rounded-xl border p-4 shadow-sm ${
+                  mod.allowedByPlan
+                    ? 'border-slate-200 bg-white'
+                    : 'border-amber-200 bg-amber-50/40'
+                }`}
               >
                 <div>
                   <p className="font-mono text-[11px] text-slate-400">{mod.moduleCode}</p>
                   <p className="text-sm font-semibold text-slate-900">{mod.name}</p>
                   {!mod.allowedByPlan && (
-                    <p className="mt-0.5 text-[11px] text-amber-600">No incluido en tu plan</p>
+                    <p className="mt-0.5 text-[11px] font-medium text-amber-700">
+                      {mod.planReason ||
+                        `Bloqueado por plataforma (Plan mín: ${mod.minPlan ?? 'Superior'})`}
+                    </p>
                   )}
                 </div>
                 <button
                   type="button"
                   disabled={!mod.allowedByPlan}
                   onClick={() => toggleModuleFlag(mod)}
-                  className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold transition ${
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
                     mod.isEnabled
                       ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
                       : 'bg-slate-200 text-slate-600 hover:bg-slate-300'
                   }`}
                 >
                   <Power className="h-3.5 w-3.5" />
-                  {mod.isEnabled ? 'ACTIVO' : 'INACTIVO'}
+                  {!mod.allowedByPlan ? 'BLOQUEADO' : mod.isEnabled ? 'ACTIVO' : 'INACTIVO'}
                 </button>
               </div>
             ))}

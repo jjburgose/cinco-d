@@ -41,13 +41,20 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | `POST` | `/api/superadmin/auth/login` | Login SuperAdmin (correo + contraseña Argon2id) |
 | `POST` | `/api/superadmin/auth/email/request-code` | Solicita OTP de 6 dígitos (solo correos activos en `adm_super_admins`) |
 | `POST` | `/api/superadmin/auth/email/verify-code` | Verifica OTP y emite JWT + cookie `HttpOnly` Refresh |
-| `GET` | `/api/superadmin/tenants` | Lista colegios, subdominios, estado y plan |
-| `POST` | `/api/superadmin/tenants` | Crea tenant, aprovisiona BD `db_cincod_{slug}`, aplica migraciones y preset normativo (`COLOMBIA_MEN` / `GENERIC_LATAM`) |
-| `PATCH` | `/api/superadmin/tenants/:id/status` | Cambia estado (`ACTIVE`, `SUSPENDED`, `ARCHIVED`) e invalida caché LRU/Redis |
-| `PUT` | `/api/superadmin/tenants/:id/entitlements` | Habilita/deshabilita módulos y paquetes de plantillas PDF para un colegio |
-| `GET` / `POST` / `PATCH` | `/api/superadmin/modules` | Administra catálogo global `mod_catalogo_global` |
-| `GET` / `POST` / `PATCH` | `/api/superadmin/template-packages` | Administra paquetes globales HTML/CSS → PDF |
-| `POST` | `/api/superadmin/migrations/run` | Ejecuta migraciones Prisma en bucle sobre todos los colegios activos |
+| `GET` | `/api/superadmin/overview` | Resumen ejecutivo SaaS: KPIs de colegios, distribución por plan, alertas de vencimiento (≤ 30 días), pool LRU activo y última migración |
+| `GET` | `/api/superadmin/tenants` | Lista colegios con plan, límites, módulos permitidos (`ten_modulos_habilitados`) y plantillas permitidas (`ten_plantillas_habilitadas`) |
+| `POST` | `/api/superadmin/tenants` | Crea tenant, aprovisiona BD `db_cincod_{slug}`, aplica plan/módulos iniciales, migraciones y preset normativo (`COLOMBIA_MEN` / `GENERIC_LATAM`) |
+| `PATCH` | `/api/superadmin/tenants/:id/subscription` | Actualiza plan (`STARTER`/`STANDARD`/`PREMIUM`/`ENTERPRISE`), fechas de vigencia, cupo de estudiantes, cuota MB, dominio personalizado y contacto |
+| `PATCH` | `/api/superadmin/tenants/:id/status` | Cambia estado (`ACTIVE`, `SUSPENDED`, `ARCHIVED`) e invalida caché/pool LRU |
+| `PUT` | `/api/superadmin/tenants/:id/entitlements` | Habilita/bloquea módulos por colegio con motivo auditado y **sincroniza en vivo** `db_cincod_{slug}.cfg_modulos` (protegiendo módulos `isCore`) |
+| `PUT` | `/api/superadmin/tenants/:id/templates` | Habilita/bloquea paquetes de plantillas PDF por colegio (`ten_plantillas_habilitadas`) |
+| `GET` | `/api/superadmin/tenants/:id/health` | Telemetría técnica agregada de la BD aislada (conectividad, latencia y conteos técnicos, sin datos académicos/personales) |
+| `POST` | `/api/superadmin/tenants/:id/refresh-cache` | Invalida caché del tenant y reinicia su conexión en el pool LRU |
+| `GET` / `PATCH` | `/api/superadmin/modules` / `:code` | Lista y edita catálogo global `mod_catalogo_global` (`minPlan`, descripción, categoría, `defaultOn`) |
+| `GET` | `/api/superadmin/templates` | Lista paquetes globales HTML/CSS → PDF (`tpl_paquetes`) |
+| `GET` / `POST` | `/api/superadmin/migrations` / `/run` | Consulta historial (`mig_ejecuciones`) y ejecuta migraciones Prisma en bucle sobre todos los colegios activos |
+| `GET` | `/api/superadmin/audit` | Consulta auditoría maestra inmutable (`aud_master_eventos`) |
+| `GET` / `POST` / `PATCH` | `/api/superadmin/admins` / `:id` | Gestiona equipo `adm_super_admins` (`ROOT_SUPER_ADMIN`, `PLATFORM_OPERATOR`, `SUPPORT_AUDITOR`; mutaciones exclusivas de `ROOT_SUPER_ADMIN`) |
 
 ---
 

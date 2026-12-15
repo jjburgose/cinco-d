@@ -8,16 +8,16 @@
 
 ## 1. Estado General
 
-- **Fases completadas:** **Fase 1, Fase 2, Fase 3 y Fase 4 de 9** (100% funcionales, compiladas y verificadas en vivo contra MariaDB 11).
+- **Fases completadas:** **Fase 1, Fase 2, Fase 3, Fase 4 de 9 + Consola SuperAdmin SaaS Completa** (100% funcionales, compiladas y verificadas en vivo contra MariaDB 11).
 - **Fase actual lista para iniciar:** **Fase 5 de 9 — Motor Parametrizable de Calificaciones 5D y Asistencia**.
-- **Avance estimado global del proyecto:** **~48%** (4 de 9 fases completas).
+- **Avance estimado global del proyecto:** **~52%** (4 de 9 fases + Plano de Control SuperAdmin completo; ver [phase-action-plan.md](architecture/phase-action-plan.md)).
 
 | Fase | Estado | Resumen |
 | :--- | :--- | :--- |
 | Fase 1 — Arquitectura y Modelado | Completada | Monorepo, ER, `schema.prisma` master/tenant, RBAC/ABAC, contratos REST. |
 | Fase 2 — Infraestructura Multi-Tenant | Completada | `pnpm` + Turborepo, Apache 2.4 prod, Dual Prisma LRU, scripts CLI y presets. |
-| Fase 3 — Auth, RBAC, White-Label, Landing y UX | Completada | Login dual Argon2id/OTP, registro configurable, paneles SuperAdmin/Admin, White-Label, landing modular, SSE, `DataTable`, Institución + Sedes (`aca_sedes`). |
-| **Fase 4 — Estructura Académica y Matrículas (SIMAT/SIMPADE)** | **Completada** | Años lectivos, jornadas, grados/CLEI, grupos con control transaccional `SELECT ... FOR UPDATE`, áreas/asignaturas/malla curricular, planta y carga docente (`ABAC-01`), ficha integral SIMAT/Decreto 1421, acudientes, traslados atómicos, retiros SIMPADE y perfil preventivo cifrado AES-256-GCM (`aud_datos_sensibles`). |
+| Fase 3 — Auth, RBAC, White-Label, Landing, UX y SuperAdmin SaaS | Completada | Login dual Argon2id/OTP, registro configurable, White-Label, landing modular, SSE, `DataTable`, Institución + Sedes (`aca_sedes`) y **Plano de Control SuperAdmin completo** (Dashboard ejecutivo, gestión de colegios en 4 pestañas con sincronización en vivo `ten_modulos_habilitados → cfg_modulos`, suscripciones/límites, plantillas PDF, salud técnica BD, editor de catálogo global, migraciones en bucle en 1 clic, auditoría maestra y equipo SuperAdmin). |
+| **Fase 4 — Estructura Académica y Matrículas (SIMAT/SIMPADE)** | **Completada** | Años lectivos, jornadas, grados/CLEI, grupos con control transaccional `SELECT ... FOR UPDATE`, áreas/asignaturas/malla curricular, planta y carga docente (`ABAC-01`), ficha integral SIMAT/Decreto 1421, acudientes, traslados atómicos, retiros SIMPADE, perfil preventivo cifrado AES-256-GCM (`aud_datos_sensibles`) y Dashboard ejecutivo `/admin`. |
 | **Fase 5 — Motor 5D y Asistencia** | **Siguiente** | Escala parametrizable (`eva_escalas_5d`, `eva_desempenos_5d`, `eva_componentes_5d`), periodos académicos con ventanas ABAC-02/ABAC-03 (`eva_periodos`), planillas docentes 5D y toma de asistencia (`asi_asistencias`). |
 | Fases 6 a 9 | Pendientes | Plantillas PDF + QR → Convivencia/PIAR/SIMAT/SIMPADE/Familias → Finanzas/Horarios/Admisiones → Calidad y despliegue. |
 
@@ -64,6 +64,12 @@
 
 ### `scripts/provision-tenant.ts`
 - Actualizado para asignar permisos RBAC por defecto a `RECTOR`, `ACADEMIC_COORDINATOR`, `SECRETARY`, `TEACHER` y `COUNSELOR` conforme a `docs/architecture/rbac-abac-matrix.md`, y crear automáticamente el año lectivo vigente inicial al aprovisionar nuevos colegios.
+
+### Consola SuperAdmin SaaS Completa (Plano de Control `db_cincod`)
+- **Backend (`apps/backend/src/modules/superadmin/`):** `GET /overview`, `PATCH /tenants/:id/subscription`, `PUT /tenants/:id/entitlements` (con protección de módulos `isCore` y **sincronización automática en vivo** con `db_cincod_{slug}.cfg_modulos`), `PUT /tenants/:id/templates`, `GET /tenants/:id/health` (telemetría técnica agregada sin datos personales), `POST /tenants/:id/refresh-cache`, `PATCH /modules/:code`, `POST /migrations/run`, `GET /audit` y `GET/POST/PATCH /admins` (mutaciones restringidas a `ROOT_SUPER_ADMIN`).
+- **Aprovisionamiento (`scripts/provision-tenant.ts`):** acepta `--plan`, `--max-students`, `--storage-mb` y `--modules`, sincronizando `ten_modulos_habilitados`, `ten_plantillas_habilitadas` y `cfg_modulos` desde la creación del colegio.
+- **Frontend (`apps/frontend/src/app/(superadmin)/superadmin/page.tsx` + `src/components/superadmin/tenant-manage-panel.tsx`):** Dashboard ejecutivo SaaS, ficha *Gestionar Colegio* en 4 pestañas (*Módulos Permitidos*, *Suscripción y Límites*, *Plantillas PDF*, *Salud Técnica BD*), aprovisionamiento en 4 pestañas, editor de catálogo global de módulos, ejecutor de migraciones en bucle en 1 clic, tabla `DataTable` de auditoría maestra y gestión de equipo SuperAdmin.
+- **Sincronización visual en `/admin`:** los módulos revocados por el SuperAdmin se apagan al instante en `cfg_modulos` y muestran el motivo comercial o plan mínimo requerido.
 
 ### Pruebas ejecutadas y aprobadas
 - `pnpm -r run typecheck`: **0 errores** en los 5 proyectos del workspace.

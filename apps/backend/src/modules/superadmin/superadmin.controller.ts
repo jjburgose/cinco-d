@@ -1,7 +1,15 @@
 import { Body, Controller, Get, Param, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
-import { provisionTenantSchema } from '@cincod/shared-validation';
+import {
+  createSuperAdminSchema,
+  globalModuleUpdateSchema,
+  provisionTenantSchema,
+  tenantEntitlementsUpdateSchema,
+  tenantSubscriptionUpdateSchema,
+  tenantTemplatesUpdateSchema,
+  updateSuperAdminSchema,
+} from '@cincod/shared-validation';
 import { parseWithZod } from '../../core/pipes/zod-validation.pipe';
 import type { AuthenticatedTenantRequest, SuperAdminAccessJwtPayload } from '../rbac/auth.types';
 import { CurrentSuperAdmin, SuperAdminJwtAuthGuard } from '../rbac/guards';
@@ -9,15 +17,6 @@ import { SuperAdminService } from './superadmin.service';
 
 const statusUpdateSchema = z.object({
   status: z.enum(['ACTIVE', 'SUSPENDED', 'ARCHIVED']),
-});
-
-const entitlementsUpdateSchema = z.object({
-  entitlements: z.array(
-    z.object({
-      moduleCode: z.string().min(2).max(64),
-      isAllowed: z.boolean(),
-    }),
-  ),
 });
 
 @ApiTags('SuperAdmin SaaS (db_cincod)')
@@ -31,19 +30,26 @@ export class SuperAdminController {
     return {
       id: admin.sub,
       email: admin.email,
+      role: admin.role,
       ipAddress: req.ip,
       requestId: typeof req.id === 'string' ? req.id : undefined,
     };
   }
 
+  @Get('overview')
+  @ApiOperation({ summary: 'Resumen ejecutivo SaaS: métricas de colegios, planes, vencimientos y pool LRU' })
+  getOverview() {
+    return this.service.getOverview();
+  }
+
   @Get('tenants')
-  @ApiOperation({ summary: 'Lista todos los colegios aprovisionados en db_cincod' })
+  @ApiOperation({ summary: 'Lista todos los colegios aprovisionados en db_cincod con sus módulos y plantillas' })
   listTenants() {
     return this.service.listTenants();
   }
 
   @Post('tenants')
-  @ApiOperation({ summary: 'Crea y aprovisiona una nueva BD independiente db_cincod_{slug} con preset normativo' })
+  @ApiOperation({ summary: 'Crea y aprovisiona una nueva BD independiente db_cincod_{slug} con plan y módulos' })
   createTenant(
     @Body() body: unknown,
     @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
@@ -51,6 +57,18 @@ export class SuperAdminController {
   ) {
     const dto = parseWithZod(provisionTenantSchema, body);
     return this.service.provisionTenant(dto, this.actor(admin, req));
+  }
+
+  @Patch('tenants/:id/subscription')
+  @ApiOperation({ summary: 'Actualiza plan comercial, vigencias, límites, dominio y contacto de un colegio' })
+  updateSubscription(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(tenantSubscriptionUpdateSchema, body);
+    return this.service.updateTenantSubscription(id, dto, this.actor(admin, req));
   }
 
   @Patch('tenants/:id/status')
@@ -65,22 +83,62 @@ export class SuperAdminController {
     return this.service.updateTenantStatus(id, dto.status, this.actor(admin, req));
   }
 
-  @Get('modules')
-  @ApiOperation({ summary: 'Lista catálogo global de módulos (mod_catalogo_global)' })
-  listModules() {
-    return this.service.listGlobalModules();
-  }
-
   @Put('tenants/:id/entitlements')
-  @ApiOperation({ summary: 'Actualiza los módulos permitidos por plan para un colegio' })
+  @ApiOperation({ summary: 'Actualiza los módulos permitidos por plan para un colegio y sincroniza cfg_modulos' })
   updateEntitlements(
     @Param('id') id: string,
     @Body() body: unknown,
     @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
     @Req() req: AuthenticatedTenantRequest,
   ) {
-    const dto = parseWithZod(entitlementsUpdateSchema, body);
+    const dto = parseWithZod(tenantEntitlementsUpdateSchema, body);
     return this.service.updateTenantEntitlements(id, dto.entitlements, this.actor(admin, req));
+  }
+
+  @Put('tenants/:id/templates')
+  @ApiOperation({ summary: 'Actualiza los paquetes de plantillas PDF permitidos para un colegio' })
+  updateTemplates(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(tenantTemplatesUpdateSchema, body);
+    return this.service.updateTenantTemplates(id, dto.templates, this.actor(admin, req));
+  }
+
+  @Get('tenants/:id/health')
+  @ApiOperation({ summary: 'Consulta salud técnica y métricas operativas agregadas de la BD del colegio' })
+  getTenantHealth(@Param('id') id: string) {
+    return this.service.getTenantTechnicalHealth(id);
+  }
+
+  @Post('tenants/:id/refresh-cache')
+  @ApiOperation({ summary: 'Invalida caché del colegio y reinicia su conexión en el pool LRU' })
+  refreshTenantCache(
+    @Param('id') id: string,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.service.refreshTenantCache(id, this.actor(admin, req));
+  }
+
+  @Get('modules')
+  @ApiOperation({ summary: 'Lista catálogo global de módulos (mod_catalogo_global)' })
+  listModules() {
+    return this.service.listGlobalModules();
+  }
+
+  @Patch('modules/:code')
+  @ApiOperation({ summary: 'Actualiza plan mínimo, descripción y configuración por defecto de un módulo global' })
+  updateModule(
+    @Param('code') code: string,
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(globalModuleUpdateSchema, body);
+    return this.service.updateGlobalModule(code, dto, this.actor(admin, req));
   }
 
   @Get('templates')
@@ -93,5 +151,49 @@ export class SuperAdminController {
   @ApiOperation({ summary: 'Historial de ejecuciones de migraciones en bucle sobre tenants' })
   listMigrations() {
     return this.service.listMigrations();
+  }
+
+  @Post('migrations/run')
+  @ApiOperation({ summary: 'Ejecuta migraciones Prisma en bucle sobre todos los colegios activos' })
+  runMigrations(
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.service.runMigrationsAll(this.actor(admin, req));
+  }
+
+  @Get('audit')
+  @ApiOperation({ summary: 'Consulta el registro inmutable de auditoría maestra (aud_master_eventos)' })
+  listAudit() {
+    return this.service.listMasterAudit();
+  }
+
+  @Get('admins')
+  @ApiOperation({ summary: 'Lista el equipo de SuperAdministradores de plataforma (adm_super_admins)' })
+  listAdmins() {
+    return this.service.listSuperAdmins();
+  }
+
+  @Post('admins')
+  @ApiOperation({ summary: 'Crea un operador o auditor SuperAdmin (exclusivo ROOT_SUPER_ADMIN)' })
+  createAdmin(
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(createSuperAdminSchema, body);
+    return this.service.createSuperAdmin(dto, this.actor(admin, req));
+  }
+
+  @Patch('admins/:id')
+  @ApiOperation({ summary: 'Actualiza rol o estado de un SuperAdmin (exclusivo ROOT_SUPER_ADMIN)' })
+  updateAdmin(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(updateSuperAdminSchema, body);
+    return this.service.updateSuperAdmin(id, dto, this.actor(admin, req));
   }
 }
