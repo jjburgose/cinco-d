@@ -4,7 +4,7 @@ Estos estándares rigen **todos los módulos actuales y futuros (Fases 3 a 9)** 
 
 ## 1. Menú Vertical Izquierdo Tipo Acordeón (`AccordionSidebarShell`)
 - Todos los paneles de trabajo (`SuperAdmin`, `Administrador del Colegio`, `Docente`, `Familias`) utilizan un **menú vertical fijo a la izquierda** (desplegable tipo drawer en móvil) implementado en `src/components/layout/accordion-sidebar-shell.tsx`.
-- Las tareas se agrupan por **funcionalidad similar** en secciones plegables tipo acordeón (p. ej. *Portal Público Web*, *Configuración y Seguridad*, *Gestión Académica 5D*, *Evaluación 5D*, *Reportes SIMAT/SIMPADE*).
+- Las tareas se agrupan por **funcionalidad similar** en secciones plegables tipo acordeón (p. ej. *Institución y Sedes*, *Portal Público Web*, *Seguridad y Comunidad*, *Gestión Académica 5D*, *Evaluación 5D*, *Reportes SIMAT/SIMPADE*).
 - Cada grupo e ítem de navegación muestra un **ícono representativo (`lucide-react`)**, estado activo con el color `--brand-primary` del colegio e indicador de conteo cuando existan tareas pendientes (ej. solicitudes por aprobar o PQRS abiertas).
 
 ## 2. Formularios Gestionados por Pestañas (`FormTabs`)

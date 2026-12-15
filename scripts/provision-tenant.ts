@@ -31,6 +31,7 @@ function parseCliArgs(argv: string[]): Record<string, string> {
 
 const ROLE_LABELS: Record<string, string> = {
   SCHOOL_ADMIN: 'Administrador del Colegio',
+  RECTOR: 'Rector(a)',
   ACADEMIC_COORDINATOR: 'Coordinador Académico',
   DISCIPLINE_COORDINATOR: 'Coordinador de Convivencia',
   TEACHER: 'Docente',
@@ -304,7 +305,20 @@ async function main(): Promise<void> {
       }
     }
 
-    // 5.8 Precarga del preset normativo (Escala 5D, Jornadas, Grados/CLEI, Áreas y Causas SIMPADE)
+    // 5.8 Precarga del preset normativo (Sede Principal, Escala 5D, Jornadas, Grados/CLEI, Áreas y Causas SIMPADE)
+    const existingMainCampus = await tenantPrisma.campus.findFirst({ where: { deletedAt: null } });
+    if (!existingMainCampus) {
+      await tenantPrisma.campus.create({
+        data: {
+          code: 'SEDE-01',
+          name: 'Sede Principal',
+          zoneType: 'URBANA',
+          isMain: true,
+          isActive: true,
+        },
+      });
+    }
+
     const existingScale = await tenantPrisma.gradingScaleConfig.findFirst();
     if (!existingScale) {
       const scale = await tenantPrisma.gradingScaleConfig.create({

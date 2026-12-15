@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowLeft, Award, Building2, Compass, ShieldCheck, Users } from 'lucide-react';
+import { ArrowLeft, Award, Building2, Compass, Mail, MapPin, Phone, ShieldCheck, Star, Users } from 'lucide-react';
 import { useBrand } from '@/components/branding/brand-provider';
 import { PublicShell } from '@/components/landing/public-shell';
 
@@ -17,6 +17,7 @@ export default function AboutSchoolPage() {
   }
 
   const school = bootstrap?.schoolConfig;
+  const campuses = bootstrap?.campuses ?? [];
   const aboutModule = bootstrap?.landingModules.find((m) => m.moduleKey === 'ABOUT');
   const cfg = (aboutModule?.configJson ?? {}) as Record<string, unknown>;
 
@@ -95,12 +96,18 @@ export default function AboutSchoolPage() {
               <p className="mt-1 font-semibold text-slate-900">
                 {school?.rectorName || 'Por configurar en administración'}
               </p>
+              {school?.rectorEmail && (
+                <p className="mt-0.5 text-xs text-slate-500">{school.rectorEmail}</p>
+              )}
             </div>
             <div className="rounded-xl bg-slate-50 p-4">
               <p className="text-xs font-semibold uppercase text-slate-500">Secretaría Académica</p>
               <p className="mt-1 font-semibold text-slate-900">
                 {school?.secretaryName || 'Por configurar en administración'}
               </p>
+              {school?.secretaryEmail && (
+                <p className="mt-0.5 text-xs text-slate-500">{school.secretaryEmail}</p>
+              )}
             </div>
             <div className="rounded-xl bg-slate-50 p-4">
               <p className="text-xs font-semibold uppercase text-slate-500">Código DANE / NIT</p>
@@ -116,6 +123,70 @@ export default function AboutSchoolPage() {
             </div>
           </div>
         </div>
+
+        {campuses.length > 0 && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
+              <MapPin className="h-5 w-5" style={{ color: 'var(--brand-primary)' }} />
+              Nuestras Sedes Educativas ({campuses.length})
+            </h2>
+            <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {campuses.map((c) => (
+                <div
+                  key={c.id}
+                  className={`rounded-xl border p-4 ${
+                    c.isMain
+                      ? 'border-amber-300 bg-amber-50/40'
+                      : 'border-slate-200 bg-slate-50/60'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-bold text-slate-900">{c.name}</h3>
+                    {c.isMain && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800">
+                        <Star className="h-3 w-3 fill-amber-500 text-amber-600" />
+                        Sede Principal
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                    {c.code}
+                    {c.zoneType ? ` · Zona ${c.zoneType}` : ''}
+                    {c.daneCampusCode ? ` · DANE ${c.daneCampusCode}` : ''}
+                  </p>
+                  <div className="mt-3 space-y-1.5 text-xs text-slate-600">
+                    {c.address && (
+                      <p className="flex items-start gap-1.5">
+                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <span>
+                          {c.address}
+                          {c.cityName ? `, ${c.cityName}` : ''}
+                        </span>
+                      </p>
+                    )}
+                    {c.phone && (
+                      <p className="flex items-center gap-1.5">
+                        <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <span>{c.phone}</span>
+                      </p>
+                    )}
+                    {c.email && (
+                      <p className="flex items-center gap-1.5">
+                        <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <span>{c.email}</span>
+                      </p>
+                    )}
+                    {c.coordinatorName && (
+                      <p className="pt-1 text-[11px] text-slate-500">
+                        Encargado(a): <strong className="text-slate-700">{c.coordinatorName}</strong>
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
     </PublicShell>
   );

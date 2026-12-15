@@ -113,6 +113,8 @@ export const schoolConfigUpdateSchema = z.object({
   brandAccentHex: hexColorSchema.optional(),
   brandHeaderBgHex: hexColorSchema.optional(),
   brandHeaderTextHex: hexColorSchema.optional(),
+  rectorUserId: z.string().uuid().nullable().optional(),
+  secretaryUserId: z.string().uuid().nullable().optional(),
   rectorName: z.string().trim().max(180).nullable().optional(),
   secretaryName: z.string().trim().max(180).nullable().optional(),
   address: z.string().trim().max(255).nullable().optional(),
@@ -122,6 +124,36 @@ export const schoolConfigUpdateSchema = z.object({
   publicEmail: normalizedEmailSchema.nullable().optional(),
   websiteUrl: z.string().trim().max(255).nullable().optional(),
 });
+
+export const campusCreateSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .min(2, 'El código de sede debe tener al menos 2 caracteres')
+    .max(32)
+    .regex(/^[A-Z0-9_-]+$/, 'Usa solo letras mayúsculas, números, guion o guion bajo'),
+  name: z.string().trim().min(3, 'El nombre de la sede debe tener al menos 3 caracteres').max(150),
+  daneCampusCode: z.string().trim().max(32).nullable().optional(),
+  simatConsecutive: z.string().trim().max(20).nullable().optional(),
+  address: z.string().trim().max(255).nullable().optional(),
+  cityName: z.string().trim().max(120).nullable().optional(),
+  departmentName: z.string().trim().max(120).nullable().optional(),
+  divipolaMunicipality: z.string().trim().max(10).nullable().optional(),
+  zoneType: z.enum(['URBANA', 'RURAL']).nullable().optional(),
+  phone: z.string().trim().max(40).nullable().optional(),
+  email: normalizedEmailSchema.nullable().optional(),
+  scheduleInfo: z.string().trim().max(200).nullable().optional(),
+  coordinatorUserId: z.string().uuid().nullable().optional(),
+  isMain: z.boolean().optional().default(false),
+  isActive: z.boolean().optional().default(true),
+});
+
+export type CampusCreateInput = z.infer<typeof campusCreateSchema>;
+
+export const campusUpdateSchema = campusCreateSchema.partial();
+
+export type CampusUpdateInput = z.infer<typeof campusUpdateSchema>;
 
 export const pqrsCreateSchema = z.object({
   pqrsType: z.enum(['PETITION', 'COMPLAINT', 'CLAIM', 'SUGGESTION', 'CONTACT']),

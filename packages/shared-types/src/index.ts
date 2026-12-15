@@ -30,6 +30,7 @@ export type LandingModuleKey = (typeof LANDING_MODULE_KEYS)[number];
 
 export const SCHOOL_ROLE_CODES = [
   'SCHOOL_ADMIN',
+  'RECTOR',
   'ACADEMIC_COORDINATOR',
   'DISCIPLINE_COORDINATOR',
   'TEACHER',

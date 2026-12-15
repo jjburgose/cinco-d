@@ -103,6 +103,8 @@ export function PublicShell({ children }: { children: ReactNode }) {
   }
 
   const school = bootstrap.schoolConfig;
+  const mainCampus = bootstrap.mainCampus ?? bootstrap.campuses?.[0] ?? null;
+  const campusCount = bootstrap.campuses?.length ?? 0;
   const allowRegister = Boolean(bootstrap.accessConfig?.allowPublicRegistration);
   const footer = extractFooterConfig(school);
 
@@ -262,7 +264,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
         }}
       >
         <div className="mx-auto grid max-w-6xl gap-8 px-6 py-12 md:grid-cols-3">
-          {/* Sección 1: Dirección y Contacto */}
+          {/* Sección 1: Dirección y Contacto (heredada de Sede Principal) */}
           <div>
             <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider">
               <MapPin className="h-4 w-4 opacity-80" />
@@ -271,27 +273,44 @@ export function PublicShell({ children }: { children: ReactNode }) {
             <p className="mt-3 text-sm font-semibold">
               {school?.officialName ?? bootstrap.tenant.name}
             </p>
+            {mainCampus && (
+              <p className="mt-1 text-xs font-medium opacity-80">
+                {mainCampus.name} ({mainCampus.code})
+              </p>
+            )}
             <div className="mt-3 space-y-2 text-xs opacity-85">
               <p className="flex items-start gap-2">
                 <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-75" />
                 <span>
-                  {school?.address || 'Dirección configurable desde el panel del colegio'}
-                  {school?.cityName ? ` · ${school.cityName}` : ''}
-                  {school?.departmentName ? `, ${school.departmentName}` : ''}
+                  {mainCampus?.address || school?.address || 'Dirección configurable en Sedes Educativas'}
+                  {mainCampus?.cityName || school?.cityName
+                    ? ` · ${mainCampus?.cityName || school?.cityName}`
+                    : ''}
+                  {mainCampus?.departmentName || school?.departmentName
+                    ? `, ${mainCampus?.departmentName || school?.departmentName}`
+                    : ''}
                 </span>
               </p>
               <p className="flex items-center gap-2">
                 <Phone className="h-3.5 w-3.5 shrink-0 opacity-75" />
-                <span>{school?.phone || 'Teléfono por configurar'}</span>
+                <span>{mainCampus?.phone || school?.phone || 'Teléfono por configurar'}</span>
               </p>
               <p className="flex items-center gap-2">
                 <Mail className="h-3.5 w-3.5 shrink-0 opacity-75" />
-                <span>{school?.publicEmail || 'Correo institucional por configurar'}</span>
+                <span>{mainCampus?.email || school?.publicEmail || 'Correo institucional por configurar'}</span>
               </p>
               {school?.daneCode && (
                 <p className="pt-1 text-[11px] opacity-75">
                   DANE: {school.daneCode} {school.nit ? `· NIT: ${school.nit}` : ''}
                 </p>
+              )}
+              {campusCount > 1 && (
+                <Link
+                  href="/contacto#sedes"
+                  className="inline-flex items-center gap-1 pt-1 text-[11px] font-semibold underline underline-offset-2 opacity-90 hover:opacity-100"
+                >
+                  Ver todas las sedes ({campusCount})
+                </Link>
               )}
             </div>
           </div>

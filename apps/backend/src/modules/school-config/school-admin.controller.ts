@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpStatus,
   Param,
@@ -19,6 +20,8 @@ import { z } from 'zod';
 import { ErrorCode } from '@cincod/shared-types';
 import {
   accessConfigUpdateSchema,
+  campusCreateSchema,
+  campusUpdateSchema,
   normalizedEmailSchema,
   schoolConfigUpdateSchema,
   strongPasswordSchema,
@@ -79,17 +82,57 @@ export class SchoolAdminController {
     private readonly notificationsService: NotificationsService,
   ) {}
 
+  private enrichSchoolConfig<
+    T extends {
+      logoFileId: string | null;
+      bannerFileId: string | null;
+      rectorSignatureId: string | null;
+      secretarySignatureId: string | null;
+      rectorName: string | null;
+      secretaryName: string | null;
+      rectorUser?: { id: string; email: string; firstName: string; lastName: string; phone: string | null; status: string } | null;
+      secretaryUser?: { id: string; email: string; firstName: string; lastName: string; phone: string | null; status: string } | null;
+    },
+  >(cfg: T | null) {
+    if (!cfg) return null;
+    return {
+      ...cfg,
+      rectorName: cfg.rectorUser
+        ? `${cfg.rectorUser.firstName} ${cfg.rectorUser.lastName}`.trim()
+        : cfg.rectorName,
+      secretaryName: cfg.secretaryUser
+        ? `${cfg.secretaryUser.firstName} ${cfg.secretaryUser.lastName}`.trim()
+        : cfg.secretaryName,
+      logoUrl: cfg.logoFileId ? `/api/public/assets/${cfg.logoFileId}` : null,
+      bannerUrl: cfg.bannerFileId ? `/api/public/assets/${cfg.bannerFileId}` : null,
+      rectorSignatureUrl: cfg.rectorSignatureId ? `/api/public/assets/${cfg.rectorSignatureId}` : null,
+      secretarySignatureUrl: cfg.secretarySignatureId
+        ? `/api/public/assets/${cfg.secretarySignatureId}`
+        : null,
+    };
+  }
+
   @Get('school-config')
   @RequirePermissions('school_config:read')
-  @ApiOperation({ summary: 'Obtiene configuración White-Label, CSS --brand-* y normativa del colegio' })
+  @ApiOperation({ summary: 'Obtiene configuración institucional, directivos vinculados y White-Label CSS' })
   async getSchoolConfig() {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    return prisma.schoolConfig.findFirst();
+    const cfg = await prisma.schoolConfig.findFirst({
+      include: {
+        rectorUser: {
+          select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true },
+        },
+        secretaryUser: {
+          select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true },
+        },
+      },
+    });
+    return this.enrichSchoolConfig(cfg);
   }
 
   @Patch('school-config')
   @RequirePermissions('school_config:update')
-  @ApiOperation({ summary: 'Actualiza identidad visual White-Label, colores CSS y reglas normativas' })
+  @ApiOperation({ summary: 'Actualiza datos institucionales, directivos vinculados, White-Label CSS y pie de página' })
   async updateSchoolConfig(
     @Body() body: unknown,
     @CurrentUser() user: TenantAccessJwtPayload,
@@ -112,11 +155,48 @@ export class SchoolAdminController {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Configuración del colegio no inicializada.', HttpStatus.NOT_FOUND);
     }
 
+    // Validar y sincronizar directivos vinculados desde usuarios registrados (seg_usuarios)
+    let syncedRectorName: string | null | undefined = dto.rectorName;
+    if (dto.rectorUserId !== undefined) {
+      if (dto.rectorUserId === null) {
+        syncedRectorName = dto.rectorName ?? null;
+      } else {
+        const rectorUser = await prisma.user.findUnique({ where: { id: dto.rectorUserId } });
+        if (!rectorUser || rectorUser.deletedAt) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            'El usuario seleccionado como Rector(a) no existe en la institución.',
+            HttpStatus.BAD_REQUEST,
+          );
+        }
+        syncedRectorName = `${rectorUser.firstName} ${rectorUser.lastName}`.trim();
+      }
+    }
+
+    let syncedSecretaryName: string | null | undefined = dto.secretaryName;
+    if (dto.secretaryUserId !== undefined) {
+      if (dto.secretaryUserId === null) {
+        syncedSecretaryName = dto.secretaryName ?? null;
+      } else {
+        const secUser = await prisma.user.findUnique({ where: { id: dto.secretaryUserId } });
+        if (!secUser || secUser.deletedAt) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            'El usuario seleccionado como Secretario(a) Académico(a) no existe en la institución.',
+            HttpStatus.BAD_REQUEST,
+          );
+        }
+        syncedSecretaryName = `${secUser.firstName} ${secUser.lastName}`.trim();
+      }
+    }
+
     const { normativeRulesJson, socialLinksJson, ...scalarFields } = dto;
     const updated = await prisma.schoolConfig.update({
       where: { id: current.id },
       data: {
         ...scalarFields,
+        ...(syncedRectorName !== undefined ? { rectorName: syncedRectorName } : {}),
+        ...(syncedSecretaryName !== undefined ? { secretaryName: syncedSecretaryName } : {}),
         ...(normativeRulesJson !== undefined
           ? { normativeRulesJson: normativeRulesJson as TenantPrisma.InputJsonValue }
           : {}),
@@ -128,6 +208,14 @@ export class SchoolAdminController {
                   : (socialLinksJson as TenantPrisma.InputJsonValue),
             }
           : {}),
+      },
+      include: {
+        rectorUser: {
+          select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true },
+        },
+        secretaryUser: {
+          select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true },
+        },
       },
     });
 
@@ -143,7 +231,371 @@ export class SchoolAdminController {
       after: updated,
     });
 
+    return this.enrichSchoolConfig(updated);
+  }
+
+  // ---------------------------------------------------------------------------
+  // GESTIÓN DE SEDES EDUCATIVAS (aca_sedes) — CON SEDE PRINCIPAL ÚNICA (is_main)
+  // ---------------------------------------------------------------------------
+
+  @Get('campuses')
+  @RequirePermissions('school_config:read')
+  @ApiOperation({ summary: 'Lista todas las sedes educativas del colegio (Sede Principal primero)' })
+  async listCampuses() {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    return prisma.campus.findMany({
+      where: { deletedAt: null },
+      orderBy: [{ isMain: 'desc' }, { isActive: 'desc' }, { name: 'asc' }],
+      include: {
+        coordinatorUser: {
+          select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true },
+        },
+      },
+    });
+  }
+
+  @Post('campuses')
+  @RequirePermissions('school_config:update')
+  @ApiOperation({ summary: 'Crea una nueva sede educativa y gestiona atómicamente la Sede Principal' })
+  async createCampus(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(campusCreateSchema, body);
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+
+    const duplicate = await prisma.campus.findFirst({
+      where: { code: dto.code, deletedAt: null },
+    });
+    if (duplicate) {
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        `Ya existe una sede con el código "${dto.code}".`,
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    if (dto.coordinatorUserId) {
+      const coord = await prisma.user.findUnique({ where: { id: dto.coordinatorUserId } });
+      if (!coord || coord.deletedAt) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'El coordinador seleccionado no existe en el directorio de usuarios.',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+    }
+
+    const created = await prisma.$transaction(async (tx) => {
+      const existingCount = await tx.campus.count({ where: { deletedAt: null } });
+      const shouldBeMain = existingCount === 0 ? true : Boolean(dto.isMain);
+
+      if (shouldBeMain) {
+        await tx.campus.updateMany({
+          where: { isMain: true, deletedAt: null },
+          data: { isMain: false },
+        });
+      }
+
+      const campus = await tx.campus.create({
+        data: {
+          code: dto.code,
+          name: dto.name,
+          daneCampusCode: dto.daneCampusCode || null,
+          simatConsecutive: dto.simatConsecutive || null,
+          address: dto.address || null,
+          cityName: dto.cityName || null,
+          departmentName: dto.departmentName || null,
+          divipolaMunicipality: dto.divipolaMunicipality || null,
+          zoneType: dto.zoneType || null,
+          phone: dto.phone || null,
+          email: dto.email || null,
+          scheduleInfo: dto.scheduleInfo || null,
+          coordinatorUserId: dto.coordinatorUserId || null,
+          isMain: shouldBeMain,
+          isActive: shouldBeMain ? true : (dto.isActive ?? true),
+        },
+        include: {
+          coordinatorUser: {
+            select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true },
+          },
+        },
+      });
+
+      if (shouldBeMain) {
+        const cfg = await tx.schoolConfig.findFirst();
+        if (cfg) {
+          await tx.schoolConfig.update({
+            where: { id: cfg.id },
+            data: {
+              address: campus.address ?? cfg.address,
+              cityName: campus.cityName ?? cfg.cityName,
+              departmentName: campus.departmentName ?? cfg.departmentName,
+              phone: campus.phone ?? cfg.phone,
+              publicEmail: campus.email ?? cfg.publicEmail,
+            },
+          });
+        }
+      }
+
+      return campus;
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'CAMPUS_CREATED',
+      entityType: 'CAMPUS',
+      entityId: created.id,
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+      after: created,
+    });
+
+    return created;
+  }
+
+  @Patch('campuses/:id')
+  @RequirePermissions('school_config:update')
+  @ApiOperation({ summary: 'Actualiza los datos de una sede educativa' })
+  async updateCampus(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(campusUpdateSchema, body);
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+
+    const current = await prisma.campus.findUnique({ where: { id } });
+    if (!current || current.deletedAt) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Sede educativa no encontrada.', HttpStatus.NOT_FOUND);
+    }
+
+    if (dto.code && dto.code !== current.code) {
+      const dup = await prisma.campus.findFirst({
+        where: { code: dto.code, deletedAt: null, id: { not: id } },
+      });
+      if (dup) {
+        throw new DomainException(
+          ErrorCode.CONFLICT,
+          `Ya existe otra sede con el código "${dto.code}".`,
+          HttpStatus.CONFLICT,
+        );
+      }
+    }
+
+    if (current.isMain && dto.isMain === false) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Debe existir una Sede Principal. Para cambiarla, marca otra sede como principal.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    if (current.isMain && dto.isActive === false) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'No puedes desactivar la Sede Principal. Designa primero otra sede como principal.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    if (dto.coordinatorUserId) {
+      const coord = await prisma.user.findUnique({ where: { id: dto.coordinatorUserId } });
+      if (!coord || coord.deletedAt) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'El coordinador seleccionado no existe en el directorio de usuarios.',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const becomingMain = dto.isMain === true;
+      if (becomingMain) {
+        await tx.campus.updateMany({
+          where: { isMain: true, deletedAt: null, id: { not: id } },
+          data: { isMain: false },
+        });
+      }
+
+      const campus = await tx.campus.update({
+        where: { id },
+        data: {
+          ...(dto.code !== undefined ? { code: dto.code } : {}),
+          ...(dto.name !== undefined ? { name: dto.name } : {}),
+          ...(dto.daneCampusCode !== undefined ? { daneCampusCode: dto.daneCampusCode || null } : {}),
+          ...(dto.simatConsecutive !== undefined ? { simatConsecutive: dto.simatConsecutive || null } : {}),
+          ...(dto.address !== undefined ? { address: dto.address || null } : {}),
+          ...(dto.cityName !== undefined ? { cityName: dto.cityName || null } : {}),
+          ...(dto.departmentName !== undefined ? { departmentName: dto.departmentName || null } : {}),
+          ...(dto.divipolaMunicipality !== undefined
+            ? { divipolaMunicipality: dto.divipolaMunicipality || null }
+            : {}),
+          ...(dto.zoneType !== undefined ? { zoneType: dto.zoneType || null } : {}),
+          ...(dto.phone !== undefined ? { phone: dto.phone || null } : {}),
+          ...(dto.email !== undefined ? { email: dto.email || null } : {}),
+          ...(dto.scheduleInfo !== undefined ? { scheduleInfo: dto.scheduleInfo || null } : {}),
+          ...(dto.coordinatorUserId !== undefined
+            ? { coordinatorUserId: dto.coordinatorUserId || null }
+            : {}),
+          ...(becomingMain ? { isMain: true, isActive: true } : {}),
+          ...(dto.isActive !== undefined && !becomingMain ? { isActive: dto.isActive } : {}),
+        },
+        include: {
+          coordinatorUser: {
+            select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true },
+          },
+        },
+      });
+
+      if (campus.isMain) {
+        const cfg = await tx.schoolConfig.findFirst();
+        if (cfg) {
+          await tx.schoolConfig.update({
+            where: { id: cfg.id },
+            data: {
+              address: campus.address ?? cfg.address,
+              cityName: campus.cityName ?? cfg.cityName,
+              departmentName: campus.departmentName ?? cfg.departmentName,
+              phone: campus.phone ?? cfg.phone,
+              publicEmail: campus.email ?? cfg.publicEmail,
+            },
+          });
+        }
+      }
+
+      return campus;
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'CAMPUS_UPDATED',
+      entityType: 'CAMPUS',
+      entityId: updated.id,
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+      before: current,
+      after: updated,
+    });
+
     return updated;
+  }
+
+  @Post('campuses/:id/set-main')
+  @RequirePermissions('school_config:update')
+  @ApiOperation({ summary: 'Designa atómicamente una sede como Sede Principal del colegio' })
+  async setMainCampus(
+    @Param('id') id: string,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const target = await prisma.campus.findUnique({ where: { id } });
+    if (!target || target.deletedAt) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Sede educativa no encontrada.', HttpStatus.NOT_FOUND);
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.campus.updateMany({
+        where: { isMain: true, deletedAt: null },
+        data: { isMain: false },
+      });
+      const main = await tx.campus.update({
+        where: { id },
+        data: { isMain: true, isActive: true },
+        include: {
+          coordinatorUser: {
+            select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true },
+          },
+        },
+      });
+
+      const cfg = await tx.schoolConfig.findFirst();
+      if (cfg) {
+        await tx.schoolConfig.update({
+          where: { id: cfg.id },
+          data: {
+            address: main.address ?? cfg.address,
+            cityName: main.cityName ?? cfg.cityName,
+            departmentName: main.departmentName ?? cfg.departmentName,
+            phone: main.phone ?? cfg.phone,
+            publicEmail: main.email ?? cfg.publicEmail,
+          },
+        });
+      }
+
+      return main;
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'CAMPUS_SET_MAIN',
+      entityType: 'CAMPUS',
+      entityId: id,
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+      after: { id: updated.id, code: updated.code, name: updated.name },
+    });
+
+    return updated;
+  }
+
+  @Delete('campuses/:id')
+  @RequirePermissions('school_config:update')
+  @ApiOperation({ summary: 'Archiva (borrado lógico) una sede no principal' })
+  async deleteCampus(
+    @Param('id') id: string,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const target = await prisma.campus.findUnique({ where: { id } });
+    if (!target || target.deletedAt) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Sede educativa no encontrada.', HttpStatus.NOT_FOUND);
+    }
+
+    if (target.isMain) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'No puedes eliminar la Sede Principal. Designa primero otra sede como principal.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const activeGroups = await prisma.academicGroup.count({
+      where: { campusId: id, deletedAt: null },
+    });
+    if (activeGroups > 0) {
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        `La sede tiene ${activeGroups} grupo(s) académico(s) asociados. Desactívala o reasigna los grupos antes de eliminarla.`,
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    await prisma.campus.update({
+      where: { id },
+      data: { deletedAt: new Date(), isActive: false, isMain: false },
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'CAMPUS_DELETED',
+      entityType: 'CAMPUS',
+      entityId: id,
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+      before: target,
+    });
+
+    return { id, deleted: true };
   }
 
   @Get('access-config')

@@ -235,6 +235,8 @@ model SchoolConfig {
 
   logoFileId          String?  @map("logo_file_id") @db.Char(36)
   bannerFileId        String?  @map("banner_file_id") @db.Char(36)
+  rectorUserId        String?  @map("rector_user_id") @db.Char(36)
+  secretaryUserId     String?  @map("secretary_user_id") @db.Char(36)
   rectorSignatureId   String?  @map("rector_signature_id") @db.Char(36)
   secretarySignatureId String? @map("secretary_signature_id") @db.Char(36)
   rectorName          String?  @map("rector_name") @db.VarChar(180)
@@ -255,9 +257,13 @@ model SchoolConfig {
 
   logoFile           StoredFile? @relation("SchoolLogoFile", fields: [logoFileId], references: [id], onDelete: SetNull)
   bannerFile         StoredFile? @relation("SchoolBannerFile", fields: [bannerFileId], references: [id], onDelete: SetNull)
+  rectorUser         User?       @relation("SchoolRectorUser", fields: [rectorUserId], references: [id], onDelete: SetNull)
+  secretaryUser      User?       @relation("SchoolSecretaryUser", fields: [secretaryUserId], references: [id], onDelete: SetNull)
   rectorSignature    StoredFile? @relation("RectorSignatureFile", fields: [rectorSignatureId], references: [id], onDelete: SetNull)
   secretarySignature StoredFile? @relation("SecretarySignatureFile", fields: [secretarySignatureId], references: [id], onDelete: SetNull)
 
+  @@index([rectorUserId])
+  @@index([secretaryUserId])
   @@map("cfg_colegio")
 }
 
@@ -452,6 +458,9 @@ model User {
   uploadedFiles        StoredFile[]                @relation("StoredFileUploader")
   auditLogs            AuditLog[]
   notifications        UserNotification[]
+  rectorOfSchools      SchoolConfig[]              @relation("SchoolRectorUser")
+  secretaryOfSchools   SchoolConfig[]              @relation("SchoolSecretaryUser")
+  coordinatedCampuses  Campus[]                    @relation("CampusCoordinatorUser")
 
   @@index([status])
   @@index([documentType, documentNumber])
@@ -618,24 +627,33 @@ model AcademicYear {
 }
 
 model Campus {
-  id                  String  @id @default(uuid()) @db.Char(36)
-  code                String  @unique @db.VarChar(32)
-  name                String  @db.VarChar(150)
-  daneCampusCode      String? @map("dane_campus_code") @db.VarChar(32)
-  simatConsecutive    String? @map("simat_consecutive") @db.VarChar(20)
-  address             String? @db.VarChar(255)
+  id                   String  @id @default(uuid()) @db.Char(36)
+  code                 String  @unique @db.VarChar(32)
+  name                 String  @db.VarChar(150)
+  daneCampusCode       String? @map("dane_campus_code") @db.VarChar(32)
+  simatConsecutive     String? @map("simat_consecutive") @db.VarChar(20)
+  address              String? @db.VarChar(255)
+  cityName             String? @map("city_name") @db.VarChar(120)
+  departmentName       String? @map("department_name") @db.VarChar(120)
   divipolaMunicipality String? @map("divipola_municipality") @db.VarChar(10)
-  zoneType            String? @map("zone_type") @db.VarChar(24) // URBANA / RURAL
-  isMain              Boolean @default(false) @map("is_main")
-  isActive            Boolean @default(true) @map("is_active")
+  zoneType             String? @map("zone_type") @db.VarChar(24) // URBANA / RURAL
+  phone                String? @db.VarChar(40)
+  email                String? @db.VarChar(255)
+  scheduleInfo         String? @map("schedule_info") @db.VarChar(200)
+  coordinatorUserId    String? @map("coordinator_user_id") @db.Char(36)
+  isMain               Boolean @default(false) @map("is_main")
+  isActive             Boolean @default(true) @map("is_active")
 
   createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
   deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
 
-  groups    AcademicGroup[]
-  userRoles UserRole[]
+  coordinatorUser User?           @relation("CampusCoordinatorUser", fields: [coordinatorUserId], references: [id], onDelete: SetNull)
+  groups          AcademicGroup[]
+  userRoles       UserRole[]
 
+  @@index([isMain, isActive])
+  @@index([coordinatorUserId])
   @@map("aca_sedes")
 }
 

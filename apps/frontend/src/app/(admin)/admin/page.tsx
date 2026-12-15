@@ -17,6 +17,7 @@ import {
   GraduationCap,
   History,
   KeyRound,
+  Landmark,
   Layers,
   LayoutList,
   LayoutTemplate,
@@ -28,18 +29,22 @@ import {
   MessageSquare,
   Newspaper,
   Palette,
+  PenTool,
   Phone,
   Plus,
   Power,
   Save,
   Send,
   Shield,
+  Star,
   Trash2,
   Upload,
+  UserCheck,
   UserPlus,
   Users,
   XCircle,
 } from 'lucide-react';
+import { CampusesManager, type AdminCampusItem } from '@/components/admin/campuses-manager';
 import { applyBrandCssVariables, useBrand } from '@/components/branding/brand-provider';
 import { HeroBannerAdminEditor } from '@/components/landing/hero-banner-admin-editor';
 import type { HeroCarouselConfig } from '@/components/landing/hero-carousel';
@@ -80,13 +85,32 @@ interface SchoolConfigModel {
   brandAccentHex: string;
   brandHeaderBgHex: string;
   brandHeaderTextHex: string;
+  rectorUserId: string | null;
+  secretaryUserId: string | null;
   rectorName: string | null;
   secretaryName: string | null;
+  rectorUser?: {
+    id: string;
+    email: string;
+    firstName: string;
+    lastName: string;
+  } | null;
+  secretaryUser?: {
+    id: string;
+    email: string;
+    firstName: string;
+    lastName: string;
+  } | null;
   address: string | null;
   cityName: string | null;
   phone: string | null;
   publicEmail: string | null;
   logoFileId: string | null;
+  logoUrl?: string | null;
+  rectorSignatureId?: string | null;
+  rectorSignatureUrl?: string | null;
+  secretarySignatureId?: string | null;
+  secretarySignatureUrl?: string | null;
   socialLinksJson?: Record<string, unknown> | null;
 }
 
@@ -178,7 +202,9 @@ interface InstitutionalDocItem {
 }
 
 type AdminSection =
-  | 'BRANDING'
+  | 'INSTITUTION'
+  | 'CAMPUSES'
+  | 'WEB_DESIGN'
   | 'MODULES'
   | 'LANDING_HERO'
   | 'LANDING_CONTENT'
@@ -191,8 +217,9 @@ export default function SchoolAdminDashboardPage() {
   const { bootstrap, refreshBootstrap } = useBrand();
   const { tenantToken, tenantUser, setTenantSession, clearTenantSession } = useAuthStore();
 
-  const [section, setSection] = useState<AdminSection>('BRANDING');
-  const [brandingTab, setBrandingTab] = useState<'GENERAL' | 'COLORS' | 'CONTACT' | 'FOOTER'>('GENERAL');
+  const [section, setSection] = useState<AdminSection>('INSTITUTION');
+  const [institutionTab, setInstitutionTab] = useState<'GENERAL' | 'GOVERNANCE' | 'LOGO'>('GENERAL');
+  const [webDesignTab, setWebDesignTab] = useState<'COLORS' | 'FOOTER'>('COLORS');
   const [footerConfig, setFooterConfig] = useState<Required<FooterConfigData>>(() =>
     extractFooterConfig(null),
   );
@@ -204,6 +231,7 @@ export default function SchoolAdminDashboardPage() {
   const [loading, setLoading] = useState(true);
 
   const [schoolConfig, setSchoolConfig] = useState<SchoolConfigModel | null>(null);
+  const [campuses, setCampuses] = useState<AdminCampusItem[]>([]);
   const [brandingErrors, setBrandingErrors] = useState<FieldErrors>({});
 
   const [accessConfig, setAccessConfig] = useState<AccessConfigModel | null>(null);
@@ -257,19 +285,22 @@ export default function SchoolAdminDashboardPage() {
   const [uploadingDoc, setUploadingDoc] = useState(false);
 
   const loadAll = useCallback(async (token: string) => {
-    const [cfg, acc, mods, lMods, lPosts, lMems, lDocs, lPqrs, uList, regs] = await Promise.all([
-      apiFetch<SchoolConfigModel>('/api/admin/school-config', { token }),
-      apiFetch<AccessConfigModel>('/api/admin/access-config', { token }),
-      apiFetch<TenantModuleItem[]>('/api/admin/modules', { token }),
-      apiFetch<LandingModuleItem[]>('/api/admin/landing/modules', { token }),
-      apiFetch<PostItem[]>('/api/admin/landing/posts', { token }),
-      apiFetch<MemoryItem[]>('/api/admin/landing/memories', { token }),
-      apiFetch<InstitutionalDocItem[]>('/api/admin/landing/documents', { token }),
-      apiFetch<PqrsItem[]>('/api/admin/landing/pqrs', { token }),
-      apiFetch<AdminUserItem[]>('/api/admin/users', { token }),
-      apiFetch<RegistrationItem[]>('/api/admin/registrations', { token }),
-    ]);
+    const [cfg, campusList, acc, mods, lMods, lPosts, lMems, lDocs, lPqrs, uList, regs] =
+      await Promise.all([
+        apiFetch<SchoolConfigModel>('/api/admin/school-config', { token }),
+        apiFetch<AdminCampusItem[]>('/api/admin/campuses', { token }),
+        apiFetch<AccessConfigModel>('/api/admin/access-config', { token }),
+        apiFetch<TenantModuleItem[]>('/api/admin/modules', { token }),
+        apiFetch<LandingModuleItem[]>('/api/admin/landing/modules', { token }),
+        apiFetch<PostItem[]>('/api/admin/landing/posts', { token }),
+        apiFetch<MemoryItem[]>('/api/admin/landing/memories', { token }),
+        apiFetch<InstitutionalDocItem[]>('/api/admin/landing/documents', { token }),
+        apiFetch<PqrsItem[]>('/api/admin/landing/pqrs', { token }),
+        apiFetch<AdminUserItem[]>('/api/admin/users', { token }),
+        apiFetch<RegistrationItem[]>('/api/admin/registrations', { token }),
+      ]);
     setSchoolConfig(cfg);
+    setCampuses(campusList);
     setFooterConfig(
       extractFooterConfig({
         ...cfg,
@@ -292,14 +323,30 @@ export default function SchoolAdminDashboardPage() {
     (targetUrl: string) => {
       try {
         const parsed = new URL(targetUrl, window.location.origin);
-        const sec = parsed.searchParams.get('section') as AdminSection | null;
+        const rawSec = parsed.searchParams.get('section');
         const tab = parsed.searchParams.get('tab');
-        if (
-          sec &&
-          ['BRANDING', 'MODULES', 'LANDING_HERO', 'LANDING_CONTENT', 'ACCESS', 'USERS'].includes(
-            sec,
-          )
+
+        // Compatibilidad con enlaces históricos hacia BRANDING
+        let sec: AdminSection | null = null;
+        if (rawSec === 'BRANDING') {
+          sec = tab === 'COLORS' || tab === 'FOOTER' ? 'WEB_DESIGN' : 'INSTITUTION';
+        } else if (
+          rawSec &&
+          [
+            'INSTITUTION',
+            'CAMPUSES',
+            'WEB_DESIGN',
+            'MODULES',
+            'LANDING_HERO',
+            'LANDING_CONTENT',
+            'ACCESS',
+            'USERS',
+          ].includes(rawSec)
         ) {
+          sec = rawSec as AdminSection;
+        }
+
+        if (sec) {
           setSection(sec);
         }
         if (tab) {
@@ -307,8 +354,10 @@ export default function SchoolAdminDashboardPage() {
             setContentTab(tab as 'POSTS' | 'MEMORIES' | 'DOCS' | 'PQRS');
           } else if (sec === 'USERS' && ['DIRECTORY', 'CREATE', 'REQUESTS'].includes(tab)) {
             setUsersTab(tab as 'DIRECTORY' | 'CREATE' | 'REQUESTS');
-          } else if (sec === 'BRANDING' && ['GENERAL', 'COLORS', 'CONTACT', 'FOOTER'].includes(tab)) {
-            setBrandingTab(tab as 'GENERAL' | 'COLORS' | 'CONTACT' | 'FOOTER');
+          } else if (sec === 'INSTITUTION' && ['GENERAL', 'GOVERNANCE', 'LOGO'].includes(tab)) {
+            setInstitutionTab(tab as 'GENERAL' | 'GOVERNANCE' | 'LOGO');
+          } else if (sec === 'WEB_DESIGN' && ['COLORS', 'FOOTER'].includes(tab)) {
+            setWebDesignTab(tab as 'COLORS' | 'FOOTER');
           } else if (sec === 'LANDING_HERO' && ['CAROUSEL', 'SECTIONS'].includes(tab)) {
             setHeroTab(tab as 'CAROUSEL' | 'SECTIONS');
           } else if (sec === 'ACCESS' && ['REGISTRATION', 'AUTH_METHODS'].includes(tab)) {
@@ -363,61 +412,58 @@ export default function SchoolAdminDashboardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantToken, setTenantSession, loadAll, router]);
 
-  async function saveSchoolConfig(e: FormEvent) {
+  async function saveSchoolConfig(e: FormEvent, scope: 'INSTITUTION' | 'WEB_DESIGN' = 'INSTITUTION') {
     e.preventDefault();
     if (!tenantToken || !schoolConfig) return;
 
     const errs: FieldErrors = {};
-    if (!schoolConfig.officialName || schoolConfig.officialName.trim().length < 3) {
-      errs.officialName = 'El nombre oficial debe tener al menos 3 caracteres.';
-    }
-    if (!schoolConfig.shortName || schoolConfig.shortName.trim().length < 2) {
-      errs.shortName = 'El nombre corto debe tener al menos 2 caracteres.';
-    }
-    if (
-      schoolConfig.publicEmail &&
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(schoolConfig.publicEmail)
-    ) {
-      errs.publicEmail = 'Ingresa un correo electrónico institucional válido.';
+    if (scope === 'INSTITUTION') {
+      if (!schoolConfig.officialName || schoolConfig.officialName.trim().length < 3) {
+        errs.officialName = 'El nombre oficial debe tener al menos 3 caracteres.';
+      }
+      if (!schoolConfig.shortName || schoolConfig.shortName.trim().length < 2) {
+        errs.shortName = 'El nombre corto debe tener al menos 2 caracteres.';
+      }
     }
 
     if (Object.keys(errs).length > 0) {
       setBrandingErrors(errs);
-      if (errs.officialName || errs.shortName) setBrandingTab('GENERAL');
-      else if (errs.publicEmail) setBrandingTab('CONTACT');
+      if (errs.officialName || errs.shortName) setInstitutionTab('GENERAL');
       toast.warning('Revisa los campos marcados', 'Corrige los errores antes de guardar.');
       return;
     }
 
     setBrandingErrors({});
     try {
+      const payload =
+        scope === 'INSTITUTION'
+          ? {
+              officialName: schoolConfig.officialName,
+              shortName: schoolConfig.shortName,
+              slogan: schoolConfig.slogan || null,
+              daneCode: schoolConfig.daneCode || null,
+              nit: schoolConfig.nit || null,
+              approvalResolution: schoolConfig.approvalResolution || null,
+              icfesCode: schoolConfig.icfesCode || null,
+              calendarType: schoolConfig.calendarType,
+              currencyCode: schoolConfig.currencyCode,
+              timezone: schoolConfig.timezone,
+              rectorUserId: schoolConfig.rectorUserId || null,
+              secretaryUserId: schoolConfig.secretaryUserId || null,
+            }
+          : {
+              brandPrimaryHex: schoolConfig.brandPrimaryHex,
+              brandSecondaryHex: schoolConfig.brandSecondaryHex,
+              brandAccentHex: schoolConfig.brandAccentHex,
+              brandHeaderBgHex: schoolConfig.brandHeaderBgHex,
+              brandHeaderTextHex: schoolConfig.brandHeaderTextHex,
+              socialLinksJson: footerConfig,
+            };
+
       const updated = await apiFetch<SchoolConfigModel>('/api/admin/school-config', {
         method: 'PATCH',
         token: tenantToken,
-        body: {
-          officialName: schoolConfig.officialName,
-          shortName: schoolConfig.shortName,
-          slogan: schoolConfig.slogan || null,
-          daneCode: schoolConfig.daneCode || null,
-          nit: schoolConfig.nit || null,
-          approvalResolution: schoolConfig.approvalResolution || null,
-          icfesCode: schoolConfig.icfesCode || null,
-          calendarType: schoolConfig.calendarType,
-          currencyCode: schoolConfig.currencyCode,
-          timezone: schoolConfig.timezone,
-          brandPrimaryHex: schoolConfig.brandPrimaryHex,
-          brandSecondaryHex: schoolConfig.brandSecondaryHex,
-          brandAccentHex: schoolConfig.brandAccentHex,
-          brandHeaderBgHex: schoolConfig.brandHeaderBgHex,
-          brandHeaderTextHex: schoolConfig.brandHeaderTextHex,
-          rectorName: schoolConfig.rectorName || null,
-          secretaryName: schoolConfig.secretaryName || null,
-          address: schoolConfig.address || null,
-          cityName: schoolConfig.cityName || null,
-          phone: schoolConfig.phone || null,
-          publicEmail: schoolConfig.publicEmail || null,
-          socialLinksJson: footerConfig,
-        },
+        body: payload,
       });
       setSchoolConfig(updated);
       applyBrandCssVariables({
@@ -426,18 +472,27 @@ export default function SchoolAdminDashboardPage() {
         normativePresetCode: 'COLOMBIA_MEN',
       });
       await refreshBootstrap();
-      toast.success('Identidad White-Label guardada', 'Los colores CSS y datos institucionales se aplicaron en vivo.');
+      toast.success(
+        scope === 'INSTITUTION' ? 'Datos institucionales guardados' : 'Diseño web guardado',
+        scope === 'INSTITUTION'
+          ? 'La información oficial y los directivos vinculados fueron actualizados.'
+          : 'Los colores White-Label y el pie de página se aplicaron en vivo.',
+      );
     } catch (err) {
       const serverErrs = extractFieldErrors(err);
       setBrandingErrors(serverErrs);
       toast.error(
-        'Error al guardar identidad',
+        'Error al guardar configuración',
         err instanceof Error ? err.message : 'Verifica los datos ingresados.',
       );
     }
   }
 
-  async function handleLogoUpload(e: ChangeEvent<HTMLInputElement>) {
+  async function handleBrandAssetUpload(
+    e: ChangeEvent<HTMLInputElement>,
+    field: 'logoFileId' | 'rectorSignatureId' | 'secretarySignatureId',
+    label: string,
+  ) {
     const file = e.target.files?.[0];
     if (!file || !tenantToken) return;
     const formData = new FormData();
@@ -447,15 +502,18 @@ export default function SchoolAdminDashboardPage() {
         '/api/admin/files/upload?category=branding&visibility=PUBLIC',
         { method: 'POST', token: tenantToken, body: formData, isFormData: true },
       );
-      await apiFetch('/api/admin/school-config', {
+      const updated = await apiFetch<SchoolConfigModel>('/api/admin/school-config', {
         method: 'PATCH',
         token: tenantToken,
-        body: { logoFileId: uploaded.id },
+        body: { [field]: uploaded.id },
       });
+      setSchoolConfig(updated);
       await refreshBootstrap();
-      toast.success('Escudo institucional actualizado', 'Archivo validado por magic bytes.');
+      toast.success(`${label} actualizado`, 'Archivo validado por magic bytes.');
     } catch (err) {
-      toast.error('Error subiendo escudo', err instanceof Error ? err.message : 'Archivo inválido.');
+      toast.error(`Error subiendo ${label.toLowerCase()}`, err instanceof Error ? err.message : 'Archivo inválido.');
+    } finally {
+      e.target.value = '';
     }
   }
 
@@ -771,15 +829,32 @@ export default function SchoolAdminDashboardPage() {
 
   const pendingRegistrationsCount = registrations.filter((r) => r.status === 'PENDING').length;
   const openPqrsCount = pqrsList.filter((p) => p.status === 'OPEN').length;
+  const activeUsers = users.filter((u) => u.status === 'ACTIVE');
+  const mainCampus = campuses.find((c) => c.isMain) ?? campuses[0] ?? null;
 
   const sidebarGroups: SidebarAccordionGroup[] = [
+    {
+      id: 'institution',
+      label: 'Institución y Sedes',
+      icon: Building2,
+      defaultOpen: true,
+      items: [
+        { id: 'INSTITUTION', label: 'Datos de la Institución', icon: Landmark },
+        {
+          id: 'CAMPUSES',
+          label: 'Sedes Educativas',
+          icon: MapPin,
+          badgeCount: campuses.length,
+        },
+      ],
+    },
     {
       id: 'portal',
       label: 'Portal Público Web',
       icon: Globe,
       defaultOpen: true,
       items: [
-        { id: 'BRANDING', label: 'Identidad y White-Label', icon: Palette },
+        { id: 'WEB_DESIGN', label: 'Diseño Web y Pie de Página', icon: Palette },
         { id: 'LANDING_HERO', label: 'Banner y Secciones', icon: LayoutTemplate },
         {
           id: 'LANDING_CONTENT',
@@ -791,7 +866,7 @@ export default function SchoolAdminDashboardPage() {
     },
     {
       id: 'security',
-      label: 'Configuración y Seguridad',
+      label: 'Seguridad y Comunidad',
       icon: Shield,
       defaultOpen: true,
       items: [
@@ -847,18 +922,18 @@ export default function SchoolAdminDashboardPage() {
         </>
       }
     >
-      {/* SECCIÓN 1: IDENTIDAD WHITE-LABEL (FORMULARIO POR PESTAÑAS) */}
-      {section === 'BRANDING' && schoolConfig && (
+      {/* SECCIÓN 1A: DATOS DE LA INSTITUCIÓN (GOBIERNO, NORMATIVA Y ESCUDO) */}
+      {section === 'INSTITUTION' && schoolConfig && (
         <form
           noValidate
-          onSubmit={saveSchoolConfig}
+          onSubmit={(e) => saveSchoolConfig(e, 'INSTITUTION')}
           className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
         >
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h1 className="text-lg font-bold text-slate-900">Identidad Institucional y White-Label</h1>
+              <h1 className="text-lg font-bold text-slate-900">Datos de la Institución</h1>
               <p className="text-xs text-slate-500">
-                Personaliza datos oficiales, colores CSS dinámicos y escudo del colegio.
+                Fuente oficial de información legal, calendario, Rector(a) vinculado y escudo para toda la plataforma, boletines PDF y SIMAT.
               </p>
             </div>
             <button
@@ -867,41 +942,34 @@ export default function SchoolAdminDashboardPage() {
               style={{ backgroundColor: 'var(--brand-primary)' }}
             >
               <Save className="h-4 w-4" />
-              Guardar Cambios
+              Guardar Institución
             </button>
           </div>
 
           <FormTabs
-            activeTab={brandingTab}
-            onChange={(id) => setBrandingTab(id as typeof brandingTab)}
+            activeTab={institutionTab}
+            onChange={(id) => setInstitutionTab(id as typeof institutionTab)}
             tabs={[
               {
                 id: 'GENERAL',
                 label: 'Datos Generales y Normativa',
-                icon: Building2,
+                icon: Landmark,
                 hasError: Boolean(brandingErrors.officialName || brandingErrors.shortName),
               },
               {
-                id: 'COLORS',
-                label: 'Colores CSS y Escudo',
-                icon: Palette,
-                hasError: Boolean(brandingErrors.brandPrimaryHex),
+                id: 'GOVERNANCE',
+                label: 'Gobierno (Rector y Firmas)',
+                icon: UserCheck,
               },
               {
-                id: 'CONTACT',
-                label: 'Directivos y Contacto',
-                icon: Phone,
-                hasError: Boolean(brandingErrors.publicEmail),
-              },
-              {
-                id: 'FOOTER',
-                label: 'Pie de Página (3 Secciones)',
-                icon: Link2,
+                id: 'LOGO',
+                label: 'Escudo Institucional',
+                icon: Upload,
               },
             ]}
           />
 
-          {brandingTab === 'GENERAL' && (
+          {institutionTab === 'GENERAL' && (
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField
                 label="Nombre Oficial del Colegio"
@@ -919,11 +987,7 @@ export default function SchoolAdminDashboardPage() {
                 />
               </FormField>
 
-              <FormField
-                label="Nombre Corto"
-                required
-                error={brandingErrors.shortName}
-              >
+              <FormField label="Nombre Corto" required error={brandingErrors.shortName}>
                 <input
                   value={schoolConfig.shortName}
                   onChange={(e) => {
@@ -942,7 +1006,7 @@ export default function SchoolAdminDashboardPage() {
                 />
               </FormField>
 
-              <FormField label="Código DANE (opcional)">
+              <FormField label="Código DANE Institucional (opcional)">
                 <input
                   value={schoolConfig.daneCode ?? ''}
                   onChange={(e) => setSchoolConfig({ ...schoolConfig, daneCode: e.target.value })}
@@ -968,6 +1032,14 @@ export default function SchoolAdminDashboardPage() {
                 />
               </FormField>
 
+              <FormField label="Código ICFES (opcional)">
+                <input
+                  value={schoolConfig.icfesCode ?? ''}
+                  onChange={(e) => setSchoolConfig({ ...schoolConfig, icfesCode: e.target.value })}
+                  className={fieldInputClass(false)}
+                />
+              </FormField>
+
               <FormField label="Calendario Académico">
                 <select
                   value={schoolConfig.calendarType}
@@ -979,10 +1051,271 @@ export default function SchoolAdminDashboardPage() {
                   <option value="CUSTOM">Personalizado</option>
                 </select>
               </FormField>
+
+              <FormField label="Moneda / Zona Horaria">
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    value={schoolConfig.currencyCode}
+                    onChange={(e) =>
+                      setSchoolConfig({ ...schoolConfig, currencyCode: e.target.value.toUpperCase() })
+                    }
+                    maxLength={3}
+                    placeholder="COP"
+                    className={fieldInputClass(false)}
+                  />
+                  <input
+                    value={schoolConfig.timezone}
+                    onChange={(e) => setSchoolConfig({ ...schoolConfig, timezone: e.target.value })}
+                    placeholder="America/Bogota"
+                    className={fieldInputClass(false)}
+                  />
+                </div>
+              </FormField>
             </div>
           )}
 
-          {brandingTab === 'COLORS' && (
+          {institutionTab === 'GOVERNANCE' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-100 bg-blue-50/70 px-4 py-3 text-xs text-blue-950">
+                <span>
+                  El <strong>Rector(a)</strong> y la <strong>Secretaría Académica</strong> se vinculan directamente con usuarios registrados en la institución.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewUser((prev) => ({ ...prev, roleCode: 'RECTOR' }));
+                    setUsersTab('CREATE');
+                    setSection('USERS');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 font-semibold text-blue-800 shadow-sm ring-1 ring-blue-200 hover:bg-blue-50"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Registrar nuevo usuario Rector(a)
+                </button>
+              </div>
+
+              <div className="grid gap-5 md:grid-cols-2">
+                {/* Tarjeta Rector(a) */}
+                <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-800">
+                    <UserCheck className="h-4 w-4 text-blue-700" />
+                    Rector(a) de la Institución
+                  </h3>
+
+                  <FormField
+                    label="Usuario vinculado como Rector(a)"
+                    hint="Solo muestra usuarios activos registrados en la institución."
+                  >
+                    <select
+                      value={schoolConfig.rectorUserId ?? ''}
+                      onChange={(e) => {
+                        const selectedId = e.target.value || null;
+                        const found = activeUsers.find((u) => u.id === selectedId);
+                        setSchoolConfig({
+                          ...schoolConfig,
+                          rectorUserId: selectedId,
+                          rectorName: found ? `${found.firstName} ${found.lastName}`.trim() : null,
+                        });
+                      }}
+                      className={fieldInputClass(false)}
+                    >
+                      <option value="">— Seleccionar Rector(a) desde usuarios —</option>
+                      {activeUsers.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.firstName} {u.lastName} ({u.email}) —{' '}
+                          {u.roles.map((r) => r.name).join(', ')}
+                        </option>
+                      ))}
+                    </select>
+                  </FormField>
+
+                  <div className="rounded-lg border border-dashed border-slate-300 bg-white p-3">
+                    <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                      <PenTool className="h-3.5 w-3.5 text-slate-500" />
+                      Firma Digital del Rector(a) (para Boletines y Certificados)
+                    </p>
+                    {schoolConfig.rectorSignatureUrl && (
+                      <img
+                        src={schoolConfig.rectorSignatureUrl}
+                        alt="Firma del Rector"
+                        className="mb-2 h-14 rounded border border-slate-200 bg-white object-contain p-1"
+                      />
+                    )}
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100">
+                      <Upload className="h-3.5 w-3.5 text-blue-600" />
+                      Subir firma (PNG/JPEG/WEBP)
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) =>
+                          handleBrandAssetUpload(e, 'rectorSignatureId', 'Firma del Rector(a)')
+                        }
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {/* Tarjeta Secretaría Académica */}
+                <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-800">
+                    <UserCheck className="h-4 w-4 text-teal-700" />
+                    Secretaría Académica
+                  </h3>
+
+                  <FormField
+                    label="Usuario vinculado como Secretario(a) Académico(a)"
+                    hint="Aparece en equipo directivo y firmas de certificados académicos."
+                  >
+                    <select
+                      value={schoolConfig.secretaryUserId ?? ''}
+                      onChange={(e) => {
+                        const selectedId = e.target.value || null;
+                        const found = activeUsers.find((u) => u.id === selectedId);
+                        setSchoolConfig({
+                          ...schoolConfig,
+                          secretaryUserId: selectedId,
+                          secretaryName: found ? `${found.firstName} ${found.lastName}`.trim() : null,
+                        });
+                      }}
+                      className={fieldInputClass(false)}
+                    >
+                      <option value="">— Seleccionar Secretario(a) desde usuarios —</option>
+                      {activeUsers.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.firstName} {u.lastName} ({u.email}) —{' '}
+                          {u.roles.map((r) => r.name).join(', ')}
+                        </option>
+                      ))}
+                    </select>
+                  </FormField>
+
+                  <div className="rounded-lg border border-dashed border-slate-300 bg-white p-3">
+                    <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                      <PenTool className="h-3.5 w-3.5 text-slate-500" />
+                      Firma Digital de Secretaría
+                    </p>
+                    {schoolConfig.secretarySignatureUrl && (
+                      <img
+                        src={schoolConfig.secretarySignatureUrl}
+                        alt="Firma de Secretaría"
+                        className="mb-2 h-14 rounded border border-slate-200 bg-white object-contain p-1"
+                      />
+                    )}
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100">
+                      <Upload className="h-3.5 w-3.5 text-teal-600" />
+                      Subir firma (PNG/JPEG/WEBP)
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) =>
+                          handleBrandAssetUpload(e, 'secretarySignatureId', 'Firma de Secretaría')
+                        }
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {institutionTab === 'LOGO' && (
+            <div className="flex flex-col items-start gap-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 sm:flex-row sm:items-center">
+              {schoolConfig.logoUrl || bootstrap?.schoolConfig?.logoUrl ? (
+                <img
+                  src={schoolConfig.logoUrl ?? bootstrap?.schoolConfig?.logoUrl ?? ''}
+                  alt={schoolConfig.officialName}
+                  className="h-24 w-24 rounded-xl border border-slate-200 bg-white object-contain p-2 shadow-sm"
+                />
+              ) : (
+                <div
+                  className="flex h-24 w-24 items-center justify-center rounded-xl text-2xl font-extrabold text-white"
+                  style={{ backgroundColor: 'var(--brand-primary)' }}
+                >
+                  5D
+                </div>
+              )}
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Escudo / Logo Oficial del Colegio</h3>
+                <p className="mt-1 text-xs text-slate-600">
+                  Se almacena fuera del webroot con validación de magic bytes y se muestra automáticamente en el menú de la plataforma, en el portal web y en los encabezados de boletines y certificados PDF.
+                </p>
+                <label className="mt-3 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-semibold text-slate-800 shadow-sm ring-1 ring-slate-200 hover:bg-slate-100">
+                  <Upload className="h-4 w-4 text-blue-600" />
+                  Subir Escudo / Logo (PNG, JPEG, WEBP)
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) =>
+                      handleBrandAssetUpload(e, 'logoFileId', 'Escudo institucional')
+                    }
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+        </form>
+      )}
+
+      {/* SECCIÓN 1B: SEDES EDUCATIVAS (aca_sedes) */}
+      {section === 'CAMPUSES' && tenantToken && (
+        <CampusesManager
+          token={tenantToken}
+          schoolName={schoolConfig?.officialName}
+          campuses={campuses}
+          users={users}
+          onRefresh={async () => {
+            await loadAll(tenantToken);
+            await refreshBootstrap();
+          }}
+        />
+      )}
+
+      {/* SECCIÓN 2A: DISEÑO WEB WHITE-LABEL Y PIE DE PÁGINA (PORTAL PÚBLICO) */}
+      {section === 'WEB_DESIGN' && schoolConfig && (
+        <form
+          noValidate
+          onSubmit={(e) => saveSchoolConfig(e, 'WEB_DESIGN')}
+          className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 className="text-lg font-bold text-slate-900">Diseño Web y Pie de Página</h1>
+              <p className="text-xs text-slate-500">
+                Personaliza la paleta de colores CSS White-Label y las 3 columnas del pie de página del portal público.
+              </p>
+            </div>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
+              style={{ backgroundColor: 'var(--brand-primary)' }}
+            >
+              <Save className="h-4 w-4" />
+              Guardar Diseño Web
+            </button>
+          </div>
+
+          <FormTabs
+            activeTab={webDesignTab}
+            onChange={(id) => setWebDesignTab(id as typeof webDesignTab)}
+            tabs={[
+              {
+                id: 'COLORS',
+                label: 'Colores White-Label (CSS)',
+                icon: Palette,
+                hasError: Boolean(brandingErrors.brandPrimaryHex),
+              },
+              {
+                id: 'FOOTER',
+                label: 'Pie de Página (3 Secciones)',
+                icon: Link2,
+              },
+            ]}
+          />
+
+          {webDesignTab === 'COLORS' && (
             <div className="space-y-5">
               <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-5">
                 {[
@@ -1010,94 +1343,58 @@ export default function SchoolAdminDashboardPage() {
                 ))}
               </div>
 
-              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">
-                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-semibold text-slate-800 shadow-sm ring-1 ring-slate-200 hover:bg-slate-50">
-                  <Upload className="h-4 w-4 text-blue-600" />
-                  Subir Escudo / Logo (PNG, JPEG, WEBP)
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={handleLogoUpload}
-                    className="hidden"
-                  />
-                </label>
-                <p className="mt-2 text-xs text-slate-500">
-                  Se almacena fuera del webroot con validación de magic bytes y se muestra en el menú y documentos PDF.
-                </p>
+              <div
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl p-4 shadow-sm"
+                style={{
+                  backgroundColor: schoolConfig.brandHeaderBgHex,
+                  color: schoolConfig.brandHeaderTextHex,
+                }}
+              >
+                <div className="text-xs font-semibold">
+                  Vista previa de encabezado — {schoolConfig.officialName}
+                </div>
+                <div className="flex gap-2">
+                  <span
+                    className="rounded-lg px-3 py-1 text-xs font-semibold text-white"
+                    style={{ backgroundColor: schoolConfig.brandPrimaryHex }}
+                  >
+                    Botón Primario
+                  </span>
+                  <span
+                    className="rounded-lg px-3 py-1 text-xs font-semibold text-white"
+                    style={{ backgroundColor: schoolConfig.brandSecondaryHex }}
+                  >
+                    Secundario
+                  </span>
+                  <span
+                    className="rounded-lg px-3 py-1 text-xs font-semibold text-white"
+                    style={{ backgroundColor: schoolConfig.brandAccentHex }}
+                  >
+                    Acento
+                  </span>
+                </div>
               </div>
             </div>
           )}
 
-          {brandingTab === 'CONTACT' && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              <FormField label="Nombre del Rector(a)">
-                <input
-                  value={schoolConfig.rectorName ?? ''}
-                  onChange={(e) => setSchoolConfig({ ...schoolConfig, rectorName: e.target.value })}
-                  className={fieldInputClass(false)}
-                />
-              </FormField>
-
-              <FormField label="Secretaria(o) Académica">
-                <input
-                  value={schoolConfig.secretaryName ?? ''}
-                  onChange={(e) =>
-                    setSchoolConfig({ ...schoolConfig, secretaryName: e.target.value })
-                  }
-                  className={fieldInputClass(false)}
-                />
-              </FormField>
-
-              <FormField label="Dirección" icon={MapPin}>
-                <input
-                  value={schoolConfig.address ?? ''}
-                  onChange={(e) => setSchoolConfig({ ...schoolConfig, address: e.target.value })}
-                  className={fieldInputClass(false)}
-                />
-              </FormField>
-
-              <FormField label="Ciudad / Municipio">
-                <input
-                  value={schoolConfig.cityName ?? ''}
-                  onChange={(e) => setSchoolConfig({ ...schoolConfig, cityName: e.target.value })}
-                  className={fieldInputClass(false)}
-                />
-              </FormField>
-
-              <FormField label="Teléfono" icon={Phone}>
-                <input
-                  value={schoolConfig.phone ?? ''}
-                  onChange={(e) => setSchoolConfig({ ...schoolConfig, phone: e.target.value })}
-                  className={fieldInputClass(false)}
-                />
-              </FormField>
-
-              <FormField
-                label="Correo Público Institucional"
-                icon={Mail}
-                error={brandingErrors.publicEmail}
-              >
-                <input
-                  type="email"
-                  value={schoolConfig.publicEmail ?? ''}
-                  onChange={(e) => {
-                    setSchoolConfig({ ...schoolConfig, publicEmail: e.target.value });
-                    setBrandingErrors((p) => ({ ...p, publicEmail: '' }));
-                  }}
-                  className={fieldInputClass(Boolean(brandingErrors.publicEmail))}
-                />
-              </FormField>
-            </div>
-          )}
-
-          {brandingTab === 'FOOTER' && (
+          {webDesignTab === 'FOOTER' && (
             <div className="space-y-6">
-              {/* Sección 1 del pie de página: Dirección y Contacto */}
+              {/* Sección 1 del pie de página: Dirección y Contacto heredada de Sede Principal */}
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
-                  <MapPin className="h-4 w-4 text-blue-600" />
-                  Sección 1 — Dirección y Contacto
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
+                    <MapPin className="h-4 w-4 text-blue-600" />
+                    Sección 1 — Dirección y Contacto (heredada de Sede Principal)
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setSection('CAMPUSES')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    <Star className="h-3.5 w-3.5 text-amber-500" />
+                    Gestionar Sedes Educativas
+                  </button>
+                </div>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   <FormField label="Título de la columna">
                     <input
@@ -1108,9 +1405,18 @@ export default function SchoolAdminDashboardPage() {
                       className={fieldInputClass(false)}
                     />
                   </FormField>
-                  <p className="self-end pb-2 text-xs text-slate-500">
-                    Muestra automáticamente la dirección, ciudad, teléfono, correo y DANE/NIT de las pestañas anteriores.
-                  </p>
+                  <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-600">
+                    <p className="font-semibold text-slate-800">
+                      Sede Principal: {mainCampus ? `${mainCampus.name} (${mainCampus.code})` : 'Sin configurar'}
+                    </p>
+                    <p className="mt-0.5">
+                      {mainCampus?.address || 'Sin dirección'}
+                      {mainCampus?.cityName ? ` · ${mainCampus.cityName}` : ''}
+                    </p>
+                    <p className="mt-0.5">
+                      {mainCampus?.phone || 'Sin teléfono'} · {mainCampus?.email || 'Sin correo'}
+                    </p>
+                  </div>
                 </div>
               </div>
 
@@ -2142,6 +2448,7 @@ export default function SchoolAdminDashboardPage() {
                     className={fieldInputClass(false)}
                   >
                     <option value="SCHOOL_ADMIN">Administrador del Colegio</option>
+                    <option value="RECTOR">Rector(a)</option>
                     <option value="ACADEMIC_COORDINATOR">Coordinador Académico</option>
                     <option value="DISCIPLINE_COORDINATOR">Coordinador de Convivencia</option>
                     <option value="TEACHER">Docente</option>

@@ -36,49 +36,97 @@ export class PublicPortalController {
     const tenant = this.tenantContextStorage.getTenantOrThrow();
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
 
-    const [schoolConfig, accessConfig, enabledModules, landingModules, recentPosts, memories, documents] =
-      await Promise.all([
-        prisma.schoolConfig.findFirst(),
-        prisma.accessConfig.findFirst({
-          select: {
-            allowPublicRegistration: true,
-            allowedSelfRegisterRoles: true,
-            approvalMode: true,
-            allowPasswordLogin: true,
-            allowEmailOtpLogin: true,
-            requireHabeasDataConsent: true,
-            habeasDataPolicyText: true,
+    const [
+      schoolConfig,
+      accessConfig,
+      enabledModules,
+      landingModules,
+      campuses,
+      recentPosts,
+      memories,
+      documents,
+    ] = await Promise.all([
+      prisma.schoolConfig.findFirst({
+        include: {
+          rectorUser: {
+            select: { firstName: true, lastName: true, email: true },
           },
-        }),
-        prisma.tenantModule.findMany({
-          where: { isEnabled: true },
-          select: { moduleCode: true },
-        }),
-        prisma.landingModule.findMany({
-          where: { isEnabled: true },
-          orderBy: { sortOrder: 'asc' },
-        }),
-        prisma.landingPost.findMany({
-          where: { isPublished: true, deletedAt: null },
-          orderBy: [{ isFeatured: 'desc' }, { publishedAt: 'desc' }],
-          take: 6,
-        }),
-        prisma.institutionalMemory.findMany({
-          where: { isPublished: true, deletedAt: null },
-          orderBy: [{ year: 'desc' }, { sortOrder: 'asc' }],
-          take: 8,
-        }),
-        prisma.institutionalDocument.findMany({
-          where: { isPublished: true, deletedAt: null },
-          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
-          take: 20,
-        }),
-      ]);
+          secretaryUser: {
+            select: { firstName: true, lastName: true, email: true },
+          },
+        },
+      }),
+      prisma.accessConfig.findFirst({
+        select: {
+          allowPublicRegistration: true,
+          allowedSelfRegisterRoles: true,
+          approvalMode: true,
+          allowPasswordLogin: true,
+          allowEmailOtpLogin: true,
+          requireHabeasDataConsent: true,
+          habeasDataPolicyText: true,
+        },
+      }),
+      prisma.tenantModule.findMany({
+        where: { isEnabled: true },
+        select: { moduleCode: true },
+      }),
+      prisma.landingModule.findMany({
+        where: { isEnabled: true },
+        orderBy: { sortOrder: 'asc' },
+      }),
+      prisma.campus.findMany({
+        where: { deletedAt: null, isActive: true },
+        orderBy: [{ isMain: 'desc' }, { name: 'asc' }],
+        include: {
+          coordinatorUser: {
+            select: { firstName: true, lastName: true, email: true },
+          },
+        },
+      }),
+      prisma.landingPost.findMany({
+        where: { isPublished: true, deletedAt: null },
+        orderBy: [{ isFeatured: 'desc' }, { publishedAt: 'desc' }],
+        take: 6,
+      }),
+      prisma.institutionalMemory.findMany({
+        where: { isPublished: true, deletedAt: null },
+        orderBy: [{ year: 'desc' }, { sortOrder: 'asc' }],
+        take: 8,
+      }),
+      prisma.institutionalDocument.findMany({
+        where: { isPublished: true, deletedAt: null },
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+        take: 20,
+      }),
+    ]);
 
     const enabledModuleCodes = enabledModules.map((m) => m.moduleCode);
     const registrationAvailable =
       Boolean(accessConfig?.allowPublicRegistration) &&
       enabledModuleCodes.includes('public_registration');
+
+    const serializedCampuses = campuses.map((c) => ({
+      id: c.id,
+      code: c.code,
+      name: c.name,
+      daneCampusCode: c.daneCampusCode,
+      simatConsecutive: c.simatConsecutive,
+      address: c.address,
+      cityName: c.cityName,
+      departmentName: c.departmentName,
+      divipolaMunicipality: c.divipolaMunicipality,
+      zoneType: c.zoneType,
+      phone: c.phone,
+      email: c.email,
+      scheduleInfo: c.scheduleInfo,
+      isMain: c.isMain,
+      coordinatorName: c.coordinatorUser
+        ? `${c.coordinatorUser.firstName} ${c.coordinatorUser.lastName}`.trim()
+        : null,
+      coordinatorEmail: c.coordinatorUser?.email ?? null,
+    }));
+    const mainCampus = serializedCampuses.find((c) => c.isMain) ?? serializedCampuses[0] ?? null;
 
     return {
       tenant: {
@@ -90,10 +138,26 @@ export class PublicPortalController {
       schoolConfig: schoolConfig
         ? {
             ...schoolConfig,
+            rectorName: schoolConfig.rectorUser
+              ? `${schoolConfig.rectorUser.firstName} ${schoolConfig.rectorUser.lastName}`.trim()
+              : schoolConfig.rectorName,
+            rectorEmail: schoolConfig.rectorUser?.email ?? null,
+            secretaryName: schoolConfig.secretaryUser
+              ? `${schoolConfig.secretaryUser.firstName} ${schoolConfig.secretaryUser.lastName}`.trim()
+              : schoolConfig.secretaryName,
+            secretaryEmail: schoolConfig.secretaryUser?.email ?? null,
+            // La Sede Principal provee la fuente única de contacto institucional para el portal
+            address: mainCampus?.address || schoolConfig.address,
+            cityName: mainCampus?.cityName || schoolConfig.cityName,
+            departmentName: mainCampus?.departmentName || schoolConfig.departmentName,
+            phone: mainCampus?.phone || schoolConfig.phone,
+            publicEmail: mainCampus?.email || schoolConfig.publicEmail,
             logoUrl: schoolConfig.logoFileId ? `/api/public/assets/${schoolConfig.logoFileId}` : null,
             bannerUrl: schoolConfig.bannerFileId ? `/api/public/assets/${schoolConfig.bannerFileId}` : null,
           }
         : null,
+      mainCampus,
+      campuses: serializedCampuses,
       accessConfig: accessConfig
         ? {
             ...accessConfig,

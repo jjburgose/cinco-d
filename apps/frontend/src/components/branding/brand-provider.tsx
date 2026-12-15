@@ -10,6 +10,25 @@ import {
 } from 'react';
 import { ApiClientError, apiFetch } from '@/lib/api';
 
+export interface PublicCampusItem {
+  id: string;
+  code: string;
+  name: string;
+  daneCampusCode?: string | null;
+  simatConsecutive?: string | null;
+  address?: string | null;
+  cityName?: string | null;
+  departmentName?: string | null;
+  divipolaMunicipality?: string | null;
+  zoneType?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  scheduleInfo?: string | null;
+  isMain: boolean;
+  coordinatorName?: string | null;
+  coordinatorEmail?: string | null;
+}
+
 export interface PublicBootstrapData {
   tenant: {
     id: string;
@@ -38,7 +57,9 @@ export interface PublicBootstrapData {
     logoUrl?: string | null;
     bannerUrl?: string | null;
     rectorName?: string | null;
+    rectorEmail?: string | null;
     secretaryName?: string | null;
+    secretaryEmail?: string | null;
     address?: string | null;
     cityName?: string | null;
     departmentName?: string | null;
@@ -47,6 +68,8 @@ export interface PublicBootstrapData {
     websiteUrl?: string | null;
     socialLinksJson?: Record<string, unknown> | null;
   } | null;
+  mainCampus?: PublicCampusItem | null;
+  campuses?: PublicCampusItem[];
   accessConfig: {
     allowPublicRegistration: boolean;
     allowedSelfRegisterRoles: string[];
