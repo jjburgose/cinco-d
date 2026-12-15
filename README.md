@@ -17,7 +17,7 @@
 | **Frontend (Next.js App Router)** | `3100` | `3100` | Portal público y paneles por actor (`(public)`, `(auth)`, `(superadmin)`, `(admin)`, `(teacher)`, `(family)`) |
 | **Backend (NestJS REST API)** | `4100` | `4100` | API REST bajo `/api` y documentación OpenAPI/Swagger en `/api/docs` |
 | **Apache HTTP Server 2.4** | `8085` (HTTP) / `8445` (HTTPS) | `80` / `443` | Reverse proxy wildcard (`*.cincod.edu.co`) con `ProxyPreserveHost On` |
-| **MariaDB 11 (InnoDB)** | `3307` | `3306` | BD Maestra (`cincod_master`) y BDs aisladas (`cincod_colegio_{slug}`) |
+| **MariaDB 11 (InnoDB)** | `3306` (`localhost`) / `3307` (Docker opc.) | `3306` | BD Maestra (`cincod_master`) y BDs aisladas (`cincod_colegio_{slug}`) |
 | **Redis** | `6380` | `6379` | Caché de resolución de tenants, rate limiting y colas |
 | **Mailpit (SMTP Dev)** | `1026` (SMTP) / `8026` (UI) | — | Captura local de correos OTP y notificaciones |
 
