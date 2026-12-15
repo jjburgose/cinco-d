@@ -9,6 +9,7 @@ import {
   Building2,
   CheckCircle2,
   ClipboardCheck,
+  ClipboardList,
   Clock,
   ExternalLink,
   FileSpreadsheet,
@@ -45,6 +46,18 @@ import {
   XCircle,
 } from 'lucide-react';
 import { CampusesManager, type AdminCampusItem } from '@/components/admin/campuses-manager';
+import {
+  AcademicCurriculumManager,
+  type CurriculumTabKey,
+} from '@/components/admin/academic/academic-curriculum-manager';
+import {
+  AcademicStructureManager,
+  type StructureTabKey,
+} from '@/components/admin/academic/academic-structure-manager';
+import {
+  EnrollmentsManager,
+  type EnrollmentsTabKey,
+} from '@/components/admin/academic/enrollments-manager';
 import { applyBrandCssVariables, useBrand } from '@/components/branding/brand-provider';
 import { HeroBannerAdminEditor } from '@/components/landing/hero-banner-admin-editor';
 import type { HeroCarouselConfig } from '@/components/landing/hero-carousel';
@@ -209,7 +222,10 @@ type AdminSection =
   | 'LANDING_HERO'
   | 'LANDING_CONTENT'
   | 'ACCESS'
-  | 'USERS';
+  | 'USERS'
+  | 'ACADEMIC_STRUCTURE'
+  | 'ACADEMIC_CURRICULUM'
+  | 'ACADEMIC_ENROLLMENTS';
 
 export default function SchoolAdminDashboardPage() {
   const router = useRouter();
@@ -227,6 +243,9 @@ export default function SchoolAdminDashboardPage() {
   const [contentTab, setContentTab] = useState<'POSTS' | 'MEMORIES' | 'DOCS' | 'PQRS'>('POSTS');
   const [accessTab, setAccessTab] = useState<'REGISTRATION' | 'AUTH_METHODS'>('REGISTRATION');
   const [usersTab, setUsersTab] = useState<'DIRECTORY' | 'CREATE' | 'REQUESTS'>('DIRECTORY');
+  const [academicStructureTab, setAcademicStructureTab] = useState<StructureTabKey>('YEARS');
+  const [academicCurriculumTab, setAcademicCurriculumTab] = useState<CurriculumTabKey>('AREAS');
+  const [enrollmentsTab, setEnrollmentsTab] = useState<EnrollmentsTabKey>('ENROLLMENTS');
 
   const [loading, setLoading] = useState(true);
 
@@ -341,6 +360,9 @@ export default function SchoolAdminDashboardPage() {
             'LANDING_CONTENT',
             'ACCESS',
             'USERS',
+            'ACADEMIC_STRUCTURE',
+            'ACADEMIC_CURRICULUM',
+            'ACADEMIC_ENROLLMENTS',
           ].includes(rawSec)
         ) {
           sec = rawSec as AdminSection;
@@ -362,6 +384,21 @@ export default function SchoolAdminDashboardPage() {
             setHeroTab(tab as 'CAROUSEL' | 'SECTIONS');
           } else if (sec === 'ACCESS' && ['REGISTRATION', 'AUTH_METHODS'].includes(tab)) {
             setAccessTab(tab as 'REGISTRATION' | 'AUTH_METHODS');
+          } else if (
+            sec === 'ACADEMIC_STRUCTURE' &&
+            ['YEARS', 'SHIFTS', 'GRADES', 'GROUPS'].includes(tab)
+          ) {
+            setAcademicStructureTab(tab as StructureTabKey);
+          } else if (
+            sec === 'ACADEMIC_CURRICULUM' &&
+            ['AREAS', 'SUBJECTS', 'CURRICULUM', 'TEACHERS', 'ASSIGNMENTS'].includes(tab)
+          ) {
+            setAcademicCurriculumTab(tab as CurriculumTabKey);
+          } else if (
+            sec === 'ACADEMIC_ENROLLMENTS' &&
+            ['ENROLLMENTS', 'STUDENTS', 'GUARDIANS', 'CAUSES'].includes(tab)
+          ) {
+            setEnrollmentsTab(tab as EnrollmentsTabKey);
           }
         }
         if (tenantToken) {
@@ -884,9 +921,11 @@ export default function SchoolAdminDashboardPage() {
       id: 'academic_roadmap',
       label: 'Gestión Académica 5D',
       icon: GraduationCap,
-      defaultOpen: false,
+      defaultOpen: true,
       items: [
-        { id: 'f4', label: 'Estructura y Matrículas', icon: BookOpen, disabled: true, disabledLabel: 'Fase 4' },
+        { id: 'ACADEMIC_STRUCTURE', label: 'Estructura y Grupos', icon: BookOpen },
+        { id: 'ACADEMIC_CURRICULUM', label: 'Áreas, Malla y Carga', icon: ClipboardList },
+        { id: 'ACADEMIC_ENROLLMENTS', label: 'Estudiantes y Matrículas', icon: UserPlus },
         { id: 'f5', label: 'Motor Calificaciones 5D', icon: Award, disabled: true, disabledLabel: 'Fase 5' },
         { id: 'f6', label: 'Plantillas y Boletines PDF', icon: FileSpreadsheet, disabled: true, disabledLabel: 'Fase 6' },
       ],
@@ -2579,6 +2618,34 @@ export default function SchoolAdminDashboardPage() {
             />
           )}
         </div>
+      )}
+
+      {/* SECCIÓN 4A: FASE 4 — ESTRUCTURA ACADÉMICA Y GRUPOS (AÑOS, JORNADAS, GRADOS/CLEI, GRUPOS) */}
+      {section === 'ACADEMIC_STRUCTURE' && tenantToken && (
+        <AcademicStructureManager
+          token={tenantToken}
+          schoolName={schoolConfig?.officialName}
+          campuses={campuses}
+          initialTab={academicStructureTab}
+        />
+      )}
+
+      {/* SECCIÓN 4B: FASE 4 — ÁREAS, ASIGNATURAS, MALLA CURRICULAR Y CARGA DOCENTE */}
+      {section === 'ACADEMIC_CURRICULUM' && tenantToken && (
+        <AcademicCurriculumManager
+          token={tenantToken}
+          schoolName={schoolConfig?.officialName}
+          initialTab={academicCurriculumTab}
+        />
+      )}
+
+      {/* SECCIÓN 4C: FASE 4 — ESTUDIANTES (SIMAT), ACUDIENTES Y MATRÍCULAS (FOR UPDATE / SIMPADE) */}
+      {section === 'ACADEMIC_ENROLLMENTS' && tenantToken && (
+        <EnrollmentsManager
+          token={tenantToken}
+          schoolName={schoolConfig?.officialName}
+          initialTab={enrollmentsTab}
+        />
       )}
     </AccordionSidebarShell>
   );
