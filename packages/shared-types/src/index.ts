@@ -50,6 +50,65 @@ export type SelfRegisterAllowedRole = (typeof SELF_REGISTER_ALLOWED_ROLES)[numbe
 export const NORMATIVE_PRESETS = ['COLOMBIA_MEN', 'GENERIC_LATAM', 'CUSTOM'] as const;
 export type NormativePresetCode = (typeof NORMATIVE_PRESETS)[number];
 
+export const DOCUMENT_TYPES = [
+  'RC',
+  'TI',
+  'CC',
+  'CE',
+  'PPT',
+  'NES',
+  'PASAPORTE',
+  'OTHER',
+] as const;
+export type DocumentTypeCode = (typeof DOCUMENT_TYPES)[number];
+
+export const BIOLOGICAL_SEX_VALUES = ['M', 'F', 'INTERSEX', 'UNSPECIFIED'] as const;
+export type BiologicalSexCode = (typeof BIOLOGICAL_SEX_VALUES)[number];
+
+export const EDUCATION_LEVELS = [
+  'PREESCOLAR',
+  'BASICA_PRIMARIA',
+  'BASICA_SECUNDARIA',
+  'MEDIA',
+  'CLEI',
+  'OTRO',
+] as const;
+export type EducationLevelCode = (typeof EDUCATION_LEVELS)[number];
+
+export const SIMAT_EDUCATION_MODES = [
+  'TRADITIONAL',
+  'CLEI',
+  'FLEXIBLE_MODEL',
+  'OTHER',
+] as const;
+export type SimatEducationModeCode = (typeof SIMAT_EDUCATION_MODES)[number];
+
+export const MEDIA_CHARACTERS = ['ACADEMIC', 'TECHNICAL', 'NOT_APPLICABLE'] as const;
+export type MediaCharacterCode = (typeof MEDIA_CHARACTERS)[number];
+
+export const ENROLLMENT_STATUSES = [
+  'INSCRITO',
+  'MATRICULADO',
+  'RETIRADO',
+  'GRADUADO',
+  'PROMOVIDO',
+] as const;
+export type EnrollmentStatusCode = (typeof ENROLLMENT_STATUSES)[number];
+
+export const DROPOUT_RISK_LEVELS = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
+export type DropoutRiskLevelCode = (typeof DROPOUT_RISK_LEVELS)[number];
+
+export const GUARDIAN_RELATIONSHIPS = [
+  'MADRE',
+  'PADRE',
+  'ABUELO',
+  'TIO',
+  'HERMANO',
+  'ACUDIENTE_LEGAL',
+  'OTRO',
+] as const;
+export type GuardianRelationshipCode = (typeof GUARDIAN_RELATIONSHIPS)[number];
+
 export const PERMISSION_CODES = [
   'school_config:read',
   'school_config:update',
@@ -123,6 +182,7 @@ export enum ErrorCode {
   FORBIDDEN_CONFIDENTIAL_OBSERVER = 'FORBIDDEN_CONFIDENTIAL_OBSERVER',
   MODULE_DISABLED = 'MODULE_DISABLED',
   PUBLIC_REGISTRATION_DISABLED = 'PUBLIC_REGISTRATION_DISABLED',
+  GROUP_CAPACITY_EXCEEDED = 'GROUP_CAPACITY_EXCEEDED',
   INTERNAL_SERVER_ERROR = 'INTERNAL_SERVER_ERROR',
 }
 
