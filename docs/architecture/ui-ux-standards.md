@@ -21,3 +21,9 @@ Estos estándares rigen **todos los módulos actuales y futuros (Fases 3 a 9)** 
 
 ## 5. Iconografía Semántica Obligatoria
 - **Todos** los menús, grupos acordeón, pestañas y botones de acción (`Guardar`, `Crear`, `Subir`, `Eliminar`, `Aprobar`, `Rechazar`, `Ingresar`, `Salir`, `Enviar`, `Buscar`, `Exportar`, etc.) deben incluir un ícono coherente de `lucide-react`.
+
+## 6. Alertas en Vivo por Usuario (Campanita SSE en Barra Superior Derecha)
+- Todos los paneles autenticados por colegio integran el componente `NotificationBell` (`src/components/notifications/notification-bell.tsx`) en la barra superior derecha dentro de `AccordionSidebarShell`.
+- Se conecta en tiempo real mediante **Server-Sent Events (`GET /api/notifications/stream`)** sin necesidad de recargar la página, persistiendo las alertas en `not_notificaciones` (`db_cincod_{slug}`).
+- Muestra el contador exacto de alertas pendientes, despliega el historial reciente y, al hacer clic en una alerta, la marca como leída y redirige directamente al módulo y pestaña exacta (`target_url`, p. ej. `/admin?section=LANDING_CONTENT&tab=PQRS`).
+

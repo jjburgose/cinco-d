@@ -59,6 +59,17 @@ async function proxyToBackend(
     responseHeaders.append('set-cookie', cookie);
   }
 
+  // Streaming directo para Server-Sent Events (SSE) sin esperar cierre del cuerpo
+  if (contentType && contentType.includes('text/event-stream')) {
+    responseHeaders.set('cache-control', 'no-cache, no-transform');
+    responseHeaders.set('connection', 'keep-alive');
+    responseHeaders.set('x-accel-buffering', 'no');
+    return new NextResponse(upstream.body, {
+      status: upstream.status,
+      headers: responseHeaders,
+    });
+  }
+
   const responseBody = await upstream.arrayBuffer();
   return new NextResponse(responseBody, {
     status: upstream.status,

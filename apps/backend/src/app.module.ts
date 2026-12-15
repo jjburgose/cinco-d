@@ -12,6 +12,8 @@ import { TenantAuthController } from './modules/auth/tenant-auth.controller';
 import { TenantAuthService } from './modules/auth/tenant-auth.service';
 import { LandingAdminController } from './modules/landing/landing-admin.controller';
 import { PublicPortalController } from './modules/landing/public-portal.controller';
+import { NotificationsController } from './modules/notifications/notifications.controller';
+import { NotificationsService } from './modules/notifications/notifications.service';
 import { PublicRegistrationController } from './modules/public-registration/public-registration.controller';
 import { PublicRegistrationService } from './modules/public-registration/public-registration.service';
 import { SchoolAdminController } from './modules/school-config/school-admin.controller';
@@ -68,12 +70,14 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
     SchoolAdminController,
     LandingAdminController,
     PublicPortalController,
+    NotificationsController,
   ],
   providers: [
     TenantAuthService,
     SuperAdminAuthService,
     PublicRegistrationService,
     SuperAdminService,
+    NotificationsService,
   ],
 })
 export class AppModule implements NestModule {

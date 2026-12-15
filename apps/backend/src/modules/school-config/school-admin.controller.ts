@@ -38,6 +38,7 @@ import {
   RequirePermissions,
   TenantJwtAuthGuard,
 } from '../rbac/guards';
+import { NotificationsService } from '../notifications/notifications.service';
 
 const createUserSchema = z.object({
   email: normalizedEmailSchema,
@@ -75,6 +76,7 @@ export class SchoolAdminController {
     private readonly passwordService: PasswordService,
     private readonly storageService: StorageService,
     private readonly auditService: AuditService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   @Get('school-config')
@@ -521,6 +523,16 @@ export class SchoolAdminController {
       entityId: id,
       ipAddress: req.ip,
       requestId: typeof req.id === 'string' ? req.id : undefined,
+    });
+
+    await this.notificationsService.notifyUser(request.createdUserId, {
+      category: 'PUBLIC_REGISTRATION',
+      severity: 'SUCCESS',
+      title: 'Tu cuenta fue aprobada',
+      message: 'El colegio activó tu acceso a la plataforma CINCO D (5D).',
+      targetUrl: '/familia',
+      entityType: 'PUBLIC_REGISTRATION_REQUEST',
+      entityId: id,
     });
 
     return { id, status: 'APPROVED' };

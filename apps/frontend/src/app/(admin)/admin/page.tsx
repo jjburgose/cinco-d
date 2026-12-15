@@ -287,6 +287,50 @@ export default function SchoolAdminDashboardPage() {
     setRegistrations(regs);
   }, []);
 
+  const navigateFromTargetUrl = useCallback(
+    (targetUrl: string) => {
+      try {
+        const parsed = new URL(targetUrl, window.location.origin);
+        const sec = parsed.searchParams.get('section') as AdminSection | null;
+        const tab = parsed.searchParams.get('tab');
+        if (
+          sec &&
+          ['BRANDING', 'MODULES', 'LANDING_HERO', 'LANDING_CONTENT', 'ACCESS', 'USERS'].includes(
+            sec,
+          )
+        ) {
+          setSection(sec);
+        }
+        if (tab) {
+          if (sec === 'LANDING_CONTENT' && ['POSTS', 'MEMORIES', 'DOCS', 'PQRS'].includes(tab)) {
+            setContentTab(tab as 'POSTS' | 'MEMORIES' | 'DOCS' | 'PQRS');
+          } else if (sec === 'USERS' && ['DIRECTORY', 'CREATE', 'REQUESTS'].includes(tab)) {
+            setUsersTab(tab as 'DIRECTORY' | 'CREATE' | 'REQUESTS');
+          } else if (sec === 'BRANDING' && ['GENERAL', 'COLORS', 'CONTACT', 'FOOTER'].includes(tab)) {
+            setBrandingTab(tab as 'GENERAL' | 'COLORS' | 'CONTACT' | 'FOOTER');
+          } else if (sec === 'LANDING_HERO' && ['CAROUSEL', 'SECTIONS'].includes(tab)) {
+            setHeroTab(tab as 'CAROUSEL' | 'SECTIONS');
+          } else if (sec === 'ACCESS' && ['REGISTRATION', 'AUTH_METHODS'].includes(tab)) {
+            setAccessTab(tab as 'REGISTRATION' | 'AUTH_METHODS');
+          }
+        }
+        if (tenantToken) {
+          void loadAll(tenantToken);
+        }
+      } catch {
+        // Ignorar si no es URL interna con query
+      }
+    },
+    [tenantToken, loadAll],
+  );
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.search) {
+      navigateFromTargetUrl(window.location.href);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     async function init() {
       let token = tenantToken;
@@ -765,6 +809,7 @@ export default function SchoolAdminDashboardPage() {
       groups={sidebarGroups}
       activeItemId={section}
       onSelectItem={(id) => setSection(id as AdminSection)}
+      onNotificationNavigate={navigateFromTargetUrl}
       headerActions={
         <>
           <Link

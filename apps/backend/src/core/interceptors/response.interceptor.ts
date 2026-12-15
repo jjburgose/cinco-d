@@ -17,6 +17,15 @@ export class ResponseEnvelopeInterceptor<T>
     next: CallHandler<T>,
   ): Observable<ApiSuccessResponse<T>> {
     const request = context.switchToHttp().getRequest<Request & { id?: string }>();
+    // No envolver flujos Server-Sent Events (SSE) para preservar { type, data } nativos
+    const acceptHeader = String(request.headers.accept ?? '');
+    if (
+      acceptHeader.includes('text/event-stream') ||
+      request.originalUrl.includes('/notifications/stream')
+    ) {
+      return next.handle() as unknown as Observable<ApiSuccessResponse<T>>;
+    }
+
     const requestId =
       (typeof request.id === 'string' && request.id) ||
       (request.headers['x-request-id'] as string) ||

@@ -5,6 +5,7 @@ import { PasswordService } from '../../core/crypto/password.service';
 import { DomainException } from '../../core/exceptions/domain.exception';
 import { MailService } from '../../core/mail/mail.service';
 import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage';
+import { NotificationsService } from '../notifications/notifications.service';
 
 const HARD_ALLOWED_SET = new Set<string>(SELF_REGISTER_ALLOWED_ROLES);
 
@@ -15,6 +16,7 @@ export class PublicRegistrationService {
     private readonly passwordService: PasswordService,
     private readonly mailService: MailService,
     private readonly auditService: AuditService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   async register(
@@ -105,6 +107,16 @@ export class PublicRegistrationService {
       ipAddress: meta.ipAddress,
       requestId: meta.requestId,
       after: { requestedRoleCode: dto.requestedRoleCode, approvalMode: accessConfig.approvalMode },
+    });
+
+    await this.notificationsService.notifyRoles(['SCHOOL_ADMIN', 'SECRETARY'], {
+      category: 'PUBLIC_REGISTRATION',
+      severity: 'INFO',
+      title: 'Nueva solicitud de registro público',
+      message: `${dto.firstName} ${dto.lastName} (${email}) solicitó acceso como ${dto.requestedRoleCode}.`,
+      targetUrl: '/admin?section=USERS&tab=REQUESTS',
+      entityType: 'PUBLIC_REGISTRATION_REQUEST',
+      entityId: request.id,
     });
 
     if (accessConfig.approvalMode === 'EMAIL_OTP_AUTO') {

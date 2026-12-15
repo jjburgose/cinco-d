@@ -196,6 +196,13 @@ enum FileVisibility {
   RESTRICTED_SENSITIVE
 }
 
+enum NotificationSeverity {
+  INFO
+  SUCCESS
+  WARNING
+  CRITICAL
+}
+
 // -----------------------------------------------------------------------------
 // 1. CONFIGURACIÓN WHITE-LABEL, NORMATIVA FLEXIBLE, ACCESO Y FEATURE FLAGS
 // -----------------------------------------------------------------------------
@@ -444,6 +451,7 @@ model User {
   issuedDocuments      IssuedDocument[]            @relation("DocumentIssuedBy")
   uploadedFiles        StoredFile[]                @relation("StoredFileUploader")
   auditLogs            AuditLog[]
+  notifications        UserNotification[]
 
   @@index([status])
   @@index([documentType, documentNumber])
@@ -1498,4 +1506,29 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([createdAt])
   @@map("aud_eventos")
+}
+
+// -----------------------------------------------------------------------------
+// 10. ALERTAS Y NOTIFICACIONES EN VIVO POR USUARIO (SSE)
+// -----------------------------------------------------------------------------
+
+model UserNotification {
+  id         String               @id @default(uuid()) @db.Char(36)
+  userId     String               @map("user_id") @db.Char(36)
+  category   String               @db.VarChar(64)
+  severity   NotificationSeverity @default(INFO)
+  title      String               @db.VarChar(180)
+  message    String               @db.Text
+  targetUrl  String               @map("target_url") @db.VarChar(300)
+  entityType String?              @map("entity_type") @db.VarChar(64)
+  entityId   String?              @map("entity_id") @db.Char(36)
+  isRead     Boolean              @default(false) @map("is_read")
+  readAt     DateTime?            @map("read_at") @db.DateTime(3)
+
+  createdAt  DateTime             @default(now()) @map("created_at") @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@map("not_notificaciones")
 }

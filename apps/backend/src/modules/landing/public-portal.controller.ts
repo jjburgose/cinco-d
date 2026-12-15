@@ -18,6 +18,7 @@ import { parseWithZod } from '../../core/pipes/zod-validation.pipe';
 import { StorageService } from '../../core/storage/storage.service';
 import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage';
 import { TenantRequiredGuard } from '../../core/tenancy/tenant.decorators';
+import { NotificationsService } from '../notifications/notifications.service';
 
 @ApiTags('Portal Público del Colegio (White-Label + Landing)')
 @Controller('public')
@@ -26,6 +27,7 @@ export class PublicPortalController {
   constructor(
     private readonly tenantContextStorage: TenantContextStorage,
     private readonly storageService: StorageService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   @Get('bootstrap')
@@ -169,6 +171,16 @@ export class PublicPortalController {
         subject: dto.subject,
         message: dto.message,
       },
+    });
+
+    await this.notificationsService.notifyRoles(['SCHOOL_ADMIN', 'SECRETARY'], {
+      category: 'PQRS',
+      severity: 'WARNING',
+      title: `Nueva PQRS radicada (${created.radicado})`,
+      message: `${dto.senderName}: ${dto.subject}`,
+      targetUrl: '/admin?section=LANDING_CONTENT&tab=PQRS',
+      entityType: 'PQRS',
+      entityId: created.id,
     });
 
     return {

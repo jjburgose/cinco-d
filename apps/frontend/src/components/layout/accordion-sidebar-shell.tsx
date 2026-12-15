@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Menu, X, type LucideIcon } from 'lucide-react';
+import { NotificationBell } from '@/components/notifications/notification-bell';
 
 export interface SidebarNavItem {
   id: string;
@@ -29,6 +30,7 @@ interface AccordionSidebarShellProps {
   activeItemId: string;
   onSelectItem: (itemId: string) => void;
   headerActions?: ReactNode;
+  onNotificationNavigate?: (targetUrl: string) => void;
   theme?: 'brand' | 'dark';
   children: ReactNode;
 }
@@ -42,6 +44,7 @@ export function AccordionSidebarShell({
   activeItemId,
   onSelectItem,
   headerActions,
+  onNotificationNavigate,
   theme = 'brand',
   children,
 }: AccordionSidebarShellProps) {
@@ -270,7 +273,10 @@ export function AccordionSidebarShell({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">{headerActions}</div>
+          <div className="flex items-center gap-2">
+            {!isDark && <NotificationBell onNavigateTarget={onNotificationNavigate} />}
+            {headerActions}
+          </div>
         </header>
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">{children}</main>

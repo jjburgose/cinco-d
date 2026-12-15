@@ -44,6 +44,7 @@ Este documento describe la arquitectura de persistencia multi-tenant sobre **Mar
 | `doc_` | Documentos Emitidos (QR) y Almacenamiento Aislado | `doc_emitidos`, `doc_archivos` |
 | `syn_` | Sincronización SIMAT / SIMPADE | `syn_simat_simpade_trabajos` |
 | `fin_` | Finanzas y Cobros (`DECIMAL(14,2)`) | `fin_conceptos_cobro`, `fin_facturas`, `fin_pagos` |
+| `not_` | Alertas y Notificaciones en Vivo por Usuario (SSE) | `not_notificaciones` |
 | `aud_` | Auditoría Inmutable y Accesos a Datos Sensibles | `aud_eventos`, `aud_datos_sensibles` |
 
 ### Consideraciones de Unicidad con Claves Anulables en MariaDB 11
