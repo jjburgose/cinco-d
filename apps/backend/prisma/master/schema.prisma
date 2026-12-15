@@ -1,6 +1,7 @@
 // =============================================================================
-// CINCO D (5D) — Base de Datos Maestra de Plataforma SaaS (cincod_master)
+// CINCO D (5D) — Base de Datos Maestra de Plataforma SaaS (db_cincod)
 // Motor: MariaDB 11 (InnoDB) | Prisma ORM
+// Convención de tablas: prefijo funcional de 3 letras + '_' (adm_, ten_, mod_, tpl_, mig_, aud_)
 // =============================================================================
 
 generator client {
@@ -93,7 +94,7 @@ model SuperAdmin {
   auditLogs       MasterAuditLog[]
 
   @@index([role, isActive])
-  @@map("super_admins")
+  @@map("adm_super_admins")
 }
 
 model SuperAdminRefreshToken {
@@ -115,7 +116,7 @@ model SuperAdminRefreshToken {
 
   @@index([superAdminId, familyId])
   @@index([expiresAt])
-  @@map("super_admin_refresh_tokens")
+  @@map("adm_refresh_tokens")
 }
 
 model SuperAdminEmailLoginCode {
@@ -134,11 +135,11 @@ model SuperAdminEmailLoginCode {
   superAdmin SuperAdmin @relation(fields: [superAdminId], references: [id], onDelete: Cascade)
 
   @@index([superAdminId, purpose, expiresAt])
-  @@map("super_admin_email_login_codes")
+  @@map("adm_codigos_otp")
 }
 
 // -----------------------------------------------------------------------------
-// COLEGIOS / TENANTS Y SUS BDs INDEPENDIENTES (cincod_colegio_{slug})
+// COLEGIOS / TENANTS Y SUS BDs INDEPENDIENTES (db_cincod_{slug})
 // -----------------------------------------------------------------------------
 
 model Tenant {
@@ -182,7 +183,7 @@ model Tenant {
   migrationResults     MigrationRunTenantResult[]
 
   @@index([status, subscriptionPlan])
-  @@map("tenants")
+  @@map("ten_colegios")
 }
 
 // -----------------------------------------------------------------------------
@@ -205,7 +206,7 @@ model GlobalModule {
 
   tenantEntitlements TenantModuleEntitlement[]
 
-  @@map("global_modules")
+  @@map("mod_catalogo_global")
 }
 
 model TenantModuleEntitlement {
@@ -223,7 +224,7 @@ model TenantModuleEntitlement {
 
   @@unique([tenantId, moduleId])
   @@index([moduleId])
-  @@map("tenant_module_entitlements")
+  @@map("ten_modulos_habilitados")
 }
 
 // -----------------------------------------------------------------------------
@@ -248,7 +249,7 @@ model TemplatePackage {
   items              TemplatePackageItem[]
   tenantEntitlements TenantTemplateEntitlement[]
 
-  @@map("template_packages")
+  @@map("tpl_paquetes")
 }
 
 model TemplatePackageItem {
@@ -269,7 +270,7 @@ model TemplatePackageItem {
   package TemplatePackage @relation(fields: [packageId], references: [id], onDelete: Cascade)
 
   @@unique([packageId, category, templateKey])
-  @@map("template_package_items")
+  @@map("tpl_plantillas")
 }
 
 model TenantTemplateEntitlement {
@@ -286,7 +287,7 @@ model TenantTemplateEntitlement {
 
   @@unique([tenantId, packageId])
   @@index([packageId])
-  @@map("tenant_template_entitlements")
+  @@map("ten_plantillas_habilitadas")
 }
 
 // -----------------------------------------------------------------------------
@@ -310,7 +311,7 @@ model MigrationRun {
 
   @@index([triggeredById])
   @@index([status, startedAt])
-  @@map("migration_runs")
+  @@map("mig_ejecuciones")
 }
 
 model MigrationRunTenantResult {
@@ -327,7 +328,7 @@ model MigrationRunTenantResult {
 
   @@unique([runId, tenantId])
   @@index([tenantId])
-  @@map("migration_run_tenant_results")
+  @@map("mig_resultados_colegio")
 }
 
 model MasterAuditLog {
@@ -348,5 +349,5 @@ model MasterAuditLog {
   @@index([actorId, createdAt])
   @@index([entityType, entityId])
   @@index([createdAt])
-  @@map("master_audit_logs")
+  @@map("aud_plataforma")
 }

@@ -1,102 +1,133 @@
-# Diseño Entidad-Relación (ER), Cifrado y Mapeo SIMAT/SIMPADE — CINCO D
+# Diseño Entidad-Relación (ER), Convención de Nombres, Cifrado y SIMAT/SIMPADE — CINCO D
 
-Este documento describe la arquitectura de persistencia multi-tenant sobre **MariaDB 11 (InnoDB) + Prisma ORM** con **aislamiento físico de bases de datos por colegio**.
+Este documento describe la arquitectura de persistencia multi-tenant sobre **MariaDB 11 (InnoDB) + Prisma ORM** con **aislamiento físico de bases de datos por colegio** y nomenclatura estandarizada.
 
 ---
 
-## 1. Convenciones SQL y Arquitectura Dual Prisma
+## 1. Convenciones SQL y Nomenclatura de Bases de Datos y Tablas
 
 | Convención | Regla Obligatoria |
 | --- | --- |
+| **Base de Datos Maestra** | `db_cincod` |
+| **Base de Datos Plantilla / por Colegio** | `db_cincod_template` (plantilla) y `db_cincod_{slug}` (instancia independiente por colegio, p. ej. `db_cincod_sanmartin`) |
+| **Prefijo de Tablas (Obligatorio)** | Toda tabla lleva un **prefijo funcional de 3 letras en minúscula + guion bajo (`xxx_`)**, p. ej. `adm_super_admins`, `cfg_colegio`, `seg_usuarios`, `eva_calificaciones_periodo` |
 | **Identificadores** | `CHAR(36)` (UUID v4 / CUID2) en todas las tablas maestras y de colegio |
-| **Valores monetarios** | `DECIMAL(14,2)` (`conceptos_cobro`, `facturas_estudiante`, `transacciones_pago`) |
+| **Valores monetarios** | `DECIMAL(14,2)` (`fin_conceptos_cobro`, `fin_facturas`, `fin_pagos`) |
 | **Notas y pesos porcentuales** | `DECIMAL(5,2)` (`1.00–5.00`, `0.00–100.00`, ponderaciones de áreas/periodos) |
 | **Timestamps** | `DATETIME(3)` con `created_at`, `updated_at` y `deleted_at` (borrado lógico) |
 | **Acceso de usuarios** | Único identificador `email VARCHAR(255) UNIQUE NOT NULL` normalizado en minúsculas (sin columna `username`) |
 | **Resolución de BD** | `TenantResolutionMiddleware` extrae subdominio de `Host` (`ProxyPreserveHost On`) y obtiene `PrismaClient` del `TenantPrismaManager` (pool con caché LRU) |
 
+### Catálogo Oficial de Prefijos Funcionales de 3 Letras (`xxx_`)
+
+#### Base Maestra (`db_cincod`)
+| Prefijo | Función / Dominio | Tablas |
+| :---: | --- | --- |
+| `adm_` | Administración de Plataforma (SuperAdmins y Auth) | `adm_super_admins`, `adm_refresh_tokens`, `adm_codigos_otp` |
+| `ten_` | Tenants / Colegios y Entitlements | `ten_colegios`, `ten_modulos_habilitados`, `ten_plantillas_habilitadas` |
+| `mod_` | Catálogo Global de Módulos | `mod_catalogo_global` |
+| `tpl_` | Catálogo Global de Paquetes de Plantillas PDF | `tpl_paquetes`, `tpl_plantillas` |
+| `mig_` | Migraciones en Bucle Multi-Tenant | `mig_ejecuciones`, `mig_resultados_colegio` |
+| `aud_` | Auditoría Maestra Inmutable | `aud_plataforma` |
+
+#### Base por Colegio (`db_cincod_template` / `db_cincod_{slug}`)
+| Prefijo | Función / Dominio | Tablas |
+| :---: | --- | --- |
+| `cfg_` | Configuración White-Label, Acceso, Feature Flags y Plantillas | `cfg_colegio`, `cfg_acceso`, `cfg_modulos`, `cfg_plantillas` |
+| `web_` | Portal Público Modular y PQRS | `web_landing_modulos`, `web_publicaciones`, `web_memorias`, `web_documentos_publicos`, `web_pqrs` |
+| `seg_` | Seguridad, Usuarios, Auth Dual, Registro Público y RBAC | `seg_usuarios`, `seg_roles`, `seg_permisos`, `seg_rol_permisos`, `seg_usuario_roles`, `seg_refresh_tokens`, `seg_codigos_otp`, `seg_solicitudes_registro` |
+| `aca_` | Estructura Académica y Carga Docente | `aca_anios_lectivos`, `aca_sedes`, `aca_jornadas`, `aca_grados`, `aca_grupos`, `aca_areas`, `aca_asignaturas`, `aca_mallas_curriculares`, `aca_docentes`, `aca_carga_docente` |
+| `est_` | Estudiantes, Acudientes, Matrículas (SIMAT) y SIMPADE | `est_estudiantes`, `est_acudientes`, `est_estudiante_acudientes`, `est_causas_retiro_simpade`, `est_matriculas`, `est_perfiles_simpade` |
+| `eva_` | Motor Evaluativo 5D | `eva_escalas_5d`, `eva_desempenos_5d`, `eva_componentes_5d`, `eva_periodos`, `eva_logros`, `eva_actividades`, `eva_notas_actividades`, `eva_calificaciones_periodo`, `eva_calificaciones_finales` |
+| `asi_` | Asistencia Escolar | `asi_asistencias` |
+| `cnv_` | Convivencia (Ley 1620) y Orientación / PIAR (Decreto 1421) | `cnv_observador`, `cnv_fichas_orientacion_piar` |
+| `doc_` | Documentos Emitidos (QR) y Almacenamiento Aislado | `doc_emitidos`, `doc_archivos` |
+| `syn_` | Sincronización SIMAT / SIMPADE | `syn_simat_simpade_trabajos` |
+| `fin_` | Finanzas y Cobros (`DECIMAL(14,2)`) | `fin_conceptos_cobro`, `fin_facturas`, `fin_pagos` |
+| `aud_` | Auditoría Inmutable y Accesos a Datos Sensibles | `aud_eventos`, `aud_datos_sensibles` |
+
 ### Consideraciones de Unicidad con Claves Anulables en MariaDB 11
 - En MariaDB/MySQL, múltiples filas con `NULL` no colisionan en índices `UNIQUE` compuestos:
-  - `usuario_roles (user_id, role_id, campus_id)`: Se usa índice compuesto no único para consulta y la lógica de servicio garantiza que no exista más de un registro activo `(user_id, role_id, campus_id IS NULL)`.
-  - `asistencias (enrollment_id, academic_group_id, subject_id, attendance_date)`: Cuando `subject_id` es `NULL` (asistencia diaria general), la unicidad por día se valida transaccionalmente en el servicio antes de insertar/actualizar.
+  - `seg_usuario_roles (user_id, role_id, campus_id)`: Se usa índice compuesto no único para consulta y la lógica de servicio garantiza que no exista más de un registro activo `(user_id, role_id, campus_id IS NULL)`.
+  - `asi_asistencias (enrollment_id, academic_group_id, subject_id, attendance_date)`: Cuando `subject_id` es `NULL` (asistencia diaria general), la unicidad por día se valida transaccionalmente en el servicio antes de insertar/actualizar.
 
 ---
 
-## 2. Diagrama ER — Base Maestra (`cincod_master`)
+## 2. Diagrama ER — Base Maestra (`db_cincod`)
 
 ```mermaid
 erDiagram
-    SUPER_ADMINS ||--o{ SUPER_ADMIN_REFRESH_TOKENS : "emite"
-    SUPER_ADMINS ||--o{ SUPER_ADMIN_EMAIL_LOGIN_CODES : "solicita OTP"
-    SUPER_ADMINS ||--o{ MIGRATION_RUNS : "ejecuta"
-    SUPER_ADMINS ||--o{ MASTER_AUDIT_LOGS : "registra"
+    ADM_SUPER_ADMINS ||--o{ ADM_REFRESH_TOKENS : "emite"
+    ADM_SUPER_ADMINS ||--o{ ADM_CODIGOS_OTP : "solicita OTP"
+    ADM_SUPER_ADMINS ||--o{ MIG_EJECUCIONES : "ejecuta"
+    ADM_SUPER_ADMINS ||--o{ AUD_PLATAFORMA : "registra"
 
-    TENANTS ||--o{ TENANT_MODULE_ENTITLEMENTS : "habilita plan"
-    GLOBAL_MODULES ||--o{ TENANT_MODULE_ENTITLEMENTS : "asigna"
+    TEN_COLEGIOS ||--o{ TEN_MODULOS_HABILITADOS : "habilita plan"
+    MOD_CATALOGO_GLOBAL ||--o{ TEN_MODULOS_HABILITADOS : "asigna"
 
-    TENANTS ||--o{ TENANT_TEMPLATE_ENTITLEMENTS : "autoriza"
-    TEMPLATE_PACKAGES ||--o{ TENANT_TEMPLATE_ENTITLEMENTS : "pertenece"
-    TEMPLATE_PACKAGES ||--o{ TEMPLATE_PACKAGE_ITEMS : "contiene"
+    TEN_COLEGIOS ||--o{ TEN_PLANTILLAS_HABILITADAS : "autoriza"
+    TPL_PAQUETES ||--o{ TEN_PLANTILLAS_HABILITADAS : "pertenece"
+    TPL_PAQUETES ||--o{ TPL_PLANTILLAS : "contiene"
 
-    MIGRATION_RUNS ||--o{ MIGRATION_RUN_TENANT_RESULTS : "reporta"
-    TENANTS ||--o{ MIGRATION_RUN_TENANT_RESULTS : "recibe"
+    MIG_EJECUCIONES ||--o{ MIG_RESULTADOS_COLEGIO : "reporta"
+    TEN_COLEGIOS ||--o{ MIG_RESULTADOS_COLEGIO : "recibe"
 ```
 
 ---
 
-## 3. Diagrama ER — Base Plantilla por Colegio (`cincod_colegio_template`)
+## 3. Diagrama ER — Base Plantilla por Colegio (`db_cincod_template`)
 
-### 3.1 Identidad, Landing Modular, Usuarios y RBAC
+### 3.1 Configuración, Portal Público, Seguridad y RBAC
 
 ```mermaid
 erDiagram
-    ARCHIVOS_ALMACENADOS ||--o{ CONFIGURACION_COLEGIO : "logo/banner/firmas"
-    ARCHIVOS_ALMACENADOS ||--o{ LANDING_POSTS : "portada"
-    ARCHIVOS_ALMACENADOS ||--o{ INSTITUTIONAL_DOCUMENTS : "adjunto"
+    DOC_ARCHIVOS ||--o{ CFG_COLEGIO : "logo/banner/firmas"
+    DOC_ARCHIVOS ||--o{ WEB_PUBLICACIONES : "portada"
+    DOC_ARCHIVOS ||--o{ WEB_DOCUMENTOS_PUBLICOS : "adjunto"
 
-    USUARIOS ||--o{ USUARIO_ROLES : "posee"
-    ROLES ||--o{ USUARIO_ROLES : "asigna"
-    SEDES ||--o{ USUARIO_ROLES : "alcance opcional"
-    ROLES ||--o{ ROL_PERMISOS : "agrupa"
-    PERMISOS ||--o{ ROL_PERMISOS : "concede"
+    SEG_USUARIOS ||--o{ SEG_USUARIO_ROLES : "posee"
+    SEG_ROLES ||--o{ SEG_USUARIO_ROLES : "asigna"
+    ACA_SEDES ||--o{ SEG_USUARIO_ROLES : "alcance opcional"
+    SEG_ROLES ||--o{ SEG_ROL_PERMISOS : "agrupa"
+    SEG_PERMISOS ||--o{ SEG_ROL_PERMISOS : "concede"
 
-    USUARIOS ||--o{ REFRESH_TOKENS : "rotacion family_id"
-    USUARIOS ||--o{ EMAIL_LOGIN_CODES : "OTP 10 min"
-    USUARIOS ||--o| SOLICITUDES_REGISTRO_PUBLICO : "crea usuario"
-    USUARIOS ||--o{ AUDITORIA : "traza"
+    SEG_USUARIOS ||--o{ SEG_REFRESH_TOKENS : "rotacion family_id"
+    SEG_USUARIOS ||--o{ SEG_CODIGOS_OTP : "OTP 10 min"
+    SEG_USUARIOS ||--o| SEG_SOLICITUDES_REGISTRO : "crea usuario"
+    SEG_USUARIOS ||--o{ AUD_EVENTOS : "traza"
 ```
 
 ### 3.2 Estructura Académica, Matrícula SIMAT/SIMPADE, Motor 5D y Convivencia
 
 ```mermaid
 erDiagram
-    ANIOS_LECTIVOS ||--o{ GRUPOS : "organiza"
-    SEDES ||--o{ GRUPOS : "ubica"
-    JORNADAS ||--o{ GRUPOS : "horario"
-    GRADOS ||--o{ GRUPOS : "nivel/CLEI"
-    DOCENTES ||--o{ CARGA_ACADEMICA_DOCENTE : "imparte"
-    GRUPOS ||--o{ CARGA_ACADEMICA_DOCENTE : "recibe"
-    ASIGNATURAS ||--o{ CARGA_ACADEMICA_DOCENTE : "materia"
+    ACA_ANIOS_LECTIVOS ||--o{ ACA_GRUPOS : "organiza"
+    ACA_SEDES ||--o{ ACA_GRUPOS : "ubica"
+    ACA_JORNADAS ||--o{ ACA_GRUPOS : "horario"
+    ACA_GRADOS ||--o{ ACA_GRUPOS : "nivel/CLEI"
+    ACA_DOCENTES ||--o{ ACA_CARGA_DOCENTE : "imparte"
+    ACA_GRUPOS ||--o{ ACA_CARGA_DOCENTE : "recibe"
+    ACA_ASIGNATURAS ||--o{ ACA_CARGA_DOCENTE : "materia"
 
-    ESTUDIANTES ||--o{ ESTUDIANTE_ACUDIENTES : "vincula"
-    ACUDIENTES ||--o{ ESTUDIANTE_ACUDIENTES : "representa"
-    ESTUDIANTES ||--o{ MATRICULAS : "anual"
-    GRUPOS ||--o{ MATRICULAS : "cupo FOR UPDATE"
-    MATRICULAS ||--o| PERFILES_SIMPADE : "riesgo desercion"
-    CATALOGO_CAUSAS_RETIRO_SIMPADE ||--o{ MATRICULAS : "tipifica retiro"
+    EST_ESTUDIANTES ||--o{ EST_ESTUDIANTE_ACUDIENTES : "vincula"
+    EST_ACUDIENTES ||--o{ EST_ESTUDIANTE_ACUDIENTES : "representa"
+    EST_ESTUDIANTES ||--o{ EST_MATRICULAS : "anual"
+    ACA_GRUPOS ||--o{ EST_MATRICULAS : "cupo FOR UPDATE"
+    EST_MATRICULAS ||--o| EST_PERFILES_SIMPADE : "riesgo desercion"
+    EST_CAUSAS_RETIRO_SIMPADE ||--o{ EST_MATRICULAS : "tipifica retiro"
 
-    CONFIGURACION_ESCALA_5D ||--o{ NIVELES_DESEMPENO_5D : "Superior/Alto/Basico/Bajo"
-    CONFIGURACION_ESCALA_5D ||--o{ COMPONENTES_EVALUACION_5D : "pondera"
-    ANIOS_LECTIVOS ||--o{ PERIODOS_ACADEMICOS : "ventana ABAC"
+    EVA_ESCALAS_5D ||--o{ EVA_DESEMPENOS_5D : "Superior/Alto/Basico/Bajo"
+    EVA_ESCALAS_5D ||--o{ EVA_COMPONENTES_5D : "pondera"
+    ACA_ANIOS_LECTIVOS ||--o{ EVA_PERIODOS : "ventana ABAC"
 
-    MATRICULAS ||--o{ CALIFICACIONES_PERIODO : "nota 5D"
-    PERIODOS_ACADEMICOS ||--o{ CALIFICACIONES_PERIODO : "periodo"
-    NIVELES_DESEMPENO_5D ||--o{ CALIFICACIONES_PERIODO : "desempeno"
-    MATRICULAS ||--o{ ASISTENCIAS : "control"
+    EST_MATRICULAS ||--o{ EVA_CALIFICACIONES_PERIODO : "nota 5D"
+    EVA_PERIODOS ||--o{ EVA_CALIFICACIONES_PERIODO : "periodo"
+    EVA_DESEMPENOS_5D ||--o{ EVA_CALIFICACIONES_PERIODO : "desempeno"
+    EST_MATRICULAS ||--o{ ASI_ASISTENCIAS : "control"
 
-    ESTUDIANTES ||--o{ OBSERVADOR_ESTUDIANTE : "Ley 1620"
-    ESTUDIANTES ||--o{ FICHAS_ORIENTACION_PIAR : "Decreto 1421 cifrado"
-    USUARIOS ||--o{ ACCESOS_DATOS_SENSIBLES : "audita lectura"
+    EST_ESTUDIANTES ||--o{ CNV_OBSERVADOR : "Ley 1620"
+    EST_ESTUDIANTES ||--o{ CNV_FICHAS_ORIENTACION_PIAR : "Decreto 1421 cifrado"
+    SEG_USUARIOS ||--o{ AUD_DATOS_SENSIBLES : "audita lectura"
 ```
 
 ---
@@ -106,28 +137,28 @@ erDiagram
 Para cumplir con la **Ley 1581 de 2012 (Habeas Data)**, el **Decreto 1421 de 2017 (PIAR)** y la confidencialidad en convivencia escolar:
 
 1. **Tablas protegidas:**
-   - `fichas_orientacion_piar`: 100% del contenido clínico/pedagógico cifrado (`encrypted_ciphertext`, `encrypted_iv`, `encrypted_auth_tag`, `encrypted_dek`, `key_version`).
-   - `observador_estudiante`: Obligatorio cuando `is_confidential = true` (situaciones Tipo II / Tipo III graves según Ley 1620).
-   - `perfiles_simpade`: Factores sociofamiliares sensibles cifrados en `sensitive_ciphertext` + `sensitive_dek`.
-   - `tenants` (en `cincod_master`): Contraseña de conexión de la BD del colegio cifrada en `db_password_encrypted`.
+   - `cnv_fichas_orientacion_piar`: 100% del contenido clínico/pedagógico cifrado (`encrypted_ciphertext`, `encrypted_iv`, `encrypted_auth_tag`, `encrypted_dek`, `key_version`).
+   - `cnv_observador`: Obligatorio cuando `is_confidential = true` (situaciones Tipo II / Tipo III graves según Ley 1620).
+   - `est_perfiles_simpade`: Factores sociofamiliares sensibles cifrados en `sensitive_ciphertext` + `sensitive_encrypted_dek`.
+   - `ten_colegios` (en `db_cincod`): Contraseña de conexión de la BD del colegio cifrada en `db_password_encrypted`.
 2. **Flujo Envelope Encryption:**
    - Se genera una **DEK** aleatoria de 256 bits por registro.
    - El payload JSON se cifra con `AES-256-GCM` usando la **DEK** y un `IV` único de 96 bits, obteniendo `ciphertext` + `auth_tag`.
    - La **DEK** se cifra con la **KEK** externa (`APP_KEK_V{key_version}` inyectada vía entorno/secret manager, nunca almacenada en BD).
-   - Toda lectura que descifre un registro inserta obligatoriamente un evento en `accesos_datos_sensibles`.
+   - Toda lectura que descifre un registro inserta obligatoriamente un evento en `aud_datos_sensibles`.
 
 ---
 
 ## 5. Mapeo de Interoperabilidad SIMAT y SIMPADE (Preset Colombia MEN)
 
-> Todos los campos normativos colombianos son **opcionales y parametrizables** desde `configuracion_colegio`, permitiendo operar en otros países o instituciones privadas con reglas propias.
+> Todos los campos normativos colombianos son **opcionales y parametrizables** desde `cfg_colegio`, permitiendo operar en otros países o instituciones privadas con reglas propias.
 
-| Concepto Normativo | Tabla / Campos en `cincod_colegio_template` |
+| Concepto Normativo | Tabla / Campos en `db_cincod_template` |
 | --- | --- |
-| **Código DANE Institución y Sede / Consecutivo** | `configuracion_colegio.dane_code`, `sedes.dane_campus_code`, `sedes.simat_consecutive` |
+| **Código DANE Institución y Sede / Consecutivo** | `cfg_colegio.dane_code`, `aca_sedes.dane_campus_code`, `aca_sedes.simat_consecutive` |
 | **Documentos de Identidad** | Enum `DocumentType`: `RC`, `TI`, `CC`, `CE`, `PPT`, `NES`, `PASAPORTE`, `OTHER` |
-| **Ubicación DIVIPOLA, Estrato, SISBÉN, EPS** | `estudiantes`: `birth_divipola_code`, `residence_divipola`, `residence_zone`, `stratum`, `sisben_group`, `eps_name` |
-| **Etnia, Resguardo, Discapacidad / PIAR, Víctima** | `estudiantes`: `ethnic_group`, `indigenous_reserve`, `disability_type`, `exceptional_ability`, `conflict_victim`, `has_piar` |
-| **Grados, Ciclos CLEI, Jornada, Media y Metodología** | `grados` (`simat_grade_code`, `education_mode`, `media_character`, `specialty_code`, `methodology_code`), `jornadas.simat_code` |
-| **Estados Oficiales de Matrícula** | `matriculas.status`: `INSCRITO`, `MATRICULADO`, `RETIRADO`, `GRADUADO`, `PROMOVIDO` |
-| **Variables Sociofamiliares y Causas de Retiro SIMPADE** | `acudientes` (`education_level`, `occupation`), `matriculas` (`is_repeating`, `is_over_age`, `receives_pae`, `uses_school_transport`), `perfiles_simpade`, `catalogo_causas_retiro_simpade` |
+| **Ubicación DIVIPOLA, Estrato, SISBÉN, EPS** | `est_estudiantes`: `birth_divipola_code`, `residence_divipola`, `residence_zone`, `stratum`, `sisben_group`, `eps_name` |
+| **Etnia, Resguardo, Discapacidad / PIAR, Víctima** | `est_estudiantes`: `ethnic_group`, `indigenous_reserve`, `disability_type`, `exceptional_ability`, `conflict_victim`, `has_piar` |
+| **Grados, Ciclos CLEI, Jornada, Media y Metodología** | `aca_grados` (`simat_grade_code`, `education_mode`, `media_character`, `specialty_code`, `methodology_code`), `aca_jornadas.simat_code` |
+| **Estados Oficiales de Matrícula** | `est_matriculas.status`: `INSCRITO`, `MATRICULADO`, `RETIRADO`, `GRADUADO`, `PROMOVIDO` |
+| **Variables Sociofamiliares y Causas de Retiro SIMPADE** | `est_acudientes` (`education_level`, `occupation`), `est_matriculas` (`is_repeating`, `is_over_age`, `receives_pae`, `uses_school_transport`), `est_perfiles_simpade`, `est_causas_retiro_simpade` |

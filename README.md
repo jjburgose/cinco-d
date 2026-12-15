@@ -1,6 +1,6 @@
 # CINCO D (5D) — Plataforma SaaS Multi-Tenant de Gestión Escolar
 
-**CINCO D (5D)** es una plataforma web SaaS **multi-tenant (multi-colegio)** de gestión académica, convivencia escolar y administración institucional con **un único código base** y **bases de datos independientes por institución** (`cincod_master` + `cincod_colegio_{slug}`).
+**CINCO D (5D)** es una plataforma web SaaS **multi-tenant (multi-colegio)** de gestión académica, convivencia escolar y administración institucional con **un único código base** y **bases de datos independientes por institución** (`db_cincod` maestra + `db_cincod_{slug}` por colegio, con prefijo funcional de 3 letras + `_` en todas las tablas, p. ej. `adm_super_admins`, `cfg_colegio`, `seg_usuarios`).
 
 - **Significado de 5D:** El **5** representa la excelencia académica o nota máxima, y la **D** representa la valoración por **Desempeño** (*Superior, Alto, Básico, Bajo*), operando sobre un motor evaluativo totalmente parametrizable por institución.
 - **Enfoque Normativo Flexible:** Incorpora la normativa educativa colombiana (**Decreto 1290 de 2009**, **Ley 115 de 1994**, **Decreto 1421 de 2017 — PIAR**, **Ley 1620 de 2013** y **Ley 1581 de 2012**) como **preset predeterminado** opcional al aprovisionar un colegio, sin imponer rigidez: cada institución puede activar, adaptar o desactivar reglas, escalas, calendarios (A, B o personalizado), moneda y zona horaria.
@@ -17,7 +17,7 @@
 | **Frontend (Next.js App Router)** | `3100` | `3100` | Portal público y paneles por actor (`(public)`, `(auth)`, `(superadmin)`, `(admin)`, `(teacher)`, `(family)`) |
 | **Backend (NestJS REST API)** | `4100` | `4100` | API REST bajo `/api` y documentación OpenAPI/Swagger en `/api/docs` |
 | **Apache HTTP Server 2.4** | `8085` (HTTP) / `8445` (HTTPS) | `80` / `443` | Reverse proxy wildcard (`*.cincod.edu.co`) con `ProxyPreserveHost On` |
-| **MariaDB 11 (InnoDB)** | `3306` (`localhost`) / `3307` (Docker opc.) | `3306` | BD Maestra (`cincod_master`) y BDs aisladas (`cincod_colegio_{slug}`) |
+| **MariaDB 11 (InnoDB)** | `3306` (`localhost`) / `3307` (Docker opc.) | `3306` | BD Maestra (`db_cincod`) y BDs aisladas (`db_cincod_{slug}`) |
 | **Redis** | `6380` | `6379` | Caché de resolución de tenants, rate limiting y colas |
 | **Mailpit (SMTP Dev)** | `1026` (SMTP) / `8026` (UI) | — | Captura local de correos OTP y notificaciones |
 
@@ -28,8 +28,8 @@
 | Entregable | Descripción | Documento |
 | --- | --- | --- |
 | **Estructura del Monorepo y Proxy Apache** | Árbol completo de directorios (`pnpm` + `Turborepo`), arquitectura modular y flujo de enrutamiento con Apache 2.4 | [monorepo-structure.md](docs/architecture/monorepo-structure.md) |
-| **Esquema Prisma Maestro (`cincod_master`)** | Tenants, SuperAdmins, módulos globales, paquetes de plantillas, historial de migraciones y auditoría | [master/schema.prisma](apps/backend/prisma/master/schema.prisma) |
-| **Esquema Prisma Plantilla Colegio (`cincod_colegio_template`)** | Configuración White-Label, registro configurable, landing modular, usuarios/RBAC, estructura SIMAT/SIMPADE, motor 5D, convivencia/PIAR cifrado, plantillas PDF y auditoría | [tenant/schema.prisma](apps/backend/prisma/tenant/schema.prisma) |
+| **Esquema Prisma Maestro (`db_cincod`)** | Tenants, SuperAdmins, módulos globales, paquetes de plantillas, historial de migraciones y auditoría (prefijos `adm_`, `ten_`, `mod_`, `tpl_`, `mig_`, `aud_`) | [master/schema.prisma](apps/backend/prisma/master/schema.prisma) |
+| **Esquema Prisma Plantilla Colegio (`db_cincod_template`)** | Configuración White-Label, registro configurable, landing modular, usuarios/RBAC, estructura SIMAT/SIMPADE, motor 5D, convivencia/PIAR cifrado, plantillas PDF y auditoría (prefijos `cfg_`, `web_`, `seg_`, `aca_`, `est_`, `eva_`, `asi_`, `cnv_`, `doc_`, `syn_`, `fin_`, `aud_`) | [tenant/schema.prisma](apps/backend/prisma/tenant/schema.prisma) |
 | **Diseño Entidad-Relación (ER) y Cifrado** | Diagramas ER (Mermaid), convenciones MariaDB 11, envelope encryption AES-256-GCM y mapeo SIMAT/SIMPADE | [er-design.md](docs/database/er-design.md) |
 | **Matriz RBAC y Políticas ABAC** | Separación SuperAdmin vs. SchoolAdmin, catálogo `modulo:accion` y las 9 políticas ABAC escolares | [rbac-abac-matrix.md](docs/architecture/rbac-abac-matrix.md) |
 | **Contratos REST Preliminares** | Especificación de endpoints `/api`, sobres estándar de respuesta/error y flujos de autenticación | [rest-contracts.md](docs/api/rest-contracts.md) |
@@ -38,7 +38,7 @@
 
 ## Plan de Ejecución por Fases
 
-- [x] **Fase 1:** Arquitectura, estructura del monorepo, diseño ER + `schema.prisma` (`cincod_master` y `cincod_colegio_template`), matriz RBAC/ABAC y contratos REST preliminares.
+- [x] **Fase 1:** Arquitectura, estructura del monorepo, diseño ER + `schema.prisma` (`db_cincod` y `db_cincod_template` con prefijos funcionales de 3 letras), matriz RBAC/ABAC y contratos REST preliminares.
 - [ ] **Fase 2:** Setup del monorepo (`pnpm` + `Turborepo`), Docker Compose, Apache 2.4 Reverse Proxy wildcard, Prisma Dual (`Master` + `TenantPrismaManager`) y scripts CLI de aprovisionamiento y migraciones.
 - [ ] **Fase 3:** Autenticación (correo+contraseña y correo+OTP), registro público configurable, rotación JWT/Refresh, paneles SuperAdmin/Admin, White-Label CSS y gestor de landing modular.
 - [ ] **Fase 4:** Estructura académica (años, sedes, jornadas, grados/CLEI, grupos con `FOR UPDATE`) y ficha integral de matrícula (SIMAT/SIMPADE).

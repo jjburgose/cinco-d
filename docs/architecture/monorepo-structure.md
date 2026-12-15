@@ -17,11 +17,11 @@ cinco-d/
 │   ├── backend/                                # NestJS (TypeScript estricto, puerto 4100)
 │   │   ├── prisma/
 │   │   │   ├── master/
-│   │   │   │   ├── schema.prisma               # BD Maestra: cincod_master (MariaDB 11)
+│   │   │   │   ├── schema.prisma               # BD Maestra: db_cincod (MariaDB 11, prefijos xxx_)
 │   │   │   │   ├── migrations/                 # Historial de migraciones maestras
 │   │   │   │   └── seed.ts                     # Seed de SuperAdmin raíz, módulos y paquetes PDF
 │   │   │   └── tenant/
-│   │   │       ├── schema.prisma               # BD Plantilla Colegio: cincod_colegio_template
+│   │   │       ├── schema.prisma               # BD Plantilla Colegio: db_cincod_template / db_cincod_{slug}
 │   │   │       ├── migrations/                 # Migraciones ejecutadas en bucle sobre BDs activas
 │   │   │       └── presets/
 │   │   │           ├── colombia-men.preset.ts  # Preset Decreto 1290/1421, Ley 115/1620/1581, SIMAT/SIMPADE
@@ -31,7 +31,7 @@ cinco-d/
 │   │   │   ├── app.module.ts                   # Módulo raíz del monolito modular
 │   │   │   ├── config/                         # Validación tipada de variables de entorno (Zod/env)
 │   │   │   ├── core/                           # Infraestructura transversal (sin lógica de negocio escolar)
-│   │   │   │   ├── audit/                      # Servicio append-only para auditoria y accesos_datos_sensibles
+│   │   │   │   ├── audit/                      # Servicio append-only para aud_eventos y aud_datos_sensibles
 │   │   │   │   ├── crypto/                     # Envelope Encryption AES-256-GCM (KEK/DEK, key_version) + Argon2id
 │   │   │   │   ├── filters/                    # GlobalExceptionFilter con códigos estandarizados y requestId
 │   │   │   │   ├── logger/                     # Pino JSON logger con correlación requestId y redacción PII
@@ -47,7 +47,7 @@ cinco-d/
 │   │   │       ├── enrollments/                # Estudiantes, acudientes, matrículas con FOR UPDATE, cupos y SIMAT/SIMPADE
 │   │   │       ├── finance/                    # (Fase 8) Conceptos de cobro, facturación DECIMAL(14,2) y pagos
 │   │   │       ├── grading-5d/                 # Motor 5D parametrizable, planillas docentes, nivelaciones y cierres
-│   │   │       ├── landing/                    # Gestión y lectura pública de landing_modules, noticias, memorias, PQRS
+│   │   │       ├── landing/                    # Gestión y lectura pública de web_landing_modulos, noticias, memorias, PQRS
 │   │   │       ├── observer/                   # Observador del estudiante (Ley 1620) con cifrado en faltas graves
 │   │   │       ├── piar-counseling/            # Fichas de orientación y PIAR (Decreto 1421) 100% cifradas AES-256-GCM
 │   │   │       ├── public-registration/        # Registro público configurable y bandeja de aprobación administrativa
@@ -70,7 +70,7 @@ cinco-d/
 │       │   ├── app/
 │       │   │   ├── layout.tsx                  # RootLayout + inyección dinámica de CSS variables (--brand-*)
 │       │   │   ├── (public)/                   # Portal público modular del colegio (https://{slug}.cincod.edu.co)
-│       │   │   │   ├── page.tsx                # Renderiza secciones habilitadas según landing_modules
+│       │   │   │   ├── page.tsx                # Renderiza secciones habilitadas según web_landing_modulos
 │       │   │   │   ├── noticias/               # Detalle de noticias y eventos
 │       │   │   │   ├── memorias/               # Archivo histórico y galería por años/promociones
 │       │   │   │   ├── documentos/             # PEI, Manual de Convivencia, SIEE
@@ -81,7 +81,7 @@ cinco-d/
 │       │   │   │   ├── login/                  # Pestañas: Correo + Contraseña | Correo + Código OTP
 │       │   │   │   ├── setup-password/         # Definición o restablecimiento de contraseña vía OTP
 │       │   │   │   └── superadmin-login/       # Acceso dedicado en dominio raíz de plataforma
-│       │   │   ├── (superadmin)/               # Consola SaaS (solo cincod_master / SUPER_ADMIN)
+│       │   │   ├── (superadmin)/               # Consola SaaS (solo db_cincod / SUPER_ADMIN)
 │       │   │   │   └── superadmin/
 │       │   │   │       ├── tenants/            # Aprovisionamiento, subdominios, estado y presets normativos
 │       │   │   │       ├── modules/            # Catálogo global de módulos y entitlements
@@ -90,8 +90,8 @@ cinco-d/
 │       │   │   ├── (admin)/                    # Panel de administración integral del colegio (SCHOOL_ADMIN)
 │       │   │   │   └── admin/
 │       │   │   │       ├── branding/           # Colores CSS, escudo, firmas y datos opcionales (DANE/NIT)
-│       │   │   │       ├── modules/            # Feature flags (tenant_modules)
-│       │   │   │       ├── landing-builder/    # Interruptores, sort_order y editor de landing_modules
+│       │   │   │       ├── modules/            # Feature flags (cfg_modulos)
+│       │   │   │       ├── landing-builder/    # Interruptores, sort_order y editor de web_landing_modulos
 │       │   │   │       ├── access-policy/      # Configuración de registro público y aprobaciones
 │       │   │   │       ├── users-rbac/         # Usuarios, roles internos y aprobaciones pendientes
 │       │   │   │       ├── academic/           # Años, sedes, jornadas, grados/CLEI, grupos y carga docente
@@ -102,7 +102,7 @@ cinco-d/
 │       │   │   │       └── audit/              # Visor de auditoría y accesos a datos sensibles
 │       │   │   ├── (teacher)/                  # Workspace docente (sujeto a ABAC de carga y ventana)
 │       │   │   │   └── docente/
-│       │   │   │       ├── grupos/             # Grupos/asignaturas asignadas en carga_academica_docente
+│       │   │   │       ├── grupos/             # Grupos/asignaturas asignadas en aca_carga_docente
 │       │   │   │       ├── calificaciones-5d/  # Planilla 5D por periodo/componentes/logros
 │       │   │   │       ├── asistencia/         # Toma de asistencia diaria o por asignatura
 │       │   │   │       └── observador/         # Anotaciones de convivencia escolar
@@ -137,12 +137,12 @@ cinco-d/
 │   │   ├── ssl-params.conf                     # TLS 1.2/1.3 + Wildcard Certbot DNS-01
 │   │   └── README.md                           # Módulos requeridos y guía de despliegue Apache 2.4
 │   └── docker/
-│       ├── docker-compose.yml                  # MariaDB (:3307), Redis (:6380), Mailpit (:1026/:8026), Apache (:8085/:8445)
+│       ├── docker-compose.yml                  # MariaDB local (:3306) o Docker opc. (:3307), Redis (:6380), Mailpit (:1026/:8026), Apache (:8085/:8445)
 │       ├── Dockerfile.apache
 │       ├── Dockerfile.backend
 │       ├── Dockerfile.frontend
 │       └── mariadb/
-│           └── init/                           # Script inicial de creación de cincod_master y usuario de servicio
+│           └── init/                           # Script inicial de creación de db_cincod y usuario de servicio
 ├── docs/
 │   ├── architecture/
 │   │   ├── monorepo-structure.md               # Este documento
@@ -155,7 +155,7 @@ cinco-d/
 ├── scripts/
 │   ├── provision-tenant.ts                     # CLI de aprovisionamiento de BD y preset normativo
 │   ├── migrate-all-tenants.ts                  # CLI de migraciones Prisma en bucle sobre BDs activas
-│   ├── seed-master.ts                          # Bootstrap inicial de cincod_master
+│   ├── seed-master.ts                          # Bootstrap inicial de db_cincod
 │   └── backup-encrypted.sh                     # (Fase 9) Respaldo cifrado de MariaDB y /storage/tenants
 ├── .env.example
 ├── .gitignore
@@ -184,8 +184,8 @@ Apache HTTP Server 2.4 (VirtualHost Wildcard: ServerName cincod.edu.co, ServerAl
    │
    ├──► /api/*  ──► NestJS Backend (127.0.0.1:4100)
    │                   ├── TenantResolutionMiddleware lee Host -> slug ("colegio1")
-   │                   ├── Consulta cincod_master (caché LRU/Redis) -> valida tenant ACTIVE
-   │                   └── Asigna PrismaClient hacia BD cincod_colegio_colegio1
+   │                   ├── Consulta db_cincod (caché LRU/Redis) -> valida tenant ACTIVE
+   │                   └── Asigna PrismaClient hacia BD db_cincod_colegio1
    │
    └──► /*      ──► Next.js Frontend (127.0.0.1:3100)
                        ├── Recibe Host preservado para SSR / bootstrap White-Label
@@ -193,6 +193,6 @@ Apache HTTP Server 2.4 (VirtualHost Wildcard: ServerName cincod.edu.co, ServerAl
 ```
 
 ### Reglas Obligatorias de Aislamiento
-1. **Un único código base, cero datos mezclados:** Las rutas `/api/superadmin/*` operan exclusivamente sobre `cincod_master` en el dominio raíz de plataforma; las rutas escolares operan exclusivamente sobre la BD `cincod_colegio_{slug}` resuelta desde el subdominio.
+1. **Un único código base, cero datos mezclados:** Las rutas `/api/superadmin/*` operan exclusivamente sobre `db_cincod` en el dominio raíz de plataforma; las rutas escolares operan exclusivamente sobre la BD `db_cincod_{slug}` resuelta desde el subdominio.
 2. **Almacenamiento fuera del webroot:** El directorio `/storage/tenants/{slug}/` reside fuera de `DocumentRoot` de Apache. Toda descarga (escudos, anexos PIAR, boletines PDF, documentos institucionales) pasa por el backend NestJS con validación de permisos, control ABAC y verificación de magic bytes al subir.
 3. **Puertos reservados:** `3000` y `4000` no se utilizan en ningún entorno del proyecto; Frontend usa `3100` y Backend usa `4100`.

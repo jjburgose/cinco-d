@@ -1,7 +1,8 @@
 // =============================================================================
-// CINCO D (5D) — Base de Datos Plantilla por Colegio (cincod_colegio_template)
+// CINCO D (5D) — Base de Datos Plantilla por Colegio (db_cincod_template / db_cincod_{slug})
 // Motor: MariaDB 11 (InnoDB) | Prisma ORM | Aislamiento BD-por-Tenant
 // Convenciones:
+//   - Tablas con prefijo funcional de 3 letras + '_' (cfg_, web_, seg_, aca_, est_, eva_, asi_, cnv_, doc_, syn_, fin_, aud_)
 //   - IDs: CHAR(36) UUID
 //   - Montos monetarios: DECIMAL(14,2)
 //   - Notas y ponderaciones: DECIMAL(5,2)
@@ -249,7 +250,7 @@ model SchoolConfig {
   rectorSignature    StoredFile? @relation("RectorSignatureFile", fields: [rectorSignatureId], references: [id], onDelete: SetNull)
   secretarySignature StoredFile? @relation("SecretarySignatureFile", fields: [secretarySignatureId], references: [id], onDelete: SetNull)
 
-  @@map("configuracion_colegio")
+  @@map("cfg_colegio")
 }
 
 model AccessConfig {
@@ -269,7 +270,7 @@ model AccessConfig {
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
 
-  @@map("configuracion_acceso")
+  @@map("cfg_acceso")
 }
 
 model TenantModule {
@@ -282,7 +283,7 @@ model TenantModule {
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
 
-  @@map("tenant_modules")
+  @@map("cfg_modulos")
 }
 
 // -----------------------------------------------------------------------------
@@ -302,7 +303,7 @@ model LandingModule {
   updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
 
   @@index([isEnabled, sortOrder])
-  @@map("landing_modules")
+  @@map("web_landing_modulos")
 }
 
 model LandingPost {
@@ -331,7 +332,7 @@ model LandingPost {
   @@index([postType, isPublished, publishedAt])
   @@index([coverFileId])
   @@index([authorUserId])
-  @@map("landing_posts")
+  @@map("web_publicaciones")
 }
 
 model InstitutionalMemory {
@@ -350,7 +351,7 @@ model InstitutionalMemory {
   deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
 
   @@index([year, category, isPublished])
-  @@map("institutional_memories")
+  @@map("web_memorias")
 }
 
 model InstitutionalDocument {
@@ -372,7 +373,7 @@ model InstitutionalDocument {
 
   @@index([category, isPublished])
   @@index([fileId])
-  @@map("institutional_documents")
+  @@map("web_documentos_publicos")
 }
 
 model PqrsSubmission {
@@ -396,7 +397,7 @@ model PqrsSubmission {
 
   @@index([status, createdAt])
   @@index([assignedUserId])
-  @@map("pqrs_submissions")
+  @@map("web_pqrs")
 }
 
 // -----------------------------------------------------------------------------
@@ -446,7 +447,7 @@ model User {
   @@index([status])
   @@index([documentType, documentNumber])
   @@index([avatarFileId])
-  @@map("usuarios")
+  @@map("seg_usuarios")
 }
 
 model Role {
@@ -462,7 +463,7 @@ model Role {
   rolePermissions RolePermission[]
   userRoles       UserRole[]
 
-  @@map("roles")
+  @@map("seg_roles")
 }
 
 model Permission {
@@ -475,7 +476,7 @@ model Permission {
   rolePermissions RolePermission[]
 
   @@index([moduleCode])
-  @@map("permisos")
+  @@map("seg_permisos")
 }
 
 model RolePermission {
@@ -488,7 +489,7 @@ model RolePermission {
 
   @@unique([roleId, permissionId])
   @@index([permissionId])
-  @@map("rol_permisos")
+  @@map("seg_rol_permisos")
 }
 
 model UserRole {
@@ -506,7 +507,7 @@ model UserRole {
   @@index([userId, roleId])
   @@index([roleId])
   @@index([campusId])
-  @@map("usuario_roles")
+  @@map("seg_usuario_roles")
 }
 
 model RefreshToken {
@@ -528,7 +529,7 @@ model RefreshToken {
 
   @@index([userId, familyId])
   @@index([expiresAt])
-  @@map("refresh_tokens")
+  @@map("seg_refresh_tokens")
 }
 
 model EmailLoginCode {
@@ -549,7 +550,7 @@ model EmailLoginCode {
 
   @@index([email, purpose, expiresAt])
   @@index([userId])
-  @@map("email_login_codes")
+  @@map("seg_codigos_otp")
 }
 
 model PublicRegistrationRequest {
@@ -577,7 +578,7 @@ model PublicRegistrationRequest {
 
   @@index([email, status])
   @@index([reviewedById])
-  @@map("solicitudes_registro_publico")
+  @@map("seg_solicitudes_registro")
 }
 
 // -----------------------------------------------------------------------------
@@ -604,7 +605,7 @@ model AcademicYear {
   finalGrades      FinalSubjectGrade[]
   feeConcepts      FeeConcept[]
 
-  @@map("anios_lectivos")
+  @@map("aca_anios_lectivos")
 }
 
 model Campus {
@@ -626,7 +627,7 @@ model Campus {
   groups    AcademicGroup[]
   userRoles UserRole[]
 
-  @@map("sedes")
+  @@map("aca_sedes")
 }
 
 model Shift {
@@ -643,7 +644,7 @@ model Shift {
 
   groups AcademicGroup[]
 
-  @@map("jornadas")
+  @@map("aca_jornadas")
 }
 
 model GradeLevel {
@@ -667,7 +668,7 @@ model GradeLevel {
   curriculumPlans CurriculumPlan[]
 
   @@index([sortOrder])
-  @@map("grados")
+  @@map("aca_grados")
 }
 
 model AcademicGroup {
@@ -701,7 +702,7 @@ model AcademicGroup {
   @@index([shiftId])
   @@index([gradeLevelId])
   @@index([homeroomTeacherId])
-  @@map("grupos")
+  @@map("aca_grupos")
 }
 
 model Area {
@@ -717,7 +718,7 @@ model Area {
 
   subjects Subject[]
 
-  @@map("areas")
+  @@map("aca_areas")
 }
 
 model Subject {
@@ -741,7 +742,7 @@ model Subject {
   attendanceRecords  AttendanceRecord[]
 
   @@index([areaId])
-  @@map("asignaturas")
+  @@map("aca_asignaturas")
 }
 
 model CurriculumPlan {
@@ -763,7 +764,7 @@ model CurriculumPlan {
   @@unique([academicYearId, gradeLevelId, subjectId])
   @@index([gradeLevelId])
   @@index([subjectId])
-  @@map("mallas_curriculares")
+  @@map("aca_mallas_curriculares")
 }
 
 model TeacherProfile {
@@ -782,7 +783,7 @@ model TeacherProfile {
   homeroomGroups     AcademicGroup[]     @relation("GroupHomeroomTeacher")
   teacherAssignments TeacherAssignment[]
 
-  @@map("docentes")
+  @@map("aca_docentes")
 }
 
 model TeacherAssignment {
@@ -805,7 +806,7 @@ model TeacherAssignment {
   @@unique([academicGroupId, subjectId, teacherId])
   @@index([teacherId, isActive])
   @@index([subjectId])
-  @@map("carga_academica_docente")
+  @@map("aca_carga_docente")
 }
 
 // -----------------------------------------------------------------------------
@@ -858,7 +859,7 @@ model Student {
 
   @@unique([documentType, documentNumber])
   @@index([lastName, firstName])
-  @@map("estudiantes")
+  @@map("est_estudiantes")
 }
 
 model Guardian {
@@ -883,7 +884,7 @@ model Guardian {
 
   @@unique([documentType, documentNumber])
   @@index([email])
-  @@map("acudientes")
+  @@map("est_acudientes")
 }
 
 model StudentGuardian {
@@ -900,7 +901,7 @@ model StudentGuardian {
 
   @@unique([studentId, guardianId])
   @@index([guardianId])
-  @@map("estudiante_acudientes")
+  @@map("est_estudiante_acudientes")
 }
 
 model WithdrawalCauseCatalog {
@@ -913,7 +914,7 @@ model WithdrawalCauseCatalog {
 
   enrollments Enrollment[]
 
-  @@map("catalogo_causas_retiro_simpade")
+  @@map("est_causas_retiro_simpade")
 }
 
 model Enrollment {
@@ -954,7 +955,7 @@ model Enrollment {
   @@index([academicGroupId, status])
   @@index([academicYearId, status])
   @@index([withdrawalCauseId])
-  @@map("matriculas")
+  @@map("est_matriculas")
 }
 
 model SimpadeProfile {
@@ -982,7 +983,7 @@ model SimpadeProfile {
   enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
 
   @@index([riskLevel])
-  @@map("perfiles_simpade")
+  @@map("est_perfiles_simpade")
 }
 
 // -----------------------------------------------------------------------------
@@ -1010,7 +1011,7 @@ model GradingScaleConfig {
   performanceLevels    PerformanceLevel[]
   evaluationComponents EvaluationComponent[]
 
-  @@map("configuracion_escala_5d")
+  @@map("eva_escalas_5d")
 }
 
 model PerformanceLevel {
@@ -1030,7 +1031,7 @@ model PerformanceLevel {
 
   @@unique([scaleConfigId, code])
   @@index([scaleConfigId, sortOrder])
-  @@map("niveles_desempeno_5d")
+  @@map("eva_desempenos_5d")
 }
 
 model EvaluationComponent {
@@ -1045,7 +1046,7 @@ model EvaluationComponent {
   activities  GradeActivity[]
 
   @@unique([scaleConfigId, code])
-  @@map("componentes_evaluacion_5d")
+  @@map("eva_componentes_5d")
 }
 
 model AcademicPeriod {
@@ -1072,7 +1073,7 @@ model AcademicPeriod {
 
   @@unique([academicYearId, periodNumber])
   @@index([status, gradeEntryOpensAt, gradeEntryClosesAt])
-  @@map("periodos_academicos")
+  @@map("eva_periodos")
 }
 
 model AchievementIndicator {
@@ -1090,7 +1091,7 @@ model AchievementIndicator {
 
   @@unique([academicPeriodId, subjectId, code])
   @@index([subjectId])
-  @@map("logros_indicadores")
+  @@map("eva_logros")
 }
 
 model GradeActivity {
@@ -1115,7 +1116,7 @@ model GradeActivity {
   @@index([teacherAssignmentId, academicPeriodId])
   @@index([academicPeriodId])
   @@index([evaluationComponentId])
-  @@map("actividades_evaluativas")
+  @@map("eva_actividades")
 }
 
 model ActivityScore {
@@ -1133,7 +1134,7 @@ model ActivityScore {
 
   @@unique([activityId, enrollmentId])
   @@index([enrollmentId])
-  @@map("notas_actividades")
+  @@map("eva_notas_actividades")
 }
 
 model PeriodSubjectGrade {
@@ -1165,7 +1166,7 @@ model PeriodSubjectGrade {
   @@index([academicPeriodId, subjectId])
   @@index([teacherAssignmentId])
   @@index([performanceLevelId])
-  @@map("calificaciones_periodo")
+  @@map("eva_calificaciones_periodo")
 }
 
 model FinalSubjectGrade {
@@ -1190,7 +1191,7 @@ model FinalSubjectGrade {
   @@unique([enrollmentId, subjectId, academicYearId])
   @@index([academicYearId, subjectId])
   @@index([performanceLevelId])
-  @@map("calificaciones_finales_anio")
+  @@map("eva_calificaciones_finales")
 }
 
 model AttendanceRecord {
@@ -1219,7 +1220,7 @@ model AttendanceRecord {
   @@index([academicPeriodId])
   @@index([subjectId])
   @@index([excuseFileId])
-  @@map("asistencias")
+  @@map("asi_asistencias")
 }
 
 // -----------------------------------------------------------------------------
@@ -1256,7 +1257,7 @@ model StudentObserverEntry {
   @@index([studentId, occurredAt])
   @@index([authorUserId])
   @@index([situationType, isConfidential])
-  @@map("observador_estudiante")
+  @@map("cnv_observador")
 }
 
 model CounselingPiarRecord {
@@ -1287,7 +1288,7 @@ model CounselingPiarRecord {
   @@index([studentId, recordKind, academicYearCode])
   @@index([authorUserId])
   @@index([attachmentFileId])
-  @@map("fichas_orientacion_piar")
+  @@map("cnv_fichas_orientacion_piar")
 }
 
 model SensitiveDataAccessLog {
@@ -1305,7 +1306,7 @@ model SensitiveDataAccessLog {
 
   @@index([resourceType, resourceId])
   @@index([userId, accessedAt])
-  @@map("accesos_datos_sensibles")
+  @@map("aud_datos_sensibles")
 }
 
 // -----------------------------------------------------------------------------
@@ -1325,7 +1326,7 @@ model TenantTemplateSelection {
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
 
-  @@map("configuracion_plantillas_colegio")
+  @@map("cfg_plantillas")
 }
 
 model IssuedDocument {
@@ -1348,7 +1349,7 @@ model IssuedDocument {
   @@index([studentId, documentKind])
   @@index([fileId])
   @@index([issuedById])
-  @@map("documentos_emitidos")
+  @@map("doc_emitidos")
 }
 
 model SimatSimpadeSyncJob {
@@ -1375,7 +1376,7 @@ model SimatSimpadeSyncJob {
   @@index([requestedById])
   @@index([sourceFileId])
   @@index([outputFileId])
-  @@map("trabajos_sync_simat_simpade")
+  @@map("syn_simat_simpade_trabajos")
 }
 
 // -----------------------------------------------------------------------------
@@ -1398,7 +1399,7 @@ model FeeConcept {
   invoices     StudentInvoice[]
 
   @@index([academicYearId])
-  @@map("conceptos_cobro")
+  @@map("fin_conceptos_cobro")
 }
 
 model StudentInvoice {
@@ -1422,7 +1423,7 @@ model StudentInvoice {
 
   @@index([studentId, status])
   @@index([feeConceptId])
-  @@map("facturas_estudiante")
+  @@map("fin_facturas")
 }
 
 model PaymentTransaction {
@@ -1441,7 +1442,7 @@ model PaymentTransaction {
   invoice StudentInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
 
   @@index([invoiceId, status])
-  @@map("transacciones_pago")
+  @@map("fin_pagos")
 }
 
 model StoredFile {
@@ -1474,7 +1475,7 @@ model StoredFile {
 
   @@index([uploadedById])
   @@index([visibility])
-  @@map("archivos_almacenados")
+  @@map("doc_archivos")
 }
 
 model AuditLog {
@@ -1495,5 +1496,5 @@ model AuditLog {
   @@index([actorId, createdAt])
   @@index([entityType, entityId])
   @@index([createdAt])
-  @@map("auditoria")
+  @@map("aud_eventos")
 }
