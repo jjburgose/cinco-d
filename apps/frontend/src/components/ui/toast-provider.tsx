@@ -4,6 +4,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useMemo,
   useState,
   type ReactNode,
 } from 'react';
@@ -110,8 +111,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     [toast],
   );
 
+  const contextValue = useMemo(
+    () => ({ toast, success, error, warning, info, dismiss }),
+    [toast, success, error, warning, info, dismiss],
+  );
+
   return (
-    <ToastContext.Provider value={{ toast, success, error, warning, info, dismiss }}>
+    <ToastContext.Provider value={contextValue}>
       {children}
 
       {/* Contenedor fijo en esquina superior derecha */}

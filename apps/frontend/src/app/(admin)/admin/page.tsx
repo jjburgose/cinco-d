@@ -269,7 +269,8 @@ export default function SchoolAdminDashboardPage() {
       }
     }
     void init();
-  }, [tenantToken, setTenantSession, loadAll, router, toast]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenantToken, setTenantSession, loadAll, router]);
 
   async function saveSchoolConfig(e: FormEvent) {
     e.preventDefault();

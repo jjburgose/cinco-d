@@ -155,7 +155,8 @@ export default function SuperAdminConsolePage() {
       }
     }
     void init();
-  }, [superAdminToken, setSuperAdminSession, loadData, router, toast]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [superAdminToken, setSuperAdminSession, loadData, router]);
 
   async function handleProvision(e: FormEvent) {
     e.preventDefault();

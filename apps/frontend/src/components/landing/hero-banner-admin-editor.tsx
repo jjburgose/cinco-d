@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -47,8 +47,14 @@ export function HeroBannerAdminEditor({
   const [errors, setErrors] = useState<FieldErrors>({});
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const lastSyncedJsonRef = useRef<string>(JSON.stringify(initialConfig ?? {}));
 
   useEffect(() => {
+    const incomingJson = JSON.stringify(initialConfig ?? {});
+    if (incomingJson === lastSyncedJsonRef.current) {
+      return;
+    }
+    lastSyncedJsonRef.current = incomingJson;
     setAutoPlayIntervalSec(Number(initialConfig.autoPlayIntervalSec) || 5);
     setBannerHeight(initialConfig.bannerHeight ?? 'compact');
     setShowArrows(initialConfig.showArrows !== false);
@@ -94,10 +100,28 @@ export function HeroBannerAdminEditor({
           overlayOpacity: 0.45,
         });
       }
-      setSlides((prev) => [...prev, ...createdSlides]);
+      const nextSlides = [...slides, ...createdSlides];
+      setSlides(nextSlides);
+
+      // Persistir inmediatamente en HERO.configJson para que las imágenes cargadas nunca se pierdan
+      const nextConfig: HeroCarouselConfig = {
+        autoPlayIntervalSec: Math.max(2, Math.min(30, Number(autoPlayIntervalSec) || 5)),
+        bannerHeight,
+        showArrows,
+        showDots,
+        slides: nextSlides,
+      };
+      lastSyncedJsonRef.current = JSON.stringify(nextConfig);
+      await apiFetch('/api/admin/landing/modules/HERO', {
+        method: 'PATCH',
+        token,
+        body: { configJson: nextConfig },
+      });
+      await onSaved();
+
       toast.success(
-        `${createdSlides.length} imagen(es) cargada(s)`,
-        'Edita los textos superpuestos y pulsa "Guardar Banner" para publicar.',
+        `${createdSlides.length} imagen(es) cargada(s) y guardada(s)`,
+        'Ahora puedes personalizar los textos sobre cada imagen y pulsar "Guardar Banner".',
       );
       e.target.value = '';
     } catch (err) {
@@ -202,6 +226,7 @@ export function HeroBannerAdminEditor({
         showDots,
         slides,
       };
+      lastSyncedJsonRef.current = JSON.stringify(configJson);
       await apiFetch('/api/admin/landing/modules/HERO', {
         method: 'PATCH',
         token,
