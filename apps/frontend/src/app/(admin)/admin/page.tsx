@@ -961,7 +961,7 @@ export default function SchoolAdminDashboardPage() {
   const sidebarGroups: SidebarAccordionGroup[] = [
     {
       id: 'overview',
-      label: 'Inicio',
+      label: 'Dashboard',
       icon: LayoutDashboard,
       defaultOpen: true,
       items: [
@@ -973,10 +973,23 @@ export default function SchoolAdminDashboardPage() {
       ],
     },
     {
+      id: 'academic_roadmap',
+      label: 'Gestión Académica 5D',
+      icon: GraduationCap,
+      defaultOpen: true,
+      items: [
+        { id: 'ACADEMIC_STRUCTURE', label: 'Estructura y Grupos', icon: BookOpen },
+        { id: 'ACADEMIC_CURRICULUM', label: 'Áreas, Malla y Carga', icon: ClipboardList },
+        { id: 'ACADEMIC_ENROLLMENTS', label: 'Estudiantes y Matrículas', icon: UserPlus },
+        { id: 'f5', label: 'Motor Calificaciones 5D', icon: Award, disabled: true, disabledLabel: 'Fase 5' },
+        { id: 'f6', label: 'Plantillas y Boletines PDF', icon: FileSpreadsheet, disabled: true, disabledLabel: 'Fase 6' },
+      ],
+    },
+    {
       id: 'institution',
       label: 'Institución y Sedes',
       icon: Building2,
-      defaultOpen: true,
+      defaultOpen: false,
       items: [
         { id: 'INSTITUTION', label: 'Datos de la Institución', icon: Landmark },
         {
@@ -991,7 +1004,7 @@ export default function SchoolAdminDashboardPage() {
       id: 'portal',
       label: 'Portal Público Web',
       icon: Globe,
-      defaultOpen: true,
+      defaultOpen: false,
       items: [
         { id: 'WEB_DESIGN', label: 'Diseño Web y Pie de Página', icon: Palette },
         { id: 'LANDING_HERO', label: 'Banner y Secciones', icon: LayoutTemplate },
@@ -1007,7 +1020,7 @@ export default function SchoolAdminDashboardPage() {
       id: 'security',
       label: 'Seguridad y Comunidad',
       icon: Shield,
-      defaultOpen: true,
+      defaultOpen: false,
       items: [
         { id: 'MODULES', label: 'Módulos (Feature Flags)', icon: Layers },
         { id: 'ACCESS', label: 'Política de Acceso', icon: Lock },
@@ -1017,19 +1030,6 @@ export default function SchoolAdminDashboardPage() {
           icon: Users,
           badgeCount: pendingRegistrationsCount,
         },
-      ],
-    },
-    {
-      id: 'academic_roadmap',
-      label: 'Gestión Académica 5D',
-      icon: GraduationCap,
-      defaultOpen: true,
-      items: [
-        { id: 'ACADEMIC_STRUCTURE', label: 'Estructura y Grupos', icon: BookOpen },
-        { id: 'ACADEMIC_CURRICULUM', label: 'Áreas, Malla y Carga', icon: ClipboardList },
-        { id: 'ACADEMIC_ENROLLMENTS', label: 'Estudiantes y Matrículas', icon: UserPlus },
-        { id: 'f5', label: 'Motor Calificaciones 5D', icon: Award, disabled: true, disabledLabel: 'Fase 5' },
-        { id: 'f6', label: 'Plantillas y Boletines PDF', icon: FileSpreadsheet, disabled: true, disabledLabel: 'Fase 6' },
       ],
     },
   ];

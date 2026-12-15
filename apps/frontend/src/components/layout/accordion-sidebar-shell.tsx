@@ -1,7 +1,15 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, Menu, X, type LucideIcon } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
 import { NotificationBell } from '@/components/notifications/notification-bell';
 
 export interface SidebarNavItem {
@@ -50,6 +58,7 @@ export function AccordionSidebarShell({
 }: AccordionSidebarShellProps) {
   const isDark = theme === 'dark';
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [desktopOpen, setDesktopOpen] = useState(true);
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {};
@@ -58,6 +67,27 @@ export function AccordionSidebarShell({
     }
     return init;
   });
+
+  // Abrir automáticamente el grupo acordeón correspondiente solo cuando cambia el módulo activo
+  const prevActiveIdRef = useRef(activeItemId);
+  useEffect(() => {
+    if (prevActiveIdRef.current === activeItemId) return;
+    prevActiveIdRef.current = activeItemId;
+    const ownerGroup = groups.find((g) => g.items.some((it) => it.id === activeItemId));
+    if (ownerGroup) {
+      setOpenGroups((prev) => (prev[ownerGroup.id] ? prev : { ...prev, [ownerGroup.id]: true }));
+    }
+  }, [activeItemId, groups]);
+
+  const activeBreadcrumb = useMemo(() => {
+    for (const g of groups) {
+      const found = g.items.find((it) => it.id === activeItemId);
+      if (found) {
+        return { groupLabel: g.label, itemLabel: found.label, Icon: found.icon };
+      }
+    }
+    return null;
+  }, [groups, activeItemId]);
 
   function toggleGroup(groupId: string) {
     setOpenGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
@@ -68,42 +98,79 @@ export function AccordionSidebarShell({
     setMobileOpen(false);
   }
 
+  const sidebarBgClass = isDark ? 'bg-slate-950 text-slate-100' : 'bg-white text-slate-900';
+
   const sidebarContent = (
-    <div className="flex h-full flex-col">
-      {/* Encabezado de marca del menú izquierdo */}
+    <div className={`flex h-full flex-col ${sidebarBgClass}`}>
+      {/* Encabezado integrado al menú vertical (mismo fondo del menú + alto contraste) */}
       <div
-        className={`flex items-center gap-3 border-b px-4 py-4 ${
-          isDark ? 'border-slate-800 bg-slate-900' : 'border-white/10'
+        className={`flex h-16 shrink-0 items-center gap-3 border-b px-4 ${
+          isDark ? 'border-slate-800' : 'border-slate-200'
         }`}
-        style={
-          !isDark
-            ? { backgroundColor: 'var(--brand-header-bg)', color: 'var(--brand-header-text)' }
-            : undefined
-        }
       >
         {brandLogoUrl ? (
           <img
             src={brandLogoUrl}
             alt={brandTitle}
-            className="h-9 w-9 shrink-0 rounded-lg bg-white object-contain p-1"
+            className={`h-10 w-10 shrink-0 rounded-xl border object-contain p-1 shadow-xs ${
+              isDark ? 'border-slate-700 bg-white' : 'border-slate-200 bg-white'
+            }`}
           />
         ) : (
           <div
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm font-extrabold text-white"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold text-white shadow-xs"
             style={{ backgroundColor: isDark ? '#2563EB' : 'var(--brand-primary)' }}
           >
             {brandBadge}
           </div>
         )}
+
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-bold leading-tight">{brandTitle}</p>
-          {brandSubtitle && <p className="truncate text-[11px] opacity-75">{brandSubtitle}</p>}
+          <p
+            className={`truncate text-sm font-extrabold leading-tight ${
+              isDark ? 'text-white' : 'text-slate-900'
+            }`}
+            title={brandTitle}
+          >
+            {brandTitle}
+          </p>
+          {brandSubtitle && (
+            <p
+              className={`truncate text-[11px] font-medium ${
+                isDark ? 'text-slate-400' : 'text-slate-500'
+              }`}
+              title={brandSubtitle}
+            >
+              {brandSubtitle}
+            </p>
+          )}
         </div>
+
+        {/* Botón ocultar menú en desktop */}
+        <button
+          type="button"
+          onClick={() => setDesktopOpen(false)}
+          title="Ocultar menú lateral"
+          aria-label="Ocultar menú lateral"
+          className={`hidden shrink-0 rounded-lg border p-1.5 transition lg:inline-flex ${
+            isDark
+              ? 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:bg-slate-800 hover:text-white'
+              : 'border-slate-200 bg-slate-50/80 text-slate-600 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <PanelLeftClose className="h-4 w-4" />
+        </button>
+
+        {/* Botón cerrar drawer en móvil */}
         <button
           type="button"
           onClick={() => setMobileOpen(false)}
           aria-label="Cerrar menú lateral"
-          className="rounded-lg p-1 hover:bg-white/10 lg:hidden"
+          className={`rounded-lg p-1.5 transition lg:hidden ${
+            isDark
+              ? 'text-slate-400 hover:bg-slate-800 hover:text-white'
+              : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
+          }`}
         >
           <X className="h-4 w-4" />
         </button>
@@ -115,37 +182,55 @@ export function AccordionSidebarShell({
           const GroupIcon = group.icon;
           const isOpen = Boolean(openGroups[group.id]);
           const hasActiveChild = group.items.some((i) => i.id === activeItemId);
+          const groupBadgeTotal = group.items.reduce((acc, it) => acc + (it.badgeCount ?? 0), 0);
 
           return (
             <div
               key={group.id}
-              className={`rounded-xl border ${
-                isDark ? 'border-slate-800 bg-slate-900/60' : 'border-slate-200 bg-white'
+              className={`rounded-xl border transition ${
+                isDark
+                  ? hasActiveChild
+                    ? 'border-slate-700 bg-slate-900/90'
+                    : 'border-slate-800 bg-slate-900/50'
+                  : hasActiveChild
+                    ? 'border-slate-300 bg-slate-50/80'
+                    : 'border-slate-200/80 bg-slate-50/40'
               }`}
             >
               <button
                 type="button"
                 onClick={() => toggleGroup(group.id)}
                 aria-expanded={isOpen}
-                className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-bold uppercase tracking-wide transition ${
+                className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-[11px] font-bold uppercase tracking-wide transition ${
                   isDark
                     ? hasActiveChild
                       ? 'text-blue-400 hover:bg-slate-800/80'
                       : 'text-slate-300 hover:bg-slate-800/80'
                     : hasActiveChild
-                      ? 'text-slate-900 hover:bg-slate-50'
-                      : 'text-slate-600 hover:bg-slate-50'
+                      ? 'text-slate-900 hover:bg-slate-100/80'
+                      : 'text-slate-600 hover:bg-slate-100/80'
                 }`}
               >
-                <span className="flex items-center gap-2">
+                <span className="flex min-w-0 items-center gap-2">
                   <GroupIcon className="h-4 w-4 shrink-0" />
-                  <span>{group.label}</span>
+                  <span className="truncate">{group.label}</span>
                 </span>
-                {isOpen ? (
-                  <ChevronDown className="h-4 w-4 shrink-0 opacity-70" />
-                ) : (
-                  <ChevronRight className="h-4 w-4 shrink-0 opacity-70" />
-                )}
+                <span className="flex shrink-0 items-center gap-1.5">
+                  {!isOpen && groupBadgeTotal > 0 && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                        isDark ? 'bg-slate-800 text-slate-300' : 'bg-slate-200/90 text-slate-700'
+                      }`}
+                    >
+                      {groupBadgeTotal}
+                    </span>
+                  )}
+                  {isOpen ? (
+                    <ChevronDown className="h-4 w-4 opacity-70" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 opacity-70" />
+                  )}
+                </span>
               </button>
 
               {isOpen && (
@@ -171,7 +256,7 @@ export function AccordionSidebarShell({
                                 : 'font-semibold text-white shadow-sm'
                               : isDark
                                 ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                                : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                                : 'text-slate-700 hover:bg-white hover:text-slate-900'
                         }`}
                         style={
                           isActive && !isDark
@@ -211,20 +296,24 @@ export function AccordionSidebarShell({
     </div>
   );
 
+  const ActiveIcon = activeBreadcrumb?.Icon;
+
   return (
     <div
       className={`flex min-h-screen ${
         isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
       }`}
     >
-      {/* Sidebar fijo izquierdo en desktop */}
-      <aside
-        className={`hidden w-72 shrink-0 border-r lg:block ${
-          isDark ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-slate-50/70'
-        }`}
-      >
-        <div className="sticky top-0 h-screen">{sidebarContent}</div>
-      </aside>
+      {/* Sidebar fijo izquierdo en desktop (colapsable) */}
+      {desktopOpen && (
+        <aside
+          className={`hidden w-72 shrink-0 border-r lg:block ${
+            isDark ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-white'
+          }`}
+        >
+          <div className="sticky top-0 h-screen">{sidebarContent}</div>
+        </aside>
+      )}
 
       {/* Drawer móvil */}
       {mobileOpen && (
@@ -235,7 +324,7 @@ export function AccordionSidebarShell({
           />
           <aside
             className={`relative z-50 w-72 max-w-[85vw] shadow-2xl ${
-              isDark ? 'bg-slate-950' : 'bg-slate-50'
+              isDark ? 'bg-slate-950' : 'bg-white'
             }`}
           >
             {sidebarContent}
@@ -246,11 +335,12 @@ export function AccordionSidebarShell({
       {/* Área principal */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header
-          className={`sticky top-0 z-20 flex items-center justify-between gap-4 border-b px-4 py-3 sm:px-6 ${
+          className={`sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b px-4 sm:px-6 ${
             isDark ? 'border-slate-800 bg-slate-900/95' : 'border-slate-200 bg-white/95'
           } backdrop-blur`}
         >
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            {/* Botón móvil */}
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
@@ -263,23 +353,82 @@ export function AccordionSidebarShell({
             >
               <Menu className="h-4 w-4" />
             </button>
-            <div>
-              <p className="text-sm font-bold leading-tight">{brandTitle}</p>
-              {brandSubtitle && (
-                <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                  {brandSubtitle}
-                </p>
+
+            {/* Botón desktop para mostrar el menú cuando está oculto */}
+            {!desktopOpen && (
+              <button
+                type="button"
+                onClick={() => setDesktopOpen(true)}
+                title="Mostrar menú lateral"
+                aria-label="Mostrar menú lateral"
+                className={`hidden items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition lg:inline-flex ${
+                  isDark
+                    ? 'border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+                <span>Menú</span>
+              </button>
+            )}
+
+            {/* Identidad compacta SOLO cuando el menú está oculto en desktop o en móvil */}
+            <div className={`flex min-w-0 items-center gap-2.5 ${desktopOpen ? 'lg:hidden' : ''}`}>
+              {brandLogoUrl ? (
+                <img
+                  src={brandLogoUrl}
+                  alt={brandTitle}
+                  className="h-8 w-8 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                />
+              ) : (
+                <div
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold text-white"
+                  style={{ backgroundColor: isDark ? '#2563EB' : 'var(--brand-primary)' }}
+                >
+                  {brandBadge}
+                </div>
               )}
+              <span className="truncate text-sm font-bold">{brandTitle}</span>
             </div>
+
+            {/* Miga de pan del módulo activo (sin duplicar nombre del colegio cuando el menú está visible) */}
+            {activeBreadcrumb && (
+              <div
+                className={`hidden min-w-0 items-center gap-2 text-xs sm:flex ${
+                  !desktopOpen
+                    ? isDark
+                      ? 'border-l border-slate-700 pl-3'
+                      : 'border-l border-slate-200 pl-3'
+                    : ''
+                }`}
+              >
+                {ActiveIcon && (
+                  <ActiveIcon
+                    className={`h-4 w-4 shrink-0 ${
+                      isDark ? 'text-blue-400' : 'text-slate-500'
+                    }`}
+                  />
+                )}
+                <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>
+                  {activeBreadcrumb.groupLabel}
+                </span>
+                <span className={isDark ? 'text-slate-600' : 'text-slate-300'}>/</span>
+                <span
+                  className={`truncate font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}
+                >
+                  {activeBreadcrumb.itemLabel}
+                </span>
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {!isDark && <NotificationBell onNavigateTarget={onNotificationNavigate} />}
             {headerActions}
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">{children}</main>
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">{children}</main>
       </div>
     </div>
   );
