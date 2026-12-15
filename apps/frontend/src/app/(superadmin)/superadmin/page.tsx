@@ -24,6 +24,7 @@ import {
   AccordionSidebarShell,
   type SidebarAccordionGroup,
 } from '@/components/layout/accordion-sidebar-shell';
+import { DataTable } from '@/components/ui/data-table';
 import {
   FormField,
   extractFieldErrors,
@@ -333,63 +334,86 @@ export default function SuperAdminConsolePage() {
             </button>
           </div>
 
-          <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-800 text-slate-400">
-                <tr>
-                  <th className="px-4 py-3">Colegio</th>
-                  <th className="px-4 py-3">Subdominio / BD</th>
-                  <th className="px-4 py-3">Preset</th>
-                  <th className="px-4 py-3">Estado</th>
-                  <th className="px-4 py-3">Acciones</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800">
-                {tenants.map((t) => (
-                  <tr key={t.id}>
-                    <td className="px-4 py-3">
-                      <p className="font-semibold text-white">{t.name}</p>
-                      <p className="text-slate-400">{t.contactEmail}</p>
-                    </td>
-                    <td className="px-4 py-3 font-mono">
-                      <a
-                        href={`http://${t.subdomain}.localhost:3100/`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-blue-400 hover:underline"
-                      >
-                        {t.subdomain}.localhost:3100
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                      <p className="text-slate-500">{t.dbName}</p>
-                    </td>
-                    <td className="px-4 py-3">{t.normativePreset}</td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 font-semibold ${
-                          t.status === 'ACTIVE'
-                            ? 'bg-emerald-950 text-emerald-300'
-                            : 'bg-amber-950 text-amber-300'
-                        }`}
-                      >
-                        {t.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <button
-                        type="button"
-                        onClick={() => toggleStatus(t)}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-3 py-1 text-xs font-medium hover:bg-slate-800"
-                      >
-                        <Power className="h-3.5 w-3.5" />
-                        {t.status === 'ACTIVE' ? 'Suspender' : 'Activar'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            dark
+            title="Colegios e Instancias Multi-Tenant"
+            exportFilename="colegios_cincod"
+            schoolName="CINCO D SaaS"
+            data={tenants}
+            getRowKey={(t) => t.id}
+            defaultPageSize={10}
+            searchPlaceholder="Buscar por colegio, subdominio, BD o preset..."
+            emptyMessage="No hay colegios registrados."
+            columns={[
+              {
+                key: 'school',
+                header: 'Colegio',
+                render: (t) => (
+                  <div>
+                    <p className="font-semibold text-white">{t.name}</p>
+                    <p className="text-slate-400">{t.contactEmail}</p>
+                  </div>
+                ),
+                exportValue: (t) => `${t.name} (${t.contactEmail ?? ''})`,
+              },
+              {
+                key: 'db',
+                header: 'Subdominio / BD',
+                render: (t) => (
+                  <div className="font-mono">
+                    <a
+                      href={`http://${t.subdomain}.localhost:3100/`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-blue-400 hover:underline"
+                    >
+                      {t.subdomain}.localhost:3100
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                    <p className="text-slate-500">{t.dbName}</p>
+                  </div>
+                ),
+                exportValue: (t) => `${t.subdomain} | ${t.dbName}`,
+              },
+              {
+                key: 'preset',
+                header: 'Preset',
+                render: (t) => t.normativePreset,
+                exportValue: (t) => t.normativePreset,
+              },
+              {
+                key: 'status',
+                header: 'Estado',
+                render: (t) => (
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                      t.status === 'ACTIVE'
+                        ? 'bg-emerald-950 text-emerald-300'
+                        : 'bg-amber-950 text-amber-300'
+                    }`}
+                  >
+                    {t.status}
+                  </span>
+                ),
+                exportValue: (t) => t.status,
+              },
+              {
+                key: 'actions',
+                header: 'Acciones',
+                excludeFromExport: true,
+                render: (t) => (
+                  <button
+                    type="button"
+                    onClick={() => toggleStatus(t)}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-3 py-1 text-xs font-medium hover:bg-slate-800"
+                  >
+                    <Power className="h-3.5 w-3.5" />
+                    {t.status === 'ACTIVE' ? 'Suspender' : 'Activar'}
+                  </button>
+                ),
+              },
+            ]}
+          />
         </div>
       )}
 
@@ -569,20 +593,48 @@ export default function SuperAdminConsolePage() {
       )}
 
       {section === 'MODULES' && (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {modules.map((m) => (
-            <div key={m.id} className="rounded-xl border border-slate-800 bg-slate-900 p-4">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-mono text-blue-400">{m.code}</span>
-                <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">{m.minPlan}</span>
-              </div>
-              <p className="mt-2 font-semibold text-white">{m.name}</p>
-              <p className="mt-1 text-xs text-slate-400">
-                Categoría: {m.category} {m.isCore ? '· Core' : ''}
-              </p>
-            </div>
-          ))}
-        </div>
+        <DataTable
+          dark
+          title="Catálogo Global de Módulos"
+          exportFilename="modulos_globales"
+          schoolName="CINCO D SaaS"
+          data={modules}
+          getRowKey={(m) => m.id}
+          defaultPageSize={10}
+          searchPlaceholder="Buscar por código, nombre, categoría o plan..."
+          columns={[
+            {
+              key: 'code',
+              header: 'Código',
+              render: (m) => <span className="font-mono text-blue-400">{m.code}</span>,
+              exportValue: (m) => m.code,
+            },
+            {
+              key: 'name',
+              header: 'Nombre',
+              render: (m) => <span className="font-semibold text-white">{m.name}</span>,
+              exportValue: (m) => m.name,
+            },
+            {
+              key: 'category',
+              header: 'Categoría',
+              render: (m) => m.category,
+              exportValue: (m) => m.category,
+            },
+            {
+              key: 'minPlan',
+              header: 'Plan Mínimo',
+              render: (m) => <span className="rounded bg-slate-800 px-2 py-0.5">{m.minPlan}</span>,
+              exportValue: (m) => m.minPlan,
+            },
+            {
+              key: 'core',
+              header: 'Core',
+              render: (m) => (m.isCore ? 'Sí' : 'Opcional'),
+              exportValue: (m) => (m.isCore ? 'Sí' : 'Opcional'),
+            },
+          ]}
+        />
       )}
 
       {section === 'TEMPLATES' && (
@@ -610,30 +662,62 @@ export default function SuperAdminConsolePage() {
       )}
 
       {section === 'MIGRATIONS' && (
-        <div className="space-y-4">
-          {migrations.map((run) => (
-            <div key={run.id} className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="font-mono text-xs text-blue-400">{run.targetVersion}</p>
-                  <p className="text-xs text-slate-400">
-                    {new Date(run.startedAt).toLocaleString()} · {run.successCount}/{run.totalTenants} exitosos
-                  </p>
-                </div>
-                <span className="rounded-full bg-emerald-950 px-3 py-1 text-xs font-semibold text-emerald-300">
-                  {run.status}
+        <DataTable
+          dark
+          title="Historial de Migraciones Multi-Tenant"
+          exportFilename="migraciones_cincod"
+          schoolName="CINCO D SaaS"
+          data={migrations}
+          getRowKey={(r) => r.id}
+          defaultPageSize={10}
+          searchPlaceholder="Buscar por versión, estado o BD..."
+          emptyMessage="No hay ejecuciones de migración registradas."
+          columns={[
+            {
+              key: 'version',
+              header: 'Versión',
+              render: (r) => <span className="font-mono text-blue-400">{r.targetVersion}</span>,
+              exportValue: (r) => r.targetVersion,
+            },
+            {
+              key: 'date',
+              header: 'Fecha',
+              render: (r) => new Date(r.startedAt).toLocaleString(),
+              exportValue: (r) => new Date(r.startedAt).toISOString(),
+            },
+            {
+              key: 'summary',
+              header: 'Colegios',
+              render: (r) => `${r.successCount}/${r.totalTenants} exitosos`,
+              exportValue: (r) => `${r.successCount}/${r.totalTenants}`,
+            },
+            {
+              key: 'status',
+              header: 'Estado',
+              render: (r) => (
+                <span className="rounded-full bg-emerald-950 px-2.5 py-0.5 font-semibold text-emerald-300">
+                  {r.status}
                 </span>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {run.tenantResults.map((r) => (
-                  <span key={r.id} className="rounded bg-slate-800 px-2.5 py-1 font-mono text-xs">
-                    {r.tenant.dbName}: {r.status} ({r.durationMs ?? 0}ms)
-                  </span>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
+              ),
+              exportValue: (r) => r.status,
+            },
+            {
+              key: 'details',
+              header: 'Detalle BDs',
+              render: (r) => (
+                <div className="flex flex-wrap gap-1.5">
+                  {r.tenantResults.map((res) => (
+                    <span key={res.id} className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px]">
+                      {res.tenant.dbName}: {res.status} ({res.durationMs ?? 0}ms)
+                    </span>
+                  ))}
+                </div>
+              ),
+              exportValue: (r) =>
+                r.tenantResults.map((x) => `${x.tenant.dbName}:${x.status}(${x.durationMs ?? 0}ms)`).join('; '),
+            },
+          ]}
+        />
       )}
     </AccordionSidebarShell>
   );

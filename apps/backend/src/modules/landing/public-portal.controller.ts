@@ -112,46 +112,124 @@ export class PublicPortalController {
   }
 
   @Get('posts')
-  @ApiOperation({ summary: 'Lista noticias, eventos y comunicados públicos' })
-  async listPublicPosts(@Query('type') type?: string) {
+  @ApiOperation({ summary: 'Lista paginada de noticias, eventos y comunicados públicos' })
+  async listPublicPosts(
+    @Query('type') type?: string,
+    @Query('page') pageQuery?: string,
+    @Query('limit') limitQuery?: string,
+  ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    return prisma.landingPost.findMany({
-      where: {
-        isPublished: true,
-        deletedAt: null,
-        ...(type && ['NEWS', 'EVENT', 'ANNOUNCEMENT'].includes(type)
-          ? { postType: type as 'NEWS' | 'EVENT' | 'ANNOUNCEMENT' }
-          : {}),
-      },
-      orderBy: [{ isFeatured: 'desc' }, { publishedAt: 'desc' }],
-      take: 30,
-    });
+    const page = Math.max(1, Number(pageQuery) || 1);
+    const limit = Math.max(1, Math.min(50, Number(limitQuery) || 6));
+    const where = {
+      isPublished: true,
+      deletedAt: null,
+      ...(type && ['NEWS', 'EVENT', 'ANNOUNCEMENT'].includes(type)
+        ? { postType: type as 'NEWS' | 'EVENT' | 'ANNOUNCEMENT' }
+        : {}),
+    };
+
+    const [total, items] = await Promise.all([
+      prisma.landingPost.count({ where }),
+      prisma.landingPost.findMany({
+        where,
+        orderBy: [{ isFeatured: 'desc' }, { publishedAt: 'desc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+    ]);
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    };
   }
 
   @Get('memories')
-  @ApiOperation({ summary: 'Lista memorias institucionales filtrables por año' })
-  async listPublicMemories(@Query('year') year?: string) {
+  @ApiOperation({ summary: 'Lista paginada de memorias institucionales filtrables por año' })
+  async listPublicMemories(
+    @Query('year') year?: string,
+    @Query('page') pageQuery?: string,
+    @Query('limit') limitQuery?: string,
+  ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const page = Math.max(1, Number(pageQuery) || 1);
+    const limit = Math.max(1, Math.min(50, Number(limitQuery) || 6));
     const parsedYear = year ? Number(year) : undefined;
-    return prisma.institutionalMemory.findMany({
-      where: {
-        isPublished: true,
-        deletedAt: null,
-        ...(parsedYear && !Number.isNaN(parsedYear) ? { year: parsedYear } : {}),
-      },
-      orderBy: [{ year: 'desc' }, { sortOrder: 'asc' }],
-    });
+    const where = {
+      isPublished: true,
+      deletedAt: null,
+      ...(parsedYear && !Number.isNaN(parsedYear) ? { year: parsedYear } : {}),
+    };
+
+    const [total, items, allYears] = await Promise.all([
+      prisma.institutionalMemory.count({ where }),
+      prisma.institutionalMemory.findMany({
+        where,
+        orderBy: [{ year: 'desc' }, { sortOrder: 'asc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      prisma.institutionalMemory.findMany({
+        where: { isPublished: true, deletedAt: null },
+        select: { year: true },
+        distinct: ['year'],
+        orderBy: { year: 'desc' },
+      }),
+    ]);
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      availableYears: allYears.map((y) => y.year),
+    };
   }
 
   @Get('documents')
-  @ApiOperation({ summary: 'Lista documentos públicos de transparencia (PEI, Manual, SIEE)' })
-  async listPublicDocuments() {
+  @ApiOperation({ summary: 'Lista paginada de documentos públicos de transparencia (PEI, Manual, SIEE)' })
+  async listPublicDocuments(
+    @Query('category') category?: string,
+    @Query('page') pageQuery?: string,
+    @Query('limit') limitQuery?: string,
+  ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    const docs = await prisma.institutionalDocument.findMany({
-      where: { isPublished: true, deletedAt: null },
-      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
-    });
-    return docs.map((d) => ({ ...d, downloadUrl: `/api/public/assets/${d.fileId}` }));
+    const page = Math.max(1, Number(pageQuery) || 1);
+    const limit = Math.max(1, Math.min(50, Number(limitQuery) || 6));
+    const where = {
+      isPublished: true,
+      deletedAt: null,
+      ...(category && category !== 'ALL' ? { category } : {}),
+    };
+
+    const [total, docs, allCats] = await Promise.all([
+      prisma.institutionalDocument.count({ where }),
+      prisma.institutionalDocument.findMany({
+        where,
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      prisma.institutionalDocument.findMany({
+        where: { isPublished: true, deletedAt: null },
+        select: { category: true },
+        distinct: ['category'],
+      }),
+    ]);
+
+    return {
+      items: docs.map((d) => ({ ...d, downloadUrl: `/api/public/assets/${d.fileId}` })),
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      availableCategories: allCats.map((c) => c.category),
+    };
   }
 
   @Post('pqrs')

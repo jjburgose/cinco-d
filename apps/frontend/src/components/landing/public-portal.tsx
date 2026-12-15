@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useEffect, useState } from 'react';
 import {
   BookOpen,
   Building2,
@@ -13,9 +14,53 @@ import {
 import { useBrand } from '@/components/branding/brand-provider';
 import { HeroCarousel, type HeroCarouselConfig } from '@/components/landing/hero-carousel';
 import { PublicShell } from '@/components/landing/public-shell';
+import { PublicPagination } from '@/components/ui/public-pagination';
+import { apiFetch } from '@/lib/api';
+
+interface PaginatedPost {
+  id: string;
+  postType: string;
+  slug: string;
+  title: string;
+  summary?: string | null;
+  bodyHtml: string;
+  eventLocation?: string | null;
+  publishedAt?: string | null;
+}
+
+interface PaginatedPostsResponse {
+  items: PaginatedPost[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
 
 export function PublicPortal() {
   const { bootstrap, isPlatformRoot, isLoading, error } = useBrand();
+  const [newsPage, setNewsPage] = useState(1);
+  const [postsState, setPostsState] = useState<PaginatedPostsResponse | null>(null);
+
+  const newsSection = bootstrap?.landingModules.find((m) => m.moduleKey === 'NEWS_EVENTS');
+  const newsPageSize = Math.max(
+    1,
+    Math.min(50, Number((newsSection?.configJson as { pageSize?: number } | undefined)?.pageSize) || 6),
+  );
+
+  useEffect(() => {
+    if (!bootstrap || !newsSection) return;
+    let active = true;
+    apiFetch<PaginatedPostsResponse>(
+      `/api/public/posts?page=${newsPage}&limit=${newsPageSize}`,
+    )
+      .then((res) => {
+        if (active) setPostsState(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [bootstrap, newsSection, newsPage, newsPageSize]);
 
   if (isLoading) {
     return (
@@ -93,8 +138,12 @@ export function PublicPortal() {
 
   const school = bootstrap.schoolConfig;
   const allowRegister = Boolean(bootstrap.accessConfig?.allowPublicRegistration);
+  const visiblePosts = postsState ? postsState.items : bootstrap.recentPosts.slice(0, newsPageSize);
+  const totalPosts = postsState ? postsState.total : bootstrap.recentPosts.length;
+  const totalNewsPages = postsState
+    ? postsState.totalPages
+    : Math.max(1, Math.ceil(totalPosts / newsPageSize));
 
-  // Nota: ABOUT (/acerca), MEMORIES (/memorias), INSTITUTIONAL_DOCS (/documentos) y CONTACT_PQRS (/contacto) son páginas independientes enlazadas desde el menú y el pie de página.
   return (
     <PublicShell>
       {bootstrap.landingModules.map((section) => {
@@ -119,41 +168,59 @@ export function PublicPortal() {
           return (
             <section key={section.id} id="noticias" className="scroll-mt-16 bg-white py-14">
               <div className="mx-auto max-w-6xl px-6">
-                <div className="flex items-center gap-2">
-                  <Calendar className="h-5 w-5" style={{ color: 'var(--brand-secondary)' }} />
-                  <h2 className="text-2xl font-bold" style={{ color: 'var(--brand-primary)' }}>
-                    {section.title}
-                  </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Calendar className="h-5 w-5" style={{ color: 'var(--brand-secondary)' }} />
+                    <h2 className="text-2xl font-bold" style={{ color: 'var(--brand-primary)' }}>
+                      {section.title}
+                    </h2>
+                  </div>
+                  {totalPosts > 0 && (
+                    <span className="text-xs font-medium text-slate-500">
+                      {totalPosts} publicación(es) · {newsPageSize} por página
+                    </span>
+                  )}
                 </div>
-                {bootstrap.recentPosts.length === 0 ? (
+
+                {visiblePosts.length === 0 ? (
                   <p className="mt-4 text-sm text-slate-500">
                     Aún no hay noticias o eventos publicados. El administrador puede crearlos desde el panel.
                   </p>
                 ) : (
-                  <div className="mt-6 grid gap-6 md:grid-cols-3">
-                    {bootstrap.recentPosts.map((post) => (
-                      <article
-                        key={post.id}
-                        className="rounded-xl border border-slate-200 bg-slate-50 p-5 shadow-sm"
-                      >
-                        <span
-                          className="inline-block rounded px-2 py-0.5 text-xs font-semibold text-white"
-                          style={{ backgroundColor: 'var(--brand-secondary)' }}
+                  <>
+                    <div className="mt-6 grid gap-6 md:grid-cols-3">
+                      {visiblePosts.map((post) => (
+                        <article
+                          key={post.id}
+                          className="rounded-xl border border-slate-200 bg-slate-50 p-5 shadow-sm"
                         >
-                          {post.postType}
-                        </span>
-                        <h3 className="mt-3 font-bold text-slate-900">{post.title}</h3>
-                        <p className="mt-2 text-sm text-slate-600">
-                          {post.summary || post.bodyHtml.replace(/<[^>]+>/g, '').slice(0, 140)}
-                        </p>
-                        {post.eventLocation && (
-                          <p className="mt-3 text-xs font-medium text-slate-500">
-                            Lugar: {post.eventLocation}
+                          <span
+                            className="inline-block rounded px-2 py-0.5 text-xs font-semibold text-white"
+                            style={{ backgroundColor: 'var(--brand-secondary)' }}
+                          >
+                            {post.postType}
+                          </span>
+                          <h3 className="mt-3 font-bold text-slate-900">{post.title}</h3>
+                          <p className="mt-2 text-sm text-slate-600">
+                            {post.summary || post.bodyHtml.replace(/<[^>]+>/g, '').slice(0, 140)}
                           </p>
-                        )}
-                      </article>
-                    ))}
-                  </div>
+                          {post.eventLocation && (
+                            <p className="mt-3 text-xs font-medium text-slate-500">
+                              Lugar: {post.eventLocation}
+                            </p>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+
+                    <PublicPagination
+                      page={newsPage}
+                      totalPages={totalNewsPages}
+                      totalItems={totalPosts}
+                      pageSize={newsPageSize}
+                      onPageChange={setNewsPage}
+                    />
+                  </>
                 )}
               </div>
             </section>

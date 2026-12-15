@@ -52,6 +52,7 @@ import {
   AccordionSidebarShell,
   type SidebarAccordionGroup,
 } from '@/components/layout/accordion-sidebar-shell';
+import { DataTable } from '@/components/ui/data-table';
 import {
   FormField,
   extractFieldErrors,
@@ -637,6 +638,30 @@ export default function SchoolAdminDashboardPage() {
       toast.info('Documento retirado del portal público');
     } catch (err) {
       toast.error('Error eliminando documento', err instanceof Error ? err.message : '');
+    }
+  }
+
+  async function deleteLandingPost(id: string) {
+    if (!tenantToken) return;
+    try {
+      await apiFetch(`/api/admin/landing/posts/${id}`, { method: 'DELETE', token: tenantToken });
+      await loadAll(tenantToken);
+      await refreshBootstrap();
+      toast.info('Publicación eliminada');
+    } catch (err) {
+      toast.error('Error eliminando publicación', err instanceof Error ? err.message : '');
+    }
+  }
+
+  async function deleteLandingMemory(id: string) {
+    if (!tenantToken) return;
+    try {
+      await apiFetch(`/api/admin/landing/memories/${id}`, { method: 'DELETE', token: tenantToken });
+      await loadAll(tenantToken);
+      await refreshBootstrap();
+      toast.info('Memoria eliminada');
+    } catch (err) {
+      toast.error('Error eliminando memoria', err instanceof Error ? err.message : '');
     }
   }
 
@@ -1357,16 +1382,40 @@ export default function SchoolAdminDashboardPage() {
                       </p>
                       <p className="font-semibold text-slate-900">{sec.title}</p>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        defaultValue={sec.sortOrder}
-                        onBlur={(e) =>
-                          updateLandingSection(sec, { sortOrder: Number(e.target.value) })
-                        }
-                        className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
-                        title="Orden"
-                      />
+                    <div className="flex flex-wrap items-center gap-3">
+                      {['NEWS_EVENTS', 'MEMORIES', 'INSTITUTIONAL_DOCS'].includes(sec.moduleKey) && (
+                        <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                          <span className="font-medium">Elementos/pág:</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={50}
+                            defaultValue={
+                              Number((sec.configJson as { pageSize?: number } | undefined)?.pageSize) || 6
+                            }
+                            onBlur={(e) => {
+                              const parsed = Math.max(1, Math.min(50, Number(e.target.value) || 6));
+                              void updateLandingSection(sec, {
+                                configJson: { ...(sec.configJson ?? {}), pageSize: parsed },
+                              });
+                            }}
+                            className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                            title="Cantidad de elementos a mostrar por página en el portal público"
+                          />
+                        </label>
+                      )}
+                      <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                        <span className="font-medium">Orden:</span>
+                        <input
+                          type="number"
+                          defaultValue={sec.sortOrder}
+                          onBlur={(e) =>
+                            updateLandingSection(sec, { sortOrder: Number(e.target.value) })
+                          }
+                          className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                          title="Orden"
+                        />
+                      </label>
                       <button
                         type="button"
                         onClick={() => updateLandingSection(sec, { isEnabled: !sec.isEnabled })}
@@ -1426,130 +1475,237 @@ export default function SchoolAdminDashboardPage() {
           />
 
           {contentTab === 'POSTS' && (
-            <form noValidate onSubmit={createLandingPost} className="space-y-4">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <FormField label="Tipo de publicación">
-                  <select
-                    value={newPost.postType}
-                    onChange={(e) => setNewPost({ ...newPost, postType: e.target.value })}
-                    className={fieldInputClass(false)}
-                  >
-                    <option value="NEWS">Noticia</option>
-                    <option value="EVENT">Evento</option>
-                    <option value="ANNOUNCEMENT">Comunicado</option>
-                  </select>
-                </FormField>
+            <div className="space-y-6">
+              <form noValidate onSubmit={createLandingPost} className="space-y-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <FormField label="Tipo de publicación">
+                    <select
+                      value={newPost.postType}
+                      onChange={(e) => setNewPost({ ...newPost, postType: e.target.value })}
+                      className={fieldInputClass(false)}
+                    >
+                      <option value="NEWS">Noticia</option>
+                      <option value="EVENT">Evento</option>
+                      <option value="ANNOUNCEMENT">Comunicado</option>
+                    </select>
+                  </FormField>
 
-                <FormField label="Título" required error={postErrors.title}>
+                  <FormField label="Título" required error={postErrors.title}>
+                    <input
+                      placeholder="Ej. Inicio de clases Calendario A"
+                      value={newPost.title}
+                      onChange={(e) => {
+                        setNewPost({ ...newPost, title: e.target.value });
+                        setPostErrors((p) => ({ ...p, title: '' }));
+                      }}
+                      className={fieldInputClass(Boolean(postErrors.title))}
+                    />
+                  </FormField>
+                </div>
+
+                <FormField label="Resumen corto (opcional)">
                   <input
-                    placeholder="Ej. Inicio de clases Calendario A"
-                    value={newPost.title}
-                    onChange={(e) => {
-                      setNewPost({ ...newPost, title: e.target.value });
-                      setPostErrors((p) => ({ ...p, title: '' }));
-                    }}
-                    className={fieldInputClass(Boolean(postErrors.title))}
+                    value={newPost.summary}
+                    onChange={(e) => setNewPost({ ...newPost, summary: e.target.value })}
+                    className={fieldInputClass(false)}
                   />
                 </FormField>
-              </div>
 
-              <FormField label="Resumen corto (opcional)">
-                <input
-                  value={newPost.summary}
-                  onChange={(e) => setNewPost({ ...newPost, summary: e.target.value })}
-                  className={fieldInputClass(false)}
-                />
-              </FormField>
+                <FormField label="Contenido" required error={postErrors.bodyHtml}>
+                  <textarea
+                    rows={4}
+                    value={newPost.bodyHtml}
+                    onChange={(e) => {
+                      setNewPost({ ...newPost, bodyHtml: e.target.value });
+                      setPostErrors((p) => ({ ...p, bodyHtml: '' }));
+                    }}
+                    className={fieldInputClass(Boolean(postErrors.bodyHtml))}
+                  />
+                </FormField>
 
-              <FormField label="Contenido" required error={postErrors.bodyHtml}>
-                <textarea
-                  rows={4}
-                  value={newPost.bodyHtml}
-                  onChange={(e) => {
-                    setNewPost({ ...newPost, bodyHtml: e.target.value });
-                    setPostErrors((p) => ({ ...p, bodyHtml: '' }));
-                  }}
-                  className={fieldInputClass(Boolean(postErrors.bodyHtml))}
-                />
-              </FormField>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
+                  style={{ backgroundColor: 'var(--brand-primary)' }}
+                >
+                  <Send className="h-4 w-4" />
+                  Publicar en Portal
+                </button>
+              </form>
 
-              <button
-                type="submit"
-                className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
-                style={{ backgroundColor: 'var(--brand-primary)' }}
-              >
-                <Send className="h-4 w-4" />
-                Publicar en Portal
-              </button>
-            </form>
+              <DataTable
+                title="Noticias y Eventos Publicados"
+                exportFilename="noticias_eventos"
+                schoolName={schoolConfig?.officialName}
+                data={posts}
+                getRowKey={(p) => p.id}
+                defaultPageSize={5}
+                searchPlaceholder="Buscar noticia, tipo o título..."
+                emptyMessage="No hay publicaciones registradas."
+                columns={[
+                  {
+                    key: 'type',
+                    header: 'Tipo',
+                    render: (p) => <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold">{p.postType}</span>,
+                    exportValue: (p) => p.postType,
+                  },
+                  {
+                    key: 'title',
+                    header: 'Título',
+                    render: (p) => (
+                      <div>
+                        <p className="font-semibold text-slate-900">{p.title}</p>
+                        {p.summary && <p className="text-slate-500">{p.summary}</p>}
+                      </div>
+                    ),
+                    exportValue: (p) => p.title,
+                    searchValue: (p) => `${p.title} ${p.summary ?? ''}`,
+                  },
+                  {
+                    key: 'published',
+                    header: 'Estado',
+                    render: (p) => (p.isPublished ? 'Publicada' : 'Borrador'),
+                    exportValue: (p) => (p.isPublished ? 'Publicada' : 'Borrador'),
+                  },
+                  {
+                    key: 'actions',
+                    header: 'Acción',
+                    excludeFromExport: true,
+                    render: (p) => (
+                      <button
+                        type="button"
+                        onClick={() => deleteLandingPost(p.id)}
+                        className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-red-600 hover:bg-red-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Quitar
+                      </button>
+                    ),
+                  },
+                ]}
+              />
+            </div>
           )}
 
           {contentTab === 'MEMORIES' && (
-            <form noValidate onSubmit={createLandingMemory} className="space-y-4">
-              <div className="grid gap-4 sm:grid-cols-3">
-                <FormField label="Año" required error={memoryErrors.year}>
+            <div className="space-y-6">
+              <form noValidate onSubmit={createLandingMemory} className="space-y-4">
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <FormField label="Año" required error={memoryErrors.year}>
+                    <input
+                      type="number"
+                      value={newMemory.year}
+                      onChange={(e) => {
+                        setNewMemory({ ...newMemory, year: Number(e.target.value) });
+                        setMemoryErrors((p) => ({ ...p, year: '' }));
+                      }}
+                      className={fieldInputClass(Boolean(memoryErrors.year))}
+                    />
+                  </FormField>
+
+                  <FormField label="Categoría" required error={memoryErrors.category}>
+                    <input
+                      placeholder="CULTURAL, EGRESADOS, DEPORTES..."
+                      value={newMemory.category}
+                      onChange={(e) => {
+                        setNewMemory({ ...newMemory, category: e.target.value });
+                        setMemoryErrors((p) => ({ ...p, category: '' }));
+                      }}
+                      className={fieldInputClass(Boolean(memoryErrors.category))}
+                    />
+                  </FormField>
+
+                  <FormField label="Promoción (opcional)">
+                    <input
+                      placeholder="Promoción 2025"
+                      value={newMemory.promotionLabel}
+                      onChange={(e) => setNewMemory({ ...newMemory, promotionLabel: e.target.value })}
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+                </div>
+
+                <FormField label="Título de la memoria" required error={memoryErrors.title}>
                   <input
-                    type="number"
-                    value={newMemory.year}
+                    value={newMemory.title}
                     onChange={(e) => {
-                      setNewMemory({ ...newMemory, year: Number(e.target.value) });
-                      setMemoryErrors((p) => ({ ...p, year: '' }));
+                      setNewMemory({ ...newMemory, title: e.target.value });
+                      setMemoryErrors((p) => ({ ...p, title: '' }));
                     }}
-                    className={fieldInputClass(Boolean(memoryErrors.year))}
+                    className={fieldInputClass(Boolean(memoryErrors.title))}
                   />
                 </FormField>
 
-                <FormField label="Categoría" required error={memoryErrors.category}>
-                  <input
-                    placeholder="CULTURAL, EGRESADOS, DEPORTES..."
-                    value={newMemory.category}
-                    onChange={(e) => {
-                      setNewMemory({ ...newMemory, category: e.target.value });
-                      setMemoryErrors((p) => ({ ...p, category: '' }));
-                    }}
-                    className={fieldInputClass(Boolean(memoryErrors.category))}
-                  />
-                </FormField>
-
-                <FormField label="Promoción (opcional)">
-                  <input
-                    placeholder="Promoción 2025"
-                    value={newMemory.promotionLabel}
-                    onChange={(e) => setNewMemory({ ...newMemory, promotionLabel: e.target.value })}
+                <FormField label="Descripción histórica">
+                  <textarea
+                    rows={3}
+                    value={newMemory.description}
+                    onChange={(e) => setNewMemory({ ...newMemory, description: e.target.value })}
                     className={fieldInputClass(false)}
                   />
                 </FormField>
-              </div>
 
-              <FormField label="Título de la memoria" required error={memoryErrors.title}>
-                <input
-                  value={newMemory.title}
-                  onChange={(e) => {
-                    setNewMemory({ ...newMemory, title: e.target.value });
-                    setMemoryErrors((p) => ({ ...p, title: '' }));
-                  }}
-                  className={fieldInputClass(Boolean(memoryErrors.title))}
-                />
-              </FormField>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
+                  style={{ backgroundColor: 'var(--brand-secondary)' }}
+                >
+                  <Save className="h-4 w-4" />
+                  Guardar Memoria
+                </button>
+              </form>
 
-              <FormField label="Descripción histórica">
-                <textarea
-                  rows={3}
-                  value={newMemory.description}
-                  onChange={(e) => setNewMemory({ ...newMemory, description: e.target.value })}
-                  className={fieldInputClass(false)}
-                />
-              </FormField>
-
-              <button
-                type="submit"
-                className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
-                style={{ backgroundColor: 'var(--brand-secondary)' }}
-              >
-                <Save className="h-4 w-4" />
-                Guardar Memoria
-              </button>
-            </form>
+              <DataTable
+                title="Memorias Institucionales"
+                exportFilename="memorias_institucionales"
+                schoolName={schoolConfig?.officialName}
+                data={memories}
+                getRowKey={(m) => m.id}
+                defaultPageSize={5}
+                searchPlaceholder="Buscar por año, categoría, promoción o título..."
+                emptyMessage="No hay memorias históricas registradas."
+                columns={[
+                  {
+                    key: 'year',
+                    header: 'Año',
+                    render: (m) => <span className="font-mono font-semibold">{m.year}</span>,
+                    exportValue: (m) => m.year,
+                  },
+                  {
+                    key: 'category',
+                    header: 'Categoría',
+                    render: (m) => <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold">{m.category}</span>,
+                    exportValue: (m) => m.category,
+                  },
+                  {
+                    key: 'title',
+                    header: 'Título y Promoción',
+                    render: (m) => (
+                      <div>
+                        <p className="font-semibold text-slate-900">{m.title}</p>
+                        {m.promotionLabel && <p className="text-slate-500">{m.promotionLabel}</p>}
+                      </div>
+                    ),
+                    exportValue: (m) => `${m.title}${m.promotionLabel ? ` (${m.promotionLabel})` : ''}`,
+                  },
+                  {
+                    key: 'actions',
+                    header: 'Acción',
+                    excludeFromExport: true,
+                    render: (m) => (
+                      <button
+                        type="button"
+                        onClick={() => deleteLandingMemory(m.id)}
+                        className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-red-600 hover:bg-red-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Quitar
+                      </button>
+                    ),
+                  },
+                ]}
+              />
+            </div>
           )}
 
           {contentTab === 'DOCS' && (
@@ -1637,22 +1793,39 @@ export default function SchoolAdminDashboardPage() {
                 </button>
               </form>
 
-              {docs.length > 0 && (
-                <div className="space-y-2 border-t border-slate-200 pt-4">
-                  <h3 className="text-xs font-bold uppercase text-slate-500">
-                    Documentos publicados ({docs.length})
-                  </h3>
-                  {docs.map((d) => (
-                    <div
-                      key={d.id}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
-                    >
-                      <div>
-                        <span className="mr-2 rounded bg-slate-200 px-2 py-0.5 font-semibold">
-                          {d.category}
-                        </span>
-                        <span className="font-semibold text-slate-900">{d.title}</span>
-                      </div>
+              <DataTable
+                title="Documentos y Transparencia"
+                exportFilename="documentos_institucionales"
+                schoolName={schoolConfig?.officialName}
+                data={docs}
+                getRowKey={(d) => d.id}
+                defaultPageSize={5}
+                searchPlaceholder="Buscar documento por categoría, título o año..."
+                emptyMessage="No hay documentos institucionales publicados."
+                columns={[
+                  {
+                    key: 'category',
+                    header: 'Categoría',
+                    render: (d) => <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold">{d.category}</span>,
+                    exportValue: (d) => d.category,
+                  },
+                  {
+                    key: 'title',
+                    header: 'Título',
+                    render: (d) => <span className="font-semibold text-slate-900">{d.title}</span>,
+                    exportValue: (d) => d.title,
+                  },
+                  {
+                    key: 'year',
+                    header: 'Vigencia / Versión',
+                    render: (d) => `${d.validYear ?? '—'} ${d.versionCode ? `· v${d.versionCode}` : ''}`,
+                    exportValue: (d) => `${d.validYear ?? ''} ${d.versionCode ?? ''}`.trim(),
+                  },
+                  {
+                    key: 'actions',
+                    header: 'Acción',
+                    excludeFromExport: true,
+                    render: (d) => (
                       <button
                         type="button"
                         onClick={() => deleteInstitutionalDoc(d.id)}
@@ -1661,31 +1834,70 @@ export default function SchoolAdminDashboardPage() {
                         <Trash2 className="h-3.5 w-3.5" />
                         Quitar
                       </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    ),
+                  },
+                ]}
+              />
             </div>
           )}
 
           {contentTab === 'PQRS' && (
-            <div className="space-y-3">
-              {pqrsList.length === 0 ? (
-                <p className="text-xs text-slate-500">No hay solicitudes PQRS radicadas todavía.</p>
-              ) : (
-                pqrsList.map((p) => (
-                  <div key={p.id} className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
-                      <span>{p.radicado} · {p.subject}</span>
-                      <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-blue-800">{p.status}</span>
+            <DataTable
+              title="Bandeja de Solicitudes PQRS"
+              exportFilename="bandeja_pqrs"
+              schoolName={schoolConfig?.officialName}
+              data={pqrsList}
+              getRowKey={(p) => p.id}
+              defaultPageSize={10}
+              searchPlaceholder="Buscar por radicado, remitente, correo o asunto..."
+              emptyMessage="No hay solicitudes PQRS radicadas todavía."
+              columns={[
+                {
+                  key: 'radicado',
+                  header: 'Radicado',
+                  render: (p) => <span className="font-mono font-bold text-slate-900">{p.radicado}</span>,
+                  exportValue: (p) => p.radicado,
+                },
+                {
+                  key: 'type',
+                  header: 'Tipo',
+                  render: (p) => p.pqrsType,
+                  exportValue: (p) => p.pqrsType,
+                },
+                {
+                  key: 'sender',
+                  header: 'Remitente',
+                  render: (p) => (
+                    <div>
+                      <p className="font-semibold text-slate-900">{p.senderName}</p>
+                      <p className="font-mono text-slate-500">{p.senderEmail}</p>
                     </div>
-                    <p className="mt-1 text-slate-600">
-                      {p.senderName} ({p.senderEmail}): {p.message}
-                    </p>
-                  </div>
-                ))
-              )}
-            </div>
+                  ),
+                  exportValue: (p) => `${p.senderName} <${p.senderEmail}>`,
+                },
+                {
+                  key: 'subject',
+                  header: 'Asunto y Mensaje',
+                  render: (p) => (
+                    <div>
+                      <p className="font-semibold text-slate-900">{p.subject}</p>
+                      <p className="line-clamp-2 text-slate-600">{p.message}</p>
+                    </div>
+                  ),
+                  exportValue: (p) => `${p.subject}: ${p.message}`,
+                },
+                {
+                  key: 'status',
+                  header: 'Estado',
+                  render: (p) => (
+                    <span className="rounded-full bg-blue-100 px-2.5 py-0.5 font-semibold text-blue-800">
+                      {p.status}
+                    </span>
+                  ),
+                  exportValue: (p) => p.status,
+                },
+              ]}
+            />
           )}
         </div>
       )}
@@ -1862,42 +2074,57 @@ export default function SchoolAdminDashboardPage() {
           />
 
           {usersTab === 'DIRECTORY' && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                  <tr>
-                    <th className="px-4 py-3">Usuario (Correo)</th>
-                    <th className="px-4 py-3">Roles</th>
-                    <th className="px-4 py-3">Estado</th>
-                    <th className="px-4 py-3">Contraseña</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {users.map((u) => (
-                    <tr key={u.id}>
-                      <td className="px-4 py-3">
-                        <p className="font-semibold text-slate-900">
-                          {u.firstName} {u.lastName}
-                        </p>
-                        <p className="font-mono text-slate-500">{u.email}</p>
-                      </td>
-                      <td className="px-4 py-3">
-                        {u.roles.map((r) => (
-                          <span
-                            key={r.code}
-                            className="mr-1 inline-block rounded bg-slate-100 px-2 py-0.5 font-medium"
-                          >
-                            {r.code}
-                          </span>
-                        ))}
-                      </td>
-                      <td className="px-4 py-3 font-semibold">{u.status}</td>
-                      <td className="px-4 py-3">{u.hasPassword ? 'Definida' : 'Solo OTP'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <DataTable
+              title="Directorio de Usuarios del Colegio"
+              exportFilename="usuarios_colegio"
+              schoolName={schoolConfig?.officialName}
+              data={users}
+              getRowKey={(u) => u.id}
+              defaultPageSize={10}
+              searchPlaceholder="Buscar por nombre, correo, rol o estado..."
+              emptyMessage="No hay usuarios registrados."
+              columns={[
+                {
+                  key: 'user',
+                  header: 'Usuario (Correo)',
+                  render: (u) => (
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {u.firstName} {u.lastName}
+                      </p>
+                      <p className="font-mono text-slate-500">{u.email}</p>
+                    </div>
+                  ),
+                  exportValue: (u) => `${u.firstName} ${u.lastName} (${u.email})`,
+                },
+                {
+                  key: 'roles',
+                  header: 'Roles',
+                  render: (u) => (
+                    <div className="flex flex-wrap gap-1">
+                      {u.roles.map((r) => (
+                        <span key={r.code} className="rounded bg-slate-100 px-2 py-0.5 font-medium">
+                          {r.code}
+                        </span>
+                      ))}
+                    </div>
+                  ),
+                  exportValue: (u) => u.roles.map((r) => r.code).join(', '),
+                },
+                {
+                  key: 'status',
+                  header: 'Estado',
+                  render: (u) => <span className="font-semibold">{u.status}</span>,
+                  exportValue: (u) => u.status,
+                },
+                {
+                  key: 'password',
+                  header: 'Contraseña',
+                  render: (u) => (u.hasPassword ? 'Definida' : 'Solo OTP'),
+                  exportValue: (u) => (u.hasPassword ? 'Definida' : 'Solo OTP'),
+                },
+              ]}
+            />
           )}
 
           {usersTab === 'CREATE' && (
@@ -1986,29 +2213,52 @@ export default function SchoolAdminDashboardPage() {
           )}
 
           {usersTab === 'REQUESTS' && (
-            <div className="space-y-3">
-              {registrations.length === 0 ? (
-                <p className="text-xs text-slate-500">No hay solicitudes de registro público.</p>
-              ) : (
-                registrations.map((r) => (
-                  <div
-                    key={r.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs"
-                  >
+            <DataTable
+              title="Solicitudes de Registro Público"
+              exportFilename="solicitudes_registro"
+              schoolName={schoolConfig?.officialName}
+              data={registrations}
+              getRowKey={(r) => r.id}
+              defaultPageSize={10}
+              searchPlaceholder="Buscar por nombre, correo, rol o estado..."
+              emptyMessage="No hay solicitudes de registro público."
+              columns={[
+                {
+                  key: 'applicant',
+                  header: 'Solicitante',
+                  render: (r) => (
                     <div>
                       <p className="font-semibold text-slate-900">
-                        {r.firstName} {r.lastName} · <span className="font-mono">{r.email}</span>
+                        {r.firstName} {r.lastName}
                       </p>
-                      <p className="text-slate-500">
-                        Rol solicitado: {r.requestedRoleCode} · Estado: {r.status}
-                      </p>
+                      <p className="font-mono text-slate-500">{r.email}</p>
                     </div>
-                    {r.status === 'PENDING' && (
+                  ),
+                  exportValue: (r) => `${r.firstName} ${r.lastName} (${r.email})`,
+                },
+                {
+                  key: 'role',
+                  header: 'Perfil Solicitado',
+                  render: (r) => r.requestedRoleCode,
+                  exportValue: (r) => r.requestedRoleCode,
+                },
+                {
+                  key: 'status',
+                  header: 'Estado',
+                  render: (r) => <span className="font-semibold">{r.status}</span>,
+                  exportValue: (r) => r.status,
+                },
+                {
+                  key: 'actions',
+                  header: 'Acciones',
+                  excludeFromExport: true,
+                  render: (r) =>
+                    r.status === 'PENDING' ? (
                       <div className="flex gap-2">
                         <button
                           type="button"
                           onClick={() => handleRegistrationAction(r.id, 'approve')}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500"
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 font-semibold text-white hover:bg-emerald-500"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           Aprobar
@@ -2016,17 +2266,18 @@ export default function SchoolAdminDashboardPage() {
                         <button
                           type="button"
                           onClick={() => handleRegistrationAction(r.id, 'reject')}
-                          className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white hover:bg-red-500"
+                          className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1 font-semibold text-white hover:bg-red-500"
                         >
                           <XCircle className="h-3.5 w-3.5" />
                           Rechazar
                         </button>
                       </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
+                    ) : (
+                      <span className="text-slate-400">Procesada</span>
+                    ),
+                },
+              ]}
+            />
           )}
         </div>
       )}

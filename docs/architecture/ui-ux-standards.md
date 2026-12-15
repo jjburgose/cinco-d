@@ -27,3 +27,15 @@ Estos estándares rigen **todos los módulos actuales y futuros (Fases 3 a 9)** 
 - Se conecta en tiempo real mediante **Server-Sent Events (`GET /api/notifications/stream`)** sin necesidad de recargar la página, persistiendo las alertas en `not_notificaciones` (`db_cincod_{slug}`).
 - Muestra el contador exacto de alertas pendientes, despliega el historial reciente y, al hacer clic en una alerta, la marca como leída y redirige directamente al módulo y pestaña exacta (`target_url`, p. ej. `/admin?section=LANDING_CONTENT&tab=PQRS`).
 
+## 7. Tablas Internas Estándar (`DataTable`) — Paginación, Búsqueda, Impresión y Excel
+- **Toda tabla en módulos internos** (`/admin`, `/superadmin`, `/docente`, `/familia` y futuros módulos de Fases 4–9) utiliza el componente reutilizable `DataTable` (`src/components/ui/data-table.tsx`).
+- Incluye de forma obligatoria:
+  1. **Buscador en tiempo real** con limpieza rápida.
+  2. **Paginación** con selector de registros por página (`5`, `10`, `20`, `50`, `100`) y navegación completa.
+  3. **Imprimir (`Printer`)**: genera una vista limpia de impresión con encabezado institucional y los registros filtrados.
+  4. **Exportar a Excel (`FileSpreadsheet`)**: descarga un libro `.xlsx` real (SheetJS) con columnas legibles y soporte completo de acentos UTF-8.
+
+## 8. Paginación Pública Configurable por Sección
+- En el portal público (`/`, `/memorias`, `/documentos`), cada sección listable lee `configJson.pageSize` desde `web_landing_modulos`, editable por el `SCHOOL_ADMIN` en **Banner y Secciones → Secciones Visibles y Orden**.
+
+

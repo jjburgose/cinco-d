@@ -1,14 +1,61 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowLeft, Calendar, Filter, History } from 'lucide-react';
 import { useBrand } from '@/components/branding/brand-provider';
 import { PublicShell } from '@/components/landing/public-shell';
+import { PublicPagination } from '@/components/ui/public-pagination';
+import { apiFetch } from '@/lib/api';
+
+interface MemoryRecord {
+  id: string;
+  year: number;
+  category: string;
+  promotionLabel?: string | null;
+  title: string;
+  description?: string | null;
+}
+
+interface PaginatedMemoriesResponse {
+  items: MemoryRecord[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  availableYears: number[];
+}
 
 export default function MemoriesPage() {
   const { bootstrap, isLoading } = useBrand();
   const [yearFilter, setYearFilter] = useState<string>('ALL');
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<PaginatedMemoriesResponse | null>(null);
+
+  const memoriesModule = bootstrap?.landingModules.find((m) => m.moduleKey === 'MEMORIES');
+  const pageSize = Math.max(
+    1,
+    Math.min(
+      50,
+      Number((memoriesModule?.configJson as { pageSize?: number } | undefined)?.pageSize) || 6,
+    ),
+  );
+
+  useEffect(() => {
+    if (!bootstrap) return;
+    let active = true;
+    const yearParam = yearFilter !== 'ALL' ? `&year=${encodeURIComponent(yearFilter)}` : '';
+    apiFetch<PaginatedMemoriesResponse>(
+      `/api/public/memories?page=${page}&limit=${pageSize}${yearParam}`,
+    )
+      .then((res) => {
+        if (active) setData(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [bootstrap, page, pageSize, yearFilter]);
 
   if (isLoading) {
     return (
@@ -18,11 +65,10 @@ export default function MemoriesPage() {
     );
   }
 
-  const memories = bootstrap?.memories ?? [];
-  const memoriesModule = bootstrap?.landingModules.find((m) => m.moduleKey === 'MEMORIES');
-  const years = Array.from(new Set(memories.map((m) => String(m.year))));
-  const filtered =
-    yearFilter === 'ALL' ? memories : memories.filter((m) => String(m.year) === yearFilter);
+  const items = data ? data.items : [];
+  const total = data ? data.total : 0;
+  const totalPages = data ? data.totalPages : 1;
+  const years = data ? data.availableYears.map(String) : [];
 
   return (
     <PublicShell>
@@ -59,7 +105,10 @@ export default function MemoriesPage() {
             </span>
             <button
               type="button"
-              onClick={() => setYearFilter('ALL')}
+              onClick={() => {
+                setYearFilter('ALL');
+                setPage(1);
+              }}
               className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
                 yearFilter === 'ALL'
                   ? 'text-white'
@@ -67,13 +116,16 @@ export default function MemoriesPage() {
               }`}
               style={yearFilter === 'ALL' ? { backgroundColor: 'var(--brand-primary)' } : undefined}
             >
-              Todos ({memories.length})
+              Todos
             </button>
             {years.map((yr) => (
               <button
                 key={yr}
                 type="button"
-                onClick={() => setYearFilter(yr)}
+                onClick={() => {
+                  setYearFilter(yr);
+                  setPage(1);
+                }}
                 className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
                   yearFilter === yr
                     ? 'text-white'
@@ -87,41 +139,51 @@ export default function MemoriesPage() {
           </div>
         )}
 
-        {filtered.length === 0 ? (
+        {items.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
             Aún no hay memorias históricas registradas. El administrador puede agregarlas desde el panel.
           </div>
         ) : (
-          <div className="grid gap-6 md:grid-cols-3">
-            {filtered.map((mem) => (
-              <article
-                key={mem.id}
-                className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
-              >
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-                  <span
-                    className="rounded px-2 py-0.5 text-white"
-                    style={{ backgroundColor: 'var(--brand-secondary)' }}
-                  >
-                    {mem.category}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Calendar className="h-3.5 w-3.5" />
-                    {mem.year}
-                  </span>
-                </div>
-                <h2 className="mt-3 text-base font-bold text-slate-900">{mem.title}</h2>
-                {mem.promotionLabel && (
-                  <p className="mt-1 text-xs font-semibold" style={{ color: 'var(--brand-primary)' }}>
-                    {mem.promotionLabel}
-                  </p>
-                )}
-                {mem.description && (
-                  <p className="mt-2 text-sm leading-relaxed text-slate-600">{mem.description}</p>
-                )}
-              </article>
-            ))}
-          </div>
+          <>
+            <div className="grid gap-6 md:grid-cols-3">
+              {items.map((mem) => (
+                <article
+                  key={mem.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+                >
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+                    <span
+                      className="rounded px-2 py-0.5 text-white"
+                      style={{ backgroundColor: 'var(--brand-secondary)' }}
+                    >
+                      {mem.category}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Calendar className="h-3.5 w-3.5" />
+                      {mem.year}
+                    </span>
+                  </div>
+                  <h2 className="mt-3 text-base font-bold text-slate-900">{mem.title}</h2>
+                  {mem.promotionLabel && (
+                    <p className="mt-1 text-xs font-semibold" style={{ color: 'var(--brand-primary)' }}>
+                      {mem.promotionLabel}
+                    </p>
+                  )}
+                  {mem.description && (
+                    <p className="mt-2 text-sm leading-relaxed text-slate-600">{mem.description}</p>
+                  )}
+                </article>
+              ))}
+            </div>
+
+            <PublicPagination
+              page={page}
+              totalPages={totalPages}
+              totalItems={total}
+              pageSize={pageSize}
+              onPageChange={setPage}
+            />
+          </>
         )}
       </section>
     </PublicShell>
