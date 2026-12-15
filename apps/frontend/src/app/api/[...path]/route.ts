@@ -1,0 +1,74 @@
+import { NextRequest, NextResponse } from 'next/server';
+
+const BACKEND_ORIGIN = `http://127.0.0.1:${process.env.BACKEND_PORT || '4100'}`;
+
+async function proxyToBackend(
+  request: NextRequest,
+  context: { params: Promise<{ path: string[] }> },
+): Promise<NextResponse> {
+  const { path } = await context.params;
+  const search = request.nextUrl.search;
+  const targetUrl = `${BACKEND_ORIGIN}/api/${path.join('/')}${search}`;
+
+  const forwardHeaders = new Headers();
+  const originalHost = request.headers.get('host');
+  if (originalHost) {
+    forwardHeaders.set('x-forwarded-host', originalHost);
+  }
+  forwardHeaders.set('x-forwarded-proto', request.nextUrl.protocol.replace(':', ''));
+
+  const passthroughHeaders = [
+    'accept',
+    'authorization',
+    'content-type',
+    'cookie',
+    'x-request-id',
+    'x-tenant-slug',
+  ];
+  for (const headerName of passthroughHeaders) {
+    const val = request.headers.get(headerName);
+    if (val) {
+      forwardHeaders.set(headerName, val);
+    }
+  }
+
+  const hasBody = !['GET', 'HEAD'].includes(request.method.toUpperCase());
+  const bodyBuffer = hasBody ? await request.arrayBuffer() : undefined;
+
+  const upstream = await fetch(targetUrl, {
+    method: request.method,
+    headers: forwardHeaders,
+    body: bodyBuffer && bodyBuffer.byteLength > 0 ? bodyBuffer : undefined,
+    redirect: 'manual',
+    cache: 'no-store',
+  });
+
+  const responseHeaders = new Headers();
+  const contentType = upstream.headers.get('content-type');
+  if (contentType) {
+    responseHeaders.set('content-type', contentType);
+  }
+  const cacheControl = upstream.headers.get('cache-control');
+  if (cacheControl) {
+    responseHeaders.set('cache-control', cacheControl);
+  }
+
+  // Preservar múltiples cookies HttpOnly (ej. Refresh Token rotativo)
+  const setCookies = upstream.headers.getSetCookie?.() ?? [];
+  for (const cookie of setCookies) {
+    responseHeaders.append('set-cookie', cookie);
+  }
+
+  const responseBody = await upstream.arrayBuffer();
+  return new NextResponse(responseBody, {
+    status: upstream.status,
+    headers: responseHeaders,
+  });
+}
+
+export const GET = proxyToBackend;
+export const POST = proxyToBackend;
+export const PUT = proxyToBackend;
+export const PATCH = proxyToBackend;
+export const DELETE = proxyToBackend;
+export const OPTIONS = proxyToBackend;
