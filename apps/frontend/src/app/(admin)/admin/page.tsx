@@ -12,6 +12,7 @@ import {
   Clock,
   ExternalLink,
   FileSpreadsheet,
+  FileText,
   Globe,
   GraduationCap,
   History,
@@ -165,6 +166,16 @@ interface PqrsItem {
   status: string;
 }
 
+interface InstitutionalDocItem {
+  id: string;
+  category: string;
+  title: string;
+  description: string | null;
+  versionCode: string | null;
+  validYear: number | null;
+  fileId: string;
+}
+
 type AdminSection =
   | 'BRANDING'
   | 'MODULES'
@@ -185,7 +196,7 @@ export default function SchoolAdminDashboardPage() {
     extractFooterConfig(null),
   );
   const [heroTab, setHeroTab] = useState<'CAROUSEL' | 'SECTIONS'>('CAROUSEL');
-  const [contentTab, setContentTab] = useState<'POSTS' | 'MEMORIES' | 'PQRS'>('POSTS');
+  const [contentTab, setContentTab] = useState<'POSTS' | 'MEMORIES' | 'DOCS' | 'PQRS'>('POSTS');
   const [accessTab, setAccessTab] = useState<'REGISTRATION' | 'AUTH_METHODS'>('REGISTRATION');
   const [usersTab, setUsersTab] = useState<'DIRECTORY' | 'CREATE' | 'REQUESTS'>('DIRECTORY');
 
@@ -201,6 +212,7 @@ export default function SchoolAdminDashboardPage() {
   const [landingModules, setLandingModules] = useState<LandingModuleItem[]>([]);
   const [posts, setPosts] = useState<PostItem[]>([]);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [docs, setDocs] = useState<InstitutionalDocItem[]>([]);
   const [pqrsList, setPqrsList] = useState<PqrsItem[]>([]);
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [registrations, setRegistrations] = useState<RegistrationItem[]>([]);
@@ -231,14 +243,27 @@ export default function SchoolAdminDashboardPage() {
   });
   const [memoryErrors, setMemoryErrors] = useState<FieldErrors>({});
 
+  const [newDoc, setNewDoc] = useState({
+    category: 'PEI',
+    title: '',
+    description: '',
+    versionCode: '1.0',
+    validYear: new Date().getFullYear(),
+    fileId: '',
+    fileName: '',
+  });
+  const [docErrors, setDocErrors] = useState<FieldErrors>({});
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+
   const loadAll = useCallback(async (token: string) => {
-    const [cfg, acc, mods, lMods, lPosts, lMems, lPqrs, uList, regs] = await Promise.all([
+    const [cfg, acc, mods, lMods, lPosts, lMems, lDocs, lPqrs, uList, regs] = await Promise.all([
       apiFetch<SchoolConfigModel>('/api/admin/school-config', { token }),
       apiFetch<AccessConfigModel>('/api/admin/access-config', { token }),
       apiFetch<TenantModuleItem[]>('/api/admin/modules', { token }),
       apiFetch<LandingModuleItem[]>('/api/admin/landing/modules', { token }),
       apiFetch<PostItem[]>('/api/admin/landing/posts', { token }),
       apiFetch<MemoryItem[]>('/api/admin/landing/memories', { token }),
+      apiFetch<InstitutionalDocItem[]>('/api/admin/landing/documents', { token }),
       apiFetch<PqrsItem[]>('/api/admin/landing/pqrs', { token }),
       apiFetch<AdminUserItem[]>('/api/admin/users', { token }),
       apiFetch<RegistrationItem[]>('/api/admin/registrations', { token }),
@@ -256,6 +281,7 @@ export default function SchoolAdminDashboardPage() {
     setLandingModules(lMods);
     setPosts(lPosts);
     setMemories(lMems);
+    setDocs(lDocs);
     setPqrsList(lPqrs);
     setUsers(uList);
     setRegistrations(regs);
@@ -489,6 +515,84 @@ export default function SchoolAdminDashboardPage() {
     } catch (err) {
       setMemoryErrors(extractFieldErrors(err));
       toast.error('Error guardando memoria', err instanceof Error ? err.message : '');
+    }
+  }
+
+  async function handleDocFileUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !tenantToken) return;
+    setUploadingDoc(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const uploaded = await apiFetch<{ id: string }>(
+        '/api/admin/files/upload?category=documents&visibility=PUBLIC',
+        { method: 'POST', token: tenantToken, body: fd, isFormData: true },
+      );
+      setNewDoc((prev) => ({ ...prev, fileId: uploaded.id, fileName: file.name }));
+      setDocErrors((p) => ({ ...p, fileId: '' }));
+      toast.success('Archivo PDF cargado', file.name);
+      e.target.value = '';
+    } catch (err) {
+      toast.error('Error subiendo documento', err instanceof Error ? err.message : 'Solo se admiten PDF/imágenes válidas.');
+    } finally {
+      setUploadingDoc(false);
+    }
+  }
+
+  async function createInstitutionalDoc(e: FormEvent) {
+    e.preventDefault();
+    if (!tenantToken) return;
+    const errs: FieldErrors = {};
+    if (newDoc.title.trim().length < 3) errs.title = 'El título debe tener al menos 3 caracteres.';
+    if (!newDoc.fileId) errs.fileId = 'Debes subir un archivo PDF antes de publicar.';
+    if (Object.keys(errs).length > 0) {
+      setDocErrors(errs);
+      toast.warning('Revisa los campos del documento');
+      return;
+    }
+    setDocErrors({});
+    try {
+      await apiFetch('/api/admin/landing/documents', {
+        method: 'POST',
+        token: tenantToken,
+        body: {
+          category: newDoc.category,
+          title: newDoc.title,
+          description: newDoc.description || null,
+          versionCode: newDoc.versionCode || null,
+          validYear: Number(newDoc.validYear) || null,
+          fileId: newDoc.fileId,
+          isPublished: true,
+        },
+      });
+      setNewDoc({
+        category: 'PEI',
+        title: '',
+        description: '',
+        versionCode: '1.0',
+        validYear: new Date().getFullYear(),
+        fileId: '',
+        fileName: '',
+      });
+      await loadAll(tenantToken);
+      await refreshBootstrap();
+      toast.success('Documento publicado', 'Ya está disponible en la página /documentos.');
+    } catch (err) {
+      setDocErrors(extractFieldErrors(err));
+      toast.error('Error publicando documento', err instanceof Error ? err.message : '');
+    }
+  }
+
+  async function deleteInstitutionalDoc(id: string) {
+    if (!tenantToken) return;
+    try {
+      await apiFetch(`/api/admin/landing/documents/${id}`, { method: 'DELETE', token: tenantToken });
+      await loadAll(tenantToken);
+      await refreshBootstrap();
+      toast.info('Documento retirado del portal público');
+    } catch (err) {
+      toast.error('Error eliminando documento', err instanceof Error ? err.message : '');
     }
   }
 
@@ -1261,6 +1365,13 @@ export default function SchoolAdminDashboardPage() {
                 hasError: Object.keys(memoryErrors).length > 0,
               },
               {
+                id: 'DOCS',
+                label: 'Documentos y Transparencia',
+                icon: FileText,
+                badgeCount: docs.length,
+                hasError: Object.keys(docErrors).length > 0,
+              },
+              {
                 id: 'PQRS',
                 label: 'Bandeja PQRS',
                 icon: MessageSquare,
@@ -1394,6 +1505,122 @@ export default function SchoolAdminDashboardPage() {
                 Guardar Memoria
               </button>
             </form>
+          )}
+
+          {contentTab === 'DOCS' && (
+            <div className="space-y-6">
+              <form noValidate onSubmit={createInstitutionalDoc} className="space-y-4">
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <FormField label="Categoría">
+                    <select
+                      value={newDoc.category}
+                      onChange={(e) => setNewDoc({ ...newDoc, category: e.target.value })}
+                      className={fieldInputClass(false)}
+                    >
+                      <option value="PEI">PEI</option>
+                      <option value="MANUAL_CONVIVENCIA">Manual de Convivencia</option>
+                      <option value="SIEE">SIEE (Decreto 1290)</option>
+                      <option value="RESOLUCION">Resolución</option>
+                      <option value="OTRO">Otro Documento</option>
+                    </select>
+                  </FormField>
+                  <FormField label="Año de vigencia">
+                    <input
+                      type="number"
+                      value={newDoc.validYear}
+                      onChange={(e) => setNewDoc({ ...newDoc, validYear: Number(e.target.value) })}
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+                  <FormField label="Versión (opcional)">
+                    <input
+                      value={newDoc.versionCode}
+                      onChange={(e) => setNewDoc({ ...newDoc, versionCode: e.target.value })}
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+                </div>
+
+                <FormField label="Título del documento" required error={docErrors.title}>
+                  <input
+                    placeholder="Ej. Sistema Institucional de Evaluación SIEE 2026"
+                    value={newDoc.title}
+                    onChange={(e) => {
+                      setNewDoc({ ...newDoc, title: e.target.value });
+                      setDocErrors((p) => ({ ...p, title: '' }));
+                    }}
+                    className={fieldInputClass(Boolean(docErrors.title))}
+                  />
+                </FormField>
+
+                <FormField label="Descripción breve (opcional)">
+                  <input
+                    value={newDoc.description}
+                    onChange={(e) => setNewDoc({ ...newDoc, description: e.target.value })}
+                    className={fieldInputClass(false)}
+                  />
+                </FormField>
+
+                <FormField label="Archivo PDF" required error={docErrors.fileId}>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-slate-400 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100">
+                      <Upload className="h-4 w-4 text-blue-600" />
+                      {uploadingDoc ? 'Subiendo archivo...' : 'Seleccionar PDF'}
+                      <input
+                        type="file"
+                        accept="application/pdf"
+                        disabled={uploadingDoc}
+                        onChange={handleDocFileUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    {newDoc.fileName && (
+                      <span className="text-xs font-medium text-emerald-700">
+                        Cargado: {newDoc.fileName}
+                      </span>
+                    )}
+                  </div>
+                </FormField>
+
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
+                  style={{ backgroundColor: 'var(--brand-primary)' }}
+                >
+                  <Save className="h-4 w-4" />
+                  Publicar Documento
+                </button>
+              </form>
+
+              {docs.length > 0 && (
+                <div className="space-y-2 border-t border-slate-200 pt-4">
+                  <h3 className="text-xs font-bold uppercase text-slate-500">
+                    Documentos publicados ({docs.length})
+                  </h3>
+                  {docs.map((d) => (
+                    <div
+                      key={d.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
+                    >
+                      <div>
+                        <span className="mr-2 rounded bg-slate-200 px-2 py-0.5 font-semibold">
+                          {d.category}
+                        </span>
+                        <span className="font-semibold text-slate-900">{d.title}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => deleteInstitutionalDoc(d.id)}
+                        className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-red-600 hover:bg-red-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Quitar
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
 
           {contentTab === 'PQRS' && (

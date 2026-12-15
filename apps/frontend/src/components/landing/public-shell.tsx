@@ -46,6 +46,7 @@ export interface FooterConfigData {
 const DEFAULT_FOOTER_LINKS: FooterLinkItem[] = [
   { label: 'Acerca del Colegio', href: '/acerca' },
   { label: 'Memorias Institucionales', href: '/memorias' },
+  { label: 'Documentos y Transparencia', href: '/documentos' },
   { label: 'Contacto y PQRS', href: '/contacto' },
   { label: 'Iniciar Sesión 5D', href: '/login' },
 ];
@@ -61,7 +62,7 @@ const SECTION_NAV_MAP: Record<string, { href: string; label: string; icon: typeo
   NEWS_EVENTS: { href: '/#noticias', label: 'Noticias', icon: Calendar },
   MEMORIES: { href: '/memorias', label: 'Memorias', icon: History },
   ACADEMIC_OFFER: { href: '/#oferta', label: 'Oferta', icon: BookOpen },
-  INSTITUTIONAL_DOCS: { href: '/#documentos', label: 'Documentos', icon: FileText },
+  INSTITUTIONAL_DOCS: { href: '/documentos', label: 'Documentos', icon: FileText },
   ADMISSIONS_REGISTER: { href: '/#admisiones', label: 'Admisiones', icon: UserPlus },
   CONTACT_PQRS: { href: '/contacto', label: 'Contacto y PQRS', icon: MessageSquare },
 };

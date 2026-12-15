@@ -5,8 +5,6 @@ import {
   BookOpen,
   Building2,
   Calendar,
-  Download,
-  FileText,
   GraduationCap,
   LogIn,
   ShieldCheck,
@@ -96,7 +94,7 @@ export function PublicPortal() {
   const school = bootstrap.schoolConfig;
   const allowRegister = Boolean(bootstrap.accessConfig?.allowPublicRegistration);
 
-  // Nota: ABOUT (/acerca), MEMORIES (/memorias) y CONTACT_PQRS (/contacto) son páginas independientes enlazadas desde el menú superior y el pie de página.
+  // Nota: ABOUT (/acerca), MEMORIES (/memorias), INSTITUTIONAL_DOCS (/documentos) y CONTACT_PQRS (/contacto) son páginas independientes enlazadas desde el menú y el pie de página.
   return (
     <PublicShell>
       {bootstrap.landingModules.map((section) => {
@@ -177,50 +175,6 @@ export function PublicPortal() {
                     'Niveles educativos desde Preescolar, Básica Primaria, Secundaria, Media Académica/Técnica y programas flexibles según la configuración institucional.',
                 )}
               </p>
-            </section>
-          );
-        }
-
-        if (section.moduleKey === 'INSTITUTIONAL_DOCS') {
-          return (
-            <section key={section.id} id="documentos" className="scroll-mt-16 bg-white py-14">
-              <div className="mx-auto max-w-6xl px-6">
-                <div className="flex items-center gap-2">
-                  <FileText className="h-5 w-5" style={{ color: 'var(--brand-secondary)' }} />
-                  <h2 className="text-2xl font-bold" style={{ color: 'var(--brand-primary)' }}>
-                    {section.title}
-                  </h2>
-                </div>
-                {bootstrap.documents.length === 0 ? (
-                  <p className="mt-3 text-sm text-slate-500">
-                    PEI, Manual de Convivencia y SIEE (Decreto 1290) aparecerán aquí al ser publicados por administración.
-                  </p>
-                ) : (
-                  <div className="mt-6 grid gap-4 md:grid-cols-2">
-                    {bootstrap.documents.map((doc) => (
-                      <a
-                        key={doc.id}
-                        href={doc.downloadUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-4 transition hover:border-blue-400"
-                      >
-                        <div>
-                          <p className="text-xs font-semibold uppercase text-slate-500">{doc.category}</p>
-                          <p className="font-semibold text-slate-900">{doc.title}</p>
-                        </div>
-                        <span
-                          className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white"
-                          style={{ backgroundColor: 'var(--brand-primary)' }}
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          Descargar
-                        </span>
-                      </a>
-                    ))}
-                  </div>
-                )}
-              </div>
             </section>
           );
         }
