@@ -12,15 +12,29 @@ import {
   LogIn,
   Mail,
   MapPin,
+  Menu,
   Phone,
   ShieldCheck,
   UserPlus,
+  X,
 } from 'lucide-react';
 import { useBrand } from '@/components/branding/brand-provider';
+import { HeroCarousel, type HeroCarouselConfig } from '@/components/landing/hero-carousel';
 import { apiFetch } from '@/lib/api';
+
+const SECTION_NAV_MAP: Record<string, { href: string; label: string }> = {
+  ABOUT: { href: '#acerca', label: 'Acerca' },
+  NEWS_EVENTS: { href: '#noticias', label: 'Noticias' },
+  MEMORIES: { href: '#memorias', label: 'Memorias' },
+  ACADEMIC_OFFER: { href: '#oferta', label: 'Oferta' },
+  INSTITUTIONAL_DOCS: { href: '#documentos', label: 'Documentos' },
+  ADMISSIONS_REGISTER: { href: '#admisiones', label: 'Admisiones' },
+  CONTACT_PQRS: { href: '#contacto', label: 'Contacto' },
+};
 
 export function PublicPortal() {
   const { bootstrap, isPlatformRoot, isLoading, error } = useBrand();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [memoryYearFilter, setMemoryYearFilter] = useState<string>('ALL');
   const [pqrsForm, setPqrsForm] = useState({
     pqrsType: 'CONTACT',
@@ -109,6 +123,13 @@ export function PublicPortal() {
 
   const school = bootstrap.schoolConfig;
   const allowRegister = Boolean(bootstrap.accessConfig?.allowPublicRegistration);
+  const navItems = bootstrap.landingModules
+    .filter((m) => m.moduleKey !== 'HERO' && SECTION_NAV_MAP[m.moduleKey])
+    .map((m) => ({
+      key: m.moduleKey,
+      href: SECTION_NAV_MAP[m.moduleKey].href,
+      label: SECTION_NAV_MAP[m.moduleKey].label,
+    }));
   const memoryYears = Array.from(new Set(bootstrap.memories.map((m) => String(m.year))));
   const filteredMemories =
     memoryYearFilter === 'ALL'
@@ -142,7 +163,7 @@ export function PublicPortal() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Header White-Label */}
+      {/* Header White-Label con Menú Superior Dinámico */}
       <header
         className="sticky top-0 z-30 border-b border-white/10 shadow-sm"
         style={{
@@ -150,8 +171,8 @@ export function PublicPortal() {
           color: 'var(--brand-header-text)',
         }}
       >
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-          <div className="flex items-center gap-3">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-3.5">
+          <a href="#inicio" className="flex shrink-0 items-center gap-3">
             {school?.logoUrl ? (
               <img
                 src={school.logoUrl}
@@ -167,33 +188,94 @@ export function PublicPortal() {
               </div>
             )}
             <div>
-              <p className="text-base font-bold leading-tight">
+              <p className="text-sm font-bold leading-tight sm:text-base">
                 {school?.officialName ?? bootstrap.tenant.name}
               </p>
-              {school?.slogan && <p className="text-xs opacity-80">{school.slogan}</p>}
+              {school?.slogan && <p className="hidden text-xs opacity-80 sm:block">{school.slogan}</p>}
             </div>
-          </div>
+          </a>
 
-          <div className="flex items-center gap-3">
+          {/* Menú de navegación superior (desktop) */}
+          <nav aria-label="Menú principal" className="hidden items-center gap-1 lg:flex">
+            <a
+              href="#inicio"
+              className="rounded-md px-3 py-1.5 text-xs font-medium transition hover:bg-white/15"
+            >
+              Inicio
+            </a>
+            {navItems.map((item) => (
+              <a
+                key={item.key}
+                href={item.href}
+                className="rounded-md px-3 py-1.5 text-xs font-medium transition hover:bg-white/15"
+              >
+                {item.label}
+              </a>
+            ))}
+          </nav>
+
+          <div className="flex items-center gap-2">
             {allowRegister && (
               <Link
                 href="/registro"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 px-3.5 py-2 text-sm font-medium transition hover:bg-white/10"
+                className="hidden items-center gap-1.5 rounded-lg border border-white/30 px-3 py-1.5 text-xs font-medium transition hover:bg-white/10 sm:inline-flex"
               >
-                <UserPlus className="h-4 w-4" />
+                <UserPlus className="h-3.5 w-3.5" />
                 Registro
               </Link>
             )}
             <Link
               href="/login"
-              className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:opacity-90"
+              className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 sm:text-sm"
               style={{ backgroundColor: 'var(--brand-accent)' }}
             >
               <LogIn className="h-4 w-4" />
               Iniciar sesión
             </Link>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Abrir menú"
+              className="rounded-lg border border-white/25 p-2 lg:hidden"
+            >
+              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </button>
           </div>
         </div>
+
+        {/* Menú desplegable móvil */}
+        {mobileMenuOpen && (
+          <nav className="border-t border-white/10 px-6 py-3 lg:hidden">
+            <div className="flex flex-col gap-1">
+              <a
+                href="#inicio"
+                onClick={() => setMobileMenuOpen(false)}
+                className="rounded-md px-3 py-2 text-sm font-medium hover:bg-white/10"
+              >
+                Inicio
+              </a>
+              {navItems.map((item) => (
+                <a
+                  key={item.key}
+                  href={item.href}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-md px-3 py-2 text-sm font-medium hover:bg-white/10"
+                >
+                  {item.label}
+                </a>
+              ))}
+              {allowRegister && (
+                <Link
+                  href="/registro"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="rounded-md px-3 py-2 text-sm font-medium hover:bg-white/10"
+                >
+                  Registro en línea
+                </Link>
+              )}
+            </div>
+          </nav>
+        )}
       </header>
 
       {/* Secciones Modulares ordenadas dinámicamente según web_landing_modulos */}
@@ -203,44 +285,16 @@ export function PublicPortal() {
 
           if (section.moduleKey === 'HERO') {
             return (
-              <section
+              <HeroCarousel
                 key={section.id}
-                className="relative overflow-hidden py-20 text-white"
-                style={{
-                  background: `linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-secondary) 100%)`,
-                }}
-              >
-                <div className="mx-auto max-w-6xl px-6">
-                  <span className="inline-flex rounded-full bg-white/15 px-3 py-1 text-xs font-semibold uppercase tracking-wider">
-                    Portal Institucional · {bootstrap.tenant.slug}
-                  </span>
-                  <h1 className="mt-4 max-w-3xl text-4xl font-extrabold tracking-tight sm:text-5xl">
-                    {section.title || school?.officialName}
-                  </h1>
-                  <p className="mt-4 max-w-2xl text-lg text-white/90">
-                    {section.subtitle ||
-                      school?.slogan ||
-                      'Formación integral orientada a la excelencia académica y valoración por desempeño.'}
-                  </p>
-                  <div className="mt-8 flex flex-wrap gap-3">
-                    <Link
-                      href="/login"
-                      className="rounded-lg bg-white px-5 py-3 text-sm font-bold shadow transition hover:bg-slate-100"
-                      style={{ color: 'var(--brand-primary)' }}
-                    >
-                      Acceder a la Plataforma 5D
-                    </Link>
-                    {allowRegister && (
-                      <Link
-                        href="/registro"
-                        className="rounded-lg border border-white/40 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/20"
-                      >
-                        Registro de Aspirantes / Familias
-                      </Link>
-                    )}
-                  </div>
-                </div>
-              </section>
+                sectionTitle={section.title}
+                sectionSubtitle={section.subtitle}
+                schoolName={school?.officialName ?? bootstrap.tenant.name}
+                schoolSlogan={school?.slogan}
+                tenantSlug={bootstrap.tenant.slug}
+                allowRegister={allowRegister}
+                config={cfg as HeroCarouselConfig}
+              />
             );
           }
 

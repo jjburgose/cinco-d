@@ -14,6 +14,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { applyBrandCssVariables, useBrand } from '@/components/branding/brand-provider';
+import { HeroBannerAdminEditor } from '@/components/landing/hero-banner-admin-editor';
+import type { HeroCarouselConfig } from '@/components/landing/hero-carousel';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore, type TenantSessionUser } from '@/stores/auth.store';
 
@@ -619,9 +621,25 @@ export default function SchoolAdminDashboardPage() {
           </div>
         )}
 
-        {/* TAB 3: LANDING MODULAR + POSTS + MEMORIES + PQRS */}
+        {/* TAB 3: LANDING MODULAR + BANNER CARRUSEL + POSTS + MEMORIES + PQRS */}
         {tab === 'LANDING' && (
           <div className="mt-6 space-y-6">
+            {tenantToken && (
+              <HeroBannerAdminEditor
+                token={tenantToken}
+                initialConfig={
+                  (landingModules.find((m) => m.moduleKey === 'HERO')?.configJson ??
+                    {}) as HeroCarouselConfig
+                }
+                onSaved={async (msg) => {
+                  await loadAll(tenantToken);
+                  await refreshBootstrap();
+                  flash(msg);
+                }}
+                onError={(msg) => setError(msg)}
+              />
+            )}
+
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
               <h2 className="text-base font-bold">Secciones de la Página Inicial Pública (web_landing_modulos)</h2>
               <div className="mt-4 space-y-3">
