@@ -1,0 +1,17 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Tokens CSS dinámicos White-Label sobrescritos por institución */
+  --brand-primary: #1e3a8a;
+  --brand-secondary: #0f766e;
+  --brand-accent: #d97706;
+  --brand-header-bg: #0f172a;
+  --brand-header-text: #ffffff;
+}
+
+body {
+  background-color: #f8fafc;
+  color: #0f172a;
+}

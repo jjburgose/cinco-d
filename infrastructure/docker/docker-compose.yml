@@ -1,0 +1,59 @@
+name: cincod
+
+services:
+  # Reverse Proxy Wildcard Apache 2.4 (evita puertos 80, 3000 y 4000)
+  apache:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.apache
+    container_name: cincod-apache
+    ports:
+      - "${APACHE_HTTP_PORT:-8085}:8085"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  # Caché de resolución de tenants y rate-limiting
+  redis:
+    image: redis:7-alpine
+    container_name: cincod-redis
+    ports:
+      - "${REDIS_PORT:-6380}:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - cincod_redis_data:/data
+    restart: unless-stopped
+
+  # Servidor SMTP local para pruebas de códigos OTP
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: cincod-mailpit
+    ports:
+      - "${MAILPIT_SMTP_PORT:-1026}:1025"
+      - "${MAILPIT_UI_PORT:-8026}:8025"
+    restart: unless-stopped
+
+  # MariaDB 11 opcional en contenedor (perfil "with-docker-db", puerto 3307)
+  # Por defecto en desarrollo local se usa la instancia MariaDB del equipo en localhost:3306.
+  mariadb:
+    image: mariadb:11
+    container_name: cincod-mariadb
+    profiles: ["with-docker-db"]
+    ports:
+      - "3307:3306"
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_PASSWORD:-CHANGE_ME}
+      MARIADB_DATABASE: db_cincod
+      TZ: America/Bogota
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=256M
+    volumes:
+      - cincod_mariadb_data:/var/lib/mysql
+      - ./mariadb/init:/docker-entrypoint-initdb.d:ro
+    restart: unless-stopped
+
+volumes:
+  cincod_redis_data:
+  cincod_mariadb_data:

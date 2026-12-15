@@ -39,7 +39,7 @@
 ## Plan de Ejecución por Fases
 
 - [x] **Fase 1:** Arquitectura, estructura del monorepo, diseño ER + `schema.prisma` (`db_cincod` y `db_cincod_template` con prefijos funcionales de 3 letras), matriz RBAC/ABAC y contratos REST preliminares.
-- [ ] **Fase 2:** Setup del monorepo (`pnpm` + `Turborepo`), Docker Compose, Apache 2.4 Reverse Proxy wildcard, Prisma Dual (`Master` + `TenantPrismaManager`) y scripts CLI de aprovisionamiento y migraciones.
+- [x] **Fase 2:** Setup del monorepo (`pnpm` + `Turborepo`), Docker Compose, Apache 2.4 Reverse Proxy wildcard (`ProxyPreserveHost On`), Prisma Dual (`db_cincod` + `TenantPrismaManager` LRU), NestJS core (`:4100`), Next.js App Router shell (`:3100`) y scripts CLI (`db:seed:master`, `tenant:provision`, `tenant:migrate:all`).
 - [ ] **Fase 3:** Autenticación (correo+contraseña y correo+OTP), registro público configurable, rotación JWT/Refresh, paneles SuperAdmin/Admin, White-Label CSS y gestor de landing modular.
 - [ ] **Fase 4:** Estructura académica (años, sedes, jornadas, grados/CLEI, grupos con `FOR UPDATE`) y ficha integral de matrícula (SIMAT/SIMPADE).
 - [ ] **Fase 5:** Motor parametrizable de calificaciones 5D, planillas docentes con ABAC, nivelaciones y asistencia.

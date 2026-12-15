@@ -1,0 +1,155 @@
+import 'dotenv/config';
+import { execSync } from 'child_process';
+import mysql from 'mysql2/promise';
+import * as path from 'path';
+import { PrismaClient as MasterPrismaClient } from '../apps/backend/node_modules/@prisma/client-master';
+
+const GLOBAL_MODULES_SEED = [
+  { code: 'landing_page', name: 'Página Inicial Pública Modular', category: 'WEB', isCore: true, defaultOn: true, minPlan: 'STARTER' as const, sortOrder: 1 },
+  { code: 'public_registration', name: 'Registro Público Configurable', category: 'ACCESS', isCore: false, defaultOn: false, minPlan: 'STARTER' as const, sortOrder: 2 },
+  { code: 'grades_5d', name: 'Motor de Calificaciones 5D', category: 'ACADEMIC', isCore: true, defaultOn: true, minPlan: 'STARTER' as const, sortOrder: 3 },
+  { code: 'attendance', name: 'Control de Asistencia', category: 'ACADEMIC', isCore: true, defaultOn: true, minPlan: 'STARTER' as const, sortOrder: 4 },
+  { code: 'observer', name: 'Observador de Convivencia (Ley 1620)', category: 'WELFARE', isCore: false, defaultOn: true, minPlan: 'STANDARD' as const, sortOrder: 5 },
+  { code: 'piar_inclusion', name: 'Orientación y PIAR (Decreto 1421)', category: 'WELFARE', isCore: false, defaultOn: true, minPlan: 'STANDARD' as const, sortOrder: 6 },
+  { code: 'simat_sync', name: 'Interoperabilidad SIMAT', category: 'COMPLIANCE', isCore: false, defaultOn: true, minPlan: 'STANDARD' as const, sortOrder: 7 },
+  { code: 'simpade_sync', name: 'Alertas y Reportes SIMPADE', category: 'COMPLIANCE', isCore: false, defaultOn: true, minPlan: 'STANDARD' as const, sortOrder: 8 },
+  { code: 'family_portal', name: 'Portal Familias y Estudiantes', category: 'PORTAL', isCore: false, defaultOn: true, minPlan: 'STARTER' as const, sortOrder: 9 },
+  { code: 'finance', name: 'Finanzas y Pensiones', category: 'ADMIN', isCore: false, defaultOn: false, minPlan: 'PREMIUM' as const, sortOrder: 10 },
+  { code: 'schedules', name: 'Generador de Horarios', category: 'ACADEMIC', isCore: false, defaultOn: false, minPlan: 'PREMIUM' as const, sortOrder: 11 },
+  { code: 'admissions', name: 'Admisiones en Línea', category: 'ADMIN', isCore: false, defaultOn: false, minPlan: 'PREMIUM' as const, sortOrder: 12 },
+];
+
+const TEMPLATE_PACKAGES_SEED = [
+  {
+    code: 'classic_institutional',
+    name: 'Clásico Institucional',
+    description: 'Diseño formal con escudo centrado, tabla tradicional de desempeños 5D y firmas institucionales.',
+    minPlan: 'STARTER' as const,
+    isDefault: true,
+  },
+  {
+    code: 'modern_minimal',
+    name: 'Moderno Minimalista',
+    description: 'Estética limpia con badges de color por desempeño 5D y tipografía contemporánea.',
+    minPlan: 'STANDARD' as const,
+    isDefault: false,
+  },
+  {
+    code: 'executive',
+    name: 'Ejecutivo',
+    description: 'Presentación de alto contraste orientada a informes directivos y certificados con QR destacado.',
+    minPlan: 'PREMIUM' as const,
+    isDefault: false,
+  },
+];
+
+async function ensureMasterDatabaseExists(): Promise<void> {
+  const connection = await mysql.createConnection({
+    host: process.env.DB_HOST || 'localhost',
+    port: Number(process.env.DB_PORT || 3306),
+    user: process.env.DB_USER || 'root',
+    password: process.env.DB_PASSWORD || '',
+  });
+
+  try {
+    await connection.query(
+      'CREATE DATABASE IF NOT EXISTS `db_cincod` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;',
+    );
+    console.log('[seed-master] Base de datos maestra `db_cincod` verificada.');
+  } finally {
+    await connection.end();
+  }
+}
+
+async function main(): Promise<void> {
+  await ensureMasterDatabaseExists();
+
+  const backendDir = path.resolve(__dirname, '../apps/backend');
+  console.log('[seed-master] Sincronizando esquema Prisma en db_cincod...');
+  execSync('pnpm exec prisma db push --schema=prisma/master/schema.prisma --skip-generate', {
+    cwd: backendDir,
+    stdio: 'inherit',
+    env: process.env,
+  });
+
+  const prisma = new MasterPrismaClient();
+  try {
+    const rootEmail = (process.env.SUPERADMIN_EMAIL || 'superadmin@cincod.edu.co').toLowerCase();
+    await prisma.superAdmin.upsert({
+      where: { email: rootEmail },
+      update: { isActive: true },
+      create: {
+        email: rootEmail,
+        fullName: 'SuperAdministrador CINCO D',
+        role: 'ROOT_SUPER_ADMIN',
+        isActive: true,
+      },
+    });
+    console.log(`[seed-master] SuperAdmin raíz asegurado: ${rootEmail}`);
+
+    for (const mod of GLOBAL_MODULES_SEED) {
+      await prisma.globalModule.upsert({
+        where: { code: mod.code },
+        update: {
+          name: mod.name,
+          category: mod.category,
+          isCore: mod.isCore,
+          defaultOn: mod.defaultOn,
+          minPlan: mod.minPlan,
+          sortOrder: mod.sortOrder,
+        },
+        create: mod,
+      });
+    }
+    console.log(`[seed-master] ${GLOBAL_MODULES_SEED.length} módulos globales asegurados en mod_catalogo_global.`);
+
+    for (const pkg of TEMPLATE_PACKAGES_SEED) {
+      const savedPkg = await prisma.templatePackage.upsert({
+        where: { code: pkg.code },
+        update: {
+          name: pkg.name,
+          description: pkg.description,
+          minPlan: pkg.minPlan,
+          isDefault: pkg.isDefault,
+          isActive: true,
+        },
+        create: pkg,
+      });
+
+      const baseItems = [
+        { category: 'REPORT_CARD' as const, templateKey: `${pkg.code}_report_card`, name: `Boletín 5D — ${pkg.name}` },
+        { category: 'CERTIFICATE' as const, templateKey: `${pkg.code}_certificate`, name: `Certificado QR — ${pkg.name}` },
+        { category: 'ROSTER_SHEET' as const, templateKey: `${pkg.code}_roster`, name: `Planilla — ${pkg.name}` },
+      ];
+
+      for (const item of baseItems) {
+        await prisma.templatePackageItem.upsert({
+          where: {
+            packageId_category_templateKey: {
+              packageId: savedPkg.id,
+              category: item.category,
+              templateKey: item.templateKey,
+            },
+          },
+          update: { name: item.name },
+          create: {
+            packageId: savedPkg.id,
+            category: item.category,
+            templateKey: item.templateKey,
+            name: item.name,
+            htmlTemplate: '<!-- Plantilla base inicializada en Fase 2; renderizador completo en Fase 6 -->',
+            cssTemplate: ':root { --brand-primary: #1E3A8A; }',
+          },
+        });
+      }
+    }
+    console.log(`[seed-master] ${TEMPLATE_PACKAGES_SEED.length} paquetes de plantillas PDF asegurados en tpl_paquetes.`);
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+main().catch((err) => {
+  console.error('[seed-master] Error:', err);
+  process.exit(1);
+});

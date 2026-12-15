@@ -1,0 +1,65 @@
+import type { NormativePresetDefinition } from './colombia-men.preset';
+
+export const GENERIC_LATAM_PRESET: NormativePresetDefinition = {
+  presetCode: 'GENERIC_LATAM',
+  normativeRulesJson: {
+    decreto1290_2009: false,
+    ley115_1994: false,
+    decreto1421_2017_piar: false,
+    ley1620_2013_convivencia: false,
+    ley1581_2012_habeas_data: true,
+    simatInteroperability: false,
+    simpadeInteroperability: false,
+    requireDaneOptional: false,
+  },
+  gradingScale: {
+    name: 'Escala Genérica 0 a 100',
+    minScore: 0.0,
+    maxScore: 100.0,
+    passingScore: 60.0,
+    decimalPlaces: 1,
+    roundingMode: 'HALF_UP',
+    evaluationModel: 'WEIGHTED_COMPONENTS',
+    periodsCount: 3,
+    maxFailedAreasToPromote: 2,
+    levels: [
+      { code: 'EXCELENTE', label: 'Excelente', minScore: 90.0, maxScore: 100.0, isPassing: true, badgeColorHex: '#15803D', sortOrder: 1 },
+      { code: 'SOBRESALIENTE', label: 'Sobresaliente', minScore: 80.0, maxScore: 89.9, isPassing: true, badgeColorHex: '#1D4ED8', sortOrder: 2 },
+      { code: 'APROBADO', label: 'Aprobado', minScore: 60.0, maxScore: 79.9, isPassing: true, badgeColorHex: '#D97706', sortOrder: 3 },
+      { code: 'REPROBADO', label: 'No Aprobado', minScore: 0.0, maxScore: 59.9, isPassing: false, badgeColorHex: '#DC2626', sortOrder: 4 },
+    ],
+    components: [
+      { code: 'EXAMENES', name: 'Evaluaciones y Exámenes', weightPct: 50.0, sortOrder: 1 },
+      { code: 'TAREAS', name: 'Tareas y Proyectos', weightPct: 35.0, sortOrder: 2 },
+      { code: 'PARTICIPACION', name: 'Participación en Clase', weightPct: 15.0, sortOrder: 3 },
+    ],
+  },
+  shifts: [
+    { code: 'MANANA', name: 'Turno Mañana', startsTime: '07:30', endsTime: '13:00' },
+    { code: 'TARDE', name: 'Turno Tarde', startsTime: '13:30', endsTime: '19:00' },
+  ],
+  grades: [
+    { code: 'PRIMARIA_1', name: '1° Primaria', educationLevel: 'PRIMARIA', educationMode: 'TRADITIONAL', mediaCharacter: 'NOT_APPLICABLE', sortOrder: 1 },
+    { code: 'PRIMARIA_2', name: '2° Primaria', educationLevel: 'PRIMARIA', educationMode: 'TRADITIONAL', mediaCharacter: 'NOT_APPLICABLE', sortOrder: 2 },
+    { code: 'PRIMARIA_3', name: '3° Primaria', educationLevel: 'PRIMARIA', educationMode: 'TRADITIONAL', mediaCharacter: 'NOT_APPLICABLE', sortOrder: 3 },
+    { code: 'PRIMARIA_4', name: '4° Primaria', educationLevel: 'PRIMARIA', educationMode: 'TRADITIONAL', mediaCharacter: 'NOT_APPLICABLE', sortOrder: 4 },
+    { code: 'PRIMARIA_5', name: '5° Primaria', educationLevel: 'PRIMARIA', educationMode: 'TRADITIONAL', mediaCharacter: 'NOT_APPLICABLE', sortOrder: 5 },
+    { code: 'PRIMARIA_6', name: '6° Primaria', educationLevel: 'PRIMARIA', educationMode: 'TRADITIONAL', mediaCharacter: 'NOT_APPLICABLE', sortOrder: 6 },
+    { code: 'SECUNDARIA_1', name: '1° Secundaria', educationLevel: 'SECUNDARIA', educationMode: 'TRADITIONAL', mediaCharacter: 'NOT_APPLICABLE', sortOrder: 7 },
+    { code: 'SECUNDARIA_2', name: '2° Secundaria', educationLevel: 'SECUNDARIA', educationMode: 'TRADITIONAL', mediaCharacter: 'NOT_APPLICABLE', sortOrder: 8 },
+    { code: 'SECUNDARIA_3', name: '3° Secundaria', educationLevel: 'SECUNDARIA', educationMode: 'TRADITIONAL', mediaCharacter: 'NOT_APPLICABLE', sortOrder: 9 },
+  ],
+  areas: [
+    { code: 'MAT', name: 'Matemáticas', isMandatory: true, sortOrder: 1 },
+    { code: 'LEN', name: 'Lenguaje y Comunicación', isMandatory: true, sortOrder: 2 },
+    { code: 'CIE', name: 'Ciencias', isMandatory: true, sortOrder: 3 },
+    { code: 'SOC', name: 'Estudios Sociales', isMandatory: true, sortOrder: 4 },
+    { code: 'ING', name: 'Inglés', isMandatory: true, sortOrder: 5 },
+    { code: 'TEC', name: 'Tecnología', isMandatory: true, sortOrder: 6 },
+  ],
+  withdrawalCauses: [
+    { simpadeCode: 'GEN_01', category: 'TRASLADO', name: 'Cambio de residencia o institución' },
+    { simpadeCode: 'GEN_02', category: 'PERSONAL', name: 'Motivos personales o familiares' },
+    { simpadeCode: 'GEN_99', category: 'OTRA', name: 'Otra causa' },
+  ],
+};
