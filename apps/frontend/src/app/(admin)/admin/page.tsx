@@ -2015,35 +2015,31 @@ export default function SchoolAdminDashboardPage() {
 
           {section === 'LANDING_POSTS' && (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <FormTabs
-                  activeTab={postsView}
-                  onChange={(id) => setPostsView(id as 'LIST' | 'FORM')}
-                  tabs={[
-                    { id: 'LIST', label: 'Publicaciones', icon: Newspaper, badgeCount: posts.length },
-                    {
-                      id: 'FORM',
-                      label: editingPostId ? `Editando: ${newPost.title || 'Publicación'}` : 'Nueva Publicación',
-                      icon: editingPostId ? Pencil : Plus,
-                      hasError: Object.values(postErrors).some(Boolean),
-                    },
-                  ]}
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingPostId(null);
-                    setNewPost({ postType: 'NEWS', title: '', summary: '', bodyHtml: '' });
-                    setPostErrors({});
+              <FormTabs
+                activeTab={postsView}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM';
+                  if (next === 'FORM') {
+                    if (!editingPostId) {
+                      setNewPost({ postType: 'NEWS', title: '', summary: '', bodyHtml: '' });
+                      setPostErrors({});
+                    }
                     setPostsView('FORM');
-                  }}
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <Plus className="h-4 w-4" />
-                  Nueva Publicación
-                </button>
-              </div>
+                  } else {
+                    setEditingPostId(null);
+                    setPostsView('LIST');
+                  }
+                }}
+                tabs={[
+                  { id: 'LIST', label: 'Publicaciones', icon: Newspaper, badgeCount: posts.length },
+                  {
+                    id: 'FORM',
+                    label: editingPostId ? `Editando: ${newPost.title || 'Publicación'}` : 'Nueva Publicación',
+                    icon: editingPostId ? Pencil : Plus,
+                    hasError: Object.values(postErrors).some(Boolean),
+                  },
+                ]}
+              />
 
               {postsView === 'LIST' && (
                 <DataTable
@@ -2194,41 +2190,37 @@ export default function SchoolAdminDashboardPage() {
 
           {section === 'LANDING_MEMORIES' && (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <FormTabs
-                  activeTab={memoriesView}
-                  onChange={(id) => setMemoriesView(id as 'LIST' | 'FORM')}
-                  tabs={[
-                    { id: 'LIST', label: 'Archivo de Memorias', icon: History, badgeCount: memories.length },
-                    {
-                      id: 'FORM',
-                      label: editingMemoryId ? `Editando: ${newMemory.title || 'Memoria'}` : 'Registrar Memoria',
-                      icon: editingMemoryId ? Pencil : Plus,
-                      hasError: Object.values(memoryErrors).some(Boolean),
-                    },
-                  ]}
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingMemoryId(null);
-                    setNewMemory({
-                      year: new Date().getFullYear(),
-                      category: 'CULTURAL',
-                      title: '',
-                      promotionLabel: '',
-                      description: '',
-                    });
-                    setMemoryErrors({});
+              <FormTabs
+                activeTab={memoriesView}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM';
+                  if (next === 'FORM') {
+                    if (!editingMemoryId) {
+                      setNewMemory({
+                        year: new Date().getFullYear(),
+                        category: 'CULTURAL',
+                        title: '',
+                        promotionLabel: '',
+                        description: '',
+                      });
+                      setMemoryErrors({});
+                    }
                     setMemoriesView('FORM');
-                  }}
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <Plus className="h-4 w-4" />
-                  Nueva Memoria
-                </button>
-              </div>
+                  } else {
+                    setEditingMemoryId(null);
+                    setMemoriesView('LIST');
+                  }
+                }}
+                tabs={[
+                  { id: 'LIST', label: 'Archivo de Memorias', icon: History, badgeCount: memories.length },
+                  {
+                    id: 'FORM',
+                    label: editingMemoryId ? `Editando: ${newMemory.title || 'Memoria'}` : 'Registrar Memoria',
+                    icon: editingMemoryId ? Pencil : Plus,
+                    hasError: Object.values(memoryErrors).some(Boolean),
+                  },
+                ]}
+              />
 
               {memoriesView === 'LIST' && (
                 <DataTable
@@ -2388,43 +2380,39 @@ export default function SchoolAdminDashboardPage() {
 
           {section === 'LANDING_DOCS' && (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <FormTabs
-                  activeTab={docsView}
-                  onChange={(id) => setDocsView(id as 'LIST' | 'FORM')}
-                  tabs={[
-                    { id: 'LIST', label: 'Documentos Publicados', icon: FileText, badgeCount: docs.length },
-                    {
-                      id: 'FORM',
-                      label: editingDocId ? `Editando: ${newDoc.title || 'Documento'}` : 'Publicar Documento PDF',
-                      icon: editingDocId ? Pencil : Plus,
-                      hasError: Object.values(docErrors).some(Boolean),
-                    },
-                  ]}
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingDocId(null);
-                    setNewDoc({
-                      category: 'PEI',
-                      title: '',
-                      description: '',
-                      versionCode: '1.0',
-                      validYear: new Date().getFullYear(),
-                      fileId: '',
-                      fileName: '',
-                    });
-                    setDocErrors({});
+              <FormTabs
+                activeTab={docsView}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM';
+                  if (next === 'FORM') {
+                    if (!editingDocId) {
+                      setNewDoc({
+                        category: 'PEI',
+                        title: '',
+                        description: '',
+                        versionCode: '1.0',
+                        validYear: new Date().getFullYear(),
+                        fileId: '',
+                        fileName: '',
+                      });
+                      setDocErrors({});
+                    }
                     setDocsView('FORM');
-                  }}
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <Plus className="h-4 w-4" />
-                  Nuevo Documento
-                </button>
-              </div>
+                  } else {
+                    setEditingDocId(null);
+                    setDocsView('LIST');
+                  }
+                }}
+                tabs={[
+                  { id: 'LIST', label: 'Documentos Publicados', icon: FileText, badgeCount: docs.length },
+                  {
+                    id: 'FORM',
+                    label: editingDocId ? `Editando: ${newDoc.title || 'Documento'}` : 'Publicar Documento PDF',
+                    icon: editingDocId ? Pencil : Plus,
+                    hasError: Object.values(docErrors).some(Boolean),
+                  },
+                ]}
+              />
 
               {docsView === 'LIST' && (
                 <DataTable
@@ -2808,40 +2796,36 @@ export default function SchoolAdminDashboardPage() {
       {/* SECCIÓN 6: USUARIOS Y SOLICITUDES (POR PESTAÑAS ESTILO SEDES) */}
       {section === 'USERS' && (
         <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h1 className="text-lg font-bold text-slate-900">Usuarios y Solicitudes de Registro</h1>
-              <p className="text-xs text-slate-500">
-                Administra cuentas institucionales por correo electrónico, roles RBAC y bandeja de aprobación.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setEditingUserId(null);
-                setNewUser({
-                  email: '',
-                  firstName: '',
-                  lastName: '',
-                  phone: '',
-                  status: 'ACTIVE',
-                  roleCode: 'TEACHER',
-                  password: '',
-                });
-                setUserErrors({});
-                setUsersTab('CREATE');
-              }}
-              className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
-              style={{ backgroundColor: 'var(--brand-primary)' }}
-            >
-              <UserPlus className="h-4 w-4" />
-              Nuevo Usuario
-            </button>
+          <div>
+            <h1 className="text-lg font-bold text-slate-900">Usuarios y Solicitudes de Registro</h1>
+            <p className="text-xs text-slate-500">
+              Administra cuentas institucionales por correo electrónico, roles RBAC y bandeja de aprobación.
+            </p>
           </div>
 
           <FormTabs
             activeTab={usersTab}
-            onChange={(id) => setUsersTab(id as typeof usersTab)}
+            onChange={(id) => {
+              const next = id as typeof usersTab;
+              if (next === 'CREATE') {
+                if (!editingUserId) {
+                  setNewUser({
+                    email: '',
+                    firstName: '',
+                    lastName: '',
+                    phone: '',
+                    status: 'ACTIVE',
+                    roleCode: 'TEACHER',
+                    password: '',
+                  });
+                  setUserErrors({});
+                }
+                setUsersTab('CREATE');
+              } else {
+                setEditingUserId(null);
+                setUsersTab(next);
+              }
+            }}
             tabs={[
               { id: 'DIRECTORY', label: 'Directorio de Usuarios', icon: Users, badgeCount: users.length },
               {

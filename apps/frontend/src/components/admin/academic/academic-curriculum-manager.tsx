@@ -792,38 +792,19 @@ export function AcademicCurriculumManager({
 
   const totalHoursFilteredPlan = filteredPlans.reduce((acc, p) => acc + p.weeklyHours, 0);
 
-  const primaryActionButton = (() => {
-    if (activeTab === 'AREAS') return { label: 'Nueva Área', onClick: openNewArea };
-    if (activeTab === 'SUBJECTS') return { label: 'Nueva Asignatura', onClick: openNewSubject };
-    if (activeTab === 'CURRICULUM') return { label: 'Agregar a la Malla', onClick: openNewPlan };
-    if (activeTab === 'TEACHERS') return { label: 'Vincular Docente', onClick: openNewTeacher };
-    return { label: 'Asignar Carga', onClick: openNewLoad };
-  })();
-
   const activeMeta = CURRICULUM_VIEW_META[activeTab];
 
   return (
     <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900">
-            {singleView ? activeMeta.title : 'Áreas, Malla Curricular y Carga Docente'}
-          </h1>
-          <p className="text-xs text-slate-500">
-            {singleView
-              ? activeMeta.subtitle
-              : 'Configura áreas fundamentales (Ley 115), asignaturas, intensidad horaria por grado y la carga académica docente que regirá la política ABAC-01 en planillas 5D.'}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={primaryActionButton.onClick}
-          className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
-          style={{ backgroundColor: 'var(--brand-primary)' }}
-        >
-          <Plus className="h-4 w-4" />
-          {primaryActionButton.label}
-        </button>
+      <div>
+        <h1 className="text-lg font-bold text-slate-900">
+          {singleView ? activeMeta.title : 'Áreas, Malla Curricular y Carga Docente'}
+        </h1>
+        <p className="text-xs text-slate-500">
+          {singleView
+            ? activeMeta.subtitle
+            : 'Configura áreas fundamentales (Ley 115), asignaturas, intensidad horaria por grado y la carga académica docente que regirá la política ABAC-01 en planillas 5D.'}
+        </p>
       </div>
 
       {!singleView && (
@@ -851,7 +832,16 @@ export function AcademicCurriculumManager({
             <div className="space-y-5">
               <FormTabs
                 activeTab={areaView}
-                onChange={(id) => setAreaView(id as 'LIST' | 'FORM')}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM';
+                  if (next === 'FORM') {
+                    if (!editingAreaId) openNewArea();
+                    else setAreaView('FORM');
+                  } else {
+                    setEditingAreaId(null);
+                    setAreaView('LIST');
+                  }
+                }}
                 tabs={[
                   { id: 'LIST', label: 'Directorio de Áreas', icon: Layers, badgeCount: areas.length },
                   {
@@ -1027,7 +1017,16 @@ export function AcademicCurriculumManager({
             <div className="space-y-5">
               <FormTabs
                 activeTab={subjectView}
-                onChange={(id) => setSubjectView(id as 'LIST' | 'FORM')}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM';
+                  if (next === 'FORM') {
+                    if (!editingSubjectId) openNewSubject();
+                    else setSubjectView('FORM');
+                  } else {
+                    setEditingSubjectId(null);
+                    setSubjectView('LIST');
+                  }
+                }}
                 tabs={[
                   {
                     id: 'LIST',
@@ -1254,8 +1253,15 @@ export function AcademicCurriculumManager({
                 activeTab={planView}
                 onChange={(id) => {
                   const next = id as 'LIST' | 'FORM' | 'CLONE';
-                  if (next === 'CLONE') openClonePlans();
-                  else setPlanView(next);
+                  if (next === 'CLONE') {
+                    openClonePlans();
+                  } else if (next === 'FORM') {
+                    if (!editingPlanId) openNewPlan();
+                    else setPlanView('FORM');
+                  } else {
+                    setEditingPlanId(null);
+                    setPlanView('LIST');
+                  }
                 }}
                 tabs={[
                   {
@@ -1646,7 +1652,16 @@ export function AcademicCurriculumManager({
             <div className="space-y-5">
               <FormTabs
                 activeTab={teacherView}
-                onChange={(id) => setTeacherView(id as 'LIST' | 'FORM')}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM';
+                  if (next === 'FORM') {
+                    if (!editingTeacherId) openNewTeacher();
+                    else setTeacherView('FORM');
+                  } else {
+                    setEditingTeacherId(null);
+                    setTeacherView('LIST');
+                  }
+                }}
                 tabs={[
                   { id: 'LIST', label: 'Planta Docente', icon: UserCheck, badgeCount: teachers.length },
                   {
@@ -1855,7 +1870,16 @@ export function AcademicCurriculumManager({
             <div className="space-y-5">
               <FormTabs
                 activeTab={loadView}
-                onChange={(id) => setLoadView(id as 'LIST' | 'FORM')}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM';
+                  if (next === 'FORM') {
+                    if (!editingLoadId) openNewLoad();
+                    else setLoadView('FORM');
+                  } else {
+                    setEditingLoadId(null);
+                    setLoadView('LIST');
+                  }
+                }}
                 tabs={[
                   {
                     id: 'LIST',

@@ -1015,42 +1015,24 @@ export function EnrollmentsManager({
 
   const selectedEnrollGroup = groups.find((g) => g.id === enrollForm.academicGroupId);
 
-  const primaryActionButton = (() => {
-    if (activeTab === 'ENROLLMENTS') return { label: 'Nueva Matrícula', onClick: openNewEnrollment };
-    if (activeTab === 'STUDENTS') return { label: 'Nuevo Estudiante', onClick: openNewStudent };
-    if (activeTab === 'GUARDIANS') return { label: 'Nuevo Acudiente', onClick: openNewGuardian };
-    return { label: 'Nueva Causa SIMPADE', onClick: openNewCause };
-  })();
-
   const activeMeta = ENROLLMENTS_VIEW_META[activeTab];
 
   return (
     <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900">
-            {singleView ? activeMeta.title : 'Estudiantes y Matrículas (Ficha Integral SIMAT / SIMPADE)'}
-          </h1>
-          <p className="text-xs text-slate-500">
-            {singleView ? (
-              activeMeta.subtitle
-            ) : (
-              <>
-                Gestiona la ficha integral estudiantil (Decreto 1421), acudientes, matrículas con bloqueo de cupos (
-                <code>SELECT ... FOR UPDATE</code>), retiros tipificados y alertas tempranas SIMPADE con cifrado AES-256-GCM.
-              </>
-            )}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={primaryActionButton.onClick}
-          className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
-          style={{ backgroundColor: 'var(--brand-primary)' }}
-        >
-          <Plus className="h-4 w-4" />
-          {primaryActionButton.label}
-        </button>
+      <div>
+        <h1 className="text-lg font-bold text-slate-900">
+          {singleView ? activeMeta.title : 'Estudiantes y Matrículas (Ficha Integral SIMAT / SIMPADE)'}
+        </h1>
+        <p className="text-xs text-slate-500">
+          {singleView ? (
+            activeMeta.subtitle
+          ) : (
+            <>
+              Gestiona la ficha integral estudiantil (Decreto 1421), acudientes, matrículas con bloqueo de cupos (
+              <code>SELECT ... FOR UPDATE</code>), retiros tipificados y alertas tempranas SIMPADE con cifrado AES-256-GCM.
+            </>
+          )}
+        </p>
       </div>
 
       {!singleView && (
@@ -1077,7 +1059,21 @@ export function EnrollmentsManager({
             <div className="space-y-5">
               <FormTabs
                 activeTab={enrollView}
-                onChange={(id) => setEnrollView(id as typeof enrollView)}
+                onChange={(id) => {
+                  const next = id as typeof enrollView;
+                  if (next === 'FORM') {
+                    if (!editingEnrollment) openNewEnrollment();
+                    else setEnrollView('FORM');
+                  } else if (next === 'LIST') {
+                    setEditingEnrollment(null);
+                    setTransferTarget(null);
+                    setWithdrawTarget(null);
+                    setSimpadeTarget(null);
+                    setEnrollView('LIST');
+                  } else {
+                    setEnrollView(next);
+                  }
+                }}
                 tabs={[
                   {
                     id: 'LIST',
@@ -2094,7 +2090,16 @@ export function EnrollmentsManager({
             <div className="space-y-5">
               <FormTabs
                 activeTab={studentView}
-                onChange={(id) => setStudentView(id as 'LIST' | 'FORM')}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM';
+                  if (next === 'FORM') {
+                    if (!editingStudent) openNewStudent();
+                    else setStudentView('FORM');
+                  } else {
+                    setEditingStudent(null);
+                    setStudentView('LIST');
+                  }
+                }}
                 tabs={[
                   {
                     id: 'LIST',
@@ -2768,7 +2773,16 @@ export function EnrollmentsManager({
             <div className="space-y-5">
               <FormTabs
                 activeTab={guardianView}
-                onChange={(id) => setGuardianView(id as 'LIST' | 'FORM')}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM';
+                  if (next === 'FORM') {
+                    if (!editingGuardianId) openNewGuardian();
+                    else setGuardianView('FORM');
+                  } else {
+                    setEditingGuardianId(null);
+                    setGuardianView('LIST');
+                  }
+                }}
                 tabs={[
                   {
                     id: 'LIST',
@@ -3043,7 +3057,16 @@ export function EnrollmentsManager({
             <div className="space-y-5">
               <FormTabs
                 activeTab={causeView}
-                onChange={(id) => setCauseView(id as 'LIST' | 'FORM')}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM';
+                  if (next === 'FORM') {
+                    if (!editingCauseId) openNewCause();
+                    else setCauseView('FORM');
+                  } else {
+                    setEditingCauseId(null);
+                    setCauseView('LIST');
+                  }
+                }}
                 tabs={[
                   {
                     id: 'LIST',

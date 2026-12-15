@@ -275,22 +275,11 @@ export function CampusesManager({
 
   return (
     <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900">Sedes Educativas de la Institución</h1>
-          <p className="text-xs text-slate-500">
-            Administra todas las sedes físicas y designa cuál es la <strong>Sede Principal</strong> (fuente oficial de dirección y contacto en el portal web y SIMAT).
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={openCreate}
-          className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
-          style={{ backgroundColor: 'var(--brand-primary)' }}
-        >
-          <Plus className="h-4 w-4" />
-          Nueva Sede
-        </button>
+      <div>
+        <h1 className="text-lg font-bold text-slate-900">Sedes Educativas de la Institución</h1>
+        <p className="text-xs text-slate-500">
+          Administra todas las sedes físicas y designa cuál es la <strong>Sede Principal</strong> (fuente oficial de dirección y contacto en el portal web y SIMAT).
+        </p>
       </div>
 
       {mainCampus && (
@@ -311,7 +300,16 @@ export function CampusesManager({
 
       <FormTabs
         activeTab={viewTab}
-        onChange={(id) => setViewTab(id as 'LIST' | 'FORM')}
+        onChange={(id) => {
+          const next = id as 'LIST' | 'FORM';
+          if (next === 'FORM') {
+            if (!editingId) openCreate();
+            else setViewTab('FORM');
+          } else {
+            setEditingId(null);
+            setViewTab('LIST');
+          }
+        }}
         tabs={[
           { id: 'LIST', label: 'Directorio de Sedes', icon: Building2, badgeCount: campuses.length },
           {

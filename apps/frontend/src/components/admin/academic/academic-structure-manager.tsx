@@ -666,48 +666,24 @@ export function AcademicStructureManager({
   const totalAvail = Math.max(0, totalCap - totalEnr);
   const currentYear = years.find((y) => y.isCurrent);
 
-  const primaryActionButton = (() => {
-    if (activeTab === 'YEARS') {
-      return { label: 'Nuevo Año Lectivo', onClick: openNewYear };
-    }
-    if (activeTab === 'SHIFTS') {
-      return { label: 'Nueva Jornada', onClick: openNewShift };
-    }
-    if (activeTab === 'GRADES') {
-      return { label: 'Nuevo Grado / CLEI', onClick: openNewGrade };
-    }
-    return { label: 'Nuevo Grupo', onClick: openNewGroup };
-  })();
-
   const activeMeta = STRUCTURE_VIEW_META[activeTab];
 
   return (
     <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900">
-            {singleView ? activeMeta.title : 'Estructura Académica (SIMAT / CLEI)'}
-          </h1>
-          <p className="text-xs text-slate-500">
-            {singleView ? (
-              activeMeta.subtitle
-            ) : (
-              <>
-                Administra Años Lectivos, Jornadas, Grados/CLEI y Grupos con control transaccional de cupos (
-                <code>SELECT ... FOR UPDATE</code>) vinculados a tus Sedes Educativas.
-              </>
-            )}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={primaryActionButton.onClick}
-          className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
-          style={{ backgroundColor: 'var(--brand-primary)' }}
-        >
-          <Plus className="h-4 w-4" />
-          {primaryActionButton.label}
-        </button>
+      <div>
+        <h1 className="text-lg font-bold text-slate-900">
+          {singleView ? activeMeta.title : 'Estructura Académica (SIMAT / CLEI)'}
+        </h1>
+        <p className="text-xs text-slate-500">
+          {singleView ? (
+            activeMeta.subtitle
+          ) : (
+            <>
+              Administra Años Lectivos, Jornadas, Grados/CLEI y Grupos con control transaccional de cupos (
+              <code>SELECT ... FOR UPDATE</code>) vinculados a tus Sedes Educativas.
+            </>
+          )}
+        </p>
       </div>
 
       {currentYear && (!singleView || activeTab === 'YEARS' || activeTab === 'GROUPS') && (
@@ -749,7 +725,17 @@ export function AcademicStructureManager({
             <div className="space-y-5">
               <FormTabs
                 activeTab={yearView}
-                onChange={(id) => setYearView(id as 'LIST' | 'FORM')}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM';
+                  if (next === 'FORM') {
+                    if (!editingYearId) openNewYear();
+                    else setYearView('FORM');
+                  } else {
+                    setEditingYearId(null);
+                    setEditingYearIsCurrent(false);
+                    setYearView('LIST');
+                  }
+                }}
                 tabs={[
                   { id: 'LIST', label: 'Directorio de Años Lectivos', icon: Calendar, badgeCount: years.length },
                   {
@@ -1004,7 +990,16 @@ export function AcademicStructureManager({
             <div className="space-y-5">
               <FormTabs
                 activeTab={shiftView}
-                onChange={(id) => setShiftView(id as 'LIST' | 'FORM')}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM';
+                  if (next === 'FORM') {
+                    if (!editingShiftId) openNewShift();
+                    else setShiftView('FORM');
+                  } else {
+                    setEditingShiftId(null);
+                    setShiftView('LIST');
+                  }
+                }}
                 tabs={[
                   { id: 'LIST', label: 'Directorio de Jornadas', icon: Clock, badgeCount: shifts.length },
                   {
@@ -1211,7 +1206,16 @@ export function AcademicStructureManager({
             <div className="space-y-5">
               <FormTabs
                 activeTab={gradeView}
-                onChange={(id) => setGradeView(id as 'LIST' | 'FORM')}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM';
+                  if (next === 'FORM') {
+                    if (!editingGradeId) openNewGrade();
+                    else setGradeView('FORM');
+                  } else {
+                    setEditingGradeId(null);
+                    setGradeView('LIST');
+                  }
+                }}
                 tabs={[
                   { id: 'LIST', label: 'Catálogo de Grados y CLEI', icon: GraduationCap, badgeCount: grades.length },
                   {
@@ -1510,7 +1514,16 @@ export function AcademicStructureManager({
             <div className="space-y-5">
               <FormTabs
                 activeTab={groupView}
-                onChange={(id) => setGroupView(id as 'LIST' | 'FORM')}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM';
+                  if (next === 'FORM') {
+                    if (!editingGroupId) openNewGroup();
+                    else setGroupView('FORM');
+                  } else {
+                    setEditingGroupId(null);
+                    setGroupView('LIST');
+                  }
+                }}
                 tabs={[
                   { id: 'LIST', label: 'Directorio de Grupos y Cupos', icon: Users, badgeCount: filteredGroups.length },
                   {
