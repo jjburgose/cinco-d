@@ -1,0 +1,23 @@
+# Estándares Obligatorios de UI/UX — CINCO D (5D)
+
+Estos estándares rigen **todos los módulos actuales y futuros (Fases 3 a 9)** de la plataforma web `apps/frontend` (Next.js App Router + Tailwind CSS + `lucide-react`):
+
+## 1. Menú Vertical Izquierdo Tipo Acordeón (`AccordionSidebarShell`)
+- Todos los paneles de trabajo (`SuperAdmin`, `Administrador del Colegio`, `Docente`, `Familias`) utilizan un **menú vertical fijo a la izquierda** (desplegable tipo drawer en móvil) implementado en `src/components/layout/accordion-sidebar-shell.tsx`.
+- Las tareas se agrupan por **funcionalidad similar** en secciones plegables tipo acordeón (p. ej. *Institución e Identidad*, *Portal Público*, *Seguridad y Comunidad*, *Estructura Académica*, *Evaluación 5D*, *Reportes SIMAT/SIMPADE*).
+- Cada grupo e ítem de navegación muestra un **ícono representativo (`lucide-react`)**, estado activo con el color `--brand-primary` del colegio e indicador de conteo cuando existan tareas pendientes (ej. solicitudes por aprobar o PQRS abiertas).
+
+## 2. Formularios Gestionados por Pestañas (`FormTabs`)
+- Todo formulario o módulo con múltiples bloques de información se organiza mediante **pestañas funcionales** (`src/components/ui/form-tabs.tsx`) agrupando campos afines (por ejemplo: *Datos Generales*, *Colores y Escudo*, *Directivos y Contacto*).
+- Cada pestaña incluye su ícono correspondiente y muestra un **indicador rojo de error** si alguno de sus campos falla la validación.
+
+## 3. Validaciones de Formulario por Campo (`FormField`)
+- Todo campo de entrada se envuelve en `FormField` (`src/components/ui/form-field.tsx`), resaltando el borde en rojo y mostrando el mensaje específico con ícono `AlertCircle` justo debajo del campo con error.
+- Tanto las validaciones locales como los errores `details: [{ field, message }]` retornados por el backend NestJS/Zod se mapean automáticamente al campo exacto mediante `extractFieldErrors()`.
+
+## 4. Alertas Profesionales en la Parte Superior Derecha (`ToastProvider`)
+- Toda notificación de éxito, error, advertencia o información se presenta mediante **toasts flotantes en la esquina superior derecha** (`fixed top-4 right-4 z-50`) provistos por `src/components/ui/toast-provider.tsx` (`useToast()`).
+- Soportan variantes `success`, `error`, `warning` e `info` con título, descripción, ícono semántico, barra visual de estado y botón de cierre manual.
+
+## 5. Iconografía Semántica Obligatoria
+- **Todos** los menús, grupos acordeón, pestañas y botones de acción (`Guardar`, `Crear`, `Subir`, `Eliminar`, `Aprobar`, `Rechazar`, `Ingresar`, `Salir`, `Enviar`, `Buscar`, `Exportar`, etc.) deben incluir un ícono coherente de `lucide-react`.

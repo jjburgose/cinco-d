@@ -1,0 +1,280 @@
+'use client';
+
+import { useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronRight, Menu, X, type LucideIcon } from 'lucide-react';
+
+export interface SidebarNavItem {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  badgeCount?: number;
+  disabled?: boolean;
+  disabledLabel?: string;
+}
+
+export interface SidebarAccordionGroup {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  defaultOpen?: boolean;
+  items: SidebarNavItem[];
+}
+
+interface AccordionSidebarShellProps {
+  brandTitle: string;
+  brandSubtitle?: string;
+  brandLogoUrl?: string | null;
+  brandBadge?: string;
+  groups: SidebarAccordionGroup[];
+  activeItemId: string;
+  onSelectItem: (itemId: string) => void;
+  headerActions?: ReactNode;
+  theme?: 'brand' | 'dark';
+  children: ReactNode;
+}
+
+export function AccordionSidebarShell({
+  brandTitle,
+  brandSubtitle,
+  brandLogoUrl,
+  brandBadge = '5D',
+  groups,
+  activeItemId,
+  onSelectItem,
+  headerActions,
+  theme = 'brand',
+  children,
+}: AccordionSidebarShellProps) {
+  const isDark = theme === 'dark';
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    const init: Record<string, boolean> = {};
+    for (const g of groups) {
+      init[g.id] = g.defaultOpen !== false || g.items.some((it) => it.id === activeItemId);
+    }
+    return init;
+  });
+
+  function toggleGroup(groupId: string) {
+    setOpenGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
+  }
+
+  function handleSelect(itemId: string) {
+    onSelectItem(itemId);
+    setMobileOpen(false);
+  }
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col">
+      {/* Encabezado de marca del menú izquierdo */}
+      <div
+        className={`flex items-center gap-3 border-b px-4 py-4 ${
+          isDark ? 'border-slate-800 bg-slate-900' : 'border-white/10'
+        }`}
+        style={
+          !isDark
+            ? { backgroundColor: 'var(--brand-header-bg)', color: 'var(--brand-header-text)' }
+            : undefined
+        }
+      >
+        {brandLogoUrl ? (
+          <img
+            src={brandLogoUrl}
+            alt={brandTitle}
+            className="h-9 w-9 shrink-0 rounded-lg bg-white object-contain p-1"
+          />
+        ) : (
+          <div
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sm font-extrabold text-white"
+            style={{ backgroundColor: isDark ? '#2563EB' : 'var(--brand-primary)' }}
+          >
+            {brandBadge}
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-bold leading-tight">{brandTitle}</p>
+          {brandSubtitle && <p className="truncate text-[11px] opacity-75">{brandSubtitle}</p>}
+        </div>
+        <button
+          type="button"
+          onClick={() => setMobileOpen(false)}
+          aria-label="Cerrar menú lateral"
+          className="rounded-lg p-1 hover:bg-white/10 lg:hidden"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Grupos tipo acordeón */}
+      <nav aria-label="Menú lateral de módulos" className="flex-1 space-y-2 overflow-y-auto px-3 py-4">
+        {groups.map((group) => {
+          const GroupIcon = group.icon;
+          const isOpen = Boolean(openGroups[group.id]);
+          const hasActiveChild = group.items.some((i) => i.id === activeItemId);
+
+          return (
+            <div
+              key={group.id}
+              className={`rounded-xl border ${
+                isDark ? 'border-slate-800 bg-slate-900/60' : 'border-slate-200 bg-white'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => toggleGroup(group.id)}
+                aria-expanded={isOpen}
+                className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-bold uppercase tracking-wide transition ${
+                  isDark
+                    ? hasActiveChild
+                      ? 'text-blue-400 hover:bg-slate-800/80'
+                      : 'text-slate-300 hover:bg-slate-800/80'
+                    : hasActiveChild
+                      ? 'text-slate-900 hover:bg-slate-50'
+                      : 'text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <GroupIcon className="h-4 w-4 shrink-0" />
+                  <span>{group.label}</span>
+                </span>
+                {isOpen ? (
+                  <ChevronDown className="h-4 w-4 shrink-0 opacity-70" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 shrink-0 opacity-70" />
+                )}
+              </button>
+
+              {isOpen && (
+                <div className="space-y-1 px-2 pb-2">
+                  {group.items.map((item) => {
+                    const ItemIcon = item.icon;
+                    const isActive = item.id === activeItemId;
+
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={item.disabled}
+                        onClick={() => handleSelect(item.id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium transition ${
+                          item.disabled
+                            ? isDark
+                              ? 'cursor-not-allowed text-slate-600'
+                              : 'cursor-not-allowed text-slate-400'
+                            : isActive
+                              ? isDark
+                                ? 'bg-blue-600 font-semibold text-white shadow-sm'
+                                : 'font-semibold text-white shadow-sm'
+                              : isDark
+                                ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                                : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                        style={
+                          isActive && !isDark
+                            ? { backgroundColor: 'var(--brand-primary)' }
+                            : undefined
+                        }
+                      >
+                        <span className="flex items-center gap-2.5 truncate">
+                          <ItemIcon className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              isActive
+                                ? 'bg-white/25 text-white'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {item.badgeCount}
+                          </span>
+                        )}
+                        {item.disabled && item.disabledLabel && (
+                          <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-slate-500">
+                            {item.disabledLabel}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </nav>
+    </div>
+  );
+
+  return (
+    <div
+      className={`flex min-h-screen ${
+        isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
+      }`}
+    >
+      {/* Sidebar fijo izquierdo en desktop */}
+      <aside
+        className={`hidden w-72 shrink-0 border-r lg:block ${
+          isDark ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-slate-50/70'
+        }`}
+      >
+        <div className="sticky top-0 h-screen">{sidebarContent}</div>
+      </aside>
+
+      {/* Drawer móvil */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-40 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
+            onClick={() => setMobileOpen(false)}
+          />
+          <aside
+            className={`relative z-50 w-72 max-w-[85vw] shadow-2xl ${
+              isDark ? 'bg-slate-950' : 'bg-slate-50'
+            }`}
+          >
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Área principal */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header
+          className={`sticky top-0 z-20 flex items-center justify-between gap-4 border-b px-4 py-3 sm:px-6 ${
+            isDark ? 'border-slate-800 bg-slate-900/95' : 'border-slate-200 bg-white/95'
+          } backdrop-blur`}
+        >
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              aria-label="Abrir menú lateral"
+              className={`rounded-lg border p-2 lg:hidden ${
+                isDark
+                  ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
+                  : 'border-slate-200 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <div>
+              <p className="text-sm font-bold leading-tight">{brandTitle}</p>
+              {brandSubtitle && (
+                <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  {brandSubtitle}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">{headerActions}</div>
+        </header>
+
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">{children}</main>
+      </div>
+    </div>
+  );
+}

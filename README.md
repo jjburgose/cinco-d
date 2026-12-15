@@ -32,6 +32,7 @@
 | **Esquema Prisma Plantilla Colegio (`db_cincod_template`)** | Configuración White-Label, registro configurable, landing modular, usuarios/RBAC, estructura SIMAT/SIMPADE, motor 5D, convivencia/PIAR cifrado, plantillas PDF y auditoría (prefijos `cfg_`, `web_`, `seg_`, `aca_`, `est_`, `eva_`, `asi_`, `cnv_`, `doc_`, `syn_`, `fin_`, `aud_`) | [tenant/schema.prisma](apps/backend/prisma/tenant/schema.prisma) |
 | **Diseño Entidad-Relación (ER) y Cifrado** | Diagramas ER (Mermaid), convenciones MariaDB 11, envelope encryption AES-256-GCM y mapeo SIMAT/SIMPADE | [er-design.md](docs/database/er-design.md) |
 | **Matriz RBAC y Políticas ABAC** | Separación SuperAdmin vs. SchoolAdmin, catálogo `modulo:accion` y las 9 políticas ABAC escolares | [rbac-abac-matrix.md](docs/architecture/rbac-abac-matrix.md) |
+| **Estándares de UI/UX** | Menú vertical izquierdo tipo acordeón, formularios por pestañas, validaciones por campo, alertas top-right e iconografía obligatoria | [ui-ux-standards.md](docs/architecture/ui-ux-standards.md) |
 | **Contratos REST Preliminares** | Especificación de endpoints `/api`, sobres estándar de respuesta/error y flujos de autenticación | [rest-contracts.md](docs/api/rest-contracts.md) |
 
 ---

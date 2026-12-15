@@ -9,30 +9,42 @@ import {
   FileText,
   GraduationCap,
   History,
+  Home,
   LogIn,
   Mail,
   MapPin,
   Menu,
+  MessageSquare,
   Phone,
+  Send,
   ShieldCheck,
+  User,
   UserPlus,
   X,
 } from 'lucide-react';
 import { useBrand } from '@/components/branding/brand-provider';
 import { HeroCarousel, type HeroCarouselConfig } from '@/components/landing/hero-carousel';
+import {
+  FormField,
+  extractFieldErrors,
+  fieldInputClass,
+  type FieldErrors,
+} from '@/components/ui/form-field';
+import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
 
-const SECTION_NAV_MAP: Record<string, { href: string; label: string }> = {
-  ABOUT: { href: '#acerca', label: 'Acerca' },
-  NEWS_EVENTS: { href: '#noticias', label: 'Noticias' },
-  MEMORIES: { href: '#memorias', label: 'Memorias' },
-  ACADEMIC_OFFER: { href: '#oferta', label: 'Oferta' },
-  INSTITUTIONAL_DOCS: { href: '#documentos', label: 'Documentos' },
-  ADMISSIONS_REGISTER: { href: '#admisiones', label: 'Admisiones' },
-  CONTACT_PQRS: { href: '#contacto', label: 'Contacto' },
+const SECTION_NAV_MAP: Record<string, { href: string; label: string; icon: typeof Home }> = {
+  ABOUT: { href: '#acerca', label: 'Acerca', icon: Building2 },
+  NEWS_EVENTS: { href: '#noticias', label: 'Noticias', icon: Calendar },
+  MEMORIES: { href: '#memorias', label: 'Memorias', icon: History },
+  ACADEMIC_OFFER: { href: '#oferta', label: 'Oferta', icon: BookOpen },
+  INSTITUTIONAL_DOCS: { href: '#documentos', label: 'Documentos', icon: FileText },
+  ADMISSIONS_REGISTER: { href: '#admisiones', label: 'Admisiones', icon: UserPlus },
+  CONTACT_PQRS: { href: '#contacto', label: 'Contacto', icon: MessageSquare },
 };
 
 export function PublicPortal() {
+  const toast = useToast();
   const { bootstrap, isPlatformRoot, isLoading, error } = useBrand();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [memoryYearFilter, setMemoryYearFilter] = useState<string>('ALL');
@@ -44,7 +56,7 @@ export function PublicPortal() {
     subject: '',
     message: '',
   });
-  const [pqrsStatus, setPqrsStatus] = useState<{ ok?: string; err?: string }>({});
+  const [pqrsErrors, setPqrsErrors] = useState<FieldErrors>({});
   const [submittingPqrs, setSubmittingPqrs] = useState(false);
 
   if (isLoading) {
@@ -129,6 +141,7 @@ export function PublicPortal() {
       key: m.moduleKey,
       href: SECTION_NAV_MAP[m.moduleKey].href,
       label: SECTION_NAV_MAP[m.moduleKey].label,
+      icon: SECTION_NAV_MAP[m.moduleKey].icon,
     }));
   const memoryYears = Array.from(new Set(bootstrap.memories.map((m) => String(m.year))));
   const filteredMemories =
@@ -138,14 +151,28 @@ export function PublicPortal() {
 
   async function handlePqrsSubmit(e: FormEvent) {
     e.preventDefault();
+    const errs: FieldErrors = {};
+    if (pqrsForm.senderName.trim().length < 2) errs.senderName = 'Ingresa tu nombre completo.';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(pqrsForm.senderEmail.trim())) {
+      errs.senderEmail = 'Ingresa un correo electrónico válido.';
+    }
+    if (pqrsForm.subject.trim().length < 4) errs.subject = 'El asunto debe tener al menos 4 caracteres.';
+    if (pqrsForm.message.trim().length < 10) errs.message = 'Describe tu solicitud con al menos 10 caracteres.';
+
+    if (Object.keys(errs).length > 0) {
+      setPqrsErrors(errs);
+      toast.warning('Revisa los campos marcados', 'Corrige los errores del formulario PQRS.');
+      return;
+    }
+
+    setPqrsErrors({});
     setSubmittingPqrs(true);
-    setPqrsStatus({});
     try {
       const res = await apiFetch<{ radicado: string; message: string }>('/api/public/pqrs', {
         method: 'POST',
         body: pqrsForm,
       });
-      setPqrsStatus({ ok: `${res.message} Radicado asignado: ${res.radicado}` });
+      toast.success('PQRS radicada exitosamente', `Número de radicado: ${res.radicado}`);
       setPqrsForm({
         pqrsType: 'CONTACT',
         senderName: '',
@@ -155,7 +182,8 @@ export function PublicPortal() {
         message: '',
       });
     } catch (err) {
-      setPqrsStatus({ err: err instanceof Error ? err.message : 'Error al enviar PQRS.' });
+      setPqrsErrors(extractFieldErrors(err));
+      toast.error('Error al radicar PQRS', err instanceof Error ? err.message : '');
     } finally {
       setSubmittingPqrs(false);
     }
@@ -199,19 +227,24 @@ export function PublicPortal() {
           <nav aria-label="Menú principal" className="hidden items-center gap-1 lg:flex">
             <a
               href="#inicio"
-              className="rounded-md px-3 py-1.5 text-xs font-medium transition hover:bg-white/15"
+              className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition hover:bg-white/15"
             >
+              <Home className="h-3.5 w-3.5" />
               Inicio
             </a>
-            {navItems.map((item) => (
-              <a
-                key={item.key}
-                href={item.href}
-                className="rounded-md px-3 py-1.5 text-xs font-medium transition hover:bg-white/15"
-              >
-                {item.label}
-              </a>
-            ))}
+            {navItems.map((item) => {
+              const NavIcon = item.icon;
+              return (
+                <a
+                  key={item.key}
+                  href={item.href}
+                  className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition hover:bg-white/15"
+                >
+                  <NavIcon className="h-3.5 w-3.5" />
+                  {item.label}
+                </a>
+              );
+            })}
           </nav>
 
           <div className="flex items-center gap-2">
@@ -581,77 +614,87 @@ export function PublicPortal() {
                   </div>
 
                   <form
+                    noValidate
                     onSubmit={handlePqrsSubmit}
                     className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50 p-6"
                   >
-                    <h3 className="font-semibold text-slate-900">Buzón de Contacto y PQRS</h3>
+                    <h3 className="flex items-center gap-2 font-semibold text-slate-900">
+                      <MessageSquare className="h-4 w-4 text-blue-700" />
+                      Buzón de Contacto y PQRS
+                    </h3>
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <select
-                        value={pqrsForm.pqrsType}
-                        onChange={(e) => setPqrsForm({ ...pqrsForm, pqrsType: e.target.value })}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                      >
-                        <option value="CONTACT">Contacto General</option>
-                        <option value="PETITION">Petición</option>
-                        <option value="COMPLAINT">Queja</option>
-                        <option value="CLAIM">Reclamo</option>
-                        <option value="SUGGESTION">Sugerencia</option>
-                      </select>
-                      <input
-                        required
-                        placeholder="Tu nombre completo"
-                        value={pqrsForm.senderName}
-                        onChange={(e) => setPqrsForm({ ...pqrsForm, senderName: e.target.value })}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                      />
+                      <FormField label="Tipo de solicitud">
+                        <select
+                          value={pqrsForm.pqrsType}
+                          onChange={(e) => setPqrsForm({ ...pqrsForm, pqrsType: e.target.value })}
+                          className={fieldInputClass(false)}
+                        >
+                          <option value="CONTACT">Contacto General</option>
+                          <option value="PETITION">Petición</option>
+                          <option value="COMPLAINT">Queja</option>
+                          <option value="CLAIM">Reclamo</option>
+                          <option value="SUGGESTION">Sugerencia</option>
+                        </select>
+                      </FormField>
+                      <FormField label="Nombre completo" required icon={User} error={pqrsErrors.senderName}>
+                        <input
+                          value={pqrsForm.senderName}
+                          onChange={(e) => {
+                            setPqrsForm({ ...pqrsForm, senderName: e.target.value });
+                            setPqrsErrors((p) => ({ ...p, senderName: '' }));
+                          }}
+                          className={fieldInputClass(Boolean(pqrsErrors.senderName))}
+                        />
+                      </FormField>
                     </div>
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <input
-                        required
-                        type="email"
-                        placeholder="Correo electrónico"
-                        value={pqrsForm.senderEmail}
-                        onChange={(e) => setPqrsForm({ ...pqrsForm, senderEmail: e.target.value })}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                      />
-                      <input
-                        placeholder="Teléfono (opcional)"
-                        value={pqrsForm.senderPhone}
-                        onChange={(e) => setPqrsForm({ ...pqrsForm, senderPhone: e.target.value })}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                      />
+                      <FormField label="Correo electrónico" required icon={Mail} error={pqrsErrors.senderEmail}>
+                        <input
+                          type="email"
+                          value={pqrsForm.senderEmail}
+                          onChange={(e) => {
+                            setPqrsForm({ ...pqrsForm, senderEmail: e.target.value });
+                            setPqrsErrors((p) => ({ ...p, senderEmail: '' }));
+                          }}
+                          className={fieldInputClass(Boolean(pqrsErrors.senderEmail))}
+                        />
+                      </FormField>
+                      <FormField label="Teléfono (opcional)" icon={Phone}>
+                        <input
+                          value={pqrsForm.senderPhone}
+                          onChange={(e) => setPqrsForm({ ...pqrsForm, senderPhone: e.target.value })}
+                          className={fieldInputClass(false)}
+                        />
+                      </FormField>
                     </div>
-                    <input
-                      required
-                      placeholder="Asunto"
-                      value={pqrsForm.subject}
-                      onChange={(e) => setPqrsForm({ ...pqrsForm, subject: e.target.value })}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                    />
-                    <textarea
-                      required
-                      rows={3}
-                      placeholder="Escribe tu mensaje o solicitud..."
-                      value={pqrsForm.message}
-                      onChange={(e) => setPqrsForm({ ...pqrsForm, message: e.target.value })}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                    />
-                    {pqrsStatus.ok && (
-                      <p className="rounded-lg bg-emerald-50 p-3 text-xs font-medium text-emerald-800">
-                        {pqrsStatus.ok}
-                      </p>
-                    )}
-                    {pqrsStatus.err && (
-                      <p className="rounded-lg bg-red-50 p-3 text-xs font-medium text-red-700">
-                        {pqrsStatus.err}
-                      </p>
-                    )}
+                    <FormField label="Asunto" required error={pqrsErrors.subject}>
+                      <input
+                        value={pqrsForm.subject}
+                        onChange={(e) => {
+                          setPqrsForm({ ...pqrsForm, subject: e.target.value });
+                          setPqrsErrors((p) => ({ ...p, subject: '' }));
+                        }}
+                        className={fieldInputClass(Boolean(pqrsErrors.subject))}
+                      />
+                    </FormField>
+                    <FormField label="Mensaje o solicitud" required error={pqrsErrors.message}>
+                      <textarea
+                        rows={3}
+                        value={pqrsForm.message}
+                        onChange={(e) => {
+                          setPqrsForm({ ...pqrsForm, message: e.target.value });
+                          setPqrsErrors((p) => ({ ...p, message: '' }));
+                        }}
+                        className={fieldInputClass(Boolean(pqrsErrors.message))}
+                      />
+                    </FormField>
                     <button
                       disabled={submittingPqrs}
                       type="submit"
-                      className="w-full rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
                       style={{ backgroundColor: 'var(--brand-primary)' }}
                     >
+                      <Send className="h-4 w-4" />
                       {submittingPqrs ? 'Radicando...' : 'Radicar PQRS'}
                     </button>
                   </form>

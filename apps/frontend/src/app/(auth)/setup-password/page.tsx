@@ -2,32 +2,46 @@
 
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
+import { ArrowLeft, KeyRound, Mail, Save, Send, ShieldCheck } from 'lucide-react';
+import {
+  FormField,
+  extractFieldErrors,
+  fieldInputClass,
+  type FieldErrors,
+} from '@/components/ui/form-field';
+import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
 
 export default function SetupPasswordPage() {
+  const toast = useToast();
   const [step, setStep] = useState<'REQUEST' | 'SETUP' | 'DONE'>('REQUEST');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [devOtp, setDevOtp] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
 
   async function requestCode(e: FormEvent) {
     e.preventDefault();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setErrors({ email: 'Ingresa un correo electrónico válido.' });
+      toast.warning('Correo inválido');
+      return;
+    }
+    setErrors({});
     setBusy(true);
-    setError(null);
     try {
       const res = await apiFetch<{ message: string; devOtpPreview?: string }>(
         '/api/auth/password/request-setup',
         { method: 'POST', body: { email } },
       );
-      setMessage(res.message);
       setDevOtp(res.devOtpPreview ?? null);
       setStep('SETUP');
+      toast.success('Código OTP enviado', res.message);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No fue posible enviar el código.');
+      setErrors(extractFieldErrors(err));
+      toast.error('Error solicitando código', err instanceof Error ? err.message : '');
     } finally {
       setBusy(false);
     }
@@ -35,17 +49,33 @@ export default function SetupPasswordPage() {
 
   async function submitPassword(e: FormEvent) {
     e.preventDefault();
+    const errs: FieldErrors = {};
+    if (!/^\d{6}$/.test(code.trim())) errs.code = 'El código OTP debe tener 6 dígitos.';
+    if (
+      newPassword.length < 8 ||
+      !/[A-Z]/.test(newPassword) ||
+      !/[a-z]/.test(newPassword) ||
+      !/[0-9]/.test(newPassword)
+    ) {
+      errs.newPassword = 'Mínimo 8 caracteres incluyendo mayúscula, minúscula y número.';
+    }
+    if (Object.keys(errs).length > 0) {
+      setErrors(errs);
+      toast.warning('Revisa los campos marcados');
+      return;
+    }
+    setErrors({});
     setBusy(true);
-    setError(null);
     try {
       const res = await apiFetch<{ message: string }>('/api/auth/password/setup', {
         method: 'POST',
         body: { email, code, newPassword },
       });
-      setMessage(res.message);
       setStep('DONE');
+      toast.success('Contraseña actualizada', res.message);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al configurar contraseña.');
+      setErrors(extractFieldErrors(err));
+      toast.error('No se pudo configurar contraseña', err instanceof Error ? err.message : '');
     } finally {
       setBusy(false);
     }
@@ -60,58 +90,74 @@ export default function SetupPasswordPage() {
         </p>
 
         {step === 'REQUEST' && (
-          <form onSubmit={requestCode} className="mt-6 space-y-4">
-            <input
-              required
-              type="email"
-              placeholder="Correo registrado en el colegio"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            {error && <p className="rounded-lg bg-red-50 p-3 text-xs text-red-700">{error}</p>}
+          <form noValidate onSubmit={requestCode} className="mt-6 space-y-4">
+            <FormField label="Correo registrado" required icon={Mail} error={errors.email}>
+              <input
+                type="email"
+                placeholder="usuario@colegio.edu.co"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setErrors({});
+                }}
+                className={fieldInputClass(Boolean(errors.email))}
+              />
+            </FormField>
             <button
               disabled={busy}
               type="submit"
-              className="w-full rounded-lg px-4 py-2.5 text-sm font-semibold text-white"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white"
               style={{ backgroundColor: 'var(--brand-primary)' }}
             >
+              <Send className="h-4 w-4" />
               {busy ? 'Enviando...' : 'Solicitar código OTP'}
             </button>
           </form>
         )}
 
         {step === 'SETUP' && (
-          <form onSubmit={submitPassword} className="mt-6 space-y-4">
-            {message && <p className="rounded-lg bg-blue-50 p-3 text-xs text-blue-800">{message}</p>}
+          <form noValidate onSubmit={submitPassword} className="mt-6 space-y-4">
             {devOtp && (
-              <p className="rounded-lg bg-amber-50 p-3 font-mono text-xs text-amber-900">
+              <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 font-mono text-xs text-amber-900">
                 [DEV OTP]: <strong>{devOtp}</strong>
               </p>
             )}
-            <input
+            <FormField label="Código OTP (6 dígitos)" required icon={ShieldCheck} error={errors.code}>
+              <input
+                maxLength={6}
+                placeholder="000000"
+                value={code}
+                onChange={(e) => {
+                  setCode(e.target.value);
+                  setErrors((p) => ({ ...p, code: '' }));
+                }}
+                className={`${fieldInputClass(Boolean(errors.code))} text-center font-mono text-lg tracking-widest`}
+              />
+            </FormField>
+            <FormField
+              label="Nueva contraseña"
               required
-              maxLength={6}
-              placeholder="Código OTP (6 dígitos)"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-center font-mono text-lg tracking-widest"
-            />
-            <input
-              required
-              type="password"
-              placeholder="Nueva contraseña (mín. 8, mayúscula, minúscula, número)"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            {error && <p className="rounded-lg bg-red-50 p-3 text-xs text-red-700">{error}</p>}
+              icon={KeyRound}
+              error={errors.newPassword}
+              hint="Mínimo 8 caracteres, mayúscula, minúscula y número."
+            >
+              <input
+                type="password"
+                value={newPassword}
+                onChange={(e) => {
+                  setNewPassword(e.target.value);
+                  setErrors((p) => ({ ...p, newPassword: '' }));
+                }}
+                className={fieldInputClass(Boolean(errors.newPassword))}
+              />
+            </FormField>
             <button
               disabled={busy}
               type="submit"
-              className="w-full rounded-lg px-4 py-2.5 text-sm font-semibold text-white"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white"
               style={{ backgroundColor: 'var(--brand-primary)' }}
             >
+              <Save className="h-4 w-4" />
               {busy ? 'Guardando...' : 'Guardar nueva contraseña'}
             </button>
           </form>
@@ -119,10 +165,12 @@ export default function SetupPasswordPage() {
 
         {step === 'DONE' && (
           <div className="mt-6 space-y-4">
-            <p className="rounded-lg bg-emerald-50 p-4 text-sm text-emerald-800">{message}</p>
+            <p className="rounded-lg bg-emerald-50 p-4 text-sm text-emerald-800">
+              Contraseña configurada exitosamente. Ya puedes iniciar sesión.
+            </p>
             <Link
               href="/login"
-              className="block w-full rounded-lg px-4 py-2.5 text-center text-sm font-semibold text-white"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white"
               style={{ backgroundColor: 'var(--brand-primary)' }}
             >
               Ir a Iniciar Sesión
@@ -131,8 +179,9 @@ export default function SetupPasswordPage() {
         )}
 
         <div className="mt-6 text-center text-xs text-slate-500">
-          <Link href="/login" className="hover:underline">
-            ← Volver al login
+          <Link href="/login" className="inline-flex items-center gap-1 hover:underline">
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Volver al login
           </Link>
         </div>
       </div>

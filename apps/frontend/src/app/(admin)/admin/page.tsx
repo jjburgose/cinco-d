@@ -4,18 +4,52 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  Award,
+  BookOpen,
+  Building2,
   CheckCircle2,
+  ClipboardCheck,
+  ExternalLink,
+  FileSpreadsheet,
   Globe,
+  GraduationCap,
+  History,
+  KeyRound,
   Layers,
+  LayoutList,
+  LayoutTemplate,
   Lock,
   LogOut,
+  Mail,
+  MapPin,
+  MessageSquare,
+  Newspaper,
   Palette,
+  Phone,
+  Power,
+  Save,
+  Send,
+  Shield,
+  Upload,
+  UserPlus,
   Users,
   XCircle,
 } from 'lucide-react';
 import { applyBrandCssVariables, useBrand } from '@/components/branding/brand-provider';
 import { HeroBannerAdminEditor } from '@/components/landing/hero-banner-admin-editor';
 import type { HeroCarouselConfig } from '@/components/landing/hero-carousel';
+import {
+  AccordionSidebarShell,
+  type SidebarAccordionGroup,
+} from '@/components/layout/accordion-sidebar-shell';
+import {
+  FormField,
+  extractFieldErrors,
+  fieldInputClass,
+  type FieldErrors,
+} from '@/components/ui/form-field';
+import { FormTabs } from '@/components/ui/form-tabs';
+import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore, type TenantSessionUser } from '@/stores/auth.store';
 
@@ -121,18 +155,35 @@ interface PqrsItem {
   status: string;
 }
 
+type AdminSection =
+  | 'BRANDING'
+  | 'MODULES'
+  | 'LANDING_HERO'
+  | 'LANDING_CONTENT'
+  | 'ACCESS'
+  | 'USERS';
+
 export default function SchoolAdminDashboardPage() {
   const router = useRouter();
-  const { refreshBootstrap } = useBrand();
+  const toast = useToast();
+  const { bootstrap, refreshBootstrap } = useBrand();
   const { tenantToken, tenantUser, setTenantSession, clearTenantSession } = useAuthStore();
 
-  const [tab, setTab] = useState<'BRANDING' | 'MODULES' | 'LANDING' | 'ACCESS' | 'USERS'>('BRANDING');
+  const [section, setSection] = useState<AdminSection>('BRANDING');
+  const [brandingTab, setBrandingTab] = useState<'GENERAL' | 'COLORS' | 'CONTACT'>('GENERAL');
+  const [heroTab, setHeroTab] = useState<'CAROUSEL' | 'SECTIONS'>('CAROUSEL');
+  const [contentTab, setContentTab] = useState<'POSTS' | 'MEMORIES' | 'PQRS'>('POSTS');
+  const [accessTab, setAccessTab] = useState<'REGISTRATION' | 'AUTH_METHODS'>('REGISTRATION');
+  const [usersTab, setUsersTab] = useState<'DIRECTORY' | 'CREATE' | 'REQUESTS'>('DIRECTORY');
+
   const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   const [schoolConfig, setSchoolConfig] = useState<SchoolConfigModel | null>(null);
+  const [brandingErrors, setBrandingErrors] = useState<FieldErrors>({});
+
   const [accessConfig, setAccessConfig] = useState<AccessConfigModel | null>(null);
+  const [accessErrors, setAccessErrors] = useState<FieldErrors>({});
+
   const [modules, setModules] = useState<TenantModuleItem[]>([]);
   const [landingModules, setLandingModules] = useState<LandingModuleItem[]>([]);
   const [posts, setPosts] = useState<PostItem[]>([]);
@@ -148,12 +199,16 @@ export default function SchoolAdminDashboardPage() {
     roleCode: 'TEACHER',
     password: '',
   });
+  const [userErrors, setUserErrors] = useState<FieldErrors>({});
+
   const [newPost, setNewPost] = useState({
     postType: 'NEWS',
     title: '',
     summary: '',
     bodyHtml: '',
   });
+  const [postErrors, setPostErrors] = useState<FieldErrors>({});
+
   const [newMemory, setNewMemory] = useState({
     year: new Date().getFullYear(),
     category: 'CULTURAL',
@@ -161,6 +216,7 @@ export default function SchoolAdminDashboardPage() {
     promotionLabel: '',
     description: '',
   });
+  const [memoryErrors, setMemoryErrors] = useState<FieldErrors>({});
 
   const loadAll = useCallback(async (token: string) => {
     const [cfg, acc, mods, lMods, lPosts, lMems, lPqrs, uList, regs] = await Promise.all([
@@ -204,22 +260,44 @@ export default function SchoolAdminDashboardPage() {
       try {
         await loadAll(token);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Error cargando panel de administración.');
+        toast.error(
+          'Error cargando panel',
+          err instanceof Error ? err.message : 'No fue posible consultar el colegio.',
+        );
       } finally {
         setLoading(false);
       }
     }
     void init();
-  }, [tenantToken, setTenantSession, loadAll, router]);
-
-  function flash(msg: string) {
-    setError(null);
-    setNotice(msg);
-  }
+  }, [tenantToken, setTenantSession, loadAll, router, toast]);
 
   async function saveSchoolConfig(e: FormEvent) {
     e.preventDefault();
     if (!tenantToken || !schoolConfig) return;
+
+    const errs: FieldErrors = {};
+    if (!schoolConfig.officialName || schoolConfig.officialName.trim().length < 3) {
+      errs.officialName = 'El nombre oficial debe tener al menos 3 caracteres.';
+    }
+    if (!schoolConfig.shortName || schoolConfig.shortName.trim().length < 2) {
+      errs.shortName = 'El nombre corto debe tener al menos 2 caracteres.';
+    }
+    if (
+      schoolConfig.publicEmail &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(schoolConfig.publicEmail)
+    ) {
+      errs.publicEmail = 'Ingresa un correo electrónico institucional válido.';
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setBrandingErrors(errs);
+      if (errs.officialName || errs.shortName) setBrandingTab('GENERAL');
+      else if (errs.publicEmail) setBrandingTab('CONTACT');
+      toast.warning('Revisa los campos marcados', 'Corrige los errores antes de guardar.');
+      return;
+    }
+
+    setBrandingErrors({});
     try {
       const updated = await apiFetch<SchoolConfigModel>('/api/admin/school-config', {
         method: 'PATCH',
@@ -255,9 +333,14 @@ export default function SchoolAdminDashboardPage() {
         normativePresetCode: 'COLOMBIA_MEN',
       });
       await refreshBootstrap();
-      flash('Identidad White-Label y colores CSS actualizados en vivo.');
+      toast.success('Identidad White-Label guardada', 'Los colores CSS y datos institucionales se aplicaron en vivo.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al guardar configuración.');
+      const serverErrs = extractFieldErrors(err);
+      setBrandingErrors(serverErrs);
+      toast.error(
+        'Error al guardar identidad',
+        err instanceof Error ? err.message : 'Verifica los datos ingresados.',
+      );
     }
   }
 
@@ -267,21 +350,19 @@ export default function SchoolAdminDashboardPage() {
     const formData = new FormData();
     formData.append('file', file);
     try {
-      const uploaded = await apiFetch<{ id: string }>('/api/admin/files/upload?category=branding&visibility=PUBLIC', {
-        method: 'POST',
-        token: tenantToken,
-        body: formData,
-        isFormData: true,
-      });
+      const uploaded = await apiFetch<{ id: string }>(
+        '/api/admin/files/upload?category=branding&visibility=PUBLIC',
+        { method: 'POST', token: tenantToken, body: formData, isFormData: true },
+      );
       await apiFetch('/api/admin/school-config', {
         method: 'PATCH',
         token: tenantToken,
         body: { logoFileId: uploaded.id },
       });
       await refreshBootstrap();
-      flash('Escudo institucional cargado (validado con magic bytes) y aplicado.');
+      toast.success('Escudo institucional actualizado', 'Archivo validado por magic bytes.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al subir escudo.');
+      toast.error('Error subiendo escudo', err instanceof Error ? err.message : 'Archivo inválido.');
     }
   }
 
@@ -295,9 +376,12 @@ export default function SchoolAdminDashboardPage() {
       });
       await loadAll(tenantToken);
       await refreshBootstrap();
-      flash(`Módulo "${mod.name}" ${!mod.isEnabled ? 'activado' : 'desactivado'}.`);
+      toast.success(
+        `Módulo ${!mod.isEnabled ? 'activado' : 'desactivado'}`,
+        mod.name,
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al cambiar módulo.');
+      toast.error('No se pudo actualizar el módulo', err instanceof Error ? err.message : '');
     }
   }
 
@@ -311,15 +395,24 @@ export default function SchoolAdminDashboardPage() {
       });
       await loadAll(tenantToken);
       await refreshBootstrap();
-      flash(`Sección "${sec.moduleKey}" actualizada en la página inicial.`);
+      toast.success('Sección actualizada', `${sec.title} (${sec.moduleKey})`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error actualizando sección.');
+      toast.error('Error actualizando sección', err instanceof Error ? err.message : '');
     }
   }
 
   async function createLandingPost(e: FormEvent) {
     e.preventDefault();
     if (!tenantToken) return;
+    const errs: FieldErrors = {};
+    if (newPost.title.trim().length < 3) errs.title = 'El título debe tener al menos 3 caracteres.';
+    if (newPost.bodyHtml.trim().length < 5) errs.bodyHtml = 'El contenido debe tener al menos 5 caracteres.';
+    if (Object.keys(errs).length > 0) {
+      setPostErrors(errs);
+      toast.warning('Revisa los campos', 'Completa título y contenido antes de publicar.');
+      return;
+    }
+    setPostErrors({});
     try {
       await apiFetch('/api/admin/landing/posts', {
         method: 'POST',
@@ -329,15 +422,32 @@ export default function SchoolAdminDashboardPage() {
       setNewPost({ postType: 'NEWS', title: '', summary: '', bodyHtml: '' });
       await loadAll(tenantToken);
       await refreshBootstrap();
-      flash('Publicación creada y visible en el portal público.');
+      toast.success('Publicación creada', 'Ya se muestra en la sección de Noticias y Eventos.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error creando publicación.');
+      setPostErrors(extractFieldErrors(err));
+      toast.error('Error publicando noticia', err instanceof Error ? err.message : '');
     }
   }
 
   async function createLandingMemory(e: FormEvent) {
     e.preventDefault();
     if (!tenantToken) return;
+    const errs: FieldErrors = {};
+    if (!newMemory.year || newMemory.year < 1900 || newMemory.year > 2100) {
+      errs.year = 'Ingresa un año válido (1900–2100).';
+    }
+    if (newMemory.title.trim().length < 3) {
+      errs.title = 'El título debe tener al menos 3 caracteres.';
+    }
+    if (newMemory.category.trim().length < 2) {
+      errs.category = 'Especifica una categoría (ej. CULTURAL, EGRESADOS).';
+    }
+    if (Object.keys(errs).length > 0) {
+      setMemoryErrors(errs);
+      toast.warning('Revisa los campos de la memoria', 'Faltan datos obligatorios.');
+      return;
+    }
+    setMemoryErrors({});
     try {
       await apiFetch('/api/admin/landing/memories', {
         method: 'POST',
@@ -353,15 +463,30 @@ export default function SchoolAdminDashboardPage() {
       });
       await loadAll(tenantToken);
       await refreshBootstrap();
-      flash('Memoria institucional registrada en el archivo histórico.');
+      toast.success('Memoria institucional guardada', 'Agregada al archivo histórico público.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error registrando memoria.');
+      setMemoryErrors(extractFieldErrors(err));
+      toast.error('Error guardando memoria', err instanceof Error ? err.message : '');
     }
   }
 
   async function saveAccessConfig(e: FormEvent) {
     e.preventDefault();
     if (!tenantToken || !accessConfig) return;
+    const errs: FieldErrors = {};
+    if (accessConfig.otpExpiryMinutes < 3 || accessConfig.otpExpiryMinutes > 30) {
+      errs.otpExpiryMinutes = 'La vigencia OTP debe estar entre 3 y 30 minutos.';
+    }
+    if (accessConfig.otpMaxAttempts < 1 || accessConfig.otpMaxAttempts > 5) {
+      errs.otpMaxAttempts = 'El máximo de intentos debe estar entre 1 y 5.';
+    }
+    if (Object.keys(errs).length > 0) {
+      setAccessErrors(errs);
+      setAccessTab('AUTH_METHODS');
+      toast.warning('Revisa los parámetros de seguridad', 'Corrige los campos marcados.');
+      return;
+    }
+    setAccessErrors({});
     try {
       await apiFetch('/api/admin/access-config', {
         method: 'PATCH',
@@ -369,15 +494,31 @@ export default function SchoolAdminDashboardPage() {
         body: accessConfig,
       });
       await refreshBootstrap();
-      flash('Política de acceso y registro público guardada.');
+      toast.success('Política de acceso actualizada', 'Los cambios ya aplican al portal y login.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error guardando política de acceso.');
+      setAccessErrors(extractFieldErrors(err));
+      toast.error('Error guardando política', err instanceof Error ? err.message : '');
     }
   }
 
   async function handleCreateUser(e: FormEvent) {
     e.preventDefault();
     if (!tenantToken) return;
+    const errs: FieldErrors = {};
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newUser.email)) {
+      errs.email = 'Ingresa un correo electrónico válido.';
+    }
+    if (newUser.firstName.trim().length < 2) errs.firstName = 'Mínimo 2 caracteres.';
+    if (newUser.lastName.trim().length < 2) errs.lastName = 'Mínimo 2 caracteres.';
+    if (newUser.password && newUser.password.length < 8) {
+      errs.password = 'Si defines contraseña inicial, debe tener al menos 8 caracteres, mayúscula, minúscula y número.';
+    }
+    if (Object.keys(errs).length > 0) {
+      setUserErrors(errs);
+      toast.warning('Error en datos del usuario', 'Revisa los campos marcados en rojo.');
+      return;
+    }
+    setUserErrors({});
     try {
       await apiFetch('/api/admin/users', {
         method: 'POST',
@@ -392,9 +533,11 @@ export default function SchoolAdminDashboardPage() {
       });
       setNewUser({ email: '', firstName: '', lastName: '', roleCode: 'TEACHER', password: '' });
       await loadAll(tenantToken);
-      flash('Usuario creado correctamente.');
+      setUsersTab('DIRECTORY');
+      toast.success('Usuario creado', 'Ya puede iniciar sesión con su correo electrónico.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error creando usuario.');
+      setUserErrors(extractFieldErrors(err));
+      toast.error('No se pudo crear el usuario', err instanceof Error ? err.message : '');
     }
   }
 
@@ -407,140 +550,248 @@ export default function SchoolAdminDashboardPage() {
         body: action === 'reject' ? { reason: 'Rechazada por administración' } : {},
       });
       await loadAll(tenantToken);
-      flash(action === 'approve' ? 'Solicitud aprobada y cuenta activada.' : 'Solicitud rechazada.');
+      toast.success(
+        action === 'approve' ? 'Solicitud aprobada' : 'Solicitud rechazada',
+        action === 'approve' ? 'La cuenta del usuario fue activada.' : 'El acceso fue denegado.',
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error procesando solicitud.');
+      toast.error('Error procesando solicitud', err instanceof Error ? err.message : '');
     }
   }
 
   async function handleLogout() {
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     clearTenantSession();
+    toast.info('Sesión cerrada', 'Hasta pronto.');
     router.push('/login');
   }
 
   if (loading) {
-    return <div className="p-10 text-center text-sm text-slate-500">Cargando panel del colegio...</div>;
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="h-9 w-9 animate-spin rounded-full border-4 border-slate-200 border-t-blue-700" />
+      </div>
+    );
   }
 
+  const pendingRegistrationsCount = registrations.filter((r) => r.status === 'PENDING').length;
+  const openPqrsCount = pqrsList.filter((p) => p.status === 'OPEN').length;
+
+  const sidebarGroups: SidebarAccordionGroup[] = [
+    {
+      id: 'institution',
+      label: 'Institución e Identidad',
+      icon: Building2,
+      defaultOpen: true,
+      items: [
+        { id: 'BRANDING', label: 'Identidad y White-Label', icon: Palette },
+        { id: 'MODULES', label: 'Módulos (Feature Flags)', icon: Layers },
+      ],
+    },
+    {
+      id: 'portal',
+      label: 'Portal Público Web',
+      icon: Globe,
+      defaultOpen: true,
+      items: [
+        { id: 'LANDING_HERO', label: 'Banner y Secciones', icon: LayoutTemplate },
+        {
+          id: 'LANDING_CONTENT',
+          label: 'Noticias, Memorias y PQRS',
+          icon: Newspaper,
+          badgeCount: openPqrsCount,
+        },
+      ],
+    },
+    {
+      id: 'security',
+      label: 'Seguridad y Comunidad',
+      icon: Shield,
+      defaultOpen: true,
+      items: [
+        { id: 'ACCESS', label: 'Política de Acceso', icon: Lock },
+        {
+          id: 'USERS',
+          label: 'Usuarios y Solicitudes',
+          icon: Users,
+          badgeCount: pendingRegistrationsCount,
+        },
+      ],
+    },
+    {
+      id: 'academic_roadmap',
+      label: 'Gestión Académica 5D',
+      icon: GraduationCap,
+      defaultOpen: false,
+      items: [
+        { id: 'f4', label: 'Estructura y Matrículas', icon: BookOpen, disabled: true, disabledLabel: 'Fase 4' },
+        { id: 'f5', label: 'Motor Calificaciones 5D', icon: Award, disabled: true, disabledLabel: 'Fase 5' },
+        { id: 'f6', label: 'Plantillas y Boletines PDF', icon: FileSpreadsheet, disabled: true, disabledLabel: 'Fase 6' },
+      ],
+    },
+  ];
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header
-        className="border-b border-white/10 shadow-sm"
-        style={{ backgroundColor: 'var(--brand-header-bg)', color: 'var(--brand-header-text)' }}
-      >
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-          <div>
-            <p className="text-base font-bold">
-              {schoolConfig?.officialName ?? 'Panel Administrador'}
-            </p>
-            <p className="text-xs opacity-80">
-              {tenantUser?.email} · Roles: {tenantUser?.roles.join(', ')}
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <Link
-              href="/"
-              className="rounded-lg border border-white/30 px-3 py-1.5 text-xs font-medium hover:bg-white/10"
-            >
-              Ver Portal Público
-            </Link>
+    <AccordionSidebarShell
+      brandTitle={schoolConfig?.officialName ?? 'Panel Administrador'}
+      brandSubtitle={`${tenantUser?.email ?? ''} · SCHOOL_ADMIN`}
+      brandLogoUrl={bootstrap?.schoolConfig?.logoUrl}
+      groups={sidebarGroups}
+      activeItemId={section}
+      onSelectItem={(id) => setSection(id as AdminSection)}
+      headerActions={
+        <>
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Portal Público
+          </Link>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Salir
+          </button>
+        </>
+      }
+    >
+      {/* SECCIÓN 1: IDENTIDAD WHITE-LABEL (FORMULARIO POR PESTAÑAS) */}
+      {section === 'BRANDING' && schoolConfig && (
+        <form
+          noValidate
+          onSubmit={saveSchoolConfig}
+          className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 className="text-lg font-bold text-slate-900">Identidad Institucional y White-Label</h1>
+              <p className="text-xs text-slate-500">
+                Personaliza datos oficiales, colores CSS dinámicos y escudo del colegio.
+              </p>
+            </div>
             <button
-              type="button"
-              onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25"
+              type="submit"
+              className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
+              style={{ backgroundColor: 'var(--brand-primary)' }}
             >
-              <LogOut className="h-4 w-4" />
-              Salir
+              <Save className="h-4 w-4" />
+              Guardar Cambios
             </button>
           </div>
-        </div>
-      </header>
 
-      <div className="mx-auto max-w-6xl px-6 py-8">
-        <div className="flex flex-wrap gap-2">
-          {[
-            { id: 'BRANDING', label: 'White-Label y Colores', icon: Palette },
-            { id: 'MODULES', label: 'Módulos (Flags)', icon: Layers },
-            { id: 'LANDING', label: 'Página Inicial y PQRS', icon: Globe },
-            { id: 'ACCESS', label: 'Registro Público', icon: Lock },
-            { id: 'USERS', label: `Usuarios y Solicitudes (${registrations.filter((r) => r.status === 'PENDING').length})`, icon: Users },
-          ].map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                setTab(item.id as typeof tab);
-                setNotice(null);
-                setError(null);
-              }}
-              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
-                tab === item.id
-                  ? 'text-white shadow-sm'
-                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-              }`}
-              style={tab === item.id ? { backgroundColor: 'var(--brand-primary)' } : undefined}
-            >
-              <item.icon className="h-4 w-4" />
-              {item.label}
-            </button>
-          ))}
-        </div>
+          <FormTabs
+            activeTab={brandingTab}
+            onChange={(id) => setBrandingTab(id as typeof brandingTab)}
+            tabs={[
+              {
+                id: 'GENERAL',
+                label: 'Datos Generales y Normativa',
+                icon: Building2,
+                hasError: Boolean(brandingErrors.officialName || brandingErrors.shortName),
+              },
+              {
+                id: 'COLORS',
+                label: 'Colores CSS y Escudo',
+                icon: Palette,
+                hasError: Boolean(brandingErrors.brandPrimaryHex),
+              },
+              {
+                id: 'CONTACT',
+                label: 'Directivos y Contacto',
+                icon: Phone,
+                hasError: Boolean(brandingErrors.publicEmail),
+              },
+            ]}
+          />
 
-        {notice && (
-          <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-800">
-            {notice}
-          </div>
-        )}
-        {error && (
-          <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700">
-            {error}
-          </div>
-        )}
-
-        {/* TAB 1: WHITE-LABEL */}
-        {tab === 'BRANDING' && schoolConfig && (
-          <form onSubmit={saveSchoolConfig} className="mt-6 space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 className="text-lg font-bold">Identidad Institucional y Colores CSS Dinámicos</h2>
+          {brandingTab === 'GENERAL' && (
             <div className="grid gap-4 sm:grid-cols-2">
-              <label className="text-xs font-semibold text-slate-700">
-                Nombre Oficial
+              <FormField
+                label="Nombre Oficial del Colegio"
+                required
+                icon={Building2}
+                error={brandingErrors.officialName}
+              >
                 <input
                   value={schoolConfig.officialName}
-                  onChange={(e) => setSchoolConfig({ ...schoolConfig, officialName: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
+                  onChange={(e) => {
+                    setSchoolConfig({ ...schoolConfig, officialName: e.target.value });
+                    setBrandingErrors((p) => ({ ...p, officialName: '' }));
+                  }}
+                  className={fieldInputClass(Boolean(brandingErrors.officialName))}
                 />
-              </label>
-              <label className="text-xs font-semibold text-slate-700">
-                Lema Institucional
+              </FormField>
+
+              <FormField
+                label="Nombre Corto"
+                required
+                error={brandingErrors.shortName}
+              >
+                <input
+                  value={schoolConfig.shortName}
+                  onChange={(e) => {
+                    setSchoolConfig({ ...schoolConfig, shortName: e.target.value });
+                    setBrandingErrors((p) => ({ ...p, shortName: '' }));
+                  }}
+                  className={fieldInputClass(Boolean(brandingErrors.shortName))}
+                />
+              </FormField>
+
+              <FormField label="Lema Institucional" className="sm:col-span-2">
                 <input
                   value={schoolConfig.slogan ?? ''}
                   onChange={(e) => setSchoolConfig({ ...schoolConfig, slogan: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
+                  className={fieldInputClass(false)}
                 />
-              </label>
-              <label className="text-xs font-semibold text-slate-700">
-                Código DANE (opcional)
+              </FormField>
+
+              <FormField label="Código DANE (opcional)">
                 <input
                   value={schoolConfig.daneCode ?? ''}
                   onChange={(e) => setSchoolConfig({ ...schoolConfig, daneCode: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
+                  className={fieldInputClass(false)}
                 />
-              </label>
-              <label className="text-xs font-semibold text-slate-700">
-                NIT / Resolución / Rectoría (opcional)
-                <input
-                  placeholder="Nombre del Rector(a)"
-                  value={schoolConfig.rectorName ?? ''}
-                  onChange={(e) => setSchoolConfig({ ...schoolConfig, rectorName: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
-                />
-              </label>
-            </div>
+              </FormField>
 
-            <div>
-              <p className="text-xs font-bold uppercase text-slate-500">Variables CSS (--brand-*)</p>
-              <div className="mt-3 grid gap-4 sm:grid-cols-5">
+              <FormField label="NIT (opcional)">
+                <input
+                  value={schoolConfig.nit ?? ''}
+                  onChange={(e) => setSchoolConfig({ ...schoolConfig, nit: e.target.value })}
+                  className={fieldInputClass(false)}
+                />
+              </FormField>
+
+              <FormField label="Resolución de Aprobación (opcional)">
+                <input
+                  value={schoolConfig.approvalResolution ?? ''}
+                  onChange={(e) =>
+                    setSchoolConfig({ ...schoolConfig, approvalResolution: e.target.value })
+                  }
+                  className={fieldInputClass(false)}
+                />
+              </FormField>
+
+              <FormField label="Calendario Académico">
+                <select
+                  value={schoolConfig.calendarType}
+                  onChange={(e) => setSchoolConfig({ ...schoolConfig, calendarType: e.target.value })}
+                  className={fieldInputClass(false)}
+                >
+                  <option value="CALENDAR_A">Calendario A</option>
+                  <option value="CALENDAR_B">Calendario B</option>
+                  <option value="CUSTOM">Personalizado</option>
+                </select>
+              </FormField>
+            </div>
+          )}
+
+          {brandingTab === 'COLORS' && (
+            <div className="space-y-5">
+              <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-5">
                 {[
                   { key: 'brandPrimaryHex', label: 'Primario' },
                   { key: 'brandSecondaryHex', label: 'Secundario' },
@@ -548,9 +799,8 @@ export default function SchoolAdminDashboardPage() {
                   { key: 'brandHeaderBgHex', label: 'Header Fondo' },
                   { key: 'brandHeaderTextHex', label: 'Header Texto' },
                 ].map((c) => (
-                  <label key={c.key} className="flex flex-col gap-1 text-xs font-medium text-slate-700">
-                    {c.label}
-                    <div className="flex items-center gap-2 rounded-lg border border-slate-300 p-1.5">
+                  <FormField key={c.key} label={c.label} icon={Palette}>
+                    <div className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white p-1.5">
                       <input
                         type="color"
                         value={String(schoolConfig[c.key as keyof SchoolConfigModel] || '#1E3A8A')}
@@ -563,85 +813,165 @@ export default function SchoolAdminDashboardPage() {
                         {String(schoolConfig[c.key as keyof SchoolConfigModel])}
                       </span>
                     </div>
-                  </label>
+                  </FormField>
                 ))}
               </div>
-            </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-4">
-              <label className="text-xs font-semibold text-slate-700">
-                Subir Escudo / Logo (PNG, JPEG, WEBP — validado por magic bytes):
+              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-semibold text-slate-800 shadow-sm ring-1 ring-slate-200 hover:bg-slate-50">
+                  <Upload className="h-4 w-4 text-blue-600" />
+                  Subir Escudo / Logo (PNG, JPEG, WEBP)
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleLogoUpload}
+                    className="hidden"
+                  />
+                </label>
+                <p className="mt-2 text-xs text-slate-500">
+                  Se almacena fuera del webroot con validación de magic bytes y se muestra en el menú y documentos PDF.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {brandingTab === 'CONTACT' && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField label="Nombre del Rector(a)">
                 <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={handleLogoUpload}
-                  className="mt-1 block text-xs"
+                  value={schoolConfig.rectorName ?? ''}
+                  onChange={(e) => setSchoolConfig({ ...schoolConfig, rectorName: e.target.value })}
+                  className={fieldInputClass(false)}
                 />
-              </label>
-              <button
-                type="submit"
-                className="rounded-lg px-5 py-2.5 text-sm font-semibold text-white"
-                style={{ backgroundColor: 'var(--brand-primary)' }}
-              >
-                Guardar Identidad White-Label
-              </button>
-            </div>
-          </form>
-        )}
+              </FormField>
 
-        {/* TAB 2: FEATURE FLAGS */}
-        {tab === 'MODULES' && (
-          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <FormField label="Secretaria(o) Académica">
+                <input
+                  value={schoolConfig.secretaryName ?? ''}
+                  onChange={(e) =>
+                    setSchoolConfig({ ...schoolConfig, secretaryName: e.target.value })
+                  }
+                  className={fieldInputClass(false)}
+                />
+              </FormField>
+
+              <FormField label="Dirección" icon={MapPin}>
+                <input
+                  value={schoolConfig.address ?? ''}
+                  onChange={(e) => setSchoolConfig({ ...schoolConfig, address: e.target.value })}
+                  className={fieldInputClass(false)}
+                />
+              </FormField>
+
+              <FormField label="Ciudad / Municipio">
+                <input
+                  value={schoolConfig.cityName ?? ''}
+                  onChange={(e) => setSchoolConfig({ ...schoolConfig, cityName: e.target.value })}
+                  className={fieldInputClass(false)}
+                />
+              </FormField>
+
+              <FormField label="Teléfono" icon={Phone}>
+                <input
+                  value={schoolConfig.phone ?? ''}
+                  onChange={(e) => setSchoolConfig({ ...schoolConfig, phone: e.target.value })}
+                  className={fieldInputClass(false)}
+                />
+              </FormField>
+
+              <FormField
+                label="Correo Público Institucional"
+                icon={Mail}
+                error={brandingErrors.publicEmail}
+              >
+                <input
+                  type="email"
+                  value={schoolConfig.publicEmail ?? ''}
+                  onChange={(e) => {
+                    setSchoolConfig({ ...schoolConfig, publicEmail: e.target.value });
+                    setBrandingErrors((p) => ({ ...p, publicEmail: '' }));
+                  }}
+                  className={fieldInputClass(Boolean(brandingErrors.publicEmail))}
+                />
+              </FormField>
+            </div>
+          )}
+        </form>
+      )}
+
+      {/* SECCIÓN 2: FEATURE FLAGS */}
+      {section === 'MODULES' && (
+        <div className="space-y-4">
+          <div>
+            <h1 className="text-lg font-bold text-slate-900">Módulos Habilitados (Feature Flags)</h1>
+            <p className="text-xs text-slate-500">
+              Activa o desactiva módulos en <code>cfg_modulos</code> según el plan contratado.
+            </p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {modules.map((mod) => (
               <div
                 key={mod.id}
-                className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
               >
                 <div>
-                  <p className="font-mono text-xs text-slate-400">{mod.moduleCode}</p>
-                  <p className="font-semibold text-slate-900">{mod.name}</p>
+                  <p className="font-mono text-[11px] text-slate-400">{mod.moduleCode}</p>
+                  <p className="text-sm font-semibold text-slate-900">{mod.name}</p>
                   {!mod.allowedByPlan && (
-                    <p className="text-xs text-amber-600">No incluido en el plan actual</p>
+                    <p className="mt-0.5 text-[11px] text-amber-600">No incluido en tu plan</p>
                   )}
                 </div>
                 <button
                   type="button"
                   disabled={!mod.allowedByPlan}
                   onClick={() => toggleModuleFlag(mod)}
-                  className={`rounded-full px-3 py-1 text-xs font-bold transition ${
+                  className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold transition ${
                     mod.isEnabled
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-slate-200 text-slate-600'
+                      ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                      : 'bg-slate-200 text-slate-600 hover:bg-slate-300'
                   }`}
                 >
+                  <Power className="h-3.5 w-3.5" />
                   {mod.isEnabled ? 'ACTIVO' : 'INACTIVO'}
                 </button>
               </div>
             ))}
           </div>
-        )}
+        </div>
+      )}
 
-        {/* TAB 3: LANDING MODULAR + BANNER CARRUSEL + POSTS + MEMORIES + PQRS */}
-        {tab === 'LANDING' && (
-          <div className="mt-6 space-y-6">
-            {tenantToken && (
-              <HeroBannerAdminEditor
-                token={tenantToken}
-                initialConfig={
-                  (landingModules.find((m) => m.moduleKey === 'HERO')?.configJson ??
-                    {}) as HeroCarouselConfig
-                }
-                onSaved={async (msg) => {
-                  await loadAll(tenantToken);
-                  await refreshBootstrap();
-                  flash(msg);
-                }}
-                onError={(msg) => setError(msg)}
-              />
-            )}
+      {/* SECCIÓN 3: BANNER Y SECCIONES LANDING (POR PESTAÑAS) */}
+      {section === 'LANDING_HERO' && (
+        <div className="space-y-5">
+          <FormTabs
+            activeTab={heroTab}
+            onChange={(id) => setHeroTab(id as typeof heroTab)}
+            tabs={[
+              { id: 'CAROUSEL', label: 'Banner y Carrusel Multi-Imagen', icon: LayoutTemplate },
+              { id: 'SECTIONS', label: 'Secciones Visibles y Orden', icon: LayoutList, badgeCount: landingModules.filter((s) => s.isEnabled).length },
+            ]}
+          />
 
+          {heroTab === 'CAROUSEL' && tenantToken && (
+            <HeroBannerAdminEditor
+              token={tenantToken}
+              initialConfig={
+                (landingModules.find((m) => m.moduleKey === 'HERO')?.configJson ??
+                  {}) as HeroCarouselConfig
+              }
+              onSaved={async () => {
+                await loadAll(tenantToken);
+                await refreshBootstrap();
+              }}
+            />
+          )}
+
+          {heroTab === 'SECTIONS' && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <h2 className="text-base font-bold">Secciones de la Página Inicial Pública (web_landing_modulos)</h2>
+              <h2 className="text-base font-bold">Secciones del Portal Público (web_landing_modulos)</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                El menú superior y las secciones del portal se actualizan automáticamente según este orden.
+              </p>
               <div className="mt-4 space-y-3">
                 {landingModules.map((sec) => (
                   <div
@@ -661,18 +991,19 @@ export default function SchoolAdminDashboardPage() {
                         onBlur={(e) =>
                           updateLandingSection(sec, { sortOrder: Number(e.target.value) })
                         }
-                        className="w-16 rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                        className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
                         title="Orden"
                       />
                       <button
                         type="button"
                         onClick={() => updateLandingSection(sec, { isEnabled: !sec.isEnabled })}
-                        className={`rounded-full px-3 py-1 text-xs font-bold ${
+                        className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ${
                           sec.isEnabled
                             ? 'bg-emerald-100 text-emerald-800'
                             : 'bg-slate-200 text-slate-600'
                         }`}
                       >
+                        <Power className="h-3.5 w-3.5" />
                         {sec.isEnabled ? 'VISIBLE' : 'OCULTA'}
                       </button>
                     </div>
@@ -680,287 +1011,362 @@ export default function SchoolAdminDashboardPage() {
                 ))}
               </div>
             </div>
+          )}
+        </div>
+      )}
 
-            <div className="grid gap-6 md:grid-cols-2">
-              <form onSubmit={createLandingPost} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h3 className="font-bold">Publicar Noticia o Evento ({posts.length})</h3>
-                <select
-                  value={newPost.postType}
-                  onChange={(e) => setNewPost({ ...newPost, postType: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                >
-                  <option value="NEWS">Noticia</option>
-                  <option value="EVENT">Evento</option>
-                  <option value="ANNOUNCEMENT">Comunicado</option>
-                </select>
+      {/* SECCIÓN 4: CONTENIDOS Y PQRS (POR PESTAÑAS) */}
+      {section === 'LANDING_CONTENT' && (
+        <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <FormTabs
+            activeTab={contentTab}
+            onChange={(id) => setContentTab(id as typeof contentTab)}
+            tabs={[
+              {
+                id: 'POSTS',
+                label: 'Noticias y Eventos',
+                icon: Newspaper,
+                badgeCount: posts.length,
+                hasError: Object.keys(postErrors).length > 0,
+              },
+              {
+                id: 'MEMORIES',
+                label: 'Memorias Institucionales',
+                icon: History,
+                badgeCount: memories.length,
+                hasError: Object.keys(memoryErrors).length > 0,
+              },
+              {
+                id: 'PQRS',
+                label: 'Bandeja PQRS',
+                icon: MessageSquare,
+                badgeCount: pqrsList.length,
+              },
+            ]}
+          />
+
+          {contentTab === 'POSTS' && (
+            <form noValidate onSubmit={createLandingPost} className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <FormField label="Tipo de publicación">
+                  <select
+                    value={newPost.postType}
+                    onChange={(e) => setNewPost({ ...newPost, postType: e.target.value })}
+                    className={fieldInputClass(false)}
+                  >
+                    <option value="NEWS">Noticia</option>
+                    <option value="EVENT">Evento</option>
+                    <option value="ANNOUNCEMENT">Comunicado</option>
+                  </select>
+                </FormField>
+
+                <FormField label="Título" required error={postErrors.title}>
+                  <input
+                    placeholder="Ej. Inicio de clases Calendario A"
+                    value={newPost.title}
+                    onChange={(e) => {
+                      setNewPost({ ...newPost, title: e.target.value });
+                      setPostErrors((p) => ({ ...p, title: '' }));
+                    }}
+                    className={fieldInputClass(Boolean(postErrors.title))}
+                  />
+                </FormField>
+              </div>
+
+              <FormField label="Resumen corto (opcional)">
                 <input
-                  required
-                  placeholder="Título"
-                  value={newPost.title}
-                  onChange={(e) => setNewPost({ ...newPost, title: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                />
-                <input
-                  placeholder="Resumen corto"
                   value={newPost.summary}
                   onChange={(e) => setNewPost({ ...newPost, summary: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                  className={fieldInputClass(false)}
                 />
-                <textarea
-                  required
-                  rows={3}
-                  placeholder="Contenido de la noticia o evento..."
-                  value={newPost.bodyHtml}
-                  onChange={(e) => setNewPost({ ...newPost, bodyHtml: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                />
-                <button
-                  type="submit"
-                  className="rounded-lg px-4 py-2 text-xs font-semibold text-white"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  Publicar
-                </button>
-              </form>
+              </FormField>
 
-              <form onSubmit={createLandingMemory} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h3 className="font-bold">Agregar Memoria Institucional ({memories.length})</h3>
-                <div className="grid grid-cols-2 gap-2">
+              <FormField label="Contenido" required error={postErrors.bodyHtml}>
+                <textarea
+                  rows={4}
+                  value={newPost.bodyHtml}
+                  onChange={(e) => {
+                    setNewPost({ ...newPost, bodyHtml: e.target.value });
+                    setPostErrors((p) => ({ ...p, bodyHtml: '' }));
+                  }}
+                  className={fieldInputClass(Boolean(postErrors.bodyHtml))}
+                />
+              </FormField>
+
+              <button
+                type="submit"
+                className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
+                style={{ backgroundColor: 'var(--brand-primary)' }}
+              >
+                <Send className="h-4 w-4" />
+                Publicar en Portal
+              </button>
+            </form>
+          )}
+
+          {contentTab === 'MEMORIES' && (
+            <form noValidate onSubmit={createLandingMemory} className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-3">
+                <FormField label="Año" required error={memoryErrors.year}>
                   <input
-                    required
                     type="number"
                     value={newMemory.year}
-                    onChange={(e) => setNewMemory({ ...newMemory, year: Number(e.target.value) })}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    onChange={(e) => {
+                      setNewMemory({ ...newMemory, year: Number(e.target.value) });
+                      setMemoryErrors((p) => ({ ...p, year: '' }));
+                    }}
+                    className={fieldInputClass(Boolean(memoryErrors.year))}
                   />
+                </FormField>
+
+                <FormField label="Categoría" required error={memoryErrors.category}>
                   <input
-                    required
-                    placeholder="Categoría (CULTURAL, EGRESADOS...)"
+                    placeholder="CULTURAL, EGRESADOS, DEPORTES..."
                     value={newMemory.category}
-                    onChange={(e) => setNewMemory({ ...newMemory, category: e.target.value })}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    onChange={(e) => {
+                      setNewMemory({ ...newMemory, category: e.target.value });
+                      setMemoryErrors((p) => ({ ...p, category: '' }));
+                    }}
+                    className={fieldInputClass(Boolean(memoryErrors.category))}
                   />
-                </div>
+                </FormField>
+
+                <FormField label="Promoción (opcional)">
+                  <input
+                    placeholder="Promoción 2025"
+                    value={newMemory.promotionLabel}
+                    onChange={(e) => setNewMemory({ ...newMemory, promotionLabel: e.target.value })}
+                    className={fieldInputClass(false)}
+                  />
+                </FormField>
+              </div>
+
+              <FormField label="Título de la memoria" required error={memoryErrors.title}>
                 <input
-                  required
-                  placeholder="Título de la memoria"
                   value={newMemory.title}
-                  onChange={(e) => setNewMemory({ ...newMemory, title: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                  onChange={(e) => {
+                    setNewMemory({ ...newMemory, title: e.target.value });
+                    setMemoryErrors((p) => ({ ...p, title: '' }));
+                  }}
+                  className={fieldInputClass(Boolean(memoryErrors.title))}
                 />
-                <input
-                  placeholder="Promoción (ej. Promoción 2025)"
-                  value={newMemory.promotionLabel}
-                  onChange={(e) => setNewMemory({ ...newMemory, promotionLabel: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                />
+              </FormField>
+
+              <FormField label="Descripción histórica">
                 <textarea
-                  rows={2}
-                  placeholder="Descripción histórica..."
+                  rows={3}
                   value={newMemory.description}
                   onChange={(e) => setNewMemory({ ...newMemory, description: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                  className={fieldInputClass(false)}
                 />
-                <button
-                  type="submit"
-                  className="rounded-lg px-4 py-2 text-xs font-semibold text-white"
-                  style={{ backgroundColor: 'var(--brand-secondary)' }}
-                >
-                  Guardar Memoria
-                </button>
-              </form>
-            </div>
+              </FormField>
 
-            {pqrsList.length > 0 && (
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h3 className="font-bold">Bandeja PQRS ({pqrsList.length})</h3>
-                <div className="mt-3 space-y-2">
-                  {pqrsList.map((p) => (
-                    <div key={p.id} className="rounded-lg border border-slate-200 p-3 text-xs">
-                      <div className="flex justify-between font-semibold">
-                        <span>{p.radicado} · {p.subject}</span>
-                        <span className="text-blue-700">{p.status}</span>
-                      </div>
-                      <p className="mt-1 text-slate-600">
-                        {p.senderName} ({p.senderEmail}): {p.message}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 4: ACCESS CONFIG */}
-        {tab === 'ACCESS' && accessConfig && (
-          <form onSubmit={saveAccessConfig} className="mt-6 space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 className="text-lg font-bold">Política de Acceso y Registro Público (cfg_acceso)</h2>
-            <label className="flex items-center gap-3 text-sm font-medium">
-              <input
-                type="checkbox"
-                checked={accessConfig.allowPublicRegistration}
-                onChange={(e) =>
-                  setAccessConfig({ ...accessConfig, allowPublicRegistration: e.target.checked })
-                }
-              />
-              Habilitar formulario de registro público en el portal del colegio (también requiere módulo public_registration activo)
-            </label>
-
-            <div>
-              <p className="text-xs font-bold text-slate-700">Roles permitidos para auto-registro (nunca admin ni docentes)</p>
-              <div className="mt-2 flex flex-wrap gap-4 text-xs">
-                {(['ASPIRANT', 'STUDENT', 'GUARDIAN'] as const).map((role) => {
-                  const checked = accessConfig.allowedSelfRegisterRoles.includes(role);
-                  return (
-                    <label key={role} className="flex items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          const next = e.target.checked
-                            ? [...accessConfig.allowedSelfRegisterRoles, role]
-                            : accessConfig.allowedSelfRegisterRoles.filter((r) => r !== role);
-                          setAccessConfig({ ...accessConfig, allowedSelfRegisterRoles: next });
-                        }}
-                      />
-                      {role}
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700">Modo de aprobación</label>
-              <select
-                value={accessConfig.approvalMode}
-                onChange={(e) =>
-                  setAccessConfig({
-                    ...accessConfig,
-                    approvalMode: e.target.value as 'MANUAL_REVIEW' | 'EMAIL_OTP_AUTO',
-                  })
-                }
-                className="mt-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              <button
+                type="submit"
+                className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
+                style={{ backgroundColor: 'var(--brand-secondary)' }}
               >
-                <option value="MANUAL_REVIEW">Revisión Manual Administrativa (PENDING_APPROVAL)</option>
-                <option value="EMAIL_OTP_AUTO">Activación Automática por Código OTP al Correo</option>
-              </select>
-            </div>
+                <Save className="h-4 w-4" />
+                Guardar Memoria
+              </button>
+            </form>
+          )}
 
+          {contentTab === 'PQRS' && (
+            <div className="space-y-3">
+              {pqrsList.length === 0 ? (
+                <p className="text-xs text-slate-500">No hay solicitudes PQRS radicadas todavía.</p>
+              ) : (
+                pqrsList.map((p) => (
+                  <div key={p.id} className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                      <span>{p.radicado} · {p.subject}</span>
+                      <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-blue-800">{p.status}</span>
+                    </div>
+                    <p className="mt-1 text-slate-600">
+                      {p.senderName} ({p.senderEmail}): {p.message}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SECCIÓN 5: POLÍTICA DE ACCESO (POR PESTAÑAS) */}
+      {section === 'ACCESS' && accessConfig && (
+        <form
+          noValidate
+          onSubmit={saveAccessConfig}
+          className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 className="text-lg font-bold text-slate-900">Política de Acceso y Registro Público</h1>
+              <p className="text-xs text-slate-500">Configuración de <code>cfg_acceso</code> por institución.</p>
+            </div>
             <button
               type="submit"
-              className="rounded-lg px-5 py-2.5 text-sm font-semibold text-white"
+              className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
               style={{ backgroundColor: 'var(--brand-primary)' }}
             >
-              Guardar Política de Acceso
+              <Save className="h-4 w-4" />
+              Guardar Política
             </button>
-          </form>
-        )}
+          </div>
 
-        {/* TAB 5: USERS & REGISTRATIONS */}
-        {tab === 'USERS' && (
-          <div className="mt-6 space-y-6">
-            {registrations.length > 0 && (
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h2 className="text-base font-bold">Solicitudes de Registro Público</h2>
-                <div className="mt-3 space-y-2">
-                  {registrations.map((r) => (
-                    <div
-                      key={r.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3 text-xs"
-                    >
-                      <div>
-                        <p className="font-semibold">
-                          {r.firstName} {r.lastName} · {r.email}
-                        </p>
-                        <p className="text-slate-500">
-                          Rol: {r.requestedRoleCode} · Estado: {r.status}
-                        </p>
-                      </div>
-                      {r.status === 'PENDING' && (
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleRegistrationAction(r.id, 'approve')}
-                            className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-3 py-1 font-semibold text-white"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            Aprobar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRegistrationAction(r.id, 'reject')}
-                            className="inline-flex items-center gap-1 rounded-md bg-red-600 px-3 py-1 font-semibold text-white"
-                          >
-                            <XCircle className="h-3.5 w-3.5" />
-                            Rechazar
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
+          <FormTabs
+            activeTab={accessTab}
+            onChange={(id) => setAccessTab(id as typeof accessTab)}
+            tabs={[
+              { id: 'REGISTRATION', label: 'Registro Público', icon: UserPlus },
+              {
+                id: 'AUTH_METHODS',
+                label: 'Métodos de Login y OTP',
+                icon: KeyRound,
+                hasError: Object.keys(accessErrors).length > 0,
+              },
+            ]}
+          />
+
+          {accessTab === 'REGISTRATION' && (
+            <div className="space-y-5">
+              <label className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={accessConfig.allowPublicRegistration}
+                  onChange={(e) =>
+                    setAccessConfig({ ...accessConfig, allowPublicRegistration: e.target.checked })
+                  }
+                />
+                Habilitar formulario de registro público (requiere también el módulo <code>public_registration</code> activo)
+              </label>
+
+              <div>
+                <p className="text-xs font-bold text-slate-700">
+                  Roles permitidos para auto-registro (nunca roles administrativos ni docentes)
+                </p>
+                <div className="mt-2 flex flex-wrap gap-4 text-xs">
+                  {(['ASPIRANT', 'STUDENT', 'GUARDIAN'] as const).map((role) => {
+                    const checked = accessConfig.allowedSelfRegisterRoles.includes(role);
+                    return (
+                      <label key={role} className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? [...accessConfig.allowedSelfRegisterRoles, role]
+                              : accessConfig.allowedSelfRegisterRoles.filter((r) => r !== role);
+                            setAccessConfig({ ...accessConfig, allowedSelfRegisterRoles: next });
+                          }}
+                        />
+                        {role}
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
-            )}
 
-            <form onSubmit={handleCreateUser} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <h2 className="text-base font-bold">Crear Usuario Interno por Correo</h2>
-              <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                <input
-                  required
-                  type="email"
-                  placeholder="Correo electrónico único"
-                  value={newUser.email}
-                  onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                />
-                <input
-                  required
-                  placeholder="Nombres"
-                  value={newUser.firstName}
-                  onChange={(e) => setNewUser({ ...newUser, firstName: e.target.value })}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                />
-                <input
-                  required
-                  placeholder="Apellidos"
-                  value={newUser.lastName}
-                  onChange={(e) => setNewUser({ ...newUser, lastName: e.target.value })}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                />
+              <FormField label="Modo de aprobación">
                 <select
-                  value={newUser.roleCode}
-                  onChange={(e) => setNewUser({ ...newUser, roleCode: e.target.value })}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                  value={accessConfig.approvalMode}
+                  onChange={(e) =>
+                    setAccessConfig({
+                      ...accessConfig,
+                      approvalMode: e.target.value as 'MANUAL_REVIEW' | 'EMAIL_OTP_AUTO',
+                    })
+                  }
+                  className={fieldInputClass(false)}
                 >
-                  <option value="SCHOOL_ADMIN">Administrador del Colegio</option>
-                  <option value="ACADEMIC_COORDINATOR">Coordinador Académico</option>
-                  <option value="DISCIPLINE_COORDINATOR">Coordinador de Convivencia</option>
-                  <option value="TEACHER">Docente</option>
-                  <option value="SECRETARY">Secretaría Académica</option>
-                  <option value="COUNSELOR">Orientación / Psicología (PIAR)</option>
-                  <option value="STUDENT">Estudiante</option>
-                  <option value="GUARDIAN">Acudiente</option>
+                  <option value="MANUAL_REVIEW">Revisión Manual Administrativa (PENDING_APPROVAL)</option>
+                  <option value="EMAIL_OTP_AUTO">Activación Automática por Código OTP al Correo</option>
                 </select>
-                <input
-                  type="password"
-                  placeholder="Contraseña inicial (opcional; puede entrar con OTP)"
-                  value={newUser.password}
-                  onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                />
-                <button
-                  type="submit"
-                  className="rounded-lg px-4 py-2 text-xs font-semibold text-white"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  Crear Usuario
-                </button>
-              </div>
-            </form>
+              </FormField>
+            </div>
+          )}
 
-            <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+          {accessTab === 'AUTH_METHODS' && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="flex items-center gap-2 rounded-lg border border-slate-200 p-3 text-xs font-medium">
+                <input
+                  type="checkbox"
+                  checked={accessConfig.allowPasswordLogin}
+                  onChange={(e) =>
+                    setAccessConfig({ ...accessConfig, allowPasswordLogin: e.target.checked })
+                  }
+                />
+                Permitir inicio de sesión con Correo + Contraseña (Argon2id)
+              </label>
+              <label className="flex items-center gap-2 rounded-lg border border-slate-200 p-3 text-xs font-medium">
+                <input
+                  type="checkbox"
+                  checked={accessConfig.allowEmailOtpLogin}
+                  onChange={(e) =>
+                    setAccessConfig({ ...accessConfig, allowEmailOtpLogin: e.target.checked })
+                  }
+                />
+                Permitir inicio de sesión con Correo + Código OTP
+              </label>
+              <FormField
+                label="Vigencia del código OTP (minutos)"
+                error={accessErrors.otpExpiryMinutes}
+              >
+                <input
+                  type="number"
+                  value={accessConfig.otpExpiryMinutes}
+                  onChange={(e) => {
+                    setAccessConfig({ ...accessConfig, otpExpiryMinutes: Number(e.target.value) });
+                    setAccessErrors((p) => ({ ...p, otpExpiryMinutes: '' }));
+                  }}
+                  className={fieldInputClass(Boolean(accessErrors.otpExpiryMinutes))}
+                />
+              </FormField>
+              <FormField
+                label="Máximo de intentos por OTP"
+                error={accessErrors.otpMaxAttempts}
+              >
+                <input
+                  type="number"
+                  value={accessConfig.otpMaxAttempts}
+                  onChange={(e) => {
+                    setAccessConfig({ ...accessConfig, otpMaxAttempts: Number(e.target.value) });
+                    setAccessErrors((p) => ({ ...p, otpMaxAttempts: '' }));
+                  }}
+                  className={fieldInputClass(Boolean(accessErrors.otpMaxAttempts))}
+                />
+              </FormField>
+            </div>
+          )}
+        </form>
+      )}
+
+      {/* SECCIÓN 6: USUARIOS Y SOLICITUDES (POR PESTAÑAS) */}
+      {section === 'USERS' && (
+        <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <FormTabs
+            activeTab={usersTab}
+            onChange={(id) => setUsersTab(id as typeof usersTab)}
+            tabs={[
+              { id: 'DIRECTORY', label: 'Directorio de Usuarios', icon: Users, badgeCount: users.length },
+              {
+                id: 'CREATE',
+                label: 'Crear Usuario Interno',
+                icon: UserPlus,
+                hasError: Object.keys(userErrors).length > 0,
+              },
+              {
+                id: 'REQUESTS',
+                label: 'Solicitudes Pendientes',
+                icon: ClipboardCheck,
+                badgeCount: pendingRegistrationsCount,
+              },
+            ]}
+          />
+
+          {usersTab === 'DIRECTORY' && (
+            <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
                   <tr>
@@ -996,9 +1402,138 @@ export default function SchoolAdminDashboardPage() {
                 </tbody>
               </table>
             </div>
-          </div>
-        )}
-      </div>
-    </div>
+          )}
+
+          {usersTab === 'CREATE' && (
+            <form noValidate onSubmit={handleCreateUser} className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <FormField label="Correo electrónico (usuario único)" required icon={Mail} error={userErrors.email}>
+                  <input
+                    type="email"
+                    placeholder="docente@colegio.edu.co"
+                    value={newUser.email}
+                    onChange={(e) => {
+                      setNewUser({ ...newUser, email: e.target.value });
+                      setUserErrors((p) => ({ ...p, email: '' }));
+                    }}
+                    className={fieldInputClass(Boolean(userErrors.email))}
+                  />
+                </FormField>
+
+                <FormField label="Rol institucional" required icon={Shield}>
+                  <select
+                    value={newUser.roleCode}
+                    onChange={(e) => setNewUser({ ...newUser, roleCode: e.target.value })}
+                    className={fieldInputClass(false)}
+                  >
+                    <option value="SCHOOL_ADMIN">Administrador del Colegio</option>
+                    <option value="ACADEMIC_COORDINATOR">Coordinador Académico</option>
+                    <option value="DISCIPLINE_COORDINATOR">Coordinador de Convivencia</option>
+                    <option value="TEACHER">Docente</option>
+                    <option value="SECRETARY">Secretaría Académica</option>
+                    <option value="COUNSELOR">Orientación / Psicología (PIAR)</option>
+                    <option value="STUDENT">Estudiante</option>
+                    <option value="GUARDIAN">Acudiente</option>
+                  </select>
+                </FormField>
+
+                <FormField label="Nombres" required error={userErrors.firstName}>
+                  <input
+                    value={newUser.firstName}
+                    onChange={(e) => {
+                      setNewUser({ ...newUser, firstName: e.target.value });
+                      setUserErrors((p) => ({ ...p, firstName: '' }));
+                    }}
+                    className={fieldInputClass(Boolean(userErrors.firstName))}
+                  />
+                </FormField>
+
+                <FormField label="Apellidos" required error={userErrors.lastName}>
+                  <input
+                    value={newUser.lastName}
+                    onChange={(e) => {
+                      setNewUser({ ...newUser, lastName: e.target.value });
+                      setUserErrors((p) => ({ ...p, lastName: '' }));
+                    }}
+                    className={fieldInputClass(Boolean(userErrors.lastName))}
+                  />
+                </FormField>
+
+                <FormField
+                  label="Contraseña inicial (opcional)"
+                  icon={KeyRound}
+                  error={userErrors.password}
+                  hint="Si la dejas vacía, el usuario podrá ingresar con código OTP al correo o definirla después."
+                  className="sm:col-span-2"
+                >
+                  <input
+                    type="password"
+                    value={newUser.password}
+                    onChange={(e) => {
+                      setNewUser({ ...newUser, password: e.target.value });
+                      setUserErrors((p) => ({ ...p, password: '' }));
+                    }}
+                    className={fieldInputClass(Boolean(userErrors.password))}
+                  />
+                </FormField>
+              </div>
+
+              <button
+                type="submit"
+                className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
+                style={{ backgroundColor: 'var(--brand-primary)' }}
+              >
+                <UserPlus className="h-4 w-4" />
+                Crear Usuario
+              </button>
+            </form>
+          )}
+
+          {usersTab === 'REQUESTS' && (
+            <div className="space-y-3">
+              {registrations.length === 0 ? (
+                <p className="text-xs text-slate-500">No hay solicitudes de registro público.</p>
+              ) : (
+                registrations.map((r) => (
+                  <div
+                    key={r.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs"
+                  >
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {r.firstName} {r.lastName} · <span className="font-mono">{r.email}</span>
+                      </p>
+                      <p className="text-slate-500">
+                        Rol solicitado: {r.requestedRoleCode} · Estado: {r.status}
+                      </p>
+                    </div>
+                    {r.status === 'PENDING' && (
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleRegistrationAction(r.id, 'approve')}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Aprobar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRegistrationAction(r.id, 'reject')}
+                          className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white hover:bg-red-500"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          Rechazar
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </AccordionSidebarShell>
   );
 }

@@ -3,12 +3,21 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import { ArrowLeft, KeyRound, LogIn, Mail, MailCheck, Send, ShieldCheck } from 'lucide-react';
+import {
+  FormField,
+  extractFieldErrors,
+  fieldInputClass,
+  type FieldErrors,
+} from '@/components/ui/form-field';
+import { FormTabs } from '@/components/ui/form-tabs';
+import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore, type SuperAdminSessionUser } from '@/stores/auth.store';
 
 export default function SuperAdminLoginPage() {
   const router = useRouter();
+  const toast = useToast();
   const setSuperAdminSession = useAuthStore((s) => s.setSuperAdminSession);
 
   const [mode, setMode] = useState<'OTP' | 'PASSWORD'>('OTP');
@@ -17,22 +26,33 @@ export default function SuperAdminLoginPage() {
   const [otpSent, setOtpSent] = useState(false);
   const [code, setCode] = useState('');
   const [devOtp, setDevOtp] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
 
   async function handlePassword(e: FormEvent) {
     e.preventDefault();
+    const errs: FieldErrors = {};
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errs.email = 'Correo inválido.';
+    if (!password) errs.password = 'Ingresa tu contraseña.';
+    if (Object.keys(errs).length > 0) {
+      setErrors(errs);
+      toast.warning('Revisa los campos marcados');
+      return;
+    }
+
+    setErrors({});
     setBusy(true);
-    setError(null);
     try {
       const res = await apiFetch<{ accessToken: string; superAdmin: SuperAdminSessionUser }>(
         '/api/superadmin/auth/login',
         { method: 'POST', body: { email, password } },
       );
       setSuperAdminSession(res.accessToken, res.superAdmin);
+      toast.success('Sesión SuperAdmin iniciada', res.superAdmin.email);
       router.push('/superadmin');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error de autenticación.');
+      setErrors(extractFieldErrors(err));
+      toast.error('Acceso denegado', err instanceof Error ? err.message : '');
     } finally {
       setBusy(false);
     }
@@ -40,8 +60,14 @@ export default function SuperAdminLoginPage() {
 
   async function handleRequestOtp(e: FormEvent) {
     e.preventDefault();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setErrors({ email: 'Correo electrónico inválido.' });
+      toast.warning('Correo inválido');
+      return;
+    }
+
+    setErrors({});
     setBusy(true);
-    setError(null);
     try {
       const res = await apiFetch<{ message: string; devOtpPreview?: string }>(
         '/api/superadmin/auth/email/request-code',
@@ -49,8 +75,10 @@ export default function SuperAdminLoginPage() {
       );
       setOtpSent(true);
       setDevOtp(res.devOtpPreview ?? null);
+      toast.success('Código OTP enviado', res.message);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No fue posible solicitar el OTP.');
+      setErrors(extractFieldErrors(err));
+      toast.error('No se pudo enviar OTP', err instanceof Error ? err.message : '');
     } finally {
       setBusy(false);
     }
@@ -58,17 +86,25 @@ export default function SuperAdminLoginPage() {
 
   async function handleVerifyOtp(e: FormEvent) {
     e.preventDefault();
+    if (!/^\d{6}$/.test(code.trim())) {
+      setErrors({ code: 'El código debe tener 6 dígitos.' });
+      toast.warning('Código OTP inválido');
+      return;
+    }
+
+    setErrors({});
     setBusy(true);
-    setError(null);
     try {
       const res = await apiFetch<{ accessToken: string; superAdmin: SuperAdminSessionUser }>(
         '/api/superadmin/auth/email/verify-code',
         { method: 'POST', body: { email, code } },
       );
       setSuperAdminSession(res.accessToken, res.superAdmin);
+      toast.success('Bienvenido SuperAdmin', res.superAdmin.fullName);
       router.push('/superadmin');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'OTP inválido.');
+      setErrors(extractFieldErrors(err));
+      toast.error('OTP inválido', err instanceof Error ? err.message : '');
     } finally {
       setBusy(false);
     }
@@ -84,106 +120,115 @@ export default function SuperAdminLoginPage() {
         <h1 className="mt-2 text-2xl font-bold">Acceso SuperAdmin SaaS</h1>
         <p className="mt-1 text-xs text-slate-400">Autenticación aislada sobre BD maestra db_cincod.</p>
 
-        <div className="mt-5 grid grid-cols-2 gap-2 rounded-lg bg-slate-800 p-1">
-          <button
-            type="button"
-            onClick={() => {
-              setMode('OTP');
-              setError(null);
+        <div className="mt-5">
+          <FormTabs
+            dark
+            activeTab={mode}
+            onChange={(id) => {
+              setMode(id as 'OTP' | 'PASSWORD');
+              setErrors({});
             }}
-            className={`rounded-md py-1.5 text-xs font-semibold ${
-              mode === 'OTP' ? 'bg-blue-600 text-white' : 'text-slate-300'
-            }`}
-          >
-            Correo + OTP
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode('PASSWORD');
-              setError(null);
-            }}
-            className={`rounded-md py-1.5 text-xs font-semibold ${
-              mode === 'PASSWORD' ? 'bg-blue-600 text-white' : 'text-slate-300'
-            }`}
-          >
-            Contraseña
-          </button>
+            tabs={[
+              { id: 'OTP', label: 'Correo + OTP', icon: MailCheck },
+              { id: 'PASSWORD', label: 'Contraseña', icon: KeyRound },
+            ]}
+          />
         </div>
 
         {mode === 'PASSWORD' ? (
-          <form onSubmit={handlePassword} className="mt-5 space-y-4">
-            <input
-              required
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-            />
-            <input
-              required
-              type="password"
-              placeholder="Contraseña"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-            />
-            {error && <p className="rounded-lg bg-red-950 p-3 text-xs text-red-300">{error}</p>}
+          <form noValidate onSubmit={handlePassword} className="mt-5 space-y-4">
+            <FormField dark label="Correo electrónico" required icon={Mail} error={errors.email}>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setErrors((p) => ({ ...p, email: '' }));
+                }}
+                className={fieldInputClass(Boolean(errors.email), true)}
+              />
+            </FormField>
+
+            <FormField dark label="Contraseña" required icon={KeyRound} error={errors.password}>
+              <input
+                type="password"
+                placeholder="••••••••"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setErrors((p) => ({ ...p, password: '' }));
+                }}
+                className={fieldInputClass(Boolean(errors.password), true)}
+              />
+            </FormField>
+
             <button
               disabled={busy}
               type="submit"
-              className="w-full rounded-lg bg-blue-600 py-2.5 text-sm font-semibold hover:bg-blue-500"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 py-2.5 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50"
             >
+              <LogIn className="h-4 w-4" />
               {busy ? 'Validando...' : 'Ingresar'}
             </button>
           </form>
         ) : !otpSent ? (
-          <form onSubmit={handleRequestOtp} className="mt-5 space-y-4">
-            <input
-              required
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-            />
-            {error && <p className="rounded-lg bg-red-950 p-3 text-xs text-red-300">{error}</p>}
+          <form noValidate onSubmit={handleRequestOtp} className="mt-5 space-y-4">
+            <FormField dark label="Correo SuperAdmin" required icon={Mail} error={errors.email}>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setErrors((p) => ({ ...p, email: '' }));
+                }}
+                className={fieldInputClass(Boolean(errors.email), true)}
+              />
+            </FormField>
+
             <button
               disabled={busy}
               type="submit"
-              className="w-full rounded-lg bg-blue-600 py-2.5 text-sm font-semibold hover:bg-blue-500"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 py-2.5 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50"
             >
+              <Send className="h-4 w-4" />
               {busy ? 'Enviando...' : 'Solicitar código OTP'}
             </button>
           </form>
         ) : (
-          <form onSubmit={handleVerifyOtp} className="mt-5 space-y-4">
+          <form noValidate onSubmit={handleVerifyOtp} className="mt-5 space-y-4">
             {devOtp && (
               <p className="rounded-lg bg-amber-950/80 p-3 font-mono text-xs text-amber-200">
                 [DEV OTP]: <strong>{devOtp}</strong>
               </p>
             )}
-            <input
-              required
-              maxLength={6}
-              placeholder="Código OTP (6 dígitos)"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-center font-mono text-lg tracking-widest text-white"
-            />
-            {error && <p className="rounded-lg bg-red-950 p-3 text-xs text-red-300">{error}</p>}
+            <FormField dark label="Código OTP (6 dígitos)" required icon={ShieldCheck} error={errors.code}>
+              <input
+                maxLength={6}
+                placeholder="000000"
+                value={code}
+                onChange={(e) => {
+                  setCode(e.target.value);
+                  setErrors((p) => ({ ...p, code: '' }));
+                }}
+                className={`${fieldInputClass(Boolean(errors.code), true)} text-center font-mono text-lg tracking-widest`}
+              />
+            </FormField>
+
             <button
               disabled={busy}
               type="submit"
-              className="w-full rounded-lg bg-blue-600 py-2.5 text-sm font-semibold hover:bg-blue-500"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 py-2.5 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50"
             >
+              <LogIn className="h-4 w-4" />
               {busy ? 'Verificando...' : 'Verificar e Ingresar'}
             </button>
           </form>
         )}
 
         <div className="mt-6 text-center text-xs text-slate-400">
-          <Link href="/" className="hover:underline">
-            ← Volver a la plataforma
+          <Link href="/" className="inline-flex items-center gap-1 hover:underline">
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Volver a la plataforma
           </Link>
         </div>
       </div>

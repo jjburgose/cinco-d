@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { BrandProvider } from '@/components/branding/brand-provider';
+import { ToastProvider } from '@/components/ui/toast-provider';
 
 export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(
@@ -19,7 +20,9 @@ export function Providers({ children }: { children: ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <BrandProvider>{children}</BrandProvider>
+      <ToastProvider>
+        <BrandProvider>{children}</BrandProvider>
+      </ToastProvider>
     </QueryClientProvider>
   );
 }

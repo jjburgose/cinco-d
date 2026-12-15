@@ -3,24 +3,32 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
-import { KeyRound, MailCheck } from 'lucide-react';
+import { ArrowLeft, KeyRound, LogIn, Mail, MailCheck, RefreshCw, Send, ShieldCheck } from 'lucide-react';
 import { useBrand } from '@/components/branding/brand-provider';
+import {
+  FormField,
+  extractFieldErrors,
+  fieldInputClass,
+  type FieldErrors,
+} from '@/components/ui/form-field';
+import { FormTabs } from '@/components/ui/form-tabs';
+import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore, type TenantSessionUser } from '@/stores/auth.store';
 
 export default function TenantLoginPage() {
   const router = useRouter();
+  const toast = useToast();
   const { bootstrap } = useBrand();
   const setTenantSession = useAuthStore((s) => s.setTenantSession);
 
-  const [tab, setTab] = useState<'PASSWORD' | 'OTP'>('OTP');
+  const [tab, setTab] = useState<'OTP' | 'PASSWORD'>('OTP');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [otpRequested, setOtpRequested] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [devOtp, setDevOtp] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
+  const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
 
   function redirectAfterLogin(user: TenantSessionUser) {
@@ -41,17 +49,30 @@ export default function TenantLoginPage() {
 
   async function handlePasswordLogin(e: FormEvent) {
     e.preventDefault();
+    const errs: FieldErrors = {};
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      errs.email = 'Ingresa un correo electrónico válido.';
+    }
+    if (!password) errs.password = 'Ingresa tu contraseña.';
+    if (Object.keys(errs).length > 0) {
+      setErrors(errs);
+      toast.warning('Revisa los campos marcados');
+      return;
+    }
+
+    setErrors({});
     setBusy(true);
-    setError(null);
     try {
       const res = await apiFetch<{ accessToken: string; user: TenantSessionUser }>(
         '/api/auth/login',
         { method: 'POST', body: { email, password } },
       );
       setTenantSession(res.accessToken, res.user);
+      toast.success('Bienvenido a CINCO D', `${res.user.firstName} ${res.user.lastName}`);
       redirectAfterLogin(res.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error al iniciar sesión.');
+      setErrors(extractFieldErrors(err));
+      toast.error('Acceso denegado', err instanceof Error ? err.message : 'Credenciales inválidas.');
     } finally {
       setBusy(false);
     }
@@ -59,9 +80,14 @@ export default function TenantLoginPage() {
 
   async function handleRequestOtp(e: FormEvent) {
     e.preventDefault();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setErrors({ email: 'Ingresa un correo electrónico válido.' });
+      toast.warning('Correo inválido');
+      return;
+    }
+
+    setErrors({});
     setBusy(true);
-    setError(null);
-    setInfo(null);
     setDevOtp(null);
     try {
       const res = await apiFetch<{ message: string; devOtpPreview?: string }>(
@@ -69,10 +95,11 @@ export default function TenantLoginPage() {
         { method: 'POST', body: { email } },
       );
       setOtpRequested(true);
-      setInfo(res.message);
       if (res.devOtpPreview) setDevOtp(res.devOtpPreview);
+      toast.success('Código OTP enviado', res.message);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No fue posible enviar el código.');
+      setErrors(extractFieldErrors(err));
+      toast.error('No se pudo enviar OTP', err instanceof Error ? err.message : '');
     } finally {
       setBusy(false);
     }
@@ -80,17 +107,25 @@ export default function TenantLoginPage() {
 
   async function handleVerifyOtp(e: FormEvent) {
     e.preventDefault();
+    if (!/^\d{6}$/.test(otpCode.trim())) {
+      setErrors({ code: 'El código OTP debe tener exactamente 6 dígitos.' });
+      toast.warning('Código OTP incompleto');
+      return;
+    }
+
+    setErrors({});
     setBusy(true);
-    setError(null);
     try {
       const res = await apiFetch<{ accessToken: string; user: TenantSessionUser }>(
         '/api/auth/email/verify-code',
         { method: 'POST', body: { email, code: otpCode } },
       );
       setTenantSession(res.accessToken, res.user);
+      toast.success('Sesión iniciada', `Hola, ${res.user.firstName}`);
       redirectAfterLogin(res.user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Código OTP inválido.');
+      setErrors(extractFieldErrors(err));
+      toast.error('Código incorrecto', err instanceof Error ? err.message : '');
     } finally {
       setBusy(false);
     }
@@ -104,126 +139,121 @@ export default function TenantLoginPage() {
         </p>
         <h1 className="mt-1 text-2xl font-bold text-slate-900">Iniciar Sesión</h1>
         <p className="mt-1 text-xs text-slate-500">
-          Ingresa con tu correo electrónico institucional o registrado.
+          Acceso único por correo electrónico institucional o registrado.
         </p>
 
-        {/* Selector de modalidad dual */}
-        <div className="mt-6 grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
-          <button
-            type="button"
-            onClick={() => {
-              setTab('OTP');
-              setError(null);
+        <div className="mt-5">
+          <FormTabs
+            activeTab={tab}
+            onChange={(id) => {
+              setTab(id as 'OTP' | 'PASSWORD');
+              setErrors({});
             }}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-              tab === 'OTP' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-            }`}
-          >
-            <MailCheck className="h-4 w-4" />
-            Correo + OTP
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTab('PASSWORD');
-              setError(null);
-            }}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-              tab === 'PASSWORD' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-            }`}
-          >
-            <KeyRound className="h-4 w-4" />
-            Contraseña
-          </button>
+            tabs={[
+              { id: 'OTP', label: 'Correo + OTP', icon: MailCheck },
+              { id: 'PASSWORD', label: 'Contraseña', icon: KeyRound },
+            ]}
+          />
         </div>
 
         {tab === 'PASSWORD' ? (
-          <form onSubmit={handlePasswordLogin} className="mt-6 space-y-4">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Correo electrónico</label>
+          <form noValidate onSubmit={handlePasswordLogin} className="mt-5 space-y-4">
+            <FormField label="Correo electrónico" required icon={Mail} error={errors.email}>
               <input
-                required
                 type="email"
-                placeholder="usuario@colegio.edu.co"
+                placeholder="jjburgose@gmail.com"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setErrors((p) => ({ ...p, email: '' }));
+                }}
+                className={fieldInputClass(Boolean(errors.email))}
               />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Contraseña</label>
+            </FormField>
+
+            <FormField label="Contraseña" required icon={KeyRound} error={errors.password}>
               <input
-                required
                 type="password"
                 placeholder="••••••••"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setErrors((p) => ({ ...p, password: '' }));
+                }}
+                className={fieldInputClass(Boolean(errors.password))}
               />
-            </div>
-            {error && <p className="rounded-lg bg-red-50 p-3 text-xs text-red-700">{error}</p>}
+            </FormField>
+
             <button
               disabled={busy}
               type="submit"
-              className="w-full rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
               style={{ backgroundColor: 'var(--brand-primary)' }}
             >
+              <LogIn className="h-4 w-4" />
               {busy ? 'Ingresando...' : 'Entrar con contraseña'}
             </button>
           </form>
         ) : !otpRequested ? (
-          <form onSubmit={handleRequestOtp} className="mt-6 space-y-4">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Correo registrado</label>
+          <form noValidate onSubmit={handleRequestOtp} className="mt-5 space-y-4">
+            <FormField label="Correo registrado" required icon={Mail} error={errors.email}>
               <input
-                required
                 type="email"
                 placeholder="jjburgose@gmail.com"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setErrors((p) => ({ ...p, email: '' }));
+                }}
+                className={fieldInputClass(Boolean(errors.email))}
               />
-            </div>
-            {error && <p className="rounded-lg bg-red-50 p-3 text-xs text-red-700">{error}</p>}
+            </FormField>
+
             <button
               disabled={busy}
               type="submit"
-              className="w-full rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
               style={{ backgroundColor: 'var(--brand-primary)' }}
             >
+              <Send className="h-4 w-4" />
               {busy ? 'Enviando código...' : 'Enviar código de 6 dígitos'}
             </button>
           </form>
         ) : (
-          <form onSubmit={handleVerifyOtp} className="mt-6 space-y-4">
-            {info && <p className="rounded-lg bg-blue-50 p-3 text-xs text-blue-800">{info}</p>}
+          <form noValidate onSubmit={handleVerifyOtp} className="mt-5 space-y-4">
             {devOtp && (
-              <p className="rounded-lg bg-amber-50 p-3 font-mono text-xs text-amber-900">
+              <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 font-mono text-xs text-amber-900">
                 [DEV OTP]: <strong>{devOtp}</strong>
               </p>
             )}
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Código OTP enviado a {email}
-              </label>
+            <FormField
+              label={`Código OTP enviado a ${email}`}
+              required
+              icon={ShieldCheck}
+              error={errors.code}
+            >
               <input
-                required
                 maxLength={6}
                 placeholder="000000"
                 value={otpCode}
-                onChange={(e) => setOtpCode(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-center font-mono text-lg tracking-widest"
+                onChange={(e) => {
+                  setOtpCode(e.target.value);
+                  setErrors((p) => ({ ...p, code: '' }));
+                }}
+                className={`${fieldInputClass(Boolean(errors.code))} text-center font-mono text-lg tracking-widest`}
               />
-            </div>
-            {error && <p className="rounded-lg bg-red-50 p-3 text-xs text-red-700">{error}</p>}
+            </FormField>
+
             <button
               disabled={busy}
               type="submit"
-              className="w-full rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
               style={{ backgroundColor: 'var(--brand-primary)' }}
             >
+              <LogIn className="h-4 w-4" />
               {busy ? 'Verificando...' : 'Verificar e Ingresar'}
             </button>
+
             <button
               type="button"
               onClick={() => {
@@ -231,8 +261,9 @@ export default function TenantLoginPage() {
                 setOtpCode('');
                 setDevOtp(null);
               }}
-              className="w-full text-xs text-slate-500 hover:underline"
+              className="inline-flex w-full items-center justify-center gap-1.5 text-xs text-slate-500 hover:underline"
             >
+              <RefreshCw className="h-3.5 w-3.5" />
               Cambiar correo o reenviar código
             </button>
           </form>
@@ -247,8 +278,9 @@ export default function TenantLoginPage() {
               ¿No tienes cuenta? Ir al registro público
             </Link>
           )}
-          <Link href="/" className="hover:underline">
-            ← Volver al portal institucional
+          <Link href="/" className="inline-flex items-center justify-center gap-1 hover:underline">
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Volver al portal institucional
           </Link>
         </div>
       </div>
