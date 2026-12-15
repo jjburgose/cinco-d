@@ -774,25 +774,16 @@ export default function SchoolAdminDashboardPage() {
 
   const sidebarGroups: SidebarAccordionGroup[] = [
     {
-      id: 'institution',
-      label: 'Institución e Identidad',
-      icon: Building2,
-      defaultOpen: true,
-      items: [
-        { id: 'BRANDING', label: 'Identidad y White-Label', icon: Palette },
-        { id: 'MODULES', label: 'Módulos (Feature Flags)', icon: Layers },
-      ],
-    },
-    {
       id: 'portal',
       label: 'Portal Público Web',
       icon: Globe,
       defaultOpen: true,
       items: [
+        { id: 'BRANDING', label: 'Identidad y White-Label', icon: Palette },
         { id: 'LANDING_HERO', label: 'Banner y Secciones', icon: LayoutTemplate },
         {
           id: 'LANDING_CONTENT',
-          label: 'Noticias, Memorias y PQRS',
+          label: 'Noticias, Memorias, Docs y PQRS',
           icon: Newspaper,
           badgeCount: openPqrsCount,
         },
@@ -800,10 +791,11 @@ export default function SchoolAdminDashboardPage() {
     },
     {
       id: 'security',
-      label: 'Seguridad y Comunidad',
+      label: 'Configuración y Seguridad',
       icon: Shield,
       defaultOpen: true,
       items: [
+        { id: 'MODULES', label: 'Módulos (Feature Flags)', icon: Layers },
         { id: 'ACCESS', label: 'Política de Acceso', icon: Lock },
         {
           id: 'USERS',
