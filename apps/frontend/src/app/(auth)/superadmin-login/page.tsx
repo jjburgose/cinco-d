@@ -12,7 +12,7 @@ export default function SuperAdminLoginPage() {
   const setSuperAdminSession = useAuthStore((s) => s.setSuperAdminSession);
 
   const [mode, setMode] = useState<'OTP' | 'PASSWORD'>('OTP');
-  const [email, setEmail] = useState('superadmin@cincod.edu.co');
+  const [email, setEmail] = useState('jjburgose@gmail.com');
   const [password, setPassword] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [code, setCode] = useState('');

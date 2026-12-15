@@ -74,7 +74,7 @@ async function main(): Promise<void> {
 
   const prisma = new MasterPrismaClient();
   try {
-    const rootEmail = (process.env.SUPERADMIN_EMAIL || 'superadmin@cincod.edu.co').toLowerCase();
+    const rootEmail = (process.env.SUPERADMIN_EMAIL || 'jjburgose@gmail.com').toLowerCase();
     await prisma.superAdmin.upsert({
       where: { email: rootEmail },
       update: { isActive: true },
