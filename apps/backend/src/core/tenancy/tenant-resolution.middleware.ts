@@ -43,19 +43,36 @@ export class TenantResolutionMiddleware implements NestMiddleware {
   }
 
   private extractHostIdentifier(req: Request): { subdomain: string | null; customDomain: string | null } {
-    const rawHost = (req.headers.host || '').split(':')[0].trim().toLowerCase();
+    let rawHost = (req.headers.host || '').split(':')[0].trim().toLowerCase();
+
+    // En desarrollo cuando Next.js (:3100) hace rewrite de /api/* -> 127.0.0.1:4100, preserva el origen en x-forwarded-host
+    if (this.isDev && (rawHost === '127.0.0.1' || rawHost === 'localhost')) {
+      const forwardedHost = req.headers['x-forwarded-host'];
+      if (typeof forwardedHost === 'string' && forwardedHost.trim().length > 0) {
+        rawHost = forwardedHost.split(',')[0].split(':')[0].trim().toLowerCase();
+      }
+    }
 
     if (!rawHost) {
       return { subdomain: null, customDomain: null };
     }
 
-    // En desarrollo directo contra localhost:4100/Swagger, permitir header x-tenant-slug
-    if (this.isDev && (rawHost === 'localhost' || rawHost === '127.0.0.1')) {
-      const devSlug = req.headers['x-tenant-slug'];
-      if (typeof devSlug === 'string' && devSlug.trim().length > 0) {
-        return { subdomain: devSlug.trim().toLowerCase(), customDomain: null };
+    // En desarrollo directo sin Apache: soporta *.localhost (ej. demo.localhost:4100) y header x-tenant-slug
+    if (this.isDev) {
+      if (rawHost.endsWith('.localhost')) {
+        const localSub = rawHost.slice(0, -'.localhost'.length);
+        if (localSub && !localSub.includes('.')) {
+          return { subdomain: localSub, customDomain: null };
+        }
       }
-      return { subdomain: null, customDomain: null };
+
+      if (rawHost === 'localhost' || rawHost === '127.0.0.1') {
+        const devSlug = req.headers['x-tenant-slug'];
+        if (typeof devSlug === 'string' && devSlug.trim().length > 0) {
+          return { subdomain: devSlug.trim().toLowerCase(), customDomain: null };
+        }
+        return { subdomain: null, customDomain: null };
+      }
     }
 
     // Dominio raíz de plataforma (ej. cincod.edu.co o cincod.local)
