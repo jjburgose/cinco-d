@@ -252,6 +252,7 @@ async function main(): Promise<void> {
     }
 
     const adminRoleId = roleMap.get('SCHOOL_ADMIN')!;
+    const permIdByCode = new Map<string, string>();
     for (const permCode of PERMISSION_CODES) {
       const [moduleCode, action] = permCode.split(':');
       const perm = await tenantPrisma.permission.upsert({
@@ -259,11 +260,123 @@ async function main(): Promise<void> {
         update: {},
         create: { code: permCode, moduleCode, action },
       });
+      permIdByCode.set(permCode, perm.id);
       await tenantPrisma.rolePermission.upsert({
         where: { roleId_permissionId: { roleId: adminRoleId, permissionId: perm.id } },
         update: {},
         create: { roleId: adminRoleId, permissionId: perm.id },
       });
+    }
+
+    // Permisos RBAC predeterminados para roles escolares (Matriz RBAC oficial)
+    const defaultRolePermissions: Record<string, string[]> = {
+      RECTOR: [
+        'school_config:read',
+        'landing:manage',
+        'landing:publish',
+        'pqrs:read',
+        'pqrs:respond',
+        'users:read',
+        'academic:read',
+        'students:read',
+        'enrollments:read',
+        'grades:read',
+        'attendance:read',
+        'simpade:read',
+        'audit:read',
+      ],
+      ACADEMIC_COORDINATOR: [
+        'landing:manage',
+        'landing:publish',
+        'pqrs:read',
+        'pqrs:respond',
+        'academic:read',
+        'academic:manage',
+        'teacher_load:manage',
+        'students:read',
+        'students:write',
+        'enrollments:read',
+        'enrollments:manage',
+        'enrollments:withdraw',
+        'grading_config:manage',
+        'periods:manage',
+        'grades:read',
+        'grades:write',
+        'grades:modify_closed',
+        'grades:publish',
+        'attendance:read',
+        'attendance:write',
+        'observer:read',
+        'observer:write',
+        'piar:read',
+        'simat:import',
+        'simat:export',
+        'simpade:read',
+        'simpade:export',
+        'documents:generate',
+      ],
+      SECRETARY: [
+        'landing:manage',
+        'landing:publish',
+        'pqrs:read',
+        'pqrs:respond',
+        'users:approve_registration',
+        'academic:read',
+        'students:read',
+        'students:write',
+        'enrollments:read',
+        'enrollments:manage',
+        'enrollments:withdraw',
+        'grades:read',
+        'attendance:read',
+        'simat:import',
+        'simat:export',
+        'simpade:read',
+        'simpade:export',
+        'documents:generate',
+      ],
+      TEACHER: [
+        'academic:read',
+        'students:read',
+        'enrollments:read',
+        'grades:read',
+        'grades:write',
+        'attendance:read',
+        'attendance:write',
+        'observer:read',
+        'observer:write',
+        'piar:read',
+        'documents:generate',
+      ],
+      COUNSELOR: [
+        'academic:read',
+        'students:read',
+        'enrollments:read',
+        'attendance:read',
+        'observer:read',
+        'observer:write',
+        'observer:read_confidential',
+        'piar:read',
+        'piar:write',
+        'counseling:read',
+        'counseling:write',
+        'simpade:read',
+        'simpade:export',
+      ],
+    };
+
+    for (const [roleCode, perms] of Object.entries(defaultRolePermissions)) {
+      const rId = roleMap.get(roleCode);
+      if (!rId) continue;
+      for (const pCode of perms) {
+        const pId = permIdByCode.get(pCode);
+        if (!pId) continue;
+        await tenantPrisma.rolePermission.upsert({
+          where: { roleId_permissionId: { roleId: rId, permissionId: pId } },
+          update: {},
+          create: { roleId: rId, permissionId: pId },
+        });
+      }
     }
 
     // 5.6 Usuario SCHOOL_ADMIN inicial (acceso por email; contraseña configurable por OTP setup)
@@ -305,7 +418,22 @@ async function main(): Promise<void> {
       }
     }
 
-    // 5.8 Precarga del preset normativo (Sede Principal, Escala 5D, Jornadas, Grados/CLEI, Áreas y Causas SIMPADE)
+    // 5.8 Precarga del preset normativo (Sede Principal, Año Lectivo vigente, Escala 5D, Jornadas, Grados/CLEI, Áreas y Causas SIMPADE)
+    const existingYear = await tenantPrisma.academicYear.findFirst({ where: { deletedAt: null } });
+    if (!existingYear) {
+      const currentYearNum = new Date().getFullYear();
+      await tenantPrisma.academicYear.create({
+        data: {
+          yearCode: currentYearNum,
+          name: `Año Lectivo ${currentYearNum}`,
+          startsAt: new Date(`${currentYearNum}-01-15T00:00:00.000Z`),
+          endsAt: new Date(`${currentYearNum}-11-30T23:59:59.000Z`),
+          isCurrent: true,
+          isClosed: false,
+        },
+      });
+    }
+
     const existingMainCampus = await tenantPrisma.campus.findFirst({ where: { deletedAt: null } });
     if (!existingMainCampus) {
       await tenantPrisma.campus.create({

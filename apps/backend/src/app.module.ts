@@ -6,16 +6,23 @@ import * as path from 'path';
 import { validateEnv } from './config/env.config';
 import { CoreModule } from './core/core.module';
 import { TenantResolutionMiddleware } from './core/tenancy/tenant-resolution.middleware';
+import { AcademicController } from './modules/academic/academic.controller';
+import { AcademicService } from './modules/academic/academic.service';
 import { SuperAdminAuthController } from './modules/auth/superadmin-auth.controller';
 import { SuperAdminAuthService } from './modules/auth/superadmin-auth.service';
 import { TenantAuthController } from './modules/auth/tenant-auth.controller';
 import { TenantAuthService } from './modules/auth/tenant-auth.service';
+import { EnrollmentsController } from './modules/enrollments/enrollments.controller';
+import { EnrollmentsService } from './modules/enrollments/enrollments.service';
+import { GuardiansController } from './modules/enrollments/guardians.controller';
+import { StudentsController } from './modules/enrollments/students.controller';
 import { LandingAdminController } from './modules/landing/landing-admin.controller';
 import { PublicPortalController } from './modules/landing/public-portal.controller';
 import { NotificationsController } from './modules/notifications/notifications.controller';
 import { NotificationsService } from './modules/notifications/notifications.service';
 import { PublicRegistrationController } from './modules/public-registration/public-registration.controller';
 import { PublicRegistrationService } from './modules/public-registration/public-registration.service';
+import { AbacService } from './modules/rbac/abac.service';
 import { SchoolAdminController } from './modules/school-config/school-admin.controller';
 import { SuperAdminController } from './modules/superadmin/superadmin.controller';
 import { SuperAdminService } from './modules/superadmin/superadmin.service';
@@ -71,13 +78,20 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
     LandingAdminController,
     PublicPortalController,
     NotificationsController,
+    AcademicController,
+    StudentsController,
+    GuardiansController,
+    EnrollmentsController,
   ],
   providers: [
+    AbacService,
     TenantAuthService,
     SuperAdminAuthService,
     PublicRegistrationService,
     SuperAdminService,
     NotificationsService,
+    AcademicService,
+    EnrollmentsService,
   ],
 })
 export class AppModule implements NestModule {
