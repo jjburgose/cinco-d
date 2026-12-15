@@ -7,9 +7,10 @@ Estos estándares rigen **todos los módulos actuales y futuros (Fases 3 a 9)** 
 - Las tareas se agrupan por **funcionalidad similar** en secciones plegables tipo acordeón (p. ej. *Institución y Sedes*, *Portal Público Web*, *Seguridad y Comunidad*, *Gestión Académica 5D*, *Evaluación 5D*, *Reportes SIMAT/SIMPADE*).
 - Cada grupo e ítem de navegación muestra un **ícono representativo (`lucide-react`)**, estado activo con el color `--brand-primary` del colegio e indicador de conteo cuando existan tareas pendientes (ej. solicitudes por aprobar o PQRS abiertas).
 
-## 2. Formularios Gestionados por Pestañas (`FormTabs`)
+## 2. Formularios Gestionados por Pestañas (`FormTabs`) y Patrón CRUD `LIST` / `FORM` (Estilo Sedes)
 - Todo formulario o módulo con múltiples bloques de información se organiza mediante **pestañas funcionales** (`src/components/ui/form-tabs.tsx`) agrupando campos afines (por ejemplo: *Datos Generales*, *Colores y Escudo*, *Directivos y Contacto*).
 - Cada pestaña incluye su ícono correspondiente y muestra un **indicador rojo de error** si alguno de sus campos falla la validación.
+- **Patrón obligatorio de creación y edición (referencia: `CampusesManager`):** Ningún módulo CRUD debe apilar el formulario de creación/edición permanentemente encima de la tabla. En su lugar, alterna mediante `FormTabs` entre una pestaña **`LIST`** (*Directorio / Listado* con `DataTable`) y una pestaña **`FORM`** (*Registrar Nuevo* / *Editando: {código o nombre}* con ícono `Pencil` o `Plus`), con botón principal `+ Nuevo ...` en la cabecera, limpieza inmediata del error al editar cada campo, estado `saving` y barra inferior `Cancelar` / `Guardar` (`Actualizar`).
 
 ## 3. Validaciones de Formulario por Campo (`FormField`)
 - Todo campo de entrada se envuelve en `FormField` (`src/components/ui/form-field.tsx`), resaltando el borde en rojo y mostrando el mensaje específico con ícono `AlertCircle` justo debajo del campo con error.

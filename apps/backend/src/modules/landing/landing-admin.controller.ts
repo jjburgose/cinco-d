@@ -237,6 +237,28 @@ export class LandingAdminController {
     });
   }
 
+  @Patch('memories/:id')
+  @RequirePermissions('landing:manage')
+  async updateMemory(@Param('id') id: string, @Body() body: unknown) {
+    const dto = parseWithZod(memorySchema.partial(), body);
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    return prisma.institutionalMemory.update({
+      where: { id },
+      data: {
+        ...(dto.year !== undefined ? { year: dto.year } : {}),
+        ...(dto.category !== undefined ? { category: dto.category } : {}),
+        ...(dto.promotionLabel !== undefined ? { promotionLabel: dto.promotionLabel ?? null } : {}),
+        ...(dto.title !== undefined ? { title: dto.title } : {}),
+        ...(dto.description !== undefined ? { description: dto.description ?? null } : {}),
+        ...(dto.mediaFilesJson !== undefined
+          ? { mediaFilesJson: dto.mediaFilesJson as TenantPrisma.InputJsonValue }
+          : {}),
+        ...(dto.isPublished !== undefined ? { isPublished: dto.isPublished } : {}),
+        ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+      },
+    });
+  }
+
   @Delete('memories/:id')
   @RequirePermissions('landing:manage')
   async deleteMemory(@Param('id') id: string) {
@@ -261,6 +283,25 @@ export class LandingAdminController {
     const dto = parseWithZod(documentSchema, body);
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     return prisma.institutionalDocument.create({ data: dto });
+  }
+
+  @Patch('documents/:id')
+  @RequirePermissions('landing:manage')
+  async updateDocument(@Param('id') id: string, @Body() body: unknown) {
+    const dto = parseWithZod(documentSchema.partial(), body);
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    return prisma.institutionalDocument.update({
+      where: { id },
+      data: {
+        ...(dto.category !== undefined ? { category: dto.category } : {}),
+        ...(dto.title !== undefined ? { title: dto.title } : {}),
+        ...(dto.description !== undefined ? { description: dto.description ?? null } : {}),
+        ...(dto.fileId !== undefined ? { fileId: dto.fileId } : {}),
+        ...(dto.versionCode !== undefined ? { versionCode: dto.versionCode ?? null } : {}),
+        ...(dto.validYear !== undefined ? { validYear: dto.validYear ?? null } : {}),
+        ...(dto.isPublished !== undefined ? { isPublished: dto.isPublished } : {}),
+      },
+    });
   }
 
   @Delete('documents/:id')

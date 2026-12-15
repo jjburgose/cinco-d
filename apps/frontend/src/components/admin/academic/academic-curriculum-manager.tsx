@@ -55,6 +55,7 @@ export function AcademicCurriculumManager({
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<CurriculumTabKey>(initialTab);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
   const [years, setYears] = useState<AcademicYearItem[]>([]);
   const [grades, setGrades] = useState<GradeLevelItem[]>([]);
@@ -66,6 +67,13 @@ export function AcademicCurriculumManager({
   const [candidates, setCandidates] = useState<TeacherCandidateItem[]>([]);
   const [assignments, setAssignments] = useState<TeacherAssignmentItem[]>([]);
 
+  // Vistas LIST / FORM estilo CampusesManager
+  const [areaView, setAreaView] = useState<'LIST' | 'FORM'>('LIST');
+  const [subjectView, setSubjectView] = useState<'LIST' | 'FORM'>('LIST');
+  const [planView, setPlanView] = useState<'LIST' | 'FORM' | 'CLONE'>('LIST');
+  const [teacherView, setTeacherView] = useState<'LIST' | 'FORM'>('LIST');
+  const [loadView, setLoadView] = useState<'LIST' | 'FORM'>('LIST');
+
   // Filtros
   const [subjectAreaFilter, setSubjectAreaFilter] = useState('');
   const [planYearFilter, setPlanYearFilter] = useState('');
@@ -74,13 +82,11 @@ export function AcademicCurriculumManager({
   const [loadTeacherFilter, setLoadTeacherFilter] = useState('');
 
   // Form Área
-  const [showAreaForm, setShowAreaForm] = useState(false);
   const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
   const [areaForm, setAreaForm] = useState({ code: '', name: '', isMandatory: true, sortOrder: 0 });
   const [areaErrors, setAreaErrors] = useState<FieldErrors>({});
 
   // Form Asignatura
-  const [showSubjectForm, setShowSubjectForm] = useState(false);
   const [editingSubjectId, setEditingSubjectId] = useState<string | null>(null);
   const [subjectForm, setSubjectForm] = useState({
     areaId: '',
@@ -92,8 +98,8 @@ export function AcademicCurriculumManager({
   const [subjectErrors, setSubjectErrors] = useState<FieldErrors>({});
 
   // Form Malla Curricular + Clonar
-  const [showPlanForm, setShowPlanForm] = useState(false);
   const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
+  const [editingPlanLabel, setEditingPlanLabel] = useState('');
   const [planForm, setPlanForm] = useState({
     academicYearId: '',
     gradeLevelId: '',
@@ -103,16 +109,16 @@ export function AcademicCurriculumManager({
     isRequired: true,
   });
   const [planErrors, setPlanErrors] = useState<FieldErrors>({});
-  const [showCloneForm, setShowCloneForm] = useState(false);
   const [cloneForm, setCloneForm] = useState({
     sourceAcademicYearId: '',
     targetAcademicYearId: '',
     gradeLevelId: '',
   });
+  const [cloneErrors, setCloneErrors] = useState<FieldErrors>({});
 
   // Form Docente (aca_docentes)
-  const [showTeacherForm, setShowTeacherForm] = useState(false);
   const [editingTeacherId, setEditingTeacherId] = useState<string | null>(null);
+  const [editingTeacherName, setEditingTeacherName] = useState('');
   const [teacherForm, setTeacherForm] = useState({
     userId: '',
     employeeCode: '',
@@ -123,8 +129,8 @@ export function AcademicCurriculumManager({
   const [teacherErrors, setTeacherErrors] = useState<FieldErrors>({});
 
   // Form Carga Docente (aca_carga_docente)
-  const [showLoadForm, setShowLoadForm] = useState(false);
   const [editingLoadId, setEditingLoadId] = useState<string | null>(null);
+  const [editingLoadLabel, setEditingLoadLabel] = useState('');
   const [loadForm, setLoadForm] = useState({
     teacherId: '',
     academicGroupId: '',
@@ -186,7 +192,12 @@ export function AcademicCurriculumManager({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
-  // Auto-sugerir horas semanales desde la malla al seleccionar grupo y asignatura en carga docente
+  function scrollTopSmooth() {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
   function handleLoadGroupOrSubjectChange(nextGroupId: string, nextSubjectId: string) {
     const grp = groups.find((g) => g.id === nextGroupId);
     const matchingPlan = grp
@@ -210,6 +221,27 @@ export function AcademicCurriculumManager({
   // ÁREAS
   // ---------------------------------------------------------------------------
 
+  function openNewArea() {
+    setEditingAreaId(null);
+    setAreaForm({ code: '', name: '', isMandatory: true, sortOrder: areas.length + 1 });
+    setAreaErrors({});
+    setAreaView('FORM');
+    scrollTopSmooth();
+  }
+
+  function openEditArea(a: AreaItem) {
+    setEditingAreaId(a.id);
+    setAreaForm({
+      code: a.code,
+      name: a.name,
+      isMandatory: a.isMandatory,
+      sortOrder: a.sortOrder,
+    });
+    setAreaErrors({});
+    setAreaView('FORM');
+    scrollTopSmooth();
+  }
+
   async function submitArea(e: FormEvent) {
     e.preventDefault();
     const errs: FieldErrors = {};
@@ -218,6 +250,7 @@ export function AcademicCurriculumManager({
     if (areaForm.name.trim().length < 2) errs.name = 'Mínimo 2 caracteres.';
     if (Object.keys(errs).length > 0) {
       setAreaErrors(errs);
+      toast.warning('Revisa los campos marcados', 'Corrige los errores antes de guardar el área.');
       return;
     }
 
@@ -228,6 +261,8 @@ export function AcademicCurriculumManager({
       sortOrder: Number(areaForm.sortOrder),
     };
 
+    setAreaErrors({});
+    setSaving(true);
     try {
       if (editingAreaId) {
         await apiFetch(`/api/academic/areas/${editingAreaId}`, {
@@ -235,16 +270,19 @@ export function AcademicCurriculumManager({
           token,
           body: payload,
         });
-        toast.success('Área actualizada', payload.name);
+        toast.success('Área actualizada', `${payload.name} (${payload.code}) fue guardada.`);
       } else {
         await apiFetch('/api/academic/areas', { method: 'POST', token, body: payload });
-        toast.success('Área creada', payload.name);
+        toast.success('Área creada', `${payload.name} (${payload.code}) quedó registrada.`);
       }
-      setShowAreaForm(false);
       await loadAll();
+      setEditingAreaId(null);
+      setAreaView('LIST');
     } catch (err) {
       setAreaErrors(extractFieldErrors(err));
       toast.error('Error guardando área', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -262,6 +300,34 @@ export function AcademicCurriculumManager({
   // ASIGNATURAS
   // ---------------------------------------------------------------------------
 
+  function openNewSubject() {
+    setEditingSubjectId(null);
+    setSubjectForm({
+      areaId: subjectAreaFilter || areas[0]?.id || '',
+      code: '',
+      name: '',
+      description: '',
+      isActive: true,
+    });
+    setSubjectErrors({});
+    setSubjectView('FORM');
+    scrollTopSmooth();
+  }
+
+  function openEditSubject(s: SubjectItem) {
+    setEditingSubjectId(s.id);
+    setSubjectForm({
+      areaId: s.areaId,
+      code: s.code,
+      name: s.name,
+      description: s.description ?? '',
+      isActive: s.isActive,
+    });
+    setSubjectErrors({});
+    setSubjectView('FORM');
+    scrollTopSmooth();
+  }
+
   async function submitSubject(e: FormEvent) {
     e.preventDefault();
     const errs: FieldErrors = {};
@@ -271,6 +337,7 @@ export function AcademicCurriculumManager({
     if (subjectForm.name.trim().length < 2) errs.name = 'Mínimo 2 caracteres.';
     if (Object.keys(errs).length > 0) {
       setSubjectErrors(errs);
+      toast.warning('Revisa los campos marcados', 'Corrige los errores antes de guardar la asignatura.');
       return;
     }
 
@@ -282,6 +349,8 @@ export function AcademicCurriculumManager({
       isActive: subjectForm.isActive,
     };
 
+    setSubjectErrors({});
+    setSaving(true);
     try {
       if (editingSubjectId) {
         await apiFetch(`/api/academic/subjects/${editingSubjectId}`, {
@@ -289,16 +358,19 @@ export function AcademicCurriculumManager({
           token,
           body: payload,
         });
-        toast.success('Asignatura actualizada', payload.name);
+        toast.success('Asignatura actualizada', `${payload.name} (${payload.code}) fue guardada.`);
       } else {
         await apiFetch('/api/academic/subjects', { method: 'POST', token, body: payload });
-        toast.success('Asignatura creada', payload.name);
+        toast.success('Asignatura creada', `${payload.name} (${payload.code}) quedó registrada.`);
       }
-      setShowSubjectForm(false);
       await loadAll();
+      setEditingSubjectId(null);
+      setSubjectView('LIST');
     } catch (err) {
       setSubjectErrors(extractFieldErrors(err));
       toast.error('Error guardando asignatura', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -316,6 +388,49 @@ export function AcademicCurriculumManager({
   // MALLA CURRICULAR
   // ---------------------------------------------------------------------------
 
+  function openNewPlan() {
+    setEditingPlanId(null);
+    setEditingPlanLabel('');
+    setPlanForm({
+      academicYearId: planYearFilter || years.find((y) => y.isCurrent)?.id || years[0]?.id || '',
+      gradeLevelId: planGradeFilter || grades[0]?.id || '',
+      subjectId: subjects[0]?.id || '',
+      weeklyHours: 4,
+      areaWeightPct: 100,
+      isRequired: true,
+    });
+    setPlanErrors({});
+    setPlanView('FORM');
+    scrollTopSmooth();
+  }
+
+  function openEditPlan(p: CurriculumPlanItem) {
+    setEditingPlanId(p.id);
+    setEditingPlanLabel(`${p.subject.name} · ${p.gradeLevel.name} (${p.academicYear.yearCode})`);
+    setPlanForm({
+      academicYearId: p.academicYearId,
+      gradeLevelId: p.gradeLevelId,
+      subjectId: p.subjectId,
+      weeklyHours: p.weeklyHours,
+      areaWeightPct: p.areaWeightPct,
+      isRequired: p.isRequired,
+    });
+    setPlanErrors({});
+    setPlanView('FORM');
+    scrollTopSmooth();
+  }
+
+  function openClonePlans() {
+    setCloneForm({
+      sourceAcademicYearId: planYearFilter || years[0]?.id || '',
+      targetAcademicYearId: years[1]?.id || '',
+      gradeLevelId: planGradeFilter,
+    });
+    setCloneErrors({});
+    setPlanView('CLONE');
+    scrollTopSmooth();
+  }
+
   async function submitPlan(e: FormEvent) {
     e.preventDefault();
     const errs: FieldErrors = {};
@@ -330,9 +445,12 @@ export function AcademicCurriculumManager({
     }
     if (Object.keys(errs).length > 0) {
       setPlanErrors(errs);
+      toast.warning('Revisa los campos marcados');
       return;
     }
 
+    setPlanErrors({});
+    setSaving(true);
     try {
       if (editingPlanId) {
         await apiFetch(`/api/academic/curriculum-plans/${editingPlanId}`, {
@@ -360,20 +478,35 @@ export function AcademicCurriculumManager({
         });
         toast.success('Asignatura agregada a la malla');
       }
-      setShowPlanForm(false);
       await loadAll();
+      setEditingPlanId(null);
+      setPlanView('LIST');
     } catch (err) {
       setPlanErrors(extractFieldErrors(err));
       toast.error('Error guardando malla curricular', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
   async function submitClonePlans(e: FormEvent) {
     e.preventDefault();
-    if (!cloneForm.sourceAcademicYearId || !cloneForm.targetAcademicYearId) {
-      toast.warning('Selecciona ambos años', 'Debes indicar año origen y año destino.');
+    const errs: FieldErrors = {};
+    if (!cloneForm.sourceAcademicYearId) errs.sourceAcademicYearId = 'Selecciona año origen.';
+    if (!cloneForm.targetAcademicYearId) errs.targetAcademicYearId = 'Selecciona año destino.';
+    if (
+      cloneForm.sourceAcademicYearId &&
+      cloneForm.sourceAcademicYearId === cloneForm.targetAcademicYearId
+    ) {
+      errs.targetAcademicYearId = 'El año destino debe ser diferente al año origen.';
+    }
+    if (Object.keys(errs).length > 0) {
+      setCloneErrors(errs);
       return;
     }
+
+    setCloneErrors({});
+    setSaving(true);
     try {
       const res = await apiFetch<{ createdCount: number; skippedCount: number }>(
         '/api/academic/curriculum-plans/clone',
@@ -391,10 +524,13 @@ export function AcademicCurriculumManager({
         'Malla clonada',
         `${res.createdCount} asignaturas copiadas (${res.skippedCount} ya existían).`,
       );
-      setShowCloneForm(false);
       await loadAll();
+      setPlanView('LIST');
     } catch (err) {
+      setCloneErrors(extractFieldErrors(err));
       toast.error('No se pudo clonar la malla', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -412,6 +548,36 @@ export function AcademicCurriculumManager({
   // PLANTA DOCENTE Y CARGA ACADÉMICA
   // ---------------------------------------------------------------------------
 
+  function openNewTeacher() {
+    setEditingTeacherId(null);
+    setEditingTeacherName('');
+    setTeacherForm({
+      userId: candidates[0]?.id || '',
+      employeeCode: '',
+      specialty: '',
+      scalingGrade: '',
+      isActive: true,
+    });
+    setTeacherErrors({});
+    setTeacherView('FORM');
+    scrollTopSmooth();
+  }
+
+  function openEditTeacher(t: TeacherProfileItem) {
+    setEditingTeacherId(t.id);
+    setEditingTeacherName(`${t.user.firstName} ${t.user.lastName}`);
+    setTeacherForm({
+      userId: t.userId,
+      employeeCode: t.employeeCode ?? '',
+      specialty: t.specialty ?? '',
+      scalingGrade: t.scalingGrade ?? '',
+      isActive: t.isActive,
+    });
+    setTeacherErrors({});
+    setTeacherView('FORM');
+    scrollTopSmooth();
+  }
+
   async function submitTeacher(e: FormEvent) {
     e.preventDefault();
     const errs: FieldErrors = {};
@@ -423,6 +589,8 @@ export function AcademicCurriculumManager({
       return;
     }
 
+    setTeacherErrors({});
+    setSaving(true);
     try {
       if (editingTeacherId) {
         await apiFetch(`/api/academic/teachers/${editingTeacherId}`, {
@@ -435,7 +603,7 @@ export function AcademicCurriculumManager({
             isActive: teacherForm.isActive,
           },
         });
-        toast.success('Docente actualizado');
+        toast.success('Docente actualizado', editingTeacherName);
       } else {
         await apiFetch('/api/academic/teachers', {
           method: 'POST',
@@ -450,11 +618,14 @@ export function AcademicCurriculumManager({
         });
         toast.success('Docente vinculado a la planta académica', 'Se garantizó su rol TEACHER.');
       }
-      setShowTeacherForm(false);
       await loadAll();
+      setEditingTeacherId(null);
+      setTeacherView('LIST');
     } catch (err) {
       setTeacherErrors(extractFieldErrors(err));
       toast.error('Error guardando docente', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -466,6 +637,37 @@ export function AcademicCurriculumManager({
     } catch (err) {
       toast.error('No se pudo archivar el docente', err instanceof Error ? err.message : '');
     }
+  }
+
+  function openNewLoad() {
+    const defaultGrp = groups.find((g) => !loadYearFilter || g.academicYearId === loadYearFilter);
+    setEditingLoadId(null);
+    setEditingLoadLabel('');
+    setLoadForm({
+      teacherId: loadTeacherFilter || teachers[0]?.id || '',
+      academicGroupId: defaultGrp?.id || '',
+      subjectId: subjects[0]?.id || '',
+      weeklyHours: 4,
+      isActive: true,
+    });
+    setLoadErrors({});
+    setLoadView('FORM');
+    scrollTopSmooth();
+  }
+
+  function openEditLoad(a: TeacherAssignmentItem) {
+    setEditingLoadId(a.id);
+    setEditingLoadLabel(`${a.subject.name} · ${a.academicGroup.name}`);
+    setLoadForm({
+      teacherId: a.teacherId,
+      academicGroupId: a.academicGroupId,
+      subjectId: a.subjectId,
+      weeklyHours: a.weeklyHours,
+      isActive: a.isActive,
+    });
+    setLoadErrors({});
+    setLoadView('FORM');
+    scrollTopSmooth();
   }
 
   async function submitLoad(e: FormEvent) {
@@ -480,6 +682,8 @@ export function AcademicCurriculumManager({
       return;
     }
 
+    setLoadErrors({});
+    setSaving(true);
     try {
       if (editingLoadId) {
         await apiFetch(`/api/academic/teacher-assignments/${editingLoadId}`, {
@@ -506,11 +710,14 @@ export function AcademicCurriculumManager({
         });
         toast.success('Carga académica asignada', 'Se envió notificación SSE en vivo al docente.');
       }
-      setShowLoadForm(false);
       await loadAll();
+      setEditingLoadId(null);
+      setLoadView('LIST');
     } catch (err) {
       setLoadErrors(extractFieldErrors(err));
       toast.error('Error guardando carga docente', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -531,7 +738,6 @@ export function AcademicCurriculumManager({
     return true;
   });
 
-  // Verificación de sumatoria de porcentajes por área cuando hay año y grado filtrados
   const areaWeightWarnings = useMemo(() => {
     if (!planYearFilter || !planGradeFilter) return [];
     const byArea = new Map<string, { name: string; total: number }>();
@@ -551,13 +757,32 @@ export function AcademicCurriculumManager({
 
   const totalHoursFilteredPlan = filteredPlans.reduce((acc, p) => acc + p.weeklyHours, 0);
 
+  const primaryActionButton = (() => {
+    if (activeTab === 'AREAS') return { label: 'Nueva Área', onClick: openNewArea };
+    if (activeTab === 'SUBJECTS') return { label: 'Nueva Asignatura', onClick: openNewSubject };
+    if (activeTab === 'CURRICULUM') return { label: 'Agregar a la Malla', onClick: openNewPlan };
+    if (activeTab === 'TEACHERS') return { label: 'Vincular Docente', onClick: openNewTeacher };
+    return { label: 'Asignar Carga', onClick: openNewLoad };
+  })();
+
   return (
     <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-      <div>
-        <h1 className="text-lg font-bold text-slate-900">Áreas, Malla Curricular y Carga Docente</h1>
-        <p className="text-xs text-slate-500">
-          Configura las áreas fundamentales (Ley 115), asignaturas, intensidad horaria por grado y la carga académica docente que regirá la política ABAC-01 en planillas 5D.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-lg font-bold text-slate-900">Áreas, Malla Curricular y Carga Docente</h1>
+          <p className="text-xs text-slate-500">
+            Configura áreas fundamentales (Ley 115), asignaturas, intensidad horaria por grado y la carga académica docente que regirá la política ABAC-01 en planillas 5D.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={primaryActionButton.onClick}
+          className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
+          style={{ backgroundColor: 'var(--brand-primary)' }}
+        >
+          <Plus className="h-4 w-4" />
+          {primaryActionButton.label}
+        </button>
       </div>
 
       <FormTabs
@@ -580,48 +805,111 @@ export function AcademicCurriculumManager({
         <>
           {/* TAB 1: ÁREAS */}
           {activeTab === 'AREAS' && (
-            <div className="space-y-4">
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingAreaId(null);
-                    setAreaForm({ code: '', name: '', isMandatory: true, sortOrder: areas.length + 1 });
-                    setAreaErrors({});
-                    setShowAreaForm(true);
-                  }}
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <Plus className="h-4 w-4" />
-                  Nueva Área
-                </button>
-              </div>
+            <div className="space-y-5">
+              <FormTabs
+                activeTab={areaView}
+                onChange={(id) => setAreaView(id as 'LIST' | 'FORM')}
+                tabs={[
+                  { id: 'LIST', label: 'Directorio de Áreas', icon: Layers, badgeCount: areas.length },
+                  {
+                    id: 'FORM',
+                    label: editingAreaId ? `Editando: ${areaForm.code || 'Área'}` : 'Registrar Nueva Área',
+                    icon: editingAreaId ? Pencil : Plus,
+                    hasError: Object.values(areaErrors).some(Boolean),
+                  },
+                ]}
+              />
 
-              {showAreaForm && (
-                <form
-                  noValidate
-                  onSubmit={submitArea}
-                  className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-                >
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                    <FormField label="Código" required icon={Hash} error={areaErrors.code}>
+              {areaView === 'LIST' && (
+                <DataTable
+                  title="Áreas Académicas"
+                  exportFilename="areas_academicas"
+                  schoolName={schoolName}
+                  data={areas}
+                  getRowKey={(a) => a.id}
+                  columns={[
+                    {
+                      key: 'order',
+                      header: '#',
+                      render: (a) => <span className="font-mono text-slate-500">{a.sortOrder}</span>,
+                      exportValue: (a) => a.sortOrder,
+                    },
+                    {
+                      key: 'code',
+                      header: 'Código',
+                      render: (a) => <span className="font-mono font-bold text-slate-900">{a.code}</span>,
+                      exportValue: (a) => a.code,
+                    },
+                    {
+                      key: 'name',
+                      header: 'Área',
+                      render: (a) => <span className="font-medium text-slate-900">{a.name}</span>,
+                      exportValue: (a) => a.name,
+                    },
+                    {
+                      key: 'type',
+                      header: 'Tipo',
+                      render: (a) => (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            a.isMandatory ? 'bg-blue-100 text-blue-800' : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {a.isMandatory ? 'Obligatoria' : 'Optativa'}
+                        </span>
+                      ),
+                      exportValue: (a) => (a.isMandatory ? 'Obligatoria' : 'Optativa'),
+                    },
+                    {
+                      key: 'subjects',
+                      header: 'Asignaturas',
+                      render: (a) => <span>{a._count?.subjects ?? 0}</span>,
+                      exportValue: (a) => a._count?.subjects ?? 0,
+                    },
+                    {
+                      key: 'actions',
+                      header: 'Acciones',
+                      excludeFromExport: true,
+                      render: (a) => (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditArea(a)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteArea(a)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+
+              {areaView === 'FORM' && (
+                <form noValidate onSubmit={submitArea} className="space-y-5">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <FormField label="Código de Área" required icon={Hash} error={areaErrors.code}>
                       <input
                         value={areaForm.code}
-                        onChange={(e) => setAreaForm({ ...areaForm, code: e.target.value.toUpperCase() })}
+                        onChange={(e) => {
+                          setAreaForm({ ...areaForm, code: e.target.value.toUpperCase() });
+                          setAreaErrors((p) => ({ ...p, code: '' }));
+                        }}
                         placeholder="MAT"
                         className={fieldInputClass(Boolean(areaErrors.code))}
                       />
                     </FormField>
-                    <FormField label="Nombre del Área" required icon={Layers} error={areaErrors.name} className="lg:col-span-2">
-                      <input
-                        value={areaForm.name}
-                        onChange={(e) => setAreaForm({ ...areaForm, name: e.target.value })}
-                        placeholder="Matemáticas"
-                        className={fieldInputClass(Boolean(areaErrors.name))}
-                      />
-                    </FormField>
-                    <FormField label="Orden">
+
+                    <FormField label="Orden en Boletín">
                       <input
                         type="number"
                         value={areaForm.sortOrder}
@@ -629,174 +917,196 @@ export function AcademicCurriculumManager({
                         className={fieldInputClass(false)}
                       />
                     </FormField>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800">
+
+                    <FormField
+                      label="Nombre del Área Académica"
+                      required
+                      icon={Layers}
+                      error={areaErrors.name}
+                      className="sm:col-span-2"
+                    >
+                      <input
+                        value={areaForm.name}
+                        onChange={(e) => {
+                          setAreaForm({ ...areaForm, name: e.target.value });
+                          setAreaErrors((p) => ({ ...p, name: '' }));
+                        }}
+                        placeholder="Matemáticas"
+                        className={fieldInputClass(Boolean(areaErrors.name))}
+                      />
+                    </FormField>
+
+                    <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:col-span-2">
                       <input
                         type="checkbox"
                         checked={areaForm.isMandatory}
                         onChange={(e) => setAreaForm({ ...areaForm, isMandatory: e.target.checked })}
+                        className="mt-0.5 h-4 w-4"
                       />
-                      Área fundamental y obligatoria
+                      <span>
+                        <strong className="block text-slate-900">Área Fundamental y Obligatoria</strong>
+                        <span className="mt-0.5 block text-slate-600">
+                          Se incluye en el cálculo de áreas obligatorias para promoción anual (Ley 115 / Decreto 1290).
+                        </span>
+                      </span>
                     </label>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowAreaForm(false)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        Cancelar
-                      </button>
-                      <button
-                        type="submit"
-                        className="inline-flex items-center gap-1 rounded-lg px-4 py-1.5 text-xs font-semibold text-white"
-                        style={{ backgroundColor: 'var(--brand-primary)' }}
-                      >
-                        <Save className="h-3.5 w-3.5" />
-                        Guardar Área
-                      </button>
-                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingAreaId(null);
+                        setAreaView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <X className="h-4 w-4" />
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      <Save className="h-4 w-4" />
+                      {saving ? 'Guardando...' : editingAreaId ? 'Actualizar Área' : 'Guardar Área'}
+                    </button>
                   </div>
                 </form>
               )}
-
-              <DataTable
-                title="Áreas Académicas"
-                exportFilename="areas_academicas"
-                schoolName={schoolName}
-                data={areas}
-                getRowKey={(a) => a.id}
-                columns={[
-                  {
-                    key: 'order',
-                    header: '#',
-                    render: (a) => <span className="font-mono text-slate-500">{a.sortOrder}</span>,
-                    exportValue: (a) => a.sortOrder,
-                  },
-                  {
-                    key: 'code',
-                    header: 'Código',
-                    render: (a) => <span className="font-mono font-bold text-slate-900">{a.code}</span>,
-                    exportValue: (a) => a.code,
-                  },
-                  {
-                    key: 'name',
-                    header: 'Área',
-                    render: (a) => <span className="font-medium text-slate-900">{a.name}</span>,
-                    exportValue: (a) => a.name,
-                  },
-                  {
-                    key: 'type',
-                    header: 'Tipo',
-                    render: (a) => (
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                          a.isMandatory ? 'bg-blue-100 text-blue-800' : 'bg-slate-200 text-slate-700'
-                        }`}
-                      >
-                        {a.isMandatory ? 'Obligatoria' : 'Optativa'}
-                      </span>
-                    ),
-                    exportValue: (a) => (a.isMandatory ? 'Obligatoria' : 'Optativa'),
-                  },
-                  {
-                    key: 'subjects',
-                    header: 'Asignaturas',
-                    render: (a) => <span>{a._count?.subjects ?? 0}</span>,
-                    exportValue: (a) => a._count?.subjects ?? 0,
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Acciones',
-                    excludeFromExport: true,
-                    render: (a) => (
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingAreaId(a.id);
-                            setAreaForm({
-                              code: a.code,
-                              name: a.name,
-                              isMandatory: a.isMandatory,
-                              sortOrder: a.sortOrder,
-                            });
-                            setAreaErrors({});
-                            setShowAreaForm(true);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteArea(a)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ),
-                  },
-                ]}
-              />
             </div>
           )}
 
           {/* TAB 2: ASIGNATURAS */}
           {activeTab === 'SUBJECTS' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <FormField label="Filtrar por Área">
-                  <select
-                    value={subjectAreaFilter}
-                    onChange={(e) => setSubjectAreaFilter(e.target.value)}
-                    className={fieldInputClass(false)}
-                  >
-                    <option value="">Todas las áreas</option>
-                    {areas.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.code} — {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </FormField>
+            <div className="space-y-5">
+              <FormTabs
+                activeTab={subjectView}
+                onChange={(id) => setSubjectView(id as 'LIST' | 'FORM')}
+                tabs={[
+                  {
+                    id: 'LIST',
+                    label: 'Directorio de Asignaturas',
+                    icon: BookMarked,
+                    badgeCount: filteredSubjects.length,
+                  },
+                  {
+                    id: 'FORM',
+                    label: editingSubjectId
+                      ? `Editando: ${subjectForm.code || 'Asignatura'}`
+                      : 'Registrar Nueva Asignatura',
+                    icon: editingSubjectId ? Pencil : Plus,
+                    hasError: Object.values(subjectErrors).some(Boolean),
+                  },
+                ]}
+              />
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingSubjectId(null);
-                    setSubjectForm({
-                      areaId: subjectAreaFilter || areas[0]?.id || '',
-                      code: '',
-                      name: '',
-                      description: '',
-                      isActive: true,
-                    });
-                    setSubjectErrors({});
-                    setShowSubjectForm(true);
-                  }}
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <Plus className="h-4 w-4" />
-                  Nueva Asignatura
-                </button>
-              </div>
+              {subjectView === 'LIST' && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap gap-3">
+                    <FormField label="Filtrar por Área">
+                      <select
+                        value={subjectAreaFilter}
+                        onChange={(e) => setSubjectAreaFilter(e.target.value)}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todas las áreas</option>
+                        {areas.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.code} — {a.name}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                  </div>
 
-              {showSubjectForm && (
-                <form
-                  noValidate
-                  onSubmit={submitSubject}
-                  className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-                >
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <DataTable
+                    title="Asignaturas"
+                    exportFilename="asignaturas"
+                    schoolName={schoolName}
+                    data={filteredSubjects}
+                    getRowKey={(s) => s.id}
+                    emptyMessage="Aún no hay asignaturas registradas. Crea las asignaturas dentro de cada área."
+                    columns={[
+                      {
+                        key: 'code',
+                        header: 'Código',
+                        render: (s) => <span className="font-mono font-bold text-slate-900">{s.code}</span>,
+                        exportValue: (s) => s.code,
+                      },
+                      {
+                        key: 'name',
+                        header: 'Asignatura',
+                        render: (s) => (
+                          <div>
+                            <p className="font-semibold text-slate-900">{s.name}</p>
+                            {s.description && <p className="text-[11px] text-slate-500">{s.description}</p>}
+                          </div>
+                        ),
+                        exportValue: (s) => s.name,
+                      },
+                      {
+                        key: 'area',
+                        header: 'Área',
+                        render: (s) => (
+                          <span className="text-slate-700">
+                            {s.area.name}{' '}
+                            <span className="font-mono text-[11px] text-slate-400">({s.area.code})</span>
+                          </span>
+                        ),
+                        exportValue: (s) => `${s.area.name} (${s.area.code})`,
+                      },
+                      {
+                        key: 'usage',
+                        header: 'Malla / Cargas',
+                        render: (s) => (
+                          <span className="text-slate-600">
+                            {s._count?.curriculumPlans ?? 0} mallas · {s._count?.teacherAssignments ?? 0} cargas
+                          </span>
+                        ),
+                        exportValue: (s) => `${s._count?.curriculumPlans ?? 0} mallas`,
+                      },
+                      {
+                        key: 'actions',
+                        header: 'Acciones',
+                        excludeFromExport: true,
+                        render: (s) => (
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditSubject(s)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteSubject(s)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ),
+                      },
+                    ]}
+                  />
+                </div>
+              )}
+
+              {subjectView === 'FORM' && (
+                <form noValidate onSubmit={submitSubject} className="space-y-5">
+                  <div className="grid gap-4 sm:grid-cols-2">
                     <FormField label="Área Académica" required error={subjectErrors.areaId}>
                       <select
                         value={subjectForm.areaId}
-                        onChange={(e) => setSubjectForm({ ...subjectForm, areaId: e.target.value })}
+                        onChange={(e) => {
+                          setSubjectForm({ ...subjectForm, areaId: e.target.value });
+                          setSubjectErrors((p) => ({ ...p, areaId: '' }));
+                        }}
                         className={fieldInputClass(Boolean(subjectErrors.areaId))}
                       >
                         <option value="">Selecciona área...</option>
@@ -807,333 +1117,278 @@ export function AcademicCurriculumManager({
                         ))}
                       </select>
                     </FormField>
-                    <FormField label="Código" required icon={Hash} error={subjectErrors.code}>
+
+                    <FormField label="Código de Asignatura" required icon={Hash} error={subjectErrors.code}>
                       <input
                         value={subjectForm.code}
-                        onChange={(e) =>
-                          setSubjectForm({ ...subjectForm, code: e.target.value.toUpperCase() })
-                        }
+                        onChange={(e) => {
+                          setSubjectForm({ ...subjectForm, code: e.target.value.toUpperCase() });
+                          setSubjectErrors((p) => ({ ...p, code: '' }));
+                        }}
                         placeholder="MAT_ALG"
                         className={fieldInputClass(Boolean(subjectErrors.code))}
                       />
                     </FormField>
-                    <FormField label="Nombre de la Asignatura" required icon={BookMarked} error={subjectErrors.name}>
+
+                    <FormField
+                      label="Nombre de la Asignatura"
+                      required
+                      icon={BookMarked}
+                      error={subjectErrors.name}
+                      className="sm:col-span-2"
+                    >
                       <input
                         value={subjectForm.name}
-                        onChange={(e) => setSubjectForm({ ...subjectForm, name: e.target.value })}
+                        onChange={(e) => {
+                          setSubjectForm({ ...subjectForm, name: e.target.value });
+                          setSubjectErrors((p) => ({ ...p, name: '' }));
+                        }}
                         placeholder="Álgebra y Geometría"
                         className={fieldInputClass(Boolean(subjectErrors.name))}
                       />
                     </FormField>
-                    <FormField label="Descripción (opcional)" className="sm:col-span-2 lg:col-span-3">
-                      <input
+
+                    <FormField label="Descripción (opcional)" className="sm:col-span-2">
+                      <textarea
+                        rows={2}
                         value={subjectForm.description}
                         onChange={(e) => setSubjectForm({ ...subjectForm, description: e.target.value })}
                         className={fieldInputClass(false)}
                       />
                     </FormField>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800">
+
+                    <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:col-span-2">
                       <input
                         type="checkbox"
                         checked={subjectForm.isActive}
                         onChange={(e) => setSubjectForm({ ...subjectForm, isActive: e.target.checked })}
+                        className="mt-0.5 h-4 w-4"
                       />
-                      Asignatura activa
+                      <span>
+                        <strong className="block text-slate-900">Asignatura Activa</strong>
+                        <span className="mt-0.5 block text-slate-600">
+                          Disponible para malla curricular, carga docente y planillas 5D.
+                        </span>
+                      </span>
                     </label>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowSubjectForm(false)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        Cancelar
-                      </button>
-                      <button
-                        type="submit"
-                        className="inline-flex items-center gap-1 rounded-lg px-4 py-1.5 text-xs font-semibold text-white"
-                        style={{ backgroundColor: 'var(--brand-primary)' }}
-                      >
-                        <Save className="h-3.5 w-3.5" />
-                        Guardar Asignatura
-                      </button>
-                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingSubjectId(null);
+                        setSubjectView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <X className="h-4 w-4" />
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      <Save className="h-4 w-4" />
+                      {saving
+                        ? 'Guardando...'
+                        : editingSubjectId
+                          ? 'Actualizar Asignatura'
+                          : 'Guardar Asignatura'}
+                    </button>
                   </div>
                 </form>
               )}
-
-              <DataTable
-                title="Asignaturas"
-                exportFilename="asignaturas"
-                schoolName={schoolName}
-                data={filteredSubjects}
-                getRowKey={(s) => s.id}
-                emptyMessage="Aún no hay asignaturas registradas. Crea las asignaturas dentro de cada área."
-                columns={[
-                  {
-                    key: 'code',
-                    header: 'Código',
-                    render: (s) => <span className="font-mono font-bold text-slate-900">{s.code}</span>,
-                    exportValue: (s) => s.code,
-                  },
-                  {
-                    key: 'name',
-                    header: 'Asignatura',
-                    render: (s) => (
-                      <div>
-                        <p className="font-semibold text-slate-900">{s.name}</p>
-                        {s.description && <p className="text-[11px] text-slate-500">{s.description}</p>}
-                      </div>
-                    ),
-                    exportValue: (s) => s.name,
-                  },
-                  {
-                    key: 'area',
-                    header: 'Área',
-                    render: (s) => (
-                      <span className="text-slate-700">
-                        {s.area.name} <span className="font-mono text-[11px] text-slate-400">({s.area.code})</span>
-                      </span>
-                    ),
-                    exportValue: (s) => `${s.area.name} (${s.area.code})`,
-                  },
-                  {
-                    key: 'usage',
-                    header: 'Malla / Cargas',
-                    render: (s) => (
-                      <span className="text-slate-600">
-                        {s._count?.curriculumPlans ?? 0} mallas · {s._count?.teacherAssignments ?? 0} cargas
-                      </span>
-                    ),
-                    exportValue: (s) => `${s._count?.curriculumPlans ?? 0} mallas`,
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Acciones',
-                    excludeFromExport: true,
-                    render: (s) => (
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingSubjectId(s.id);
-                            setSubjectForm({
-                              areaId: s.areaId,
-                              code: s.code,
-                              name: s.name,
-                              description: s.description ?? '',
-                              isActive: s.isActive,
-                            });
-                            setSubjectErrors({});
-                            setShowSubjectForm(true);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteSubject(s)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ),
-                  },
-                ]}
-              />
             </div>
           )}
 
           {/* TAB 3: MALLA CURRICULAR */}
           {activeTab === 'CURRICULUM' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <div className="flex flex-wrap gap-3">
-                  <FormField label="Año Lectivo">
-                    <select
-                      value={planYearFilter}
-                      onChange={(e) => setPlanYearFilter(e.target.value)}
-                      className={fieldInputClass(false)}
-                    >
-                      <option value="">Todos los años</option>
-                      {years.map((y) => (
-                        <option key={y.id} value={y.id}>
-                          {y.yearCode} — {y.name}
-                        </option>
-                      ))}
-                    </select>
-                  </FormField>
-                  <FormField label="Grado / CLEI">
-                    <select
-                      value={planGradeFilter}
-                      onChange={(e) => setPlanGradeFilter(e.target.value)}
-                      className={fieldInputClass(false)}
-                    >
-                      <option value="">Todos los grados</option>
-                      {grades.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.name} ({g.code})
-                        </option>
-                      ))}
-                    </select>
-                  </FormField>
-                </div>
+            <div className="space-y-5">
+              <FormTabs
+                activeTab={planView}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM' | 'CLONE';
+                  if (next === 'CLONE') openClonePlans();
+                  else setPlanView(next);
+                }}
+                tabs={[
+                  {
+                    id: 'LIST',
+                    label: 'Malla Curricular',
+                    icon: TableProperties,
+                    badgeCount: filteredPlans.length,
+                  },
+                  {
+                    id: 'FORM',
+                    label: editingPlanId ? `Editando: ${editingPlanLabel}` : 'Agregar a la Malla',
+                    icon: editingPlanId ? Pencil : Plus,
+                    hasError: Object.values(planErrors).some(Boolean),
+                  },
+                  {
+                    id: 'CLONE',
+                    label: 'Clonar entre Años',
+                    icon: Copy,
+                    hasError: Object.values(cloneErrors).some(Boolean),
+                  },
+                ]}
+              />
 
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCloneForm({
-                        sourceAcademicYearId: planYearFilter || years[0]?.id || '',
-                        targetAcademicYearId: years[1]?.id || '',
-                        gradeLevelId: planGradeFilter,
-                      });
-                      setShowCloneForm((v) => !v);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    <Copy className="h-4 w-4" />
-                    Clonar Malla
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingPlanId(null);
-                      setPlanForm({
-                        academicYearId: planYearFilter || years.find((y) => y.isCurrent)?.id || years[0]?.id || '',
-                        gradeLevelId: planGradeFilter || grades[0]?.id || '',
-                        subjectId: subjects[0]?.id || '',
-                        weeklyHours: 4,
-                        areaWeightPct: 100,
-                        isRequired: true,
-                      });
-                      setPlanErrors({});
-                      setShowPlanForm(true);
-                    }}
-                    className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
-                    style={{ backgroundColor: 'var(--brand-primary)' }}
-                  >
-                    <Plus className="h-4 w-4" />
-                    Agregar a la Malla
-                  </button>
-                </div>
-              </div>
-
-              {planYearFilter && planGradeFilter && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs">
-                  <span>
-                    Intensidad horaria total del grado seleccionado:{' '}
-                    <strong className="text-slate-900">{totalHoursFilteredPlan} horas/semana</strong> (
-                    {filteredPlans.length} asignaturas).
-                  </span>
-                  {areaWeightWarnings.length > 0 ? (
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-amber-800">
-                      <AlertTriangle className="h-4 w-4 text-amber-600" />
-                      Revisa pesos ≠ 100%:{' '}
-                      {areaWeightWarnings.map((w) => `${w.name} (${w.total}%)`).join(', ')}
-                    </span>
-                  ) : filteredPlans.length > 0 ? (
-                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
-                      <CheckCircle2 className="h-4 w-4" />
-                      Todas las áreas suman 100%
-                    </span>
-                  ) : null}
-                </div>
-              )}
-
-              {showCloneForm && (
-                <form
-                  onSubmit={submitClonePlans}
-                  className="grid gap-3 rounded-xl border border-blue-200 bg-blue-50/60 p-4 sm:grid-cols-4"
-                >
-                  <FormField label="Año Origen" required>
-                    <select
-                      value={cloneForm.sourceAcademicYearId}
-                      onChange={(e) =>
-                        setCloneForm({ ...cloneForm, sourceAcademicYearId: e.target.value })
-                      }
-                      className={fieldInputClass(false)}
-                    >
-                      <option value="">Selecciona...</option>
-                      {years.map((y) => (
-                        <option key={y.id} value={y.id}>
-                          {y.yearCode} — {y.name}
-                        </option>
-                      ))}
-                    </select>
-                  </FormField>
-                  <FormField label="Año Destino" required>
-                    <select
-                      value={cloneForm.targetAcademicYearId}
-                      onChange={(e) =>
-                        setCloneForm({ ...cloneForm, targetAcademicYearId: e.target.value })
-                      }
-                      className={fieldInputClass(false)}
-                    >
-                      <option value="">Selecciona...</option>
-                      {years.map((y) => (
-                        <option key={y.id} value={y.id}>
-                          {y.yearCode} — {y.name}
-                        </option>
-                      ))}
-                    </select>
-                  </FormField>
-                  <FormField label="Grado (opcional: todos)">
-                    <select
-                      value={cloneForm.gradeLevelId}
-                      onChange={(e) => setCloneForm({ ...cloneForm, gradeLevelId: e.target.value })}
-                      className={fieldInputClass(false)}
-                    >
-                      <option value="">Todos los grados</option>
-                      {grades.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.name}
-                        </option>
-                      ))}
-                    </select>
-                  </FormField>
-                  <div className="flex items-end gap-2">
-                    <button
-                      type="submit"
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                      Ejecutar Clonación
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowCloneForm(false)}
-                      className="rounded-lg border border-slate-300 bg-white p-2 text-slate-600"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
+              {planView === 'LIST' && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap gap-3">
+                    <FormField label="Año Lectivo">
+                      <select
+                        value={planYearFilter}
+                        onChange={(e) => setPlanYearFilter(e.target.value)}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todos los años</option>
+                        {years.map((y) => (
+                          <option key={y.id} value={y.id}>
+                            {y.yearCode} — {y.name}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                    <FormField label="Grado / CLEI">
+                      <select
+                        value={planGradeFilter}
+                        onChange={(e) => setPlanGradeFilter(e.target.value)}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todos los grados</option>
+                        {grades.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.name} ({g.code})
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
                   </div>
-                </form>
+
+                  {planYearFilter && planGradeFilter && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs">
+                      <span>
+                        Intensidad horaria total del grado seleccionado:{' '}
+                        <strong className="text-slate-900">{totalHoursFilteredPlan} horas/semana</strong> (
+                        {filteredPlans.length} asignaturas).
+                      </span>
+                      {areaWeightWarnings.length > 0 ? (
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-amber-800">
+                          <AlertTriangle className="h-4 w-4 text-amber-600" />
+                          Revisa pesos ≠ 100%:{' '}
+                          {areaWeightWarnings.map((w) => `${w.name} (${w.total}%)`).join(', ')}
+                        </span>
+                      ) : filteredPlans.length > 0 ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                          <CheckCircle2 className="h-4 w-4" />
+                          Todas las áreas suman 100%
+                        </span>
+                      ) : null}
+                    </div>
+                  )}
+
+                  <DataTable
+                    title="Malla Curricular"
+                    exportFilename="malla_curricular"
+                    schoolName={schoolName}
+                    data={filteredPlans}
+                    getRowKey={(p) => p.id}
+                    emptyMessage="No hay asignaturas en la malla para el filtro seleccionado."
+                    columns={[
+                      {
+                        key: 'yearGrade',
+                        header: 'Año / Grado',
+                        render: (p) => (
+                          <div>
+                            <p className="font-semibold text-slate-900">{p.gradeLevel.name}</p>
+                            <p className="font-mono text-[11px] text-slate-500">{p.academicYear.yearCode}</p>
+                          </div>
+                        ),
+                        exportValue: (p) => `${p.academicYear.yearCode} - ${p.gradeLevel.name}`,
+                      },
+                      {
+                        key: 'area',
+                        header: 'Área',
+                        render: (p) => <span className="text-slate-700">{p.subject.area.name}</span>,
+                        exportValue: (p) => p.subject.area.name,
+                      },
+                      {
+                        key: 'subject',
+                        header: 'Asignatura',
+                        render: (p) => (
+                          <div>
+                            <p className="font-semibold text-slate-900">{p.subject.name}</p>
+                            <p className="font-mono text-[11px] text-slate-500">{p.subject.code}</p>
+                          </div>
+                        ),
+                        exportValue: (p) => `${p.subject.name} (${p.subject.code})`,
+                      },
+                      {
+                        key: 'hours',
+                        header: 'I.H. Semanal',
+                        render: (p) => <span className="font-mono font-bold">{p.weeklyHours} h</span>,
+                        exportValue: (p) => p.weeklyHours,
+                      },
+                      {
+                        key: 'weight',
+                        header: 'Peso Área',
+                        render: (p) => <span className="font-mono">{p.areaWeightPct}%</span>,
+                        exportValue: (p) => `${p.areaWeightPct}%`,
+                      },
+                      {
+                        key: 'actions',
+                        header: 'Acciones',
+                        excludeFromExport: true,
+                        render: (p) => (
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditPlan(p)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deletePlan(p)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ),
+                      },
+                    ]}
+                  />
+                </div>
               )}
 
-              {showPlanForm && (
-                <form
-                  noValidate
-                  onSubmit={submitPlan}
-                  className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-                >
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+              {planView === 'FORM' && (
+                <form noValidate onSubmit={submitPlan} className="space-y-5">
+                  {editingPlanId && (
+                    <div className="rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3 text-xs text-blue-950">
+                      <strong>Editando registro de malla:</strong> {editingPlanLabel}
+                    </div>
+                  )}
+
+                  <div className="grid gap-4 sm:grid-cols-2">
                     {!editingPlanId && (
                       <>
                         <FormField label="Año Lectivo" required error={planErrors.academicYearId}>
                           <select
                             value={planForm.academicYearId}
-                            onChange={(e) =>
-                              setPlanForm({ ...planForm, academicYearId: e.target.value })
-                            }
+                            onChange={(e) => {
+                              setPlanForm({ ...planForm, academicYearId: e.target.value });
+                              setPlanErrors((p) => ({ ...p, academicYearId: '' }));
+                            }}
                             className={fieldInputClass(Boolean(planErrors.academicYearId))}
                           >
-                            <option value="">Selecciona...</option>
+                            <option value="">Selecciona año...</option>
                             {years.map((y) => (
                               <option key={y.id} value={y.id}>
                                 {y.yearCode} — {y.name}
@@ -1141,15 +1396,17 @@ export function AcademicCurriculumManager({
                             ))}
                           </select>
                         </FormField>
+
                         <FormField label="Grado / CLEI" required error={planErrors.gradeLevelId}>
                           <select
                             value={planForm.gradeLevelId}
-                            onChange={(e) =>
-                              setPlanForm({ ...planForm, gradeLevelId: e.target.value })
-                            }
+                            onChange={(e) => {
+                              setPlanForm({ ...planForm, gradeLevelId: e.target.value });
+                              setPlanErrors((p) => ({ ...p, gradeLevelId: '' }));
+                            }}
                             className={fieldInputClass(Boolean(planErrors.gradeLevelId))}
                           >
-                            <option value="">Selecciona...</option>
+                            <option value="">Selecciona grado...</option>
                             {grades.map((g) => (
                               <option key={g.id} value={g.id}>
                                 {g.name}
@@ -1157,13 +1414,22 @@ export function AcademicCurriculumManager({
                             ))}
                           </select>
                         </FormField>
-                        <FormField label="Asignatura" required error={planErrors.subjectId}>
+
+                        <FormField
+                          label="Asignatura"
+                          required
+                          error={planErrors.subjectId}
+                          className="sm:col-span-2"
+                        >
                           <select
                             value={planForm.subjectId}
-                            onChange={(e) => setPlanForm({ ...planForm, subjectId: e.target.value })}
+                            onChange={(e) => {
+                              setPlanForm({ ...planForm, subjectId: e.target.value });
+                              setPlanErrors((p) => ({ ...p, subjectId: '' }));
+                            }}
                             className={fieldInputClass(Boolean(planErrors.subjectId))}
                           >
-                            <option value="">Selecciona...</option>
+                            <option value="">Selecciona asignatura...</option>
                             {subjects.map((s) => (
                               <option key={s.id} value={s.id}>
                                 {s.name} ({s.area.code})
@@ -1173,196 +1439,288 @@ export function AcademicCurriculumManager({
                         </FormField>
                       </>
                     )}
-                    <FormField label="Horas / Semana" required error={planErrors.weeklyHours}>
+
+                    <FormField label="Intensidad Horaria Semanal" required error={planErrors.weeklyHours}>
                       <input
                         type="number"
                         min={1}
                         max={40}
                         value={planForm.weeklyHours}
-                        onChange={(e) =>
-                          setPlanForm({ ...planForm, weeklyHours: Number(e.target.value) })
-                        }
+                        onChange={(e) => {
+                          setPlanForm({ ...planForm, weeklyHours: Number(e.target.value) });
+                          setPlanErrors((p) => ({ ...p, weeklyHours: '' }));
+                        }}
                         className={fieldInputClass(Boolean(planErrors.weeklyHours))}
                       />
                     </FormField>
-                    <FormField label="Peso en el Área (%)" required error={planErrors.areaWeightPct}>
+
+                    <FormField
+                      label="Peso Porcentual dentro del Área (%)"
+                      required
+                      error={planErrors.areaWeightPct}
+                      hint="Si el área tiene una sola asignatura, usa 100%."
+                    >
                       <input
                         type="number"
                         step="0.01"
                         min={0.01}
                         max={100}
                         value={planForm.areaWeightPct}
-                        onChange={(e) =>
-                          setPlanForm({ ...planForm, areaWeightPct: Number(e.target.value) })
-                        }
+                        onChange={(e) => {
+                          setPlanForm({ ...planForm, areaWeightPct: Number(e.target.value) });
+                          setPlanErrors((p) => ({ ...p, areaWeightPct: '' }));
+                        }}
                         className={fieldInputClass(Boolean(planErrors.areaWeightPct))}
                       />
                     </FormField>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800">
+
+                    <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:col-span-2">
                       <input
                         type="checkbox"
                         checked={planForm.isRequired}
                         onChange={(e) => setPlanForm({ ...planForm, isRequired: e.target.checked })}
+                        className="mt-0.5 h-4 w-4"
                       />
-                      Asignatura obligatoria para promoción
+                      <span>
+                        <strong className="block text-slate-900">Asignatura Obligatoria para Promoción</strong>
+                        <span className="mt-0.5 block text-slate-600">
+                          Computa en la nota consolidada del área y criterios de promoción del año lectivo.
+                        </span>
+                      </span>
                     </label>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowPlanForm(false)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        Cancelar
-                      </button>
-                      <button
-                        type="submit"
-                        className="inline-flex items-center gap-1 rounded-lg px-4 py-1.5 text-xs font-semibold text-white"
-                        style={{ backgroundColor: 'var(--brand-primary)' }}
-                      >
-                        <Save className="h-3.5 w-3.5" />
-                        Guardar en Malla
-                      </button>
-                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPlanId(null);
+                        setPlanView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <X className="h-4 w-4" />
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      <Save className="h-4 w-4" />
+                      {saving ? 'Guardando...' : editingPlanId ? 'Actualizar Malla' : 'Guardar en Malla'}
+                    </button>
                   </div>
                 </form>
               )}
 
-              <DataTable
-                title="Malla Curricular"
-                exportFilename="malla_curricular"
-                schoolName={schoolName}
-                data={filteredPlans}
-                getRowKey={(p) => p.id}
-                emptyMessage="No hay asignaturas en la malla para el filtro seleccionado."
-                columns={[
-                  {
-                    key: 'yearGrade',
-                    header: 'Año / Grado',
-                    render: (p) => (
-                      <div>
-                        <p className="font-semibold text-slate-900">{p.gradeLevel.name}</p>
-                        <p className="font-mono text-[11px] text-slate-500">{p.academicYear.yearCode}</p>
-                      </div>
-                    ),
-                    exportValue: (p) => `${p.academicYear.yearCode} - ${p.gradeLevel.name}`,
-                  },
-                  {
-                    key: 'area',
-                    header: 'Área',
-                    render: (p) => <span className="text-slate-700">{p.subject.area.name}</span>,
-                    exportValue: (p) => p.subject.area.name,
-                  },
-                  {
-                    key: 'subject',
-                    header: 'Asignatura',
-                    render: (p) => (
-                      <div>
-                        <p className="font-semibold text-slate-900">{p.subject.name}</p>
-                        <p className="font-mono text-[11px] text-slate-500">{p.subject.code}</p>
-                      </div>
-                    ),
-                    exportValue: (p) => `${p.subject.name} (${p.subject.code})`,
-                  },
-                  {
-                    key: 'hours',
-                    header: 'I.H. Semanal',
-                    render: (p) => <span className="font-mono font-bold">{p.weeklyHours} h</span>,
-                    exportValue: (p) => p.weeklyHours,
-                  },
-                  {
-                    key: 'weight',
-                    header: 'Peso Área',
-                    render: (p) => <span className="font-mono">{p.areaWeightPct}%</span>,
-                    exportValue: (p) => `${p.areaWeightPct}%`,
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Acciones',
-                    excludeFromExport: true,
-                    render: (p) => (
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingPlanId(p.id);
-                            setPlanForm({
-                              academicYearId: p.academicYearId,
-                              gradeLevelId: p.gradeLevelId,
-                              subjectId: p.subjectId,
-                              weeklyHours: p.weeklyHours,
-                              areaWeightPct: p.areaWeightPct,
-                              isRequired: p.isRequired,
-                            });
-                            setPlanErrors({});
-                            setShowPlanForm(true);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deletePlan(p)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ),
-                  },
-                ]}
-              />
+              {planView === 'CLONE' && (
+                <form noValidate onSubmit={submitClonePlans} className="space-y-5">
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3 text-xs text-blue-950">
+                    Copia automáticamente todas las asignaturas, intensidades horarias y pesos porcentuales desde un año lectivo base hacia un nuevo año sin duplicar registros existentes.
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <FormField label="Año Lectivo Origen" required error={cloneErrors.sourceAcademicYearId}>
+                      <select
+                        value={cloneForm.sourceAcademicYearId}
+                        onChange={(e) => {
+                          setCloneForm({ ...cloneForm, sourceAcademicYearId: e.target.value });
+                          setCloneErrors((p) => ({ ...p, sourceAcademicYearId: '' }));
+                        }}
+                        className={fieldInputClass(Boolean(cloneErrors.sourceAcademicYearId))}
+                      >
+                        <option value="">Selecciona año origen...</option>
+                        {years.map((y) => (
+                          <option key={y.id} value={y.id}>
+                            {y.yearCode} — {y.name}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+
+                    <FormField label="Año Lectivo Destino" required error={cloneErrors.targetAcademicYearId}>
+                      <select
+                        value={cloneForm.targetAcademicYearId}
+                        onChange={(e) => {
+                          setCloneForm({ ...cloneForm, targetAcademicYearId: e.target.value });
+                          setCloneErrors((p) => ({ ...p, targetAcademicYearId: '' }));
+                        }}
+                        className={fieldInputClass(Boolean(cloneErrors.targetAcademicYearId))}
+                      >
+                        <option value="">Selecciona año destino...</option>
+                        {years.map((y) => (
+                          <option key={y.id} value={y.id}>
+                            {y.yearCode} — {y.name}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+
+                    <FormField label="Grado Específico (opcional)">
+                      <select
+                        value={cloneForm.gradeLevelId}
+                        onChange={(e) => setCloneForm({ ...cloneForm, gradeLevelId: e.target.value })}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todos los grados</option>
+                        {grades.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.name}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => setPlanView('LIST')}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <X className="h-4 w-4" />
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      <Copy className="h-4 w-4" />
+                      {saving ? 'Clonando...' : 'Ejecutar Clonación'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
 
           {/* TAB 4: PLANTA DOCENTE */}
           {activeTab === 'TEACHERS' && (
-            <div className="space-y-4">
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingTeacherId(null);
-                    setTeacherForm({
-                      userId: candidates[0]?.id || '',
-                      employeeCode: '',
-                      specialty: '',
-                      scalingGrade: '',
-                      isActive: true,
-                    });
-                    setTeacherErrors({});
-                    setShowTeacherForm(true);
-                  }}
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <Plus className="h-4 w-4" />
-                  Vincular Docente
-                </button>
-              </div>
+            <div className="space-y-5">
+              <FormTabs
+                activeTab={teacherView}
+                onChange={(id) => setTeacherView(id as 'LIST' | 'FORM')}
+                tabs={[
+                  { id: 'LIST', label: 'Planta Docente', icon: UserCheck, badgeCount: teachers.length },
+                  {
+                    id: 'FORM',
+                    label: editingTeacherId ? `Editando: ${editingTeacherName}` : 'Vincular Docente',
+                    icon: editingTeacherId ? Pencil : Plus,
+                    hasError: Object.values(teacherErrors).some(Boolean),
+                  },
+                ]}
+              />
 
-              {showTeacherForm && (
-                <form
-                  noValidate
-                  onSubmit={submitTeacher}
-                  className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-                >
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {teacherView === 'LIST' && (
+                <DataTable
+                  title="Planta Docente"
+                  exportFilename="planta_docente"
+                  schoolName={schoolName}
+                  data={teachers}
+                  getRowKey={(t) => t.id}
+                  emptyMessage="No hay perfiles docentes registrados aún. Vincula un usuario activo."
+                  columns={[
+                    {
+                      key: 'teacher',
+                      header: 'Docente',
+                      render: (t) => (
+                        <div>
+                          <p className="font-semibold text-slate-900">
+                            {t.user.firstName} {t.user.lastName}
+                          </p>
+                          <p className="font-mono text-[11px] text-slate-500">
+                            {t.user.email} {t.employeeCode ? `· ${t.employeeCode}` : ''}
+                          </p>
+                        </div>
+                      ),
+                      exportValue: (t) => `${t.user.firstName} ${t.user.lastName} (${t.user.email})`,
+                    },
+                    {
+                      key: 'specialty',
+                      header: 'Especialidad / Escalafón',
+                      render: (t) => (
+                        <div>
+                          <p className="text-slate-800">{t.specialty || '—'}</p>
+                          {t.scalingGrade && (
+                            <p className="text-[11px] text-slate-500">Escalafón: {t.scalingGrade}</p>
+                          )}
+                        </div>
+                      ),
+                      exportValue: (t) => [t.specialty, t.scalingGrade].filter(Boolean).join(' - '),
+                    },
+                    {
+                      key: 'load',
+                      header: 'Carga Total',
+                      render: (t) => (
+                        <span className="font-semibold text-slate-900">
+                          {t.totalWeeklyHours ?? 0} h/sem ({t.activeAssignmentsCount ?? 0} asig.)
+                        </span>
+                      ),
+                      exportValue: (t) => `${t.totalWeeklyHours ?? 0} h/sem`,
+                    },
+                    {
+                      key: 'homeroom',
+                      header: 'Dirección de Grupo',
+                      render: (t) =>
+                        t.homeroomGroups && t.homeroomGroups.length > 0 ? (
+                          <span className="text-slate-700">
+                            {t.homeroomGroups.map((g) => g.name).join(', ')}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        ),
+                      exportValue: (t) => (t.homeroomGroups ?? []).map((g) => g.name).join(', '),
+                    },
+                    {
+                      key: 'actions',
+                      header: 'Acciones',
+                      excludeFromExport: true,
+                      render: (t) => (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditTeacher(t)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteTeacher(t)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+
+              {teacherView === 'FORM' && (
+                <form noValidate onSubmit={submitTeacher} className="space-y-5">
+                  <div className="grid gap-4 sm:grid-cols-2">
                     {!editingTeacherId && (
                       <FormField
-                        label="Usuario del Colegio"
+                        label="Usuario Registrado del Colegio"
                         required
                         icon={UserCheck}
                         error={teacherErrors.userId}
+                        hint="Si aún no tiene el rol TEACHER, se asignará automáticamente."
                         className="sm:col-span-2"
                       >
                         <select
                           value={teacherForm.userId}
-                          onChange={(e) => setTeacherForm({ ...teacherForm, userId: e.target.value })}
+                          onChange={(e) => {
+                            setTeacherForm({ ...teacherForm, userId: e.target.value });
+                            setTeacherErrors((p) => ({ ...p, userId: '' }));
+                          }}
                           className={fieldInputClass(Boolean(teacherErrors.userId))}
                         >
                           <option value="">Selecciona usuario activo...</option>
@@ -1375,234 +1733,235 @@ export function AcademicCurriculumManager({
                         </select>
                       </FormField>
                     )}
-                    <FormField label="Código Empleado" error={teacherErrors.employeeCode}>
+
+                    <FormField label="Código de Empleado (opcional)" icon={Hash} error={teacherErrors.employeeCode}>
                       <input
                         value={teacherForm.employeeCode}
-                        onChange={(e) =>
-                          setTeacherForm({ ...teacherForm, employeeCode: e.target.value })
-                        }
+                        onChange={(e) => {
+                          setTeacherForm({ ...teacherForm, employeeCode: e.target.value });
+                          setTeacherErrors((p) => ({ ...p, employeeCode: '' }));
+                        }}
                         placeholder="DOC-001"
                         className={fieldInputClass(Boolean(teacherErrors.employeeCode))}
                       />
                     </FormField>
-                    <FormField label="Especialidad / Título">
-                      <input
-                        value={teacherForm.specialty}
-                        onChange={(e) => setTeacherForm({ ...teacherForm, specialty: e.target.value })}
-                        placeholder="Lic. en Matemáticas"
-                        className={fieldInputClass(false)}
-                      />
-                    </FormField>
+
                     <FormField label="Escalafón Docente (opcional)">
                       <input
                         value={teacherForm.scalingGrade}
-                        onChange={(e) =>
-                          setTeacherForm({ ...teacherForm, scalingGrade: e.target.value })
-                        }
-                        placeholder="2A / 1278"
+                        onChange={(e) => setTeacherForm({ ...teacherForm, scalingGrade: e.target.value })}
+                        placeholder="2A / Decreto 1278"
                         className={fieldInputClass(false)}
                       />
                     </FormField>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800">
+
+                    <FormField label="Especialidad / Título Académico" className="sm:col-span-2">
+                      <input
+                        value={teacherForm.specialty}
+                        onChange={(e) => setTeacherForm({ ...teacherForm, specialty: e.target.value })}
+                        placeholder="Licenciado en Matemáticas y Física"
+                        className={fieldInputClass(false)}
+                      />
+                    </FormField>
+
+                    <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:col-span-2">
                       <input
                         type="checkbox"
                         checked={teacherForm.isActive}
                         onChange={(e) => setTeacherForm({ ...teacherForm, isActive: e.target.checked })}
+                        className="mt-0.5 h-4 w-4"
                       />
-                      Docente activo en planta
+                      <span>
+                        <strong className="block text-slate-900">Docente Activo en Planta</strong>
+                        <span className="mt-0.5 block text-slate-600">
+                          Disponible para dirección de grupo y asignación de carga académica.
+                        </span>
+                      </span>
                     </label>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowTeacherForm(false)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        Cancelar
-                      </button>
-                      <button
-                        type="submit"
-                        className="inline-flex items-center gap-1 rounded-lg px-4 py-1.5 text-xs font-semibold text-white"
-                        style={{ backgroundColor: 'var(--brand-primary)' }}
-                      >
-                        <Save className="h-3.5 w-3.5" />
-                        Guardar Docente
-                      </button>
-                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTeacherId(null);
+                        setTeacherView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <X className="h-4 w-4" />
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      <Save className="h-4 w-4" />
+                      {saving ? 'Guardando...' : editingTeacherId ? 'Actualizar Docente' : 'Guardar Docente'}
+                    </button>
                   </div>
                 </form>
               )}
-
-              <DataTable
-                title="Planta Docente"
-                exportFilename="planta_docente"
-                schoolName={schoolName}
-                data={teachers}
-                getRowKey={(t) => t.id}
-                emptyMessage="No hay perfiles docentes registrados aún. Vincula un usuario activo."
-                columns={[
-                  {
-                    key: 'teacher',
-                    header: 'Docente',
-                    render: (t) => (
-                      <div>
-                        <p className="font-semibold text-slate-900">
-                          {t.user.firstName} {t.user.lastName}
-                        </p>
-                        <p className="font-mono text-[11px] text-slate-500">
-                          {t.user.email} {t.employeeCode ? `· ${t.employeeCode}` : ''}
-                        </p>
-                      </div>
-                    ),
-                    exportValue: (t) => `${t.user.firstName} ${t.user.lastName} (${t.user.email})`,
-                  },
-                  {
-                    key: 'specialty',
-                    header: 'Especialidad / Escalafón',
-                    render: (t) => (
-                      <div>
-                        <p className="text-slate-800">{t.specialty || '—'}</p>
-                        {t.scalingGrade && (
-                          <p className="text-[11px] text-slate-500">Escalafón: {t.scalingGrade}</p>
-                        )}
-                      </div>
-                    ),
-                    exportValue: (t) => [t.specialty, t.scalingGrade].filter(Boolean).join(' - '),
-                  },
-                  {
-                    key: 'load',
-                    header: 'Carga Total',
-                    render: (t) => (
-                      <span className="font-semibold text-slate-900">
-                        {t.totalWeeklyHours ?? 0} h/sem ({t.activeAssignmentsCount ?? 0} asig.)
-                      </span>
-                    ),
-                    exportValue: (t) => `${t.totalWeeklyHours ?? 0} h/sem`,
-                  },
-                  {
-                    key: 'homeroom',
-                    header: 'Dirección de Grupo',
-                    render: (t) =>
-                      t.homeroomGroups && t.homeroomGroups.length > 0 ? (
-                        <span className="text-slate-700">
-                          {t.homeroomGroups.map((g) => g.name).join(', ')}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">—</span>
-                      ),
-                    exportValue: (t) => (t.homeroomGroups ?? []).map((g) => g.name).join(', '),
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Acciones',
-                    excludeFromExport: true,
-                    render: (t) => (
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingTeacherId(t.id);
-                            setTeacherForm({
-                              userId: t.userId,
-                              employeeCode: t.employeeCode ?? '',
-                              specialty: t.specialty ?? '',
-                              scalingGrade: t.scalingGrade ?? '',
-                              isActive: t.isActive,
-                            });
-                            setTeacherErrors({});
-                            setShowTeacherForm(true);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteTeacher(t)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ),
-                  },
-                ]}
-              />
             </div>
           )}
 
           {/* TAB 5: CARGA ACADÉMICA DOCENTE */}
           {activeTab === 'ASSIGNMENTS' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <div className="flex flex-wrap gap-3">
-                  <FormField label="Año Lectivo">
-                    <select
-                      value={loadYearFilter}
-                      onChange={(e) => setLoadYearFilter(e.target.value)}
-                      className={fieldInputClass(false)}
-                    >
-                      <option value="">Todos los años</option>
-                      {years.map((y) => (
-                        <option key={y.id} value={y.id}>
-                          {y.yearCode} — {y.name}
-                        </option>
-                      ))}
-                    </select>
-                  </FormField>
-                  <FormField label="Docente">
-                    <select
-                      value={loadTeacherFilter}
-                      onChange={(e) => setLoadTeacherFilter(e.target.value)}
-                      className={fieldInputClass(false)}
-                    >
-                      <option value="">Todos los docentes</option>
-                      {teachers.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.user.firstName} {t.user.lastName}
-                        </option>
-                      ))}
-                    </select>
-                  </FormField>
+            <div className="space-y-5">
+              <FormTabs
+                activeTab={loadView}
+                onChange={(id) => setLoadView(id as 'LIST' | 'FORM')}
+                tabs={[
+                  {
+                    id: 'LIST',
+                    label: 'Asignaciones de Carga',
+                    icon: ClipboardList,
+                    badgeCount: filteredAssignments.length,
+                  },
+                  {
+                    id: 'FORM',
+                    label: editingLoadId ? `Editando: ${editingLoadLabel}` : 'Asignar Carga Docente',
+                    icon: editingLoadId ? Pencil : Plus,
+                    hasError: Object.values(loadErrors).some(Boolean),
+                  },
+                ]}
+              />
+
+              {loadView === 'LIST' && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap gap-3">
+                    <FormField label="Año Lectivo">
+                      <select
+                        value={loadYearFilter}
+                        onChange={(e) => setLoadYearFilter(e.target.value)}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todos los años</option>
+                        {years.map((y) => (
+                          <option key={y.id} value={y.id}>
+                            {y.yearCode} — {y.name}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                    <FormField label="Docente">
+                      <select
+                        value={loadTeacherFilter}
+                        onChange={(e) => setLoadTeacherFilter(e.target.value)}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todos los docentes</option>
+                        {teachers.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.user.firstName} {t.user.lastName}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                  </div>
+
+                  <DataTable
+                    title="Carga Académica Docente"
+                    exportFilename="carga_academica_docente"
+                    schoolName={schoolName}
+                    data={filteredAssignments}
+                    getRowKey={(a) => a.id}
+                    emptyMessage="No hay asignaciones de carga docente registradas para el filtro."
+                    columns={[
+                      {
+                        key: 'teacher',
+                        header: 'Docente',
+                        render: (a) => (
+                          <div>
+                            <p className="font-semibold text-slate-900">
+                              {a.teacher.user.firstName} {a.teacher.user.lastName}
+                            </p>
+                            <p className="font-mono text-[11px] text-slate-500">{a.teacher.user.email}</p>
+                          </div>
+                        ),
+                        exportValue: (a) => `${a.teacher.user.firstName} ${a.teacher.user.lastName}`,
+                      },
+                      {
+                        key: 'group',
+                        header: 'Grupo / Sede / Jornada',
+                        render: (a) => (
+                          <div>
+                            <p className="font-semibold text-slate-900">
+                              {a.academicGroup.name} ({a.academicGroup.gradeLevel.name})
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {a.academicGroup.campus.name} · {a.academicGroup.shift.name} ·{' '}
+                              {a.academicGroup.academicYear.yearCode}
+                            </p>
+                          </div>
+                        ),
+                        exportValue: (a) =>
+                          `${a.academicGroup.name} (${a.academicGroup.gradeLevel.name}) - ${a.academicGroup.campus.name}`,
+                      },
+                      {
+                        key: 'subject',
+                        header: 'Asignatura / Área',
+                        render: (a) => (
+                          <div>
+                            <p className="font-medium text-slate-900">{a.subject.name}</p>
+                            <p className="text-[11px] text-slate-500">{a.subject.area.name}</p>
+                          </div>
+                        ),
+                        exportValue: (a) => `${a.subject.name} (${a.subject.area.name})`,
+                      },
+                      {
+                        key: 'hours',
+                        header: 'Horas',
+                        render: (a) => <span className="font-mono font-bold">{a.weeklyHours} h</span>,
+                        exportValue: (a) => a.weeklyHours,
+                      },
+                      {
+                        key: 'actions',
+                        header: 'Acciones',
+                        excludeFromExport: true,
+                        render: (a) => (
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditLoad(a)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteLoad(a)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ),
+                      },
+                    ]}
+                  />
                 </div>
+              )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    const defaultGrp = groups.find((g) => !loadYearFilter || g.academicYearId === loadYearFilter);
-                    setEditingLoadId(null);
-                    setLoadForm({
-                      teacherId: loadTeacherFilter || teachers[0]?.id || '',
-                      academicGroupId: defaultGrp?.id || '',
-                      subjectId: subjects[0]?.id || '',
-                      weeklyHours: 4,
-                      isActive: true,
-                    });
-                    setLoadErrors({});
-                    setShowLoadForm(true);
-                  }}
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <Plus className="h-4 w-4" />
-                  Asignar Carga Docente
-                </button>
-              </div>
+              {loadView === 'FORM' && (
+                <form noValidate onSubmit={submitLoad} className="space-y-5">
+                  {editingLoadId && (
+                    <div className="rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3 text-xs text-blue-950">
+                      <strong>Editando carga académica:</strong> {editingLoadLabel}
+                    </div>
+                  )}
 
-              {showLoadForm && (
-                <form
-                  noValidate
-                  onSubmit={submitLoad}
-                  className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-                >
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                    <FormField label="Docente" required error={loadErrors.teacherId}>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <FormField label="Docente" required icon={UserCheck} error={loadErrors.teacherId}>
                       <select
                         value={loadForm.teacherId}
-                        onChange={(e) => setLoadForm({ ...loadForm, teacherId: e.target.value })}
+                        onChange={(e) => {
+                          setLoadForm({ ...loadForm, teacherId: e.target.value });
+                          setLoadErrors((p) => ({ ...p, teacherId: '' }));
+                        }}
                         className={fieldInputClass(Boolean(loadErrors.teacherId))}
                       >
                         <option value="">Selecciona docente...</option>
@@ -1610,10 +1969,29 @@ export function AcademicCurriculumManager({
                           .filter((t) => t.isActive)
                           .map((t) => (
                             <option key={t.id} value={t.id}>
-                              {t.user.firstName} {t.user.lastName}
+                              {t.user.firstName} {t.user.lastName} ({t.user.email})
                             </option>
                           ))}
                       </select>
+                    </FormField>
+
+                    <FormField
+                      label="Horas Semanales"
+                      required
+                      error={loadErrors.weeklyHours}
+                      hint="Se sugiere automáticamente desde la malla curricular."
+                    >
+                      <input
+                        type="number"
+                        min={1}
+                        max={40}
+                        value={loadForm.weeklyHours}
+                        onChange={(e) => {
+                          setLoadForm({ ...loadForm, weeklyHours: Number(e.target.value) });
+                          setLoadErrors((p) => ({ ...p, weeklyHours: '' }));
+                        }}
+                        className={fieldInputClass(Boolean(loadErrors.weeklyHours))}
+                      />
                     </FormField>
 
                     {!editingLoadId && (
@@ -1621,9 +1999,10 @@ export function AcademicCurriculumManager({
                         <FormField label="Grupo Académico" required error={loadErrors.academicGroupId}>
                           <select
                             value={loadForm.academicGroupId}
-                            onChange={(e) =>
-                              handleLoadGroupOrSubjectChange(e.target.value, loadForm.subjectId)
-                            }
+                            onChange={(e) => {
+                              handleLoadGroupOrSubjectChange(e.target.value, loadForm.subjectId);
+                              setLoadErrors((p) => ({ ...p, academicGroupId: '' }));
+                            }}
                             className={fieldInputClass(Boolean(loadErrors.academicGroupId))}
                           >
                             <option value="">Selecciona grupo...</option>
@@ -1640,9 +2019,10 @@ export function AcademicCurriculumManager({
                         <FormField label="Asignatura" required error={loadErrors.subjectId}>
                           <select
                             value={loadForm.subjectId}
-                            onChange={(e) =>
-                              handleLoadGroupOrSubjectChange(loadForm.academicGroupId, e.target.value)
-                            }
+                            onChange={(e) => {
+                              handleLoadGroupOrSubjectChange(loadForm.academicGroupId, e.target.value);
+                              setLoadErrors((p) => ({ ...p, subjectId: '' }));
+                            }}
                             className={fieldInputClass(Boolean(loadErrors.subjectId))}
                           >
                             <option value="">Selecciona asignatura...</option>
@@ -1658,148 +2038,46 @@ export function AcademicCurriculumManager({
                       </>
                     )}
 
-                    <FormField
-                      label="Horas Semanales"
-                      required
-                      error={loadErrors.weeklyHours}
-                      hint="Sugerido automáticamente desde la malla."
-                    >
-                      <input
-                        type="number"
-                        min={1}
-                        max={40}
-                        value={loadForm.weeklyHours}
-                        onChange={(e) =>
-                          setLoadForm({ ...loadForm, weeklyHours: Number(e.target.value) })
-                        }
-                        className={fieldInputClass(Boolean(loadErrors.weeklyHours))}
-                      />
-                    </FormField>
-                  </div>
-
-                  <div className="flex items-center justify-between">
-                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800">
+                    <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:col-span-2">
                       <input
                         type="checkbox"
                         checked={loadForm.isActive}
                         onChange={(e) => setLoadForm({ ...loadForm, isActive: e.target.checked })}
+                        className="mt-0.5 h-4 w-4"
                       />
-                      Asignación activa (habilita acceso ABAC-01)
+                      <span>
+                        <strong className="block text-slate-900">Asignación Activa (ABAC-01)</strong>
+                        <span className="mt-0.5 block text-slate-600">
+                          Autoriza al docente a consultar este grupo, registrar notas 5D y tomar asistencia.
+                        </span>
+                      </span>
                     </label>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowLoadForm(false)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        Cancelar
-                      </button>
-                      <button
-                        type="submit"
-                        className="inline-flex items-center gap-1 rounded-lg px-4 py-1.5 text-xs font-semibold text-white"
-                        style={{ backgroundColor: 'var(--brand-primary)' }}
-                      >
-                        <Save className="h-3.5 w-3.5" />
-                        Guardar Carga
-                      </button>
-                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingLoadId(null);
+                        setLoadView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <X className="h-4 w-4" />
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      <Save className="h-4 w-4" />
+                      {saving ? 'Guardando...' : editingLoadId ? 'Actualizar Carga' : 'Asignar Carga'}
+                    </button>
                   </div>
                 </form>
               )}
-
-              <DataTable
-                title="Carga Académica Docente"
-                exportFilename="carga_academica_docente"
-                schoolName={schoolName}
-                data={filteredAssignments}
-                getRowKey={(a) => a.id}
-                emptyMessage="No hay asignaciones de carga docente registradas para el filtro."
-                columns={[
-                  {
-                    key: 'teacher',
-                    header: 'Docente',
-                    render: (a) => (
-                      <div>
-                        <p className="font-semibold text-slate-900">
-                          {a.teacher.user.firstName} {a.teacher.user.lastName}
-                        </p>
-                        <p className="font-mono text-[11px] text-slate-500">{a.teacher.user.email}</p>
-                      </div>
-                    ),
-                    exportValue: (a) => `${a.teacher.user.firstName} ${a.teacher.user.lastName}`,
-                  },
-                  {
-                    key: 'group',
-                    header: 'Grupo / Sede / Jornada',
-                    render: (a) => (
-                      <div>
-                        <p className="font-semibold text-slate-900">
-                          {a.academicGroup.name} ({a.academicGroup.gradeLevel.name})
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          {a.academicGroup.campus.name} · {a.academicGroup.shift.name} ·{' '}
-                          {a.academicGroup.academicYear.yearCode}
-                        </p>
-                      </div>
-                    ),
-                    exportValue: (a) =>
-                      `${a.academicGroup.name} (${a.academicGroup.gradeLevel.name}) - ${a.academicGroup.campus.name}`,
-                  },
-                  {
-                    key: 'subject',
-                    header: 'Asignatura / Área',
-                    render: (a) => (
-                      <div>
-                        <p className="font-medium text-slate-900">{a.subject.name}</p>
-                        <p className="text-[11px] text-slate-500">{a.subject.area.name}</p>
-                      </div>
-                    ),
-                    exportValue: (a) => `${a.subject.name} (${a.subject.area.name})`,
-                  },
-                  {
-                    key: 'hours',
-                    header: 'Horas',
-                    render: (a) => <span className="font-mono font-bold">{a.weeklyHours} h</span>,
-                    exportValue: (a) => a.weeklyHours,
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Acciones',
-                    excludeFromExport: true,
-                    render: (a) => (
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingLoadId(a.id);
-                            setLoadForm({
-                              teacherId: a.teacherId,
-                              academicGroupId: a.academicGroupId,
-                              subjectId: a.subjectId,
-                              weeklyHours: a.weeklyHours,
-                              isActive: a.isActive,
-                            });
-                            setLoadErrors({});
-                            setShowLoadForm(true);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteLoad(a)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ),
-                  },
-                ]}
-              />
             </div>
           )}
         </>

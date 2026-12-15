@@ -4,10 +4,12 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
+  Briefcase,
   CheckCircle2,
   Contact,
   Eye,
   FileCheck2,
+  Hash,
   HeartPulse,
   Home,
   Link2,
@@ -132,6 +134,7 @@ export function EnrollmentsManager({
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<EnrollmentsTabKey>(initialTab);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
   const [years, setYears] = useState<AcademicYearItem[]>([]);
   const [groups, setGroups] = useState<AcademicGroupItem[]>([]);
@@ -140,21 +143,28 @@ export function EnrollmentsManager({
   const [enrollments, setEnrollments] = useState<EnrollmentItem[]>([]);
   const [causes, setCauses] = useState<WithdrawalCauseItem[]>([]);
 
+  // Vistas LIST / FORM estilo CampusesManager
+  const [enrollView, setEnrollView] = useState<'LIST' | 'FORM' | 'TRANSFER' | 'WITHDRAW' | 'SIMPADE'>('LIST');
+  const [studentView, setStudentView] = useState<'LIST' | 'FORM'>('LIST');
+  const [guardianView, setGuardianView] = useState<'LIST' | 'FORM'>('LIST');
+  const [guardianSubTab, setGuardianSubTab] = useState<'IDENTITY' | 'SIMPADE'>('IDENTITY');
+  const [causeView, setCauseView] = useState<'LIST' | 'FORM'>('LIST');
+
   // Filtros matrículas
   const [yearFilter, setYearFilter] = useState('');
   const [groupFilter, setGroupFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [riskFilter, setRiskFilter] = useState('');
 
-  // Form Nueva Matrícula
-  const [showEnrollForm, setShowEnrollForm] = useState(false);
+  // Form Matrícula (Crear / Editar)
+  const [editingEnrollment, setEditingEnrollment] = useState<EnrollmentItem | null>(null);
   const [enrollFormTab, setEnrollFormTab] = useState<'CORE' | 'SIMAT' | 'SIMPADE'>('CORE');
   const [enrollForm, setEnrollForm] = useState({
     studentId: '',
     academicYearId: '',
     academicGroupId: '',
     enrollmentCode: '',
-    status: 'MATRICULADO' as 'INSCRITO' | 'MATRICULADO',
+    status: 'MATRICULADO' as 'INSCRITO' | 'MATRICULADO' | 'GRADUADO' | 'PROMOVIDO',
     simatExternalId: '',
     isRepeating: false,
     isOverAge: false,
@@ -171,19 +181,20 @@ export function EnrollmentsManager({
   });
   const [enrollErrors, setEnrollErrors] = useState<FieldErrors>({});
 
-  // Panel Traslado
+  // Pestaña Traslado
   const [transferTarget, setTransferTarget] = useState<EnrollmentItem | null>(null);
   const [transferGroupId, setTransferGroupId] = useState('');
   const [transferReason, setTransferReason] = useState('');
+  const [transferErrors, setTransferErrors] = useState<FieldErrors>({});
 
-  // Panel Retiro SIMPADE
+  // Pestaña Retiro SIMPADE
   const [withdrawTarget, setWithdrawTarget] = useState<EnrollmentItem | null>(null);
   const [withdrawCauseId, setWithdrawCauseId] = useState('');
   const [withdrawDate, setWithdrawDate] = useState(new Date().toISOString().slice(0, 10));
   const [withdrawNotes, setWithdrawNotes] = useState('');
   const [withdrawErrors, setWithdrawErrors] = useState<FieldErrors>({});
 
-  // Panel Perfil SIMPADE (incl. descifrado auditado AES-256-GCM)
+  // Pestaña Perfil SIMPADE (incl. descifrado auditado AES-256-GCM)
   const [simpadeTarget, setSimpadeTarget] = useState<EnrollmentItem | null>(null);
   const [simpadeForm, setSimpadeForm] = useState({
     housingType: '',
@@ -198,7 +209,6 @@ export function EnrollmentsManager({
   const [decryptedText, setDecryptedText] = useState<string | null>(null);
 
   // Form Estudiante (Ficha Integral SIMAT / Decreto 1421)
-  const [showStudentForm, setShowStudentForm] = useState(false);
   const [studentFormTab, setStudentFormTab] = useState<'ID' | 'RESIDENCE' | 'INCLUSION' | 'GUARDIANS'>('ID');
   const [editingStudent, setEditingStudent] = useState<StudentItem | null>(null);
   const [studentForm, setStudentForm] = useState(EMPTY_STUDENT_FORM);
@@ -212,18 +222,18 @@ export function EnrollmentsManager({
   const [linkCanPickUp, setLinkCanPickUp] = useState(true);
 
   // Form Acudiente
-  const [showGuardianForm, setShowGuardianForm] = useState(false);
   const [editingGuardianId, setEditingGuardianId] = useState<string | null>(null);
   const [guardianForm, setGuardianForm] = useState(EMPTY_GUARDIAN_FORM);
   const [guardianErrors, setGuardianErrors] = useState<FieldErrors>({});
 
   // Form Causa SIMPADE
-  const [showCauseForm, setShowCauseForm] = useState(false);
+  const [editingCauseId, setEditingCauseId] = useState<string | null>(null);
   const [causeForm, setCauseForm] = useState({
     simpadeCode: '',
     category: 'FAMILIAR',
     name: '',
     description: '',
+    isActive: true,
   });
   const [causeErrors, setCauseErrors] = useState<FieldErrors>({});
 
@@ -254,7 +264,6 @@ export function EnrollmentsManager({
         setYearFilter((prev) => prev || curYear.id);
       }
 
-      // Refrescar estudiante en edición si estaba abierto
       setEditingStudent((prev) => (prev ? stList.find((s) => s.id === prev.id) ?? null : null));
     } catch (err) {
       toast.error(
@@ -271,14 +280,21 @@ export function EnrollmentsManager({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
+  function scrollTopSmooth() {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
   // ---------------------------------------------------------------------------
-  // MATRÍCULAS (FOR UPDATE)
+  // MATRÍCULAS (CREAR / EDITAR / TRASLADAR / RETIRAR / SIMPADE)
   // ---------------------------------------------------------------------------
 
   function openNewEnrollment() {
     const curYear = years.find((y) => y.isCurrent) ?? years[0];
     const targetYearId = yearFilter || curYear?.id || '';
     const yearGroups = groups.filter((g) => g.isActive && (!targetYearId || g.academicYearId === targetYearId));
+    setEditingEnrollment(null);
     setEnrollForm({
       studentId: '',
       academicYearId: targetYearId,
@@ -301,11 +317,90 @@ export function EnrollmentsManager({
     });
     setEnrollErrors({});
     setEnrollFormTab('CORE');
-    setShowEnrollForm(true);
+    setEnrollView('FORM');
+    scrollTopSmooth();
+  }
+
+  function openEditEnrollment(e: EnrollmentItem) {
+    setEditingEnrollment(e);
+    setEnrollForm({
+      studentId: e.studentId,
+      academicYearId: e.academicYearId,
+      academicGroupId: e.academicGroupId,
+      enrollmentCode: e.enrollmentCode,
+      status:
+        e.status === 'RETIRADO'
+          ? 'MATRICULADO'
+          : (e.status as 'INSCRITO' | 'MATRICULADO' | 'GRADUADO' | 'PROMOVIDO'),
+      simatExternalId: e.simatExternalId ?? '',
+      isRepeating: e.isRepeating,
+      isOverAge: e.isOverAge,
+      receivesPae: e.receivesPae,
+      usesSchoolTransport: e.usesSchoolTransport,
+      previousInstitution: e.previousInstitution ?? '',
+      housingType: e.simpadeProfile?.housingType ?? '',
+      hasInternet:
+        e.simpadeProfile?.hasInternet === true
+          ? 'true'
+          : e.simpadeProfile?.hasInternet === false
+            ? 'false'
+            : '',
+      hasComputerOrTablet:
+        e.simpadeProfile?.hasComputerOrTablet === true
+          ? 'true'
+          : e.simpadeProfile?.hasComputerOrTablet === false
+            ? 'false'
+            : '',
+      commuteMinutes:
+        e.simpadeProfile?.commuteMinutes !== null && e.simpadeProfile?.commuteMinutes !== undefined
+          ? String(e.simpadeProfile.commuteMinutes)
+          : '',
+      householdSize:
+        e.simpadeProfile?.householdSize !== null && e.simpadeProfile?.householdSize !== undefined
+          ? String(e.simpadeProfile.householdSize)
+          : '',
+      priorAbsencesCount: e.simpadeProfile?.priorAbsencesCount ?? 0,
+      sensitiveNotes: '',
+    });
+    setEnrollErrors({});
+    setEnrollFormTab('SIMAT');
+    setEnrollView('FORM');
+    scrollTopSmooth();
   }
 
   async function submitEnrollment(e: FormEvent) {
     e.preventDefault();
+
+    if (editingEnrollment) {
+      setEnrollErrors({});
+      setSaving(true);
+      try {
+        await apiFetch(`/api/enrollments/${editingEnrollment.id}`, {
+          method: 'PATCH',
+          token,
+          body: {
+            ...(editingEnrollment.status !== 'RETIRADO' ? { status: enrollForm.status } : {}),
+            simatExternalId: enrollForm.simatExternalId.trim() || null,
+            isRepeating: enrollForm.isRepeating,
+            isOverAge: enrollForm.isOverAge,
+            receivesPae: enrollForm.receivesPae,
+            usesSchoolTransport: enrollForm.usesSchoolTransport,
+            previousInstitution: enrollForm.previousInstitution.trim() || null,
+          },
+        });
+        toast.success('Matrícula actualizada', `${editingEnrollment.enrollmentCode} fue guardada.`);
+        await loadAll();
+        setEditingEnrollment(null);
+        setEnrollView('LIST');
+      } catch (err) {
+        setEnrollErrors(extractFieldErrors(err));
+        toast.error('Error actualizando matrícula', err instanceof Error ? err.message : '');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     const errs: FieldErrors = {};
     if (!enrollForm.studentId) errs.studentId = 'Selecciona un estudiante.';
     if (!enrollForm.academicYearId) errs.academicYearId = 'Selecciona un año lectivo.';
@@ -313,7 +408,7 @@ export function EnrollmentsManager({
     if (Object.keys(errs).length > 0) {
       setEnrollErrors(errs);
       setEnrollFormTab('CORE');
-      toast.warning('Revisa los datos de matrícula');
+      toast.warning('Revisa los campos marcados', 'Corrige los errores antes de matricular.');
       return;
     }
 
@@ -321,8 +416,10 @@ export function EnrollmentsManager({
       studentId: enrollForm.studentId,
       academicYearId: enrollForm.academicYearId,
       academicGroupId: enrollForm.academicGroupId,
-      ...(enrollForm.enrollmentCode.trim() ? { enrollmentCode: enrollForm.enrollmentCode.trim().toUpperCase() } : {}),
-      status: enrollForm.status,
+      ...(enrollForm.enrollmentCode.trim()
+        ? { enrollmentCode: enrollForm.enrollmentCode.trim().toUpperCase() }
+        : {}),
+      status: enrollForm.status === 'INSCRITO' ? 'INSCRITO' : 'MATRICULADO',
       simatExternalId: enrollForm.simatExternalId.trim() || null,
       isRepeating: enrollForm.isRepeating,
       isOverAge: enrollForm.isOverAge,
@@ -341,6 +438,8 @@ export function EnrollmentsManager({
       },
     };
 
+    setEnrollErrors({});
+    setSaving(true);
     try {
       const created = await apiFetch<{ enrollmentCode: string; simpadeProfile?: { riskLevel: string } }>(
         '/api/enrollments',
@@ -350,17 +449,34 @@ export function EnrollmentsManager({
         'Matrícula registrada (FOR UPDATE)',
         `Código ${created.enrollmentCode} · Riesgo SIMPADE: ${created.simpadeProfile?.riskLevel ?? 'LOW'}`,
       );
-      setShowEnrollForm(false);
       await loadAll();
+      setEnrollView('LIST');
     } catch (err) {
       setEnrollErrors(extractFieldErrors(err));
       toast.error('No se pudo matricular al estudiante', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
+  }
+
+  function openTransferTab(enr: EnrollmentItem) {
+    setTransferTarget(enr);
+    setTransferGroupId('');
+    setTransferReason('');
+    setTransferErrors({});
+    setEnrollView('TRANSFER');
+    scrollTopSmooth();
   }
 
   async function submitTransfer(e: FormEvent) {
     e.preventDefault();
-    if (!transferTarget || !transferGroupId) return;
+    if (!transferTarget) return;
+    if (!transferGroupId) {
+      setTransferErrors({ targetAcademicGroupId: 'Debes seleccionar el grupo destino.' });
+      return;
+    }
+    setTransferErrors({});
+    setSaving(true);
     try {
       await apiFetch(`/api/enrollments/${transferTarget.id}/transfer`, {
         method: 'PATCH',
@@ -374,12 +490,25 @@ export function EnrollmentsManager({
         'Traslado atómico completado',
         `${transferTarget.student.fullName} fue reasignado con control FOR UPDATE.`,
       );
-      setTransferTarget(null);
-      setTransferReason('');
       await loadAll();
+      setTransferTarget(null);
+      setEnrollView('LIST');
     } catch (err) {
+      setTransferErrors(extractFieldErrors(err));
       toast.error('No se pudo realizar el traslado', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
+  }
+
+  function openWithdrawTab(enr: EnrollmentItem) {
+    setWithdrawTarget(enr);
+    setWithdrawCauseId(causes.find((c) => c.isActive)?.id ?? '');
+    setWithdrawDate(new Date().toISOString().slice(0, 10));
+    setWithdrawNotes('');
+    setWithdrawErrors({});
+    setEnrollView('WITHDRAW');
+    scrollTopSmooth();
   }
 
   async function submitWithdraw(e: FormEvent) {
@@ -389,6 +518,8 @@ export function EnrollmentsManager({
       setWithdrawErrors({ withdrawalCauseId: 'Debes seleccionar una causa de retiro SIMPADE.' });
       return;
     }
+    setWithdrawErrors({});
+    setSaving(true);
     try {
       await apiFetch(`/api/enrollments/${withdrawTarget.id}/withdraw`, {
         method: 'PATCH',
@@ -403,16 +534,18 @@ export function EnrollmentsManager({
         'Retiro SIMPADE registrado',
         `${withdrawTarget.student.fullName} pasó a estado RETIRADO y el cupo fue liberado.`,
       );
-      setWithdrawTarget(null);
-      setWithdrawNotes('');
       await loadAll();
+      setWithdrawTarget(null);
+      setEnrollView('LIST');
     } catch (err) {
       setWithdrawErrors(extractFieldErrors(err));
       toast.error('Error registrando retiro', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
-  function openSimpadePanel(enr: EnrollmentItem) {
+  function openSimpadeTab(enr: EnrollmentItem) {
     setSimpadeTarget(enr);
     setDecryptedText(null);
     setDecryptJustification('');
@@ -427,11 +560,14 @@ export function EnrollmentsManager({
       priorAbsencesCount: sp?.priorAbsencesCount ?? 0,
       sensitiveNotes: '',
     });
+    setEnrollView('SIMPADE');
+    scrollTopSmooth();
   }
 
   async function submitSimpade(e: FormEvent) {
     e.preventDefault();
     if (!simpadeTarget) return;
+    setSaving(true);
     try {
       const updated = await apiFetch<{ riskLevel: string; riskScore: number }>(
         `/api/enrollments/${simpadeTarget.id}/simpade`,
@@ -456,10 +592,13 @@ export function EnrollmentsManager({
         'Perfil SIMPADE actualizado',
         `Riesgo recalculado: ${updated.riskLevel} (${updated.riskScore}/100).`,
       );
-      setSimpadeTarget(null);
       await loadAll();
+      setSimpadeTarget(null);
+      setEnrollView('LIST');
     } catch (err) {
       toast.error('Error guardando perfil SIMPADE', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -497,7 +636,8 @@ export function EnrollmentsManager({
     setStudentForm(EMPTY_STUDENT_FORM);
     setStudentErrors({});
     setStudentFormTab('ID');
-    setShowStudentForm(true);
+    setStudentView('FORM');
+    scrollTopSmooth();
   }
 
   function openEditStudent(s: StudentItem) {
@@ -532,7 +672,8 @@ export function EnrollmentsManager({
     });
     setStudentErrors({});
     setStudentFormTab('ID');
-    setShowStudentForm(true);
+    setStudentView('FORM');
+    scrollTopSmooth();
   }
 
   async function submitStudent(e: FormEvent) {
@@ -545,7 +686,7 @@ export function EnrollmentsManager({
     if (Object.keys(errs).length > 0) {
       setStudentErrors(errs);
       setStudentFormTab('ID');
-      toast.warning('Revisa los campos obligatorios de la ficha');
+      toast.warning('Revisa los campos marcados', 'Corrige los errores antes de guardar la ficha.');
       return;
     }
 
@@ -580,6 +721,8 @@ export function EnrollmentsManager({
       hasPiar: studentForm.hasPiar,
     };
 
+    setStudentErrors({});
+    setSaving(true);
     try {
       if (editingStudent) {
         await apiFetch(`/api/students/${editingStudent.id}`, {
@@ -599,11 +742,14 @@ export function EnrollmentsManager({
           `Código ${created.studentCode} · Ya puedes vincular acudientes y matricularlo.`,
         );
       }
-      setShowStudentForm(false);
       await loadAll();
+      setEditingStudent(null);
+      setStudentView('LIST');
     } catch (err) {
       setStudentErrors(extractFieldErrors(err));
       toast.error('Error guardando estudiante', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -655,8 +801,36 @@ export function EnrollmentsManager({
   }
 
   // ---------------------------------------------------------------------------
-  // ACUDIENTES Y CAUSAS SIMPADE
+  // ACUDIENTES
   // ---------------------------------------------------------------------------
+
+  function openNewGuardian() {
+    setEditingGuardianId(null);
+    setGuardianForm(EMPTY_GUARDIAN_FORM);
+    setGuardianErrors({});
+    setGuardianSubTab('IDENTITY');
+    setGuardianView('FORM');
+    scrollTopSmooth();
+  }
+
+  function openEditGuardian(g: GuardianItem) {
+    setEditingGuardianId(g.id);
+    setGuardianForm({
+      documentType: g.documentType,
+      documentNumber: g.documentNumber,
+      firstName: g.firstName,
+      lastName: g.lastName,
+      email: g.email ?? '',
+      phone: g.phone ?? '',
+      address: g.address ?? '',
+      educationLevel: g.educationLevel ?? '',
+      occupation: g.occupation ?? '',
+    });
+    setGuardianErrors({});
+    setGuardianSubTab('IDENTITY');
+    setGuardianView('FORM');
+    scrollTopSmooth();
+  }
 
   async function submitGuardian(e: FormEvent) {
     e.preventDefault();
@@ -664,8 +838,13 @@ export function EnrollmentsManager({
     if (guardianForm.documentNumber.trim().length < 4) errs.documentNumber = 'Mínimo 4 caracteres.';
     if (guardianForm.firstName.trim().length < 2) errs.firstName = 'Nombre obligatorio.';
     if (guardianForm.lastName.trim().length < 2) errs.lastName = 'Apellido obligatorio.';
+    if (guardianForm.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guardianForm.email.trim())) {
+      errs.email = 'Correo electrónico inválido.';
+    }
     if (Object.keys(errs).length > 0) {
       setGuardianErrors(errs);
+      setGuardianSubTab('IDENTITY');
+      toast.warning('Revisa los campos marcados');
       return;
     }
 
@@ -681,6 +860,8 @@ export function EnrollmentsManager({
       occupation: guardianForm.occupation.trim() || null,
     };
 
+    setGuardianErrors({});
+    setSaving(true);
     try {
       if (editingGuardianId) {
         await apiFetch(`/api/guardians/${editingGuardianId}`, {
@@ -688,16 +869,19 @@ export function EnrollmentsManager({
           token,
           body: payload,
         });
-        toast.success('Acudiente actualizado');
+        toast.success('Acudiente actualizado', `${payload.firstName} ${payload.lastName}`);
       } else {
         await apiFetch('/api/guardians', { method: 'POST', token, body: payload });
         toast.success('Acudiente creado', `${payload.firstName} ${payload.lastName}`);
       }
-      setShowGuardianForm(false);
       await loadAll();
+      setEditingGuardianId(null);
+      setGuardianView('LIST');
     } catch (err) {
       setGuardianErrors(extractFieldErrors(err));
       toast.error('Error guardando acudiente', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -711,6 +895,32 @@ export function EnrollmentsManager({
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // CAUSAS DE RETIRO SIMPADE
+  // ---------------------------------------------------------------------------
+
+  function openNewCause() {
+    setEditingCauseId(null);
+    setCauseForm({ simpadeCode: '', category: 'FAMILIAR', name: '', description: '', isActive: true });
+    setCauseErrors({});
+    setCauseView('FORM');
+    scrollTopSmooth();
+  }
+
+  function openEditCause(c: WithdrawalCauseItem) {
+    setEditingCauseId(c.id);
+    setCauseForm({
+      simpadeCode: c.simpadeCode,
+      category: c.category,
+      name: c.name,
+      description: c.description ?? '',
+      isActive: c.isActive,
+    });
+    setCauseErrors({});
+    setCauseView('FORM');
+    scrollTopSmooth();
+  }
+
   async function submitCause(e: FormEvent) {
     e.preventDefault();
     const errs: FieldErrors = {};
@@ -720,24 +930,41 @@ export function EnrollmentsManager({
       setCauseErrors(errs);
       return;
     }
+
+    const payload = {
+      simpadeCode: causeForm.simpadeCode.trim().toUpperCase(),
+      category: causeForm.category.trim().toUpperCase(),
+      name: causeForm.name.trim(),
+      description: causeForm.description.trim() || null,
+      isActive: causeForm.isActive,
+    };
+
+    setCauseErrors({});
+    setSaving(true);
     try {
-      await apiFetch('/api/enrollments/withdrawal-causes', {
-        method: 'POST',
-        token,
-        body: {
-          simpadeCode: causeForm.simpadeCode.trim().toUpperCase(),
-          category: causeForm.category.trim().toUpperCase(),
-          name: causeForm.name.trim(),
-          description: causeForm.description.trim() || null,
-        },
-      });
-      toast.success('Causa SIMPADE agregada');
-      setShowCauseForm(false);
-      setCauseForm({ simpadeCode: '', category: 'FAMILIAR', name: '', description: '' });
+      if (editingCauseId) {
+        await apiFetch(`/api/enrollments/withdrawal-causes/${editingCauseId}`, {
+          method: 'PATCH',
+          token,
+          body: payload,
+        });
+        toast.success('Causa SIMPADE actualizada', payload.simpadeCode);
+      } else {
+        await apiFetch('/api/enrollments/withdrawal-causes', {
+          method: 'POST',
+          token,
+          body: payload,
+        });
+        toast.success('Causa SIMPADE agregada', payload.simpadeCode);
+      }
       await loadAll();
+      setEditingCauseId(null);
+      setCauseView('LIST');
     } catch (err) {
       setCauseErrors(extractFieldErrors(err));
-      toast.error('Error creando causa SIMPADE', err instanceof Error ? err.message : '');
+      toast.error('Error guardando causa SIMPADE', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -759,16 +986,34 @@ export function EnrollmentsManager({
 
   const selectedEnrollGroup = groups.find((g) => g.id === enrollForm.academicGroupId);
 
+  const primaryActionButton = (() => {
+    if (activeTab === 'ENROLLMENTS') return { label: 'Nueva Matrícula', onClick: openNewEnrollment };
+    if (activeTab === 'STUDENTS') return { label: 'Nuevo Estudiante', onClick: openNewStudent };
+    if (activeTab === 'GUARDIANS') return { label: 'Nuevo Acudiente', onClick: openNewGuardian };
+    return { label: 'Nueva Causa SIMPADE', onClick: openNewCause };
+  })();
+
   return (
     <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-      <div>
-        <h1 className="text-lg font-bold text-slate-900">
-          Estudiantes y Matrículas (Ficha Integral SIMAT / SIMPADE)
-        </h1>
-        <p className="text-xs text-slate-500">
-          Gestiona la ficha integral estudiantil (Decreto 1421), acudientes, matrículas con bloqueo de cupos (
-          <code>SELECT ... FOR UPDATE</code>), retiros tipificados y alertas tempranas SIMPADE con cifrado AES-256-GCM.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-lg font-bold text-slate-900">
+            Estudiantes y Matrículas (Ficha Integral SIMAT / SIMPADE)
+          </h1>
+          <p className="text-xs text-slate-500">
+            Gestiona la ficha integral estudiantil (Decreto 1421), acudientes, matrículas con bloqueo de cupos (
+            <code>SELECT ... FOR UPDATE</code>), retiros tipificados y alertas tempranas SIMPADE con cifrado AES-256-GCM.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={primaryActionButton.onClick}
+          className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
+          style={{ backgroundColor: 'var(--brand-primary)' }}
+        >
+          <Plus className="h-4 w-4" />
+          {primaryActionButton.label}
+        </button>
       </div>
 
       <FormTabs
@@ -791,147 +1036,338 @@ export function EnrollmentsManager({
           {/* TAB 1: MATRÍCULAS */}
           {activeTab === 'ENROLLMENTS' && (
             <div className="space-y-5">
-              {/* KPIs */}
-              <div className="grid gap-3 sm:grid-cols-4">
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
-                  <p className="text-[11px] font-semibold uppercase text-emerald-700">Matriculados</p>
-                  <p className="mt-1 text-xl font-bold text-emerald-900">{activeEnrolledCount}</p>
-                </div>
-                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3">
-                  <p className="text-[11px] font-semibold uppercase text-blue-700">Inscritos</p>
-                  <p className="mt-1 text-xl font-bold text-blue-900">{inscritoCount}</p>
-                </div>
-                <div className="rounded-xl border border-red-200 bg-red-50/70 p-3">
-                  <p className="text-[11px] font-semibold uppercase text-red-700">Retirados (SIMPADE)</p>
-                  <p className="mt-1 text-xl font-bold text-red-900">{withdrawnCount}</p>
-                </div>
-                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
-                  <p className="text-[11px] font-semibold uppercase text-amber-800">Riesgo Alto / Crítico</p>
-                  <p className="mt-1 text-xl font-bold text-amber-950">{highRiskCount}</p>
-                </div>
-              </div>
+              <FormTabs
+                activeTab={enrollView}
+                onChange={(id) => setEnrollView(id as typeof enrollView)}
+                tabs={[
+                  {
+                    id: 'LIST',
+                    label: 'Directorio de Matrículas',
+                    icon: FileCheck2,
+                    badgeCount: filteredEnrollments.length,
+                  },
+                  {
+                    id: 'FORM',
+                    label: editingEnrollment
+                      ? `Editando: ${editingEnrollment.enrollmentCode}`
+                      : 'Registrar Nueva Matrícula',
+                    icon: editingEnrollment ? Pencil : UserPlus,
+                    hasError: Object.values(enrollErrors).some(Boolean),
+                  },
+                  ...(transferTarget
+                    ? [
+                        {
+                          id: 'TRANSFER',
+                          label: `Trasladar: ${transferTarget.student.firstName} ${transferTarget.student.lastName}`,
+                          icon: ArrowRightLeft,
+                          hasError: Object.values(transferErrors).some(Boolean),
+                        },
+                      ]
+                    : []),
+                  ...(withdrawTarget
+                    ? [
+                        {
+                          id: 'WITHDRAW',
+                          label: `Retiro SIMPADE: ${withdrawTarget.enrollmentCode}`,
+                          icon: UserMinus,
+                          hasError: Object.values(withdrawErrors).some(Boolean),
+                        },
+                      ]
+                    : []),
+                  ...(simpadeTarget
+                    ? [
+                        {
+                          id: 'SIMPADE',
+                          label: `Perfil SIMPADE: ${simpadeTarget.student.firstName} ${simpadeTarget.student.lastName}`,
+                          icon: ShieldAlert,
+                        },
+                      ]
+                    : []),
+                ]}
+              />
 
-              {/* Filtros + Botón Matricular */}
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <div className="flex flex-wrap gap-3">
-                  <FormField label="Año Lectivo">
-                    <select
-                      value={yearFilter}
-                      onChange={(e) => {
-                        setYearFilter(e.target.value);
-                        setGroupFilter('');
-                      }}
-                      className={fieldInputClass(false)}
-                    >
-                      <option value="">Todos</option>
-                      {years.map((y) => (
-                        <option key={y.id} value={y.id}>
-                          {y.yearCode} — {y.name}
-                        </option>
-                      ))}
-                    </select>
-                  </FormField>
-                  <FormField label="Grupo">
-                    <select
-                      value={groupFilter}
-                      onChange={(e) => setGroupFilter(e.target.value)}
-                      className={fieldInputClass(false)}
-                    >
-                      <option value="">Todos</option>
-                      {groups
-                        .filter((g) => !yearFilter || g.academicYearId === yearFilter)
-                        .map((g) => (
-                          <option key={g.id} value={g.id}>
-                            {g.name} ({g.enrolledCount}/{g.maxCapacity})
+              {enrollView === 'LIST' && (
+                <div className="space-y-5">
+                  <div className="grid gap-3 sm:grid-cols-4">
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
+                      <p className="text-[11px] font-semibold uppercase text-emerald-700">Matriculados</p>
+                      <p className="mt-1 text-xl font-bold text-emerald-900">{activeEnrolledCount}</p>
+                    </div>
+                    <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3">
+                      <p className="text-[11px] font-semibold uppercase text-blue-700">Inscritos</p>
+                      <p className="mt-1 text-xl font-bold text-blue-900">{inscritoCount}</p>
+                    </div>
+                    <div className="rounded-xl border border-red-200 bg-red-50/70 p-3">
+                      <p className="text-[11px] font-semibold uppercase text-red-700">Retirados (SIMPADE)</p>
+                      <p className="mt-1 text-xl font-bold text-red-900">{withdrawnCount}</p>
+                    </div>
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+                      <p className="text-[11px] font-semibold uppercase text-amber-800">Riesgo Alto / Crítico</p>
+                      <p className="mt-1 text-xl font-bold text-amber-950">{highRiskCount}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-3">
+                    <FormField label="Año Lectivo">
+                      <select
+                        value={yearFilter}
+                        onChange={(e) => {
+                          setYearFilter(e.target.value);
+                          setGroupFilter('');
+                        }}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todos</option>
+                        {years.map((y) => (
+                          <option key={y.id} value={y.id}>
+                            {y.yearCode} — {y.name}
                           </option>
                         ))}
-                    </select>
-                  </FormField>
-                  <FormField label="Estado">
-                    <select
-                      value={statusFilter}
-                      onChange={(e) => setStatusFilter(e.target.value)}
-                      className={fieldInputClass(false)}
-                    >
-                      <option value="">Todos</option>
-                      <option value="MATRICULADO">Matriculado</option>
-                      <option value="INSCRITO">Inscrito</option>
-                      <option value="RETIRADO">Retirado</option>
-                      <option value="PROMOVIDO">Promovido</option>
-                      <option value="GRADUADO">Graduado</option>
-                    </select>
-                  </FormField>
-                  <FormField label="Riesgo SIMPADE">
-                    <select
-                      value={riskFilter}
-                      onChange={(e) => setRiskFilter(e.target.value)}
-                      className={fieldInputClass(false)}
-                    >
-                      <option value="">Todos</option>
-                      <option value="LOW">Bajo</option>
-                      <option value="MEDIUM">Medio</option>
-                      <option value="HIGH">Alto</option>
-                      <option value="CRITICAL">Crítico</option>
-                    </select>
-                  </FormField>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={openNewEnrollment}
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <UserPlus className="h-4 w-4" />
-                  Nueva Matrícula
-                </button>
-              </div>
-
-              {/* Formulario Nueva Matrícula con pestañas */}
-              {showEnrollForm && (
-                <form
-                  noValidate
-                  onSubmit={submitEnrollment}
-                  className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-                >
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Registrar Nueva Matrícula (con control de cupos FOR UPDATE)
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setShowEnrollForm(false)}
-                      className="rounded-lg p-1 text-slate-500 hover:bg-slate-200"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
+                      </select>
+                    </FormField>
+                    <FormField label="Grupo">
+                      <select
+                        value={groupFilter}
+                        onChange={(e) => setGroupFilter(e.target.value)}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todos</option>
+                        {groups
+                          .filter((g) => !yearFilter || g.academicYearId === yearFilter)
+                          .map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.name} ({g.enrolledCount}/{g.maxCapacity})
+                            </option>
+                          ))}
+                      </select>
+                    </FormField>
+                    <FormField label="Estado">
+                      <select
+                        value={statusFilter}
+                        onChange={(e) => setStatusFilter(e.target.value)}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todos</option>
+                        <option value="MATRICULADO">Matriculado</option>
+                        <option value="INSCRITO">Inscrito</option>
+                        <option value="RETIRADO">Retirado</option>
+                        <option value="PROMOVIDO">Promovido</option>
+                        <option value="GRADUADO">Graduado</option>
+                      </select>
+                    </FormField>
+                    <FormField label="Riesgo SIMPADE">
+                      <select
+                        value={riskFilter}
+                        onChange={(e) => setRiskFilter(e.target.value)}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todos</option>
+                        <option value="LOW">Bajo</option>
+                        <option value="MEDIUM">Medio</option>
+                        <option value="HIGH">Alto</option>
+                        <option value="CRITICAL">Crítico</option>
+                      </select>
+                    </FormField>
                   </div>
+
+                  <DataTable
+                    title="Matrículas Escolares (SIMAT / SIMPADE)"
+                    exportFilename="matriculas_escolares"
+                    schoolName={schoolName}
+                    data={filteredEnrollments}
+                    getRowKey={(e) => e.id}
+                    searchPlaceholder="Buscar por matrícula, estudiante, documento, grupo o sede..."
+                    emptyMessage="No hay matrículas registradas para los filtros seleccionados."
+                    columns={[
+                      {
+                        key: 'code',
+                        header: 'Matrícula / Año',
+                        render: (e) => (
+                          <div>
+                            <p className="font-mono font-bold text-slate-900">{e.enrollmentCode}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {e.academicYear.yearCode} · {toDateInput(e.enrolledAt)}
+                            </p>
+                          </div>
+                        ),
+                        exportValue: (e) => `${e.enrollmentCode} (${e.academicYear.yearCode})`,
+                      },
+                      {
+                        key: 'student',
+                        header: 'Estudiante',
+                        render: (e) => (
+                          <div>
+                            <p className="font-semibold text-slate-900">{e.student.fullName}</p>
+                            <p className="font-mono text-[11px] text-slate-500">
+                              {e.student.documentType} {e.student.documentNumber} · {e.student.studentCode}
+                            </p>
+                          </div>
+                        ),
+                        exportValue: (e) =>
+                          `${e.student.fullName} (${e.student.documentType} ${e.student.documentNumber})`,
+                      },
+                      {
+                        key: 'group',
+                        header: 'Grupo / Sede',
+                        render: (e) => (
+                          <div>
+                            <p className="font-medium text-slate-900">
+                              {e.academicGroup.name} ({e.academicGroup.gradeLevel.name})
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {e.academicGroup.campus.name} · {e.academicGroup.shift.name}
+                            </p>
+                          </div>
+                        ),
+                        exportValue: (e) =>
+                          `${e.academicGroup.name} - ${e.academicGroup.gradeLevel.name} (${e.academicGroup.campus.name})`,
+                      },
+                      {
+                        key: 'status',
+                        header: 'Estado',
+                        render: (e) => (
+                          <div>
+                            <span
+                              className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                ENROLLMENT_STATUS_BADGE[e.status] ?? 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {e.status}
+                            </span>
+                            {e.withdrawalCause && (
+                              <p className="mt-0.5 text-[10px] text-red-700">
+                                {e.withdrawalCause.simpadeCode}: {e.withdrawalCause.name}
+                              </p>
+                            )}
+                          </div>
+                        ),
+                        exportValue: (e) =>
+                          e.withdrawalCause ? `${e.status} (${e.withdrawalCause.simpadeCode})` : e.status,
+                      },
+                      {
+                        key: 'simpade',
+                        header: 'Riesgo SIMPADE',
+                        render: (e) =>
+                          e.simpadeProfile ? (
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  RISK_BADGE[e.simpadeProfile.riskLevel] ?? 'bg-slate-200'
+                                }`}
+                              >
+                                {e.simpadeProfile.riskLevel} ({e.simpadeProfile.riskScore})
+                              </span>
+                              {e.simpadeProfile.hasSensitiveNotes && (
+                                <span title="Tiene notas sociofamiliares cifradas AES-256-GCM">
+                                  <Lock className="h-3.5 w-3.5 text-amber-600" />
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          ),
+                        exportValue: (e) =>
+                          e.simpadeProfile
+                            ? `${e.simpadeProfile.riskLevel} (${e.simpadeProfile.riskScore}/100)`
+                            : '',
+                      },
+                      {
+                        key: 'actions',
+                        header: 'Acciones',
+                        excludeFromExport: true,
+                        render: (e) => (
+                          <div className="flex flex-wrap gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openEditEnrollment(e)}
+                              title="Editar variables SIMAT / estado"
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openSimpadeTab(e)}
+                              title="Gestionar Perfil SIMPADE"
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                            >
+                              <ShieldAlert className="h-3 w-3" />
+                              SIMPADE
+                            </button>
+                            {(e.status === 'MATRICULADO' || e.status === 'INSCRITO') && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openTransferTab(e)}
+                                  title="Trasladar de grupo (FOR UPDATE)"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+                                >
+                                  <ArrowRightLeft className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openWithdrawTab(e)}
+                                  title="Registrar retiro oficial SIMPADE"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                                >
+                                  <UserMinus className="h-3 w-3" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        ),
+                      },
+                    ]}
+                  />
+                </div>
+              )}
+
+              {enrollView === 'FORM' && (
+                <form noValidate onSubmit={submitEnrollment} className="space-y-5">
+                  {editingEnrollment && (
+                    <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-blue-950">
+                      <strong>Matrícula {editingEnrollment.enrollmentCode}:</strong>{' '}
+                      {editingEnrollment.student.fullName} · {editingEnrollment.academicGroup.name} (
+                      {editingEnrollment.academicYear.yearCode}). Para cambiar de grupo usa la acción{' '}
+                      <strong>Trasladar</strong> y para retiros usa <strong>Retiro SIMPADE</strong>.
+                    </div>
+                  )}
 
                   <FormTabs
                     activeTab={enrollFormTab}
                     onChange={(t) => setEnrollFormTab(t as 'CORE' | 'SIMAT' | 'SIMPADE')}
                     tabs={[
-                      {
-                        id: 'CORE',
-                        label: 'Estudiante y Grupo',
-                        icon: FileCheck2,
-                        hasError: Boolean(
-                          enrollErrors.studentId ||
-                            enrollErrors.academicYearId ||
-                            enrollErrors.academicGroupId,
-                        ),
-                      },
-                      { id: 'SIMAT', label: 'Variables SIMAT', icon: CheckCircle2 },
-                      { id: 'SIMPADE', label: 'Factores SIMPADE (Cifrado)', icon: ShieldAlert },
+                      ...(!editingEnrollment
+                        ? [
+                            {
+                              id: 'CORE',
+                              label: 'Estudiante y Grupo',
+                              icon: FileCheck2,
+                              hasError: Boolean(
+                                enrollErrors.studentId ||
+                                  enrollErrors.academicYearId ||
+                                  enrollErrors.academicGroupId,
+                              ),
+                            },
+                          ]
+                        : []),
+                      { id: 'SIMAT', label: 'Estado y Variables SIMAT', icon: CheckCircle2 },
+                      ...(!editingEnrollment
+                        ? [{ id: 'SIMPADE', label: 'Factores SIMPADE (Cifrado)', icon: ShieldAlert }]
+                        : []),
                     ]}
                   />
 
-                  {enrollFormTab === 'CORE' && (
+                  {!editingEnrollment && enrollFormTab === 'CORE' && (
                     <div className="grid gap-4 sm:grid-cols-2">
                       <FormField label="Estudiante" required error={enrollErrors.studentId}>
                         <select
                           value={enrollForm.studentId}
-                          onChange={(e) => setEnrollForm({ ...enrollForm, studentId: e.target.value })}
+                          onChange={(e) => {
+                            setEnrollForm({ ...enrollForm, studentId: e.target.value });
+                            setEnrollErrors((p) => ({ ...p, studentId: '' }));
+                          }}
                           className={fieldInputClass(Boolean(enrollErrors.studentId))}
                         >
                           <option value="">Selecciona estudiante...</option>
@@ -946,13 +1382,14 @@ export function EnrollmentsManager({
                       <FormField label="Año Lectivo" required error={enrollErrors.academicYearId}>
                         <select
                           value={enrollForm.academicYearId}
-                          onChange={(e) =>
+                          onChange={(e) => {
                             setEnrollForm({
                               ...enrollForm,
                               academicYearId: e.target.value,
                               academicGroupId: '',
-                            })
-                          }
+                            });
+                            setEnrollErrors((p) => ({ ...p, academicYearId: '' }));
+                          }}
                           className={fieldInputClass(Boolean(enrollErrors.academicYearId))}
                         >
                           <option value="">Selecciona año...</option>
@@ -980,9 +1417,10 @@ export function EnrollmentsManager({
                       >
                         <select
                           value={enrollForm.academicGroupId}
-                          onChange={(e) =>
-                            setEnrollForm({ ...enrollForm, academicGroupId: e.target.value })
-                          }
+                          onChange={(e) => {
+                            setEnrollForm({ ...enrollForm, academicGroupId: e.target.value });
+                            setEnrollErrors((p) => ({ ...p, academicGroupId: '' }));
+                          }}
                           className={fieldInputClass(Boolean(enrollErrors.academicGroupId))}
                         >
                           <option value="">Selecciona grupo...</option>
@@ -1037,6 +1475,26 @@ export function EnrollmentsManager({
 
                   {enrollFormTab === 'SIMAT' && (
                     <div className="grid gap-4 sm:grid-cols-2">
+                      {editingEnrollment && editingEnrollment.status !== 'RETIRADO' && (
+                        <FormField label="Estado de la Matrícula" className="sm:col-span-2">
+                          <select
+                            value={enrollForm.status}
+                            onChange={(e) =>
+                              setEnrollForm({
+                                ...enrollForm,
+                                status: e.target.value as typeof enrollForm.status,
+                              })
+                            }
+                            className={fieldInputClass(false)}
+                          >
+                            <option value="INSCRITO">INSCRITO</option>
+                            <option value="MATRICULADO">MATRICULADO</option>
+                            <option value="PROMOVIDO">PROMOVIDO</option>
+                            <option value="GRADUADO">GRADUADO</option>
+                          </select>
+                        </FormField>
+                      )}
+
                       <FormField label="ID Externo SIMAT (opcional)">
                         <input
                           value={enrollForm.simatExternalId}
@@ -1047,6 +1505,7 @@ export function EnrollmentsManager({
                           className={fieldInputClass(false)}
                         />
                       </FormField>
+
                       <FormField label="Institución Educativa Anterior (opcional)">
                         <input
                           value={enrollForm.previousInstitution}
@@ -1057,38 +1516,51 @@ export function EnrollmentsManager({
                           className={fieldInputClass(false)}
                         />
                       </FormField>
-                      <div className="grid gap-2.5 sm:col-span-2 sm:grid-cols-2 lg:grid-cols-4 text-xs">
-                        <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5">
+
+                      <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2 text-xs">
+                        <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
                           <input
                             type="checkbox"
                             checked={enrollForm.isRepeating}
                             onChange={(e) =>
                               setEnrollForm({ ...enrollForm, isRepeating: e.target.checked })
                             }
+                            className="mt-0.5 h-4 w-4"
                           />
-                          Repitente (+20 pts SIMPADE)
+                          <span>
+                            <strong className="block text-slate-900">Estudiante Repitente</strong>
+                            <span className="text-slate-600">Suma +20 pts al indicador de riesgo SIMPADE.</span>
+                          </span>
                         </label>
-                        <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5">
+                        <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
                           <input
                             type="checkbox"
                             checked={enrollForm.isOverAge}
                             onChange={(e) =>
                               setEnrollForm({ ...enrollForm, isOverAge: e.target.checked })
                             }
+                            className="mt-0.5 h-4 w-4"
                           />
-                          Extraedad (+20 pts SIMPADE)
+                          <span>
+                            <strong className="block text-slate-900">Extraedad Escolar</strong>
+                            <span className="text-slate-600">Suma +20 pts al indicador de riesgo SIMPADE.</span>
+                          </span>
                         </label>
-                        <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5">
+                        <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
                           <input
                             type="checkbox"
                             checked={enrollForm.receivesPae}
                             onChange={(e) =>
                               setEnrollForm({ ...enrollForm, receivesPae: e.target.checked })
                             }
+                            className="mt-0.5 h-4 w-4"
                           />
-                          Beneficiario PAE
+                          <span>
+                            <strong className="block text-slate-900">Beneficiario PAE</strong>
+                            <span className="text-slate-600">Programa de Alimentación Escolar (estrategia permanencia).</span>
+                          </span>
                         </label>
-                        <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5">
+                        <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
                           <input
                             type="checkbox"
                             checked={enrollForm.usesSchoolTransport}
@@ -1098,14 +1570,18 @@ export function EnrollmentsManager({
                                 usesSchoolTransport: e.target.checked,
                               })
                             }
+                            className="mt-0.5 h-4 w-4"
                           />
-                          Transporte Escolar
+                          <span>
+                            <strong className="block text-slate-900">Usa Transporte Escolar</strong>
+                            <span className="text-slate-600">Variable de apoyo SIMAT / SIMPADE.</span>
+                          </span>
                         </label>
                       </div>
                     </div>
                   )}
 
-                  {enrollFormTab === 'SIMPADE' && (
+                  {!editingEnrollment && enrollFormTab === 'SIMPADE' && (
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                       <FormField label="Tipo de Vivienda">
                         <select
@@ -1214,53 +1690,56 @@ export function EnrollmentsManager({
                     </div>
                   )}
 
-                  <div className="flex justify-end gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
                     <button
                       type="button"
-                      onClick={() => setShowEnrollForm(false)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                      onClick={() => {
+                        setEditingEnrollment(null);
+                        setEnrollView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <X className="h-4 w-4" />
                       Cancelar
                     </button>
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold text-white"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
                       style={{ backgroundColor: 'var(--brand-primary)' }}
                     >
-                      <Save className="h-3.5 w-3.5" />
-                      Confirmar Matrícula
+                      <Save className="h-4 w-4" />
+                      {saving
+                        ? 'Guardando...'
+                        : editingEnrollment
+                          ? 'Actualizar Matrícula'
+                          : 'Confirmar Matrícula'}
                     </button>
                   </div>
                 </form>
               )}
 
-              {/* Panel Inline: Traslado de Grupo */}
-              {transferTarget && (
-                <form
-                  onSubmit={submitTransfer}
-                  className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/70 p-4"
-                >
-                  <div className="flex items-center justify-between">
-                    <h3 className="flex items-center gap-2 text-sm font-bold text-blue-950">
-                      <ArrowRightLeft className="h-4 w-4 text-blue-600" />
-                      Trasladar de Grupo — {transferTarget.student.fullName} (actual:{' '}
-                      {transferTarget.academicGroup.name})
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setTransferTarget(null)}
-                      className="rounded p-1 text-slate-600 hover:bg-blue-100"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
+              {enrollView === 'TRANSFER' && transferTarget && (
+                <form noValidate onSubmit={submitTransfer} className="space-y-5">
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-blue-950">
+                    <strong>Traslado atómico de grupo (doble SELECT ... FOR UPDATE):</strong>{' '}
+                    {transferTarget.student.fullName} — Grupo actual:{' '}
+                    <strong>{transferTarget.academicGroup.name}</strong> ({transferTarget.academicYear.yearCode}).
                   </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <FormField label="Grupo Destino (mismo año lectivo)" required>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <FormField
+                      label="Grupo Destino (mismo año lectivo)"
+                      required
+                      error={transferErrors.targetAcademicGroupId}
+                    >
                       <select
                         value={transferGroupId}
-                        onChange={(e) => setTransferGroupId(e.target.value)}
-                        className={fieldInputClass(false)}
+                        onChange={(e) => {
+                          setTransferGroupId(e.target.value);
+                          setTransferErrors({});
+                        }}
+                        className={fieldInputClass(Boolean(transferErrors.targetAcademicGroupId))}
                       >
                         <option value="">Selecciona grupo destino...</option>
                         {groups
@@ -1278,7 +1757,8 @@ export function EnrollmentsManager({
                           ))}
                       </select>
                     </FormField>
-                    <FormField label="Motivo del traslado (auditoría)">
+
+                    <FormField label="Motivo del Traslado (auditoría)">
                       <input
                         value={transferReason}
                         onChange={(e) => setTransferReason(e.target.value)}
@@ -1287,47 +1767,41 @@ export function EnrollmentsManager({
                       />
                     </FormField>
                   </div>
-                  <div className="flex justify-end gap-2">
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
                     <button
                       type="button"
-                      onClick={() => setTransferTarget(null)}
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                      onClick={() => {
+                        setTransferTarget(null);
+                        setEnrollView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
+                      <X className="h-4 w-4" />
                       Cancelar
                     </button>
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-800 disabled:opacity-50"
                     >
-                      <ArrowRightLeft className="h-3.5 w-3.5" />
-                      Ejecutar Traslado Atómico
+                      <ArrowRightLeft className="h-4 w-4" />
+                      {saving ? 'Trasladando...' : 'Ejecutar Traslado Atómico'}
                     </button>
                   </div>
                 </form>
               )}
 
-              {/* Panel Inline: Retiro SIMPADE */}
-              {withdrawTarget && (
-                <form
-                  noValidate
-                  onSubmit={submitWithdraw}
-                  className="space-y-3 rounded-xl border border-red-200 bg-red-50/70 p-4"
-                >
-                  <div className="flex items-center justify-between">
-                    <h3 className="flex items-center gap-2 text-sm font-bold text-red-950">
-                      <UserMinus className="h-4 w-4 text-red-600" />
-                      Retiro Oficial SIMPADE — {withdrawTarget.student.fullName} (
-                      {withdrawTarget.enrollmentCode})
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setWithdrawTarget(null)}
-                      className="rounded p-1 text-red-700 hover:bg-red-100"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
+              {enrollView === 'WITHDRAW' && withdrawTarget && (
+                <form noValidate onSubmit={submitWithdraw} className="space-y-5">
+                  <div className="rounded-xl border border-red-200 bg-red-50/70 px-4 py-3 text-xs text-red-950">
+                    <strong>Retiro Oficial SIMPADE:</strong> {withdrawTarget.student.fullName} (
+                    {withdrawTarget.enrollmentCode}) en {withdrawTarget.academicGroup.name}. Al confirmar se
+                    registrará la causa SIMPADE, se liberará el cupo en el grupo bajo <code>FOR UPDATE</code> y se
+                    emitirá alerta SSE.
                   </div>
-                  <div className="grid gap-3 sm:grid-cols-3">
+
+                  <div className="grid gap-4 sm:grid-cols-3">
                     <FormField
                       label="Causa Oficial SIMPADE"
                       required
@@ -1352,6 +1826,7 @@ export function EnrollmentsManager({
                           ))}
                       </select>
                     </FormField>
+
                     <FormField label="Fecha de Retiro">
                       <input
                         type="date"
@@ -1360,9 +1835,10 @@ export function EnrollmentsManager({
                         className={fieldInputClass(false)}
                       />
                     </FormField>
+
                     <FormField label="Observaciones de Secretaría / Orientación" className="sm:col-span-3">
                       <textarea
-                        rows={2}
+                        rows={3}
                         value={withdrawNotes}
                         onChange={(e) => setWithdrawNotes(e.target.value)}
                         placeholder="Detalle del acta de retiro o seguimiento familiar..."
@@ -1370,44 +1846,52 @@ export function EnrollmentsManager({
                       />
                     </FormField>
                   </div>
-                  <div className="flex justify-end gap-2">
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
                     <button
                       type="button"
-                      onClick={() => setWithdrawTarget(null)}
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                      onClick={() => {
+                        setWithdrawTarget(null);
+                        setEnrollView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
+                      <X className="h-4 w-4" />
                       Cancelar
                     </button>
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-red-700 disabled:opacity-50"
                     >
-                      <UserMinus className="h-3.5 w-3.5" />
-                      Confirmar Retiro y Liberar Cupo
+                      <UserMinus className="h-4 w-4" />
+                      {saving ? 'Procesando...' : 'Confirmar Retiro y Liberar Cupo'}
                     </button>
                   </div>
                 </form>
               )}
 
-              {/* Panel Inline: Perfil SIMPADE + Descifrado ABAC-06 */}
-              {simpadeTarget && (
-                <div className="space-y-4 rounded-xl border border-amber-200 bg-amber-50/50 p-4">
-                  <div className="flex items-center justify-between">
-                    <h3 className="flex items-center gap-2 text-sm font-bold text-amber-950">
-                      <ShieldAlert className="h-4 w-4 text-amber-600" />
-                      Perfil Preventivo SIMPADE — {simpadeTarget.student.fullName}
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setSimpadeTarget(null)}
-                      className="rounded p-1 text-slate-600 hover:bg-amber-100"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
+              {enrollView === 'SIMPADE' && simpadeTarget && (
+                <div className="space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-950">
+                    <span>
+                      <strong>Perfil Preventivo SIMPADE:</strong> {simpadeTarget.student.fullName} (
+                      {simpadeTarget.enrollmentCode}) · Grupo {simpadeTarget.academicGroup.name}
+                    </span>
+                    {simpadeTarget.simpadeProfile && (
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          RISK_BADGE[simpadeTarget.simpadeProfile.riskLevel] ?? 'bg-slate-200'
+                        }`}
+                      >
+                        Riesgo actual: {simpadeTarget.simpadeProfile.riskLevel} (
+                        {simpadeTarget.simpadeProfile.riskScore}/100)
+                      </span>
+                    )}
                   </div>
 
-                  <form onSubmit={submitSimpade} className="space-y-3">
-                    <div className="grid gap-3 sm:grid-cols-3">
+                  <form onSubmit={submitSimpade} className="space-y-5">
+                    <div className="grid gap-4 sm:grid-cols-3">
                       <FormField label="Tipo de Vivienda">
                         <select
                           value={simpadeForm.housingType}
@@ -1495,7 +1979,7 @@ export function EnrollmentsManager({
                         className="sm:col-span-3"
                       >
                         <textarea
-                          rows={2}
+                          rows={3}
                           value={simpadeForm.sensitiveNotes}
                           onChange={(e) =>
                             setSimpadeForm({ ...simpadeForm, sensitiveNotes: e.target.value })
@@ -1505,36 +1989,49 @@ export function EnrollmentsManager({
                         />
                       </FormField>
                     </div>
-                    <div className="flex justify-end gap-2">
+
+                    <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSimpadeTarget(null);
+                          setEnrollView('LIST');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <X className="h-4 w-4" />
+                        Cancelar
+                      </button>
                       <button
                         type="submit"
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                        disabled={saving}
+                        className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50"
                       >
-                        <Save className="h-3.5 w-3.5" />
-                        Guardar y Recalcular Riesgo SIMPADE
+                        <Save className="h-4 w-4" />
+                        {saving ? 'Guardando...' : 'Guardar y Recalcular Riesgo SIMPADE'}
                       </button>
                     </div>
                   </form>
 
                   {simpadeTarget.simpadeProfile?.hasSensitiveNotes && (
-                    <div className="space-y-2 border-t border-amber-200 pt-3">
+                    <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/50 p-4">
                       <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-950">
-                        <Lock className="h-3.5 w-3.5" />
-                        Sobre cifrado detectado (consulta auditada en <code>aud_datos_sensibles</code>)
+                        <Lock className="h-4 w-4" />
+                        Sobre cifrado AES-256-GCM registrado (consulta auditada en <code>aud_datos_sensibles</code>)
                       </p>
                       <div className="flex flex-wrap gap-2">
                         <input
                           value={decryptJustification}
                           onChange={(e) => setDecryptJustification(e.target.value)}
                           placeholder="Justificación obligatoria (mín. 10 caracteres) para descifrar..."
-                          className="min-w-[260px] flex-1 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs"
+                          className="min-w-[260px] flex-1 rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs"
                         />
                         <button
                           type="button"
                           onClick={handleDecryptSimpadeNotes}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-white px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100"
                         >
-                          <Eye className="h-3.5 w-3.5" />
+                          <Eye className="h-4 w-4" />
                           Descifrar (ABAC-06)
                         </button>
                       </div>
@@ -1550,190 +2047,163 @@ export function EnrollmentsManager({
                   )}
                 </div>
               )}
-
-              <DataTable
-                title="Matrículas Escolares (SIMAT / SIMPADE)"
-                exportFilename="matriculas_escolares"
-                schoolName={schoolName}
-                data={filteredEnrollments}
-                getRowKey={(e) => e.id}
-                searchPlaceholder="Buscar por matrícula, estudiante, documento, grupo o sede..."
-                emptyMessage="No hay matrículas registradas para los filtros seleccionados."
-                columns={[
-                  {
-                    key: 'code',
-                    header: 'Matrícula / Año',
-                    render: (e) => (
-                      <div>
-                        <p className="font-mono font-bold text-slate-900">{e.enrollmentCode}</p>
-                        <p className="text-[11px] text-slate-500">
-                          {e.academicYear.yearCode} · {toDateInput(e.enrolledAt)}
-                        </p>
-                      </div>
-                    ),
-                    exportValue: (e) => `${e.enrollmentCode} (${e.academicYear.yearCode})`,
-                  },
-                  {
-                    key: 'student',
-                    header: 'Estudiante',
-                    render: (e) => (
-                      <div>
-                        <p className="font-semibold text-slate-900">{e.student.fullName}</p>
-                        <p className="font-mono text-[11px] text-slate-500">
-                          {e.student.documentType} {e.student.documentNumber} · {e.student.studentCode}
-                        </p>
-                      </div>
-                    ),
-                    exportValue: (e) =>
-                      `${e.student.fullName} (${e.student.documentType} ${e.student.documentNumber})`,
-                  },
-                  {
-                    key: 'group',
-                    header: 'Grupo / Sede',
-                    render: (e) => (
-                      <div>
-                        <p className="font-medium text-slate-900">
-                          {e.academicGroup.name} ({e.academicGroup.gradeLevel.name})
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          {e.academicGroup.campus.name} · {e.academicGroup.shift.name}
-                        </p>
-                      </div>
-                    ),
-                    exportValue: (e) =>
-                      `${e.academicGroup.name} - ${e.academicGroup.gradeLevel.name} (${e.academicGroup.campus.name})`,
-                  },
-                  {
-                    key: 'status',
-                    header: 'Estado',
-                    render: (e) => (
-                      <div>
-                        <span
-                          className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                            ENROLLMENT_STATUS_BADGE[e.status] ?? 'bg-slate-200 text-slate-700'
-                          }`}
-                        >
-                          {e.status}
-                        </span>
-                        {e.withdrawalCause && (
-                          <p className="mt-0.5 text-[10px] text-red-700">
-                            {e.withdrawalCause.simpadeCode}: {e.withdrawalCause.name}
-                          </p>
-                        )}
-                      </div>
-                    ),
-                    exportValue: (e) =>
-                      e.withdrawalCause ? `${e.status} (${e.withdrawalCause.simpadeCode})` : e.status,
-                  },
-                  {
-                    key: 'simpade',
-                    header: 'Riesgo SIMPADE',
-                    render: (e) =>
-                      e.simpadeProfile ? (
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                              RISK_BADGE[e.simpadeProfile.riskLevel] ?? 'bg-slate-200'
-                            }`}
-                          >
-                            {e.simpadeProfile.riskLevel} ({e.simpadeProfile.riskScore})
-                          </span>
-                          {e.simpadeProfile.hasSensitiveNotes && (
-                            <span title="Tiene notas sociofamiliares cifradas AES-256-GCM">
-                              <Lock className="h-3.5 w-3.5 text-amber-600" />
-                            </span>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-slate-400">—</span>
-                      ),
-                    exportValue: (e) =>
-                      e.simpadeProfile
-                        ? `${e.simpadeProfile.riskLevel} (${e.simpadeProfile.riskScore}/100)`
-                        : '',
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Acciones',
-                    excludeFromExport: true,
-                    render: (e) => (
-                      <div className="flex flex-wrap gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openSimpadePanel(e)}
-                          title="Editar Perfil SIMPADE"
-                          className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
-                        >
-                          <ShieldAlert className="h-3 w-3" />
-                          SIMPADE
-                        </button>
-                        {(e.status === 'MATRICULADO' || e.status === 'INSCRITO') && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setTransferTarget(e);
-                                setTransferGroupId('');
-                              }}
-                              title="Trasladar de grupo"
-                              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
-                            >
-                              <ArrowRightLeft className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setWithdrawTarget(e);
-                                setWithdrawCauseId(causes[0]?.id ?? '');
-                                setWithdrawErrors({});
-                              }}
-                              title="Registrar retiro SIMPADE"
-                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
-                            >
-                              <UserMinus className="h-3 w-3" />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    ),
-                  },
-                ]}
-              />
             </div>
           )}
 
           {/* TAB 2: ESTUDIANTES (FICHA INTEGRAL SIMAT / DECRETO 1421) */}
           {activeTab === 'STUDENTS' && (
-            <div className="space-y-4">
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={openNewStudent}
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <Plus className="h-4 w-4" />
-                  Nuevo Estudiante (Ficha SIMAT)
-                </button>
-              </div>
+            <div className="space-y-5">
+              <FormTabs
+                activeTab={studentView}
+                onChange={(id) => setStudentView(id as 'LIST' | 'FORM')}
+                tabs={[
+                  {
+                    id: 'LIST',
+                    label: 'Directorio de Estudiantes',
+                    icon: Contact,
+                    badgeCount: students.length,
+                  },
+                  {
+                    id: 'FORM',
+                    label: editingStudent
+                      ? `Editando: ${editingStudent.studentCode}`
+                      : 'Registrar Nuevo Estudiante',
+                    icon: editingStudent ? Pencil : Plus,
+                    hasError: Object.values(studentErrors).some(Boolean),
+                  },
+                ]}
+              />
 
-              {showStudentForm && (
-                <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      {editingStudent
-                        ? `Ficha Integral: ${editingStudent.fullName} (${editingStudent.studentCode})`
-                        : 'Registrar Estudiante — Ficha Integral SIMAT / Decreto 1421'}
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setShowStudentForm(false)}
-                      className="rounded-lg p-1 text-slate-500 hover:bg-slate-200"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
+              {studentView === 'LIST' && (
+                <DataTable
+                  title="Directorio de Estudiantes (SIMAT)"
+                  exportFilename="estudiantes_simat"
+                  schoolName={schoolName}
+                  data={students}
+                  getRowKey={(s) => s.id}
+                  searchPlaceholder="Buscar por nombre, documento, código o EPS..."
+                  emptyMessage="No hay estudiantes registrados todavía."
+                  columns={[
+                    {
+                      key: 'student',
+                      header: 'Estudiante',
+                      render: (s) => (
+                        <div>
+                          <p className="font-semibold text-slate-900">{s.fullName}</p>
+                          <p className="font-mono text-[11px] text-slate-500">
+                            {s.studentCode} · {s.documentType} {s.documentNumber} · {s.age} años
+                          </p>
+                        </div>
+                      ),
+                      exportValue: (s) => `${s.fullName} (${s.documentType} ${s.documentNumber})`,
+                    },
+                    {
+                      key: 'health',
+                      header: 'Salud / Zona / Estrato',
+                      render: (s) => (
+                        <div className="text-slate-700">
+                          <p>
+                            {s.epsName || 'Sin EPS'} {s.bloodType ? `· RH ${s.bloodType}` : ''}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {s.residenceZone || '—'}
+                            {s.stratum !== null ? ` · Estrato ${s.stratum}` : ''}
+                            {s.sisbenGroup ? ` · SISBÉN ${s.sisbenGroup}` : ''}
+                          </p>
+                        </div>
+                      ),
+                      exportValue: (s) =>
+                        [s.epsName, s.bloodType, s.residenceZone, s.stratum !== null ? `E${s.stratum}` : '']
+                          .filter(Boolean)
+                          .join(' | '),
+                    },
+                    {
+                      key: 'flags',
+                      header: 'Inclusión / Acudientes',
+                      render: (s) => (
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                            {s.guardians.length} acud.
+                          </span>
+                          {s.hasPiar && (
+                            <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">
+                              PIAR
+                            </span>
+                          )}
+                          {s.conflictVictim && (
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                              Víctima
+                            </span>
+                          )}
+                        </div>
+                      ),
+                      exportValue: (s) =>
+                        `Acudientes: ${s.guardians.length}${s.hasPiar ? ' | PIAR' : ''}${s.conflictVictim ? ' | Víctima' : ''}`,
+                    },
+                    {
+                      key: 'simat',
+                      header: 'Completitud SIMAT',
+                      render: (s) => (
+                        <div
+                          className="min-w-[110px]"
+                          title={
+                            s.simatCompleteness.missingFields.length > 0
+                              ? `Faltantes: ${s.simatCompleteness.missingFields.join(', ')}`
+                              : 'Ficha SIMAT completa'
+                          }
+                        >
+                          <div className="flex items-center justify-between text-[11px] font-semibold">
+                            <span>{s.simatCompleteness.percent}%</span>
+                            <span className="text-slate-400">
+                              {s.simatCompleteness.completedCount}/{s.simatCompleteness.totalCount}
+                            </span>
+                          </div>
+                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                            <div
+                              className={`h-full rounded-full ${
+                                s.simatCompleteness.percent >= 90
+                                  ? 'bg-emerald-600'
+                                  : s.simatCompleteness.percent >= 60
+                                    ? 'bg-amber-500'
+                                    : 'bg-red-500'
+                              }`}
+                              style={{ width: `${s.simatCompleteness.percent}%` }}
+                            />
+                          </div>
+                        </div>
+                      ),
+                      exportValue: (s) => `${s.simatCompleteness.percent}%`,
+                    },
+                    {
+                      key: 'actions',
+                      header: 'Acciones',
+                      excludeFromExport: true,
+                      render: (s) => (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditStudent(s)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Editar Ficha
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteStudent(s)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ),
+                    },
+                  ]}
+                />
+              )}
 
+              {studentView === 'FORM' && (
+                <div className="space-y-5">
                   <FormTabs
                     activeTab={studentFormTab}
                     onChange={(t) =>
@@ -1767,7 +2237,7 @@ export function EnrollmentsManager({
                   />
 
                   {studentFormTab !== 'GUARDIANS' ? (
-                    <form noValidate onSubmit={submitStudent} className="space-y-4">
+                    <form noValidate onSubmit={submitStudent} className="space-y-5">
                       {studentFormTab === 'ID' && (
                         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                           <FormField label="Tipo Documento" required>
@@ -1792,9 +2262,10 @@ export function EnrollmentsManager({
                           >
                             <input
                               value={studentForm.documentNumber}
-                              onChange={(e) =>
-                                setStudentForm({ ...studentForm, documentNumber: e.target.value })
-                              }
+                              onChange={(e) => {
+                                setStudentForm({ ...studentForm, documentNumber: e.target.value });
+                                setStudentErrors((p) => ({ ...p, documentNumber: '' }));
+                              }}
                               className={fieldInputClass(Boolean(studentErrors.documentNumber))}
                             />
                           </FormField>
@@ -1828,9 +2299,10 @@ export function EnrollmentsManager({
                           <FormField label="Primer Nombre" required error={studentErrors.firstName}>
                             <input
                               value={studentForm.firstName}
-                              onChange={(e) =>
-                                setStudentForm({ ...studentForm, firstName: e.target.value })
-                              }
+                              onChange={(e) => {
+                                setStudentForm({ ...studentForm, firstName: e.target.value });
+                                setStudentErrors((p) => ({ ...p, firstName: '' }));
+                              }}
                               className={fieldInputClass(Boolean(studentErrors.firstName))}
                             />
                           </FormField>
@@ -1846,9 +2318,10 @@ export function EnrollmentsManager({
                           <FormField label="Primer Apellido" required error={studentErrors.lastName}>
                             <input
                               value={studentForm.lastName}
-                              onChange={(e) =>
-                                setStudentForm({ ...studentForm, lastName: e.target.value })
-                              }
+                              onChange={(e) => {
+                                setStudentForm({ ...studentForm, lastName: e.target.value });
+                                setStudentErrors((p) => ({ ...p, lastName: '' }));
+                              }}
                               className={fieldInputClass(Boolean(studentErrors.lastName))}
                             />
                           </FormField>
@@ -1865,9 +2338,10 @@ export function EnrollmentsManager({
                             <input
                               type="date"
                               value={studentForm.birthDate}
-                              onChange={(e) =>
-                                setStudentForm({ ...studentForm, birthDate: e.target.value })
-                              }
+                              onChange={(e) => {
+                                setStudentForm({ ...studentForm, birthDate: e.target.value });
+                                setStudentErrors((p) => ({ ...p, birthDate: '' }));
+                              }}
                               className={fieldInputClass(Boolean(studentErrors.birthDate))}
                             />
                           </FormField>
@@ -2054,55 +2528,74 @@ export function EnrollmentsManager({
                               className={fieldInputClass(false)}
                             />
                           </FormField>
-                          <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-3 text-xs font-medium text-slate-800">
+                          <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
                             <input
                               type="checkbox"
                               checked={studentForm.conflictVictim}
                               onChange={(e) =>
                                 setStudentForm({ ...studentForm, conflictVictim: e.target.checked })
                               }
+                              className="mt-0.5 h-4 w-4"
                             />
-                            Víctima del Conflicto Armado (SIMAT / SIMPADE)
+                            <span>
+                              <strong className="block text-slate-900">Víctima del Conflicto Armado</strong>
+                              <span className="mt-0.5 block text-slate-600">
+                                Variable de enfoque diferencial SIMAT y factor preventivo SIMPADE.
+                              </span>
+                            </span>
                           </label>
-                          <label className="flex items-center gap-2 rounded-lg border border-purple-200 bg-purple-50/70 p-3 text-xs font-medium text-purple-950">
+                          <label className="flex items-start gap-3 rounded-xl border border-purple-200 bg-purple-50/60 p-3.5 text-xs">
                             <input
                               type="checkbox"
                               checked={studentForm.hasPiar}
                               onChange={(e) =>
                                 setStudentForm({ ...studentForm, hasPiar: e.target.checked })
                               }
+                              className="mt-0.5 h-4 w-4"
                             />
-                            Cuenta con Plan Individual de Ajustes Razonables (PIAR — Decreto 1421)
+                            <span>
+                              <strong className="block text-purple-950">Cuenta con PIAR (Decreto 1421)</strong>
+                              <span className="mt-0.5 block text-purple-800">
+                                Plan Individual de Ajustes Razonables activo para seguimiento docente.
+                              </span>
+                            </span>
                           </label>
                         </div>
                       )}
 
-                      <div className="flex justify-end gap-2">
+                      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
                         <button
                           type="button"
-                          onClick={() => setShowStudentForm(false)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                          onClick={() => {
+                            setEditingStudent(null);
+                            setStudentView('LIST');
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                         >
-                          <X className="h-3.5 w-3.5" />
+                          <X className="h-4 w-4" />
                           Cancelar
                         </button>
                         <button
                           type="submit"
-                          className="inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold text-white"
+                          disabled={saving}
+                          className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
                           style={{ backgroundColor: 'var(--brand-primary)' }}
                         >
-                          <Save className="h-3.5 w-3.5" />
-                          Guardar Ficha Estudiantil
+                          <Save className="h-4 w-4" />
+                          {saving
+                            ? 'Guardando...'
+                            : editingStudent
+                              ? 'Actualizar Ficha Estudiantil'
+                              : 'Guardar Estudiante'}
                         </button>
                       </div>
                     </form>
                   ) : (
-                    /* Sub-pestaña Acudientes Vinculados del Estudiante */
                     editingStudent && (
-                      <div className="space-y-4">
+                      <div className="space-y-5">
                         <form
                           onSubmit={handleLinkGuardian}
-                          className="grid gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-3"
+                          className="grid gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-3"
                         >
                           <FormField label="Acudiente del Directorio" required>
                             <select
@@ -2137,12 +2630,12 @@ export function EnrollmentsManager({
                               className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-white"
                               style={{ backgroundColor: 'var(--brand-primary)' }}
                             >
-                              <Link2 className="h-3.5 w-3.5" />
+                              <Link2 className="h-4 w-4" />
                               Vincular Acudiente
                             </button>
                           </div>
-                          <div className="flex flex-wrap gap-4 text-xs sm:col-span-3">
-                            <label className="inline-flex items-center gap-1.5">
+                          <div className="flex flex-wrap gap-5 text-xs sm:col-span-3">
+                            <label className="inline-flex items-center gap-1.5 font-medium">
                               <input
                                 type="checkbox"
                                 checked={linkIsPrimary}
@@ -2150,7 +2643,7 @@ export function EnrollmentsManager({
                               />
                               Acudiente Principal
                             </label>
-                            <label className="inline-flex items-center gap-1.5">
+                            <label className="inline-flex items-center gap-1.5 font-medium">
                               <input
                                 type="checkbox"
                                 checked={linkIsPayer}
@@ -2158,7 +2651,7 @@ export function EnrollmentsManager({
                               />
                               Responsable Financiero
                             </label>
-                            <label className="inline-flex items-center gap-1.5">
+                            <label className="inline-flex items-center gap-1.5 font-medium">
                               <input
                                 type="checkbox"
                                 checked={linkCanPickUp}
@@ -2178,7 +2671,7 @@ export function EnrollmentsManager({
                             {editingStudent.guardians.map((lnk) => (
                               <div
                                 key={lnk.id}
-                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs"
                               >
                                 <div>
                                   <span className="font-semibold text-slate-900">
@@ -2193,14 +2686,14 @@ export function EnrollmentsManager({
                                       Principal
                                     </span>
                                   )}
-                                  <p className="text-[11px] text-slate-500">
+                                  <p className="mt-0.5 text-[11px] text-slate-500">
                                     {lnk.guardian.phone || 'Sin tel'} · {lnk.guardian.email || 'Sin correo'}
                                   </p>
                                 </div>
                                 <button
                                   type="button"
                                   onClick={() => handleUnlinkGuardian(lnk.guardianId)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
                                 >
                                   <Unlink className="h-3 w-3" />
                                   Quitar
@@ -2209,488 +2702,486 @@ export function EnrollmentsManager({
                             ))}
                           </div>
                         )}
+
+                        <div className="flex justify-end border-t border-slate-100 pt-4">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingStudent(null);
+                              setStudentView('LIST');
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <X className="h-4 w-4" />
+                            Volver al Directorio
+                          </button>
+                        </div>
                       </div>
                     )
                   )}
                 </div>
               )}
-
-              <DataTable
-                title="Directorio de Estudiantes (SIMAT)"
-                exportFilename="estudiantes_simat"
-                schoolName={schoolName}
-                data={students}
-                getRowKey={(s) => s.id}
-                searchPlaceholder="Buscar por nombre, documento, código o EPS..."
-                emptyMessage="No hay estudiantes registrados todavía."
-                columns={[
-                  {
-                    key: 'student',
-                    header: 'Estudiante',
-                    render: (s) => (
-                      <div>
-                        <p className="font-semibold text-slate-900">{s.fullName}</p>
-                        <p className="font-mono text-[11px] text-slate-500">
-                          {s.studentCode} · {s.documentType} {s.documentNumber} · {s.age} años
-                        </p>
-                      </div>
-                    ),
-                    exportValue: (s) => `${s.fullName} (${s.documentType} ${s.documentNumber})`,
-                  },
-                  {
-                    key: 'health',
-                    header: 'Salud / Zona / Estrato',
-                    render: (s) => (
-                      <div className="text-slate-700">
-                        <p>
-                          {s.epsName || 'Sin EPS'} {s.bloodType ? `· RH ${s.bloodType}` : ''}
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          {s.residenceZone || '—'}
-                          {s.stratum !== null ? ` · Estrato ${s.stratum}` : ''}
-                          {s.sisbenGroup ? ` · SISBÉN ${s.sisbenGroup}` : ''}
-                        </p>
-                      </div>
-                    ),
-                    exportValue: (s) =>
-                      [s.epsName, s.bloodType, s.residenceZone, s.stratum !== null ? `E${s.stratum}` : '']
-                        .filter(Boolean)
-                        .join(' | '),
-                  },
-                  {
-                    key: 'flags',
-                    header: 'Inclusión / Acudientes',
-                    render: (s) => (
-                      <div className="flex flex-wrap items-center gap-1">
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
-                          {s.guardians.length} acud.
-                        </span>
-                        {s.hasPiar && (
-                          <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">
-                            PIAR
-                          </span>
-                        )}
-                        {s.conflictVictim && (
-                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                            Víctima
-                          </span>
-                        )}
-                      </div>
-                    ),
-                    exportValue: (s) =>
-                      `Acudientes: ${s.guardians.length}${s.hasPiar ? ' | PIAR' : ''}${s.conflictVictim ? ' | Víctima' : ''}`,
-                  },
-                  {
-                    key: 'simat',
-                    header: 'Completitud SIMAT',
-                    render: (s) => (
-                      <div
-                        className="min-w-[110px]"
-                        title={
-                          s.simatCompleteness.missingFields.length > 0
-                            ? `Faltantes: ${s.simatCompleteness.missingFields.join(', ')}`
-                            : 'Ficha SIMAT completa'
-                        }
-                      >
-                        <div className="flex items-center justify-between text-[11px] font-semibold">
-                          <span>{s.simatCompleteness.percent}%</span>
-                          <span className="text-slate-400">
-                            {s.simatCompleteness.completedCount}/{s.simatCompleteness.totalCount}
-                          </span>
-                        </div>
-                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                          <div
-                            className={`h-full rounded-full ${
-                              s.simatCompleteness.percent >= 90
-                                ? 'bg-emerald-600'
-                                : s.simatCompleteness.percent >= 60
-                                  ? 'bg-amber-500'
-                                  : 'bg-red-500'
-                            }`}
-                            style={{ width: `${s.simatCompleteness.percent}%` }}
-                          />
-                        </div>
-                      </div>
-                    ),
-                    exportValue: (s) => `${s.simatCompleteness.percent}%`,
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Acciones',
-                    excludeFromExport: true,
-                    render: (s) => (
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditStudent(s)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          Ficha
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteStudent(s)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ),
-                  },
-                ]}
-              />
             </div>
           )}
 
           {/* TAB 3: ACUDIENTES */}
           {activeTab === 'GUARDIANS' && (
-            <div className="space-y-4">
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingGuardianId(null);
-                    setGuardianForm(EMPTY_GUARDIAN_FORM);
-                    setGuardianErrors({});
-                    setShowGuardianForm(true);
-                  }}
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <Plus className="h-4 w-4" />
-                  Nuevo Acudiente
-                </button>
-              </div>
+            <div className="space-y-5">
+              <FormTabs
+                activeTab={guardianView}
+                onChange={(id) => setGuardianView(id as 'LIST' | 'FORM')}
+                tabs={[
+                  {
+                    id: 'LIST',
+                    label: 'Directorio de Acudientes',
+                    icon: Users,
+                    badgeCount: guardians.length,
+                  },
+                  {
+                    id: 'FORM',
+                    label: editingGuardianId
+                      ? `Editando: ${guardianForm.firstName || 'Acudiente'}`
+                      : 'Registrar Nuevo Acudiente',
+                    icon: editingGuardianId ? Pencil : Plus,
+                    hasError: Object.values(guardianErrors).some(Boolean),
+                  },
+                ]}
+              />
 
-              {showGuardianForm && (
-                <form
-                  noValidate
-                  onSubmit={submitGuardian}
-                  className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-                >
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                    <FormField label="Tipo Documento" required>
-                      <select
-                        value={guardianForm.documentType}
-                        onChange={(e) =>
-                          setGuardianForm({ ...guardianForm, documentType: e.target.value })
-                        }
-                        className={fieldInputClass(false)}
+              {guardianView === 'LIST' && (
+                <DataTable
+                  title="Directorio de Acudientes"
+                  exportFilename="acudientes"
+                  schoolName={schoolName}
+                  data={guardians}
+                  getRowKey={(g) => g.id}
+                  emptyMessage="Aún no hay acudientes registrados."
+                  columns={[
+                    {
+                      key: 'name',
+                      header: 'Acudiente',
+                      render: (g) => (
+                        <div>
+                          <p className="font-semibold text-slate-900">
+                            {g.firstName} {g.lastName}
+                          </p>
+                          <p className="font-mono text-[11px] text-slate-500">
+                            {g.documentType} {g.documentNumber}
+                          </p>
+                        </div>
+                      ),
+                      exportValue: (g) => `${g.firstName} ${g.lastName} (${g.documentType} ${g.documentNumber})`,
+                    },
+                    {
+                      key: 'contact',
+                      header: 'Contacto',
+                      render: (g) => (
+                        <div>
+                          <p>{g.phone || '—'}</p>
+                          <p className="font-mono text-[11px] text-slate-500">{g.email || '—'}</p>
+                        </div>
+                      ),
+                      exportValue: (g) => [g.phone, g.email].filter(Boolean).join(' | '),
+                    },
+                    {
+                      key: 'simpade',
+                      header: 'Escolaridad / Ocupación (SIMPADE)',
+                      render: (g) => (
+                        <div>
+                          <p className="text-slate-800">{g.educationLevel || '—'}</p>
+                          <p className="text-[11px] text-slate-500">{g.occupation || '—'}</p>
+                        </div>
+                      ),
+                      exportValue: (g) => [g.educationLevel, g.occupation].filter(Boolean).join(' - '),
+                    },
+                    {
+                      key: 'students',
+                      header: 'Estudiantes a Cargo',
+                      render: (g) => (
+                        <span className="text-slate-700">
+                          {(g.students ?? []).length > 0
+                            ? g.students!.map((s) => `${s.student.firstName} ${s.student.lastName}`).join(', ')
+                            : 'Ninguno'}
+                        </span>
+                      ),
+                      exportValue: (g) =>
+                        (g.students ?? []).map((s) => `${s.student.firstName} ${s.student.lastName}`).join(', '),
+                    },
+                    {
+                      key: 'actions',
+                      header: 'Acciones',
+                      excludeFromExport: true,
+                      render: (g) => (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditGuardian(g)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteGuardian(g)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+
+              {guardianView === 'FORM' && (
+                <form noValidate onSubmit={submitGuardian} className="space-y-5">
+                  <FormTabs
+                    activeTab={guardianSubTab}
+                    onChange={(id) => setGuardianSubTab(id as 'IDENTITY' | 'SIMPADE')}
+                    tabs={[
+                      {
+                        id: 'IDENTITY',
+                        label: 'Identificación y Contacto',
+                        icon: Contact,
+                        hasError: Boolean(
+                          guardianErrors.documentNumber ||
+                            guardianErrors.firstName ||
+                            guardianErrors.lastName ||
+                            guardianErrors.email,
+                        ),
+                      },
+                      {
+                        id: 'SIMPADE',
+                        label: 'Escolaridad y Ocupación (SIMPADE)',
+                        icon: Briefcase,
+                      },
+                    ]}
+                  />
+
+                  {guardianSubTab === 'IDENTITY' && (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <FormField label="Tipo Documento" required>
+                        <select
+                          value={guardianForm.documentType}
+                          onChange={(e) =>
+                            setGuardianForm({ ...guardianForm, documentType: e.target.value })
+                          }
+                          className={fieldInputClass(false)}
+                        >
+                          {DOC_TYPES.map((dt) => (
+                            <option key={dt} value={dt}>
+                              {dt}
+                            </option>
+                          ))}
+                        </select>
+                      </FormField>
+                      <FormField
+                        label="Número Documento"
+                        required
+                        error={guardianErrors.documentNumber}
                       >
-                        {DOC_TYPES.map((dt) => (
-                          <option key={dt} value={dt}>
-                            {dt}
-                          </option>
-                        ))}
-                      </select>
-                    </FormField>
-                    <FormField
-                      label="Número Documento"
-                      required
-                      error={guardianErrors.documentNumber}
-                    >
-                      <input
-                        value={guardianForm.documentNumber}
-                        onChange={(e) =>
-                          setGuardianForm({ ...guardianForm, documentNumber: e.target.value })
-                        }
-                        className={fieldInputClass(Boolean(guardianErrors.documentNumber))}
-                      />
-                    </FormField>
-                    <FormField label="Nombres" required error={guardianErrors.firstName}>
-                      <input
-                        value={guardianForm.firstName}
-                        onChange={(e) =>
-                          setGuardianForm({ ...guardianForm, firstName: e.target.value })
-                        }
-                        className={fieldInputClass(Boolean(guardianErrors.firstName))}
-                      />
-                    </FormField>
-                    <FormField label="Apellidos" required error={guardianErrors.lastName}>
-                      <input
-                        value={guardianForm.lastName}
-                        onChange={(e) =>
-                          setGuardianForm({ ...guardianForm, lastName: e.target.value })
-                        }
-                        className={fieldInputClass(Boolean(guardianErrors.lastName))}
-                      />
-                    </FormField>
-                    <FormField label="Correo Electrónico" error={guardianErrors.email}>
-                      <input
-                        type="email"
-                        value={guardianForm.email}
-                        onChange={(e) =>
-                          setGuardianForm({ ...guardianForm, email: e.target.value })
-                        }
-                        className={fieldInputClass(Boolean(guardianErrors.email))}
-                      />
-                    </FormField>
-                    <FormField label="Teléfono / Celular">
-                      <input
-                        value={guardianForm.phone}
-                        onChange={(e) =>
-                          setGuardianForm({ ...guardianForm, phone: e.target.value })
-                        }
-                        className={fieldInputClass(false)}
-                      />
-                    </FormField>
-                    <FormField label="Nivel Educativo (SIMPADE)">
-                      <input
-                        value={guardianForm.educationLevel}
-                        onChange={(e) =>
-                          setGuardianForm({ ...guardianForm, educationLevel: e.target.value })
-                        }
-                        placeholder="Bachiller / Técnico / Profesional"
-                        className={fieldInputClass(false)}
-                      />
-                    </FormField>
-                    <FormField label="Ocupación (SIMPADE)">
-                      <input
-                        value={guardianForm.occupation}
-                        onChange={(e) =>
-                          setGuardianForm({ ...guardianForm, occupation: e.target.value })
-                        }
-                        placeholder="Comerciante / Empleado / Independiente"
-                        className={fieldInputClass(false)}
-                      />
-                    </FormField>
-                    <FormField label="Dirección" className="sm:col-span-2 lg:col-span-4">
-                      <input
-                        value={guardianForm.address}
-                        onChange={(e) =>
-                          setGuardianForm({ ...guardianForm, address: e.target.value })
-                        }
-                        className={fieldInputClass(false)}
-                      />
-                    </FormField>
-                  </div>
-                  <div className="flex justify-end gap-2">
+                        <input
+                          value={guardianForm.documentNumber}
+                          onChange={(e) => {
+                            setGuardianForm({ ...guardianForm, documentNumber: e.target.value });
+                            setGuardianErrors((p) => ({ ...p, documentNumber: '' }));
+                          }}
+                          className={fieldInputClass(Boolean(guardianErrors.documentNumber))}
+                        />
+                      </FormField>
+                      <FormField label="Nombres" required error={guardianErrors.firstName}>
+                        <input
+                          value={guardianForm.firstName}
+                          onChange={(e) => {
+                            setGuardianForm({ ...guardianForm, firstName: e.target.value });
+                            setGuardianErrors((p) => ({ ...p, firstName: '' }));
+                          }}
+                          className={fieldInputClass(Boolean(guardianErrors.firstName))}
+                        />
+                      </FormField>
+                      <FormField label="Apellidos" required error={guardianErrors.lastName}>
+                        <input
+                          value={guardianForm.lastName}
+                          onChange={(e) => {
+                            setGuardianForm({ ...guardianForm, lastName: e.target.value });
+                            setGuardianErrors((p) => ({ ...p, lastName: '' }));
+                          }}
+                          className={fieldInputClass(Boolean(guardianErrors.lastName))}
+                        />
+                      </FormField>
+                      <FormField label="Correo Electrónico" error={guardianErrors.email}>
+                        <input
+                          type="email"
+                          value={guardianForm.email}
+                          onChange={(e) => {
+                            setGuardianForm({ ...guardianForm, email: e.target.value });
+                            setGuardianErrors((p) => ({ ...p, email: '' }));
+                          }}
+                          className={fieldInputClass(Boolean(guardianErrors.email))}
+                        />
+                      </FormField>
+                      <FormField label="Teléfono / Celular">
+                        <input
+                          value={guardianForm.phone}
+                          onChange={(e) =>
+                            setGuardianForm({ ...guardianForm, phone: e.target.value })
+                          }
+                          className={fieldInputClass(false)}
+                        />
+                      </FormField>
+                      <FormField label="Dirección de Residencia" className="sm:col-span-2">
+                        <input
+                          value={guardianForm.address}
+                          onChange={(e) =>
+                            setGuardianForm({ ...guardianForm, address: e.target.value })
+                          }
+                          className={fieldInputClass(false)}
+                        />
+                      </FormField>
+                    </div>
+                  )}
+
+                  {guardianSubTab === 'SIMPADE' && (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <FormField label="Nivel Educativo del Acudiente (SIMPADE)">
+                        <input
+                          value={guardianForm.educationLevel}
+                          onChange={(e) =>
+                            setGuardianForm({ ...guardianForm, educationLevel: e.target.value })
+                          }
+                          placeholder="Primaria / Bachiller / Técnico / Profesional"
+                          className={fieldInputClass(false)}
+                        />
+                      </FormField>
+                      <FormField label="Ocupación / Actividad Económica (SIMPADE)">
+                        <input
+                          value={guardianForm.occupation}
+                          onChange={(e) =>
+                            setGuardianForm({ ...guardianForm, occupation: e.target.value })
+                          }
+                          placeholder="Comerciante / Empleado / Independiente / Hogar"
+                          className={fieldInputClass(false)}
+                        />
+                      </FormField>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
                     <button
                       type="button"
-                      onClick={() => setShowGuardianForm(false)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                      onClick={() => {
+                        setEditingGuardianId(null);
+                        setGuardianView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <X className="h-4 w-4" />
                       Cancelar
                     </button>
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold text-white"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
                       style={{ backgroundColor: 'var(--brand-primary)' }}
                     >
-                      <Save className="h-3.5 w-3.5" />
-                      Guardar Acudiente
+                      <Save className="h-4 w-4" />
+                      {saving
+                        ? 'Guardando...'
+                        : editingGuardianId
+                          ? 'Actualizar Acudiente'
+                          : 'Guardar Acudiente'}
                     </button>
                   </div>
                 </form>
               )}
-
-              <DataTable
-                title="Directorio de Acudientes"
-                exportFilename="acudientes"
-                schoolName={schoolName}
-                data={guardians}
-                getRowKey={(g) => g.id}
-                emptyMessage="Aún no hay acudientes registrados."
-                columns={[
-                  {
-                    key: 'name',
-                    header: 'Acudiente',
-                    render: (g) => (
-                      <div>
-                        <p className="font-semibold text-slate-900">
-                          {g.firstName} {g.lastName}
-                        </p>
-                        <p className="font-mono text-[11px] text-slate-500">
-                          {g.documentType} {g.documentNumber}
-                        </p>
-                      </div>
-                    ),
-                    exportValue: (g) => `${g.firstName} ${g.lastName} (${g.documentType} ${g.documentNumber})`,
-                  },
-                  {
-                    key: 'contact',
-                    header: 'Contacto',
-                    render: (g) => (
-                      <div>
-                        <p>{g.phone || '—'}</p>
-                        <p className="font-mono text-[11px] text-slate-500">{g.email || '—'}</p>
-                      </div>
-                    ),
-                    exportValue: (g) => [g.phone, g.email].filter(Boolean).join(' | '),
-                  },
-                  {
-                    key: 'simpade',
-                    header: 'Escolaridad / Ocupación (SIMPADE)',
-                    render: (g) => (
-                      <div>
-                        <p className="text-slate-800">{g.educationLevel || '—'}</p>
-                        <p className="text-[11px] text-slate-500">{g.occupation || '—'}</p>
-                      </div>
-                    ),
-                    exportValue: (g) => [g.educationLevel, g.occupation].filter(Boolean).join(' - '),
-                  },
-                  {
-                    key: 'students',
-                    header: 'Estudiantes a Cargo',
-                    render: (g) => (
-                      <span className="text-slate-700">
-                        {(g.students ?? []).length > 0
-                          ? g.students!.map((s) => `${s.student.firstName} ${s.student.lastName}`).join(', ')
-                          : 'Ninguno'}
-                      </span>
-                    ),
-                    exportValue: (g) =>
-                      (g.students ?? []).map((s) => `${s.student.firstName} ${s.student.lastName}`).join(', '),
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Acciones',
-                    excludeFromExport: true,
-                    render: (g) => (
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingGuardianId(g.id);
-                            setGuardianForm({
-                              documentType: g.documentType,
-                              documentNumber: g.documentNumber,
-                              firstName: g.firstName,
-                              lastName: g.lastName,
-                              email: g.email ?? '',
-                              phone: g.phone ?? '',
-                              address: g.address ?? '',
-                              educationLevel: g.educationLevel ?? '',
-                              occupation: g.occupation ?? '',
-                            });
-                            setGuardianErrors({});
-                            setShowGuardianForm(true);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteGuardian(g)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ),
-                  },
-                ]}
-              />
             </div>
           )}
 
           {/* TAB 4: CAUSAS DE RETIRO SIMPADE */}
           {activeTab === 'CAUSES' && (
-            <div className="space-y-4">
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setShowCauseForm((v) => !v)}
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <Plus className="h-4 w-4" />
-                  Agregar Causa SIMPADE
-                </button>
-              </div>
+            <div className="space-y-5">
+              <FormTabs
+                activeTab={causeView}
+                onChange={(id) => setCauseView(id as 'LIST' | 'FORM')}
+                tabs={[
+                  {
+                    id: 'LIST',
+                    label: 'Catálogo de Causas SIMPADE',
+                    icon: AlertTriangle,
+                    badgeCount: causes.length,
+                  },
+                  {
+                    id: 'FORM',
+                    label: editingCauseId
+                      ? `Editando: ${causeForm.simpadeCode}`
+                      : 'Registrar Nueva Causa',
+                    icon: editingCauseId ? Pencil : Plus,
+                    hasError: Object.values(causeErrors).some(Boolean),
+                  },
+                ]}
+              />
 
-              {showCauseForm && (
-                <form
-                  onSubmit={submitCause}
-                  className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-3"
-                >
-                  <FormField label="Código SIMPADE" required error={causeErrors.simpadeCode}>
-                    <input
-                      value={causeForm.simpadeCode}
-                      onChange={(e) =>
-                        setCauseForm({ ...causeForm, simpadeCode: e.target.value.toUpperCase() })
-                      }
-                      placeholder="SIMPADE_08"
-                      className={fieldInputClass(Boolean(causeErrors.simpadeCode))}
-                    />
-                  </FormField>
-                  <FormField label="Categoría" required>
-                    <input
-                      value={causeForm.category}
-                      onChange={(e) => setCauseForm({ ...causeForm, category: e.target.value })}
-                      placeholder="FAMILIAR / ECONOMICA / SALUD"
-                      className={fieldInputClass(false)}
-                    />
-                  </FormField>
-                  <FormField label="Descripción corta" required error={causeErrors.name}>
-                    <input
-                      value={causeForm.name}
-                      onChange={(e) => setCauseForm({ ...causeForm, name: e.target.value })}
-                      placeholder="Motivo tipificado..."
-                      className={fieldInputClass(Boolean(causeErrors.name))}
-                    />
-                  </FormField>
-                  <div className="flex justify-end gap-2 sm:col-span-3">
+              {causeView === 'LIST' && (
+                <DataTable
+                  title="Catálogo de Causas de Retiro SIMPADE"
+                  exportFilename="causas_retiro_simpade"
+                  schoolName={schoolName}
+                  data={causes}
+                  getRowKey={(c) => c.id}
+                  columns={[
+                    {
+                      key: 'code',
+                      header: 'Código',
+                      render: (c) => <span className="font-mono font-bold text-slate-900">{c.simpadeCode}</span>,
+                      exportValue: (c) => c.simpadeCode,
+                    },
+                    {
+                      key: 'category',
+                      header: 'Categoría',
+                      render: (c) => (
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                          {c.category}
+                        </span>
+                      ),
+                      exportValue: (c) => c.category,
+                    },
+                    {
+                      key: 'name',
+                      header: 'Causa de Retiro',
+                      render: (c) => <span className="font-medium text-slate-900">{c.name}</span>,
+                      exportValue: (c) => c.name,
+                    },
+                    {
+                      key: 'uses',
+                      header: 'Retiros',
+                      render: (c) => <span>{c._count?.enrollments ?? 0}</span>,
+                      exportValue: (c) => c._count?.enrollments ?? 0,
+                    },
+                    {
+                      key: 'status',
+                      header: 'Estado',
+                      render: (c) => (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            c.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {c.isActive ? 'Activa' : 'Inactiva'}
+                        </span>
+                      ),
+                      exportValue: (c) => (c.isActive ? 'Activa' : 'Inactiva'),
+                    },
+                    {
+                      key: 'actions',
+                      header: 'Acciones',
+                      excludeFromExport: true,
+                      render: (c) => (
+                        <button
+                          type="button"
+                          onClick={() => openEditCause(c)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Editar
+                        </button>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+
+              {causeView === 'FORM' && (
+                <form noValidate onSubmit={submitCause} className="space-y-5">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <FormField label="Código SIMPADE" required icon={Hash} error={causeErrors.simpadeCode}>
+                      <input
+                        value={causeForm.simpadeCode}
+                        onChange={(e) => {
+                          setCauseForm({ ...causeForm, simpadeCode: e.target.value.toUpperCase() });
+                          setCauseErrors((p) => ({ ...p, simpadeCode: '' }));
+                        }}
+                        placeholder="SIMPADE_08"
+                        className={fieldInputClass(Boolean(causeErrors.simpadeCode))}
+                      />
+                    </FormField>
+
+                    <FormField label="Categoría" required>
+                      <input
+                        value={causeForm.category}
+                        onChange={(e) => setCauseForm({ ...causeForm, category: e.target.value })}
+                        placeholder="FAMILIAR / ECONOMICA / SALUD"
+                        className={fieldInputClass(false)}
+                      />
+                    </FormField>
+
+                    <FormField
+                      label="Nombre de la Causa de Retiro"
+                      required
+                      error={causeErrors.name}
+                      className="sm:col-span-2"
+                    >
+                      <input
+                        value={causeForm.name}
+                        onChange={(e) => {
+                          setCauseForm({ ...causeForm, name: e.target.value });
+                          setCauseErrors((p) => ({ ...p, name: '' }));
+                        }}
+                        placeholder="Motivo tipificado de deserción o traslado..."
+                        className={fieldInputClass(Boolean(causeErrors.name))}
+                      />
+                    </FormField>
+
+                    <FormField label="Descripción ampliada (opcional)" className="sm:col-span-2">
+                      <textarea
+                        rows={2}
+                        value={causeForm.description}
+                        onChange={(e) => setCauseForm({ ...causeForm, description: e.target.value })}
+                        className={fieldInputClass(false)}
+                      />
+                    </FormField>
+
+                    <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:col-span-2">
+                      <input
+                        type="checkbox"
+                        checked={causeForm.isActive}
+                        onChange={(e) => setCauseForm({ ...causeForm, isActive: e.target.checked })}
+                        className="mt-0.5 h-4 w-4"
+                      />
+                      <span>
+                        <strong className="block text-slate-900">Causa Activa</strong>
+                        <span className="mt-0.5 block text-slate-600">
+                          Visible en el selector de retiros oficiales SIMPADE.
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
                     <button
                       type="button"
-                      onClick={() => setShowCauseForm(false)}
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                      onClick={() => {
+                        setEditingCauseId(null);
+                        setCauseView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
+                      <X className="h-4 w-4" />
                       Cancelar
                     </button>
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold text-white"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
                       style={{ backgroundColor: 'var(--brand-primary)' }}
                     >
-                      <Save className="h-3.5 w-3.5" />
-                      Guardar Causa
+                      <Save className="h-4 w-4" />
+                      {saving ? 'Guardando...' : editingCauseId ? 'Actualizar Causa' : 'Guardar Causa'}
                     </button>
                   </div>
                 </form>
               )}
-
-              <DataTable
-                title="Catálogo de Causas de Retiro SIMPADE"
-                exportFilename="causas_retiro_simpade"
-                schoolName={schoolName}
-                data={causes}
-                getRowKey={(c) => c.id}
-                columns={[
-                  {
-                    key: 'code',
-                    header: 'Código',
-                    render: (c) => <span className="font-mono font-bold text-slate-900">{c.simpadeCode}</span>,
-                    exportValue: (c) => c.simpadeCode,
-                  },
-                  {
-                    key: 'category',
-                    header: 'Categoría',
-                    render: (c) => (
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                        {c.category}
-                      </span>
-                    ),
-                    exportValue: (c) => c.category,
-                  },
-                  {
-                    key: 'name',
-                    header: 'Causa de Retiro',
-                    render: (c) => <span className="font-medium text-slate-900">{c.name}</span>,
-                    exportValue: (c) => c.name,
-                  },
-                  {
-                    key: 'uses',
-                    header: 'Retiros Registrados',
-                    render: (c) => <span>{c._count?.enrollments ?? 0}</span>,
-                    exportValue: (c) => c._count?.enrollments ?? 0,
-                  },
-                ]}
-              />
             </div>
           )}
         </>

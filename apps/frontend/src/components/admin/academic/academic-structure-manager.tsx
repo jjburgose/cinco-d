@@ -8,6 +8,7 @@ import {
   Clock,
   GraduationCap,
   Hash,
+  Layers,
   Lock,
   Pencil,
   Plus,
@@ -83,6 +84,7 @@ export function AcademicStructureManager({
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<StructureTabKey>(initialTab);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
   const [years, setYears] = useState<AcademicYearItem[]>([]);
   const [shifts, setShifts] = useState<ShiftItem[]>([]);
@@ -90,13 +92,21 @@ export function AcademicStructureManager({
   const [groups, setGroups] = useState<AcademicGroupItem[]>([]);
   const [teachers, setTeachers] = useState<TeacherProfileItem[]>([]);
 
+  // Vistas LIST / FORM estilo CampusesManager por cada pestaña
+  const [yearView, setYearView] = useState<'LIST' | 'FORM'>('LIST');
+  const [shiftView, setShiftView] = useState<'LIST' | 'FORM'>('LIST');
+  const [gradeView, setGradeView] = useState<'LIST' | 'FORM'>('LIST');
+  const [gradeSubTab, setGradeSubTab] = useState<'GENERAL' | 'SIMAT'>('GENERAL');
+  const [groupView, setGroupView] = useState<'LIST' | 'FORM'>('LIST');
+  const [groupSubTab, setGroupSubTab] = useState<'BASE' | 'CAPACITY'>('BASE');
+
   // Filtros de grupos
   const [groupYearFilter, setGroupYearFilter] = useState('');
   const [groupCampusFilter, setGroupCampusFilter] = useState('');
 
   // Form Año Lectivo
-  const [showYearForm, setShowYearForm] = useState(false);
   const [editingYearId, setEditingYearId] = useState<string | null>(null);
+  const [editingYearIsCurrent, setEditingYearIsCurrent] = useState(false);
   const [yearForm, setYearForm] = useState({
     yearCode: new Date().getFullYear(),
     name: `Año Lectivo ${new Date().getFullYear()}`,
@@ -108,7 +118,6 @@ export function AcademicStructureManager({
   const [yearErrors, setYearErrors] = useState<FieldErrors>({});
 
   // Form Jornada
-  const [showShiftForm, setShowShiftForm] = useState(false);
   const [editingShiftId, setEditingShiftId] = useState<string | null>(null);
   const [shiftForm, setShiftForm] = useState({
     code: '',
@@ -121,7 +130,6 @@ export function AcademicStructureManager({
   const [shiftErrors, setShiftErrors] = useState<FieldErrors>({});
 
   // Form Grado / CLEI
-  const [showGradeForm, setShowGradeForm] = useState(false);
   const [editingGradeId, setEditingGradeId] = useState<string | null>(null);
   const [gradeForm, setGradeForm] = useState({
     code: '',
@@ -138,8 +146,6 @@ export function AcademicStructureManager({
   const [gradeErrors, setGradeErrors] = useState<FieldErrors>({});
 
   // Form Grupo Académico
-  const [showGroupForm, setShowGroupForm] = useState(false);
-  const [groupFormSubTab, setGroupFormSubTab] = useState<'BASE' | 'CAPACITY'>('BASE');
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [groupForm, setGroupForm] = useState({
     academicYearId: '',
@@ -193,6 +199,12 @@ export function AcademicStructureManager({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
+  function scrollTopSmooth() {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // HANDLERS: AÑOS LECTIVOS
   // ---------------------------------------------------------------------------
@@ -201,6 +213,7 @@ export function AcademicStructureManager({
     const nextYear =
       years.length > 0 ? Math.max(...years.map((y) => y.yearCode)) + 1 : new Date().getFullYear();
     setEditingYearId(null);
+    setEditingYearIsCurrent(false);
     setYearForm({
       yearCode: nextYear,
       name: `Año Lectivo ${nextYear}`,
@@ -210,11 +223,13 @@ export function AcademicStructureManager({
       isClosed: false,
     });
     setYearErrors({});
-    setShowYearForm(true);
+    setYearView('FORM');
+    scrollTopSmooth();
   }
 
   function openEditYear(y: AcademicYearItem) {
     setEditingYearId(y.id);
+    setEditingYearIsCurrent(y.isCurrent);
     setYearForm({
       yearCode: y.yearCode,
       name: y.name,
@@ -224,7 +239,8 @@ export function AcademicStructureManager({
       isClosed: y.isClosed,
     });
     setYearErrors({});
-    setShowYearForm(true);
+    setYearView('FORM');
+    scrollTopSmooth();
   }
 
   async function submitYear(e: FormEvent) {
@@ -239,10 +255,12 @@ export function AcademicStructureManager({
     }
     if (Object.keys(errs).length > 0) {
       setYearErrors(errs);
-      toast.warning('Revisa los campos marcados', 'Corrige las fechas o el nombre del año lectivo.');
+      toast.warning('Revisa los campos marcados', 'Corrige los errores antes de guardar el año lectivo.');
       return;
     }
 
+    setYearErrors({});
+    setSaving(true);
     try {
       if (editingYearId) {
         await apiFetch(`/api/academic/years/${editingYearId}`, {
@@ -250,7 +268,7 @@ export function AcademicStructureManager({
           token,
           body: yearForm,
         });
-        toast.success('Año lectivo actualizado', `${yearForm.name} guardado correctamente.`);
+        toast.success('Año lectivo actualizado', `${yearForm.name} fue guardado.`);
       } else {
         await apiFetch('/api/academic/years', {
           method: 'POST',
@@ -259,11 +277,14 @@ export function AcademicStructureManager({
         });
         toast.success('Año lectivo creado', `${yearForm.name} quedó registrado.`);
       }
-      setShowYearForm(false);
       await loadAll();
+      setEditingYearId(null);
+      setYearView('LIST');
     } catch (err) {
       setYearErrors(extractFieldErrors(err));
       toast.error('Error guardando año lectivo', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -302,7 +323,8 @@ export function AcademicStructureManager({
       isActive: true,
     });
     setShiftErrors({});
-    setShowShiftForm(true);
+    setShiftView('FORM');
+    scrollTopSmooth();
   }
 
   function openEditShift(s: ShiftItem) {
@@ -316,7 +338,8 @@ export function AcademicStructureManager({
       isActive: s.isActive,
     });
     setShiftErrors({});
-    setShowShiftForm(true);
+    setShiftView('FORM');
+    scrollTopSmooth();
   }
 
   async function submitShift(e: FormEvent) {
@@ -327,7 +350,7 @@ export function AcademicStructureManager({
     if (shiftForm.name.trim().length < 2) errs.name = 'Mínimo 2 caracteres.';
     if (Object.keys(errs).length > 0) {
       setShiftErrors(errs);
-      toast.warning('Revisa los campos de la jornada');
+      toast.warning('Revisa los campos marcados', 'Corrige los errores antes de guardar la jornada.');
       return;
     }
 
@@ -340,6 +363,8 @@ export function AcademicStructureManager({
       isActive: shiftForm.isActive,
     };
 
+    setShiftErrors({});
+    setSaving(true);
     try {
       if (editingShiftId) {
         await apiFetch(`/api/academic/shifts/${editingShiftId}`, {
@@ -347,16 +372,19 @@ export function AcademicStructureManager({
           token,
           body: payload,
         });
-        toast.success('Jornada actualizada', payload.name);
+        toast.success('Jornada actualizada', `${payload.name} (${payload.code}) fue guardada.`);
       } else {
         await apiFetch('/api/academic/shifts', { method: 'POST', token, body: payload });
-        toast.success('Jornada creada', payload.name);
+        toast.success('Jornada creada', `${payload.name} (${payload.code}) quedó registrada.`);
       }
-      setShowShiftForm(false);
       await loadAll();
+      setEditingShiftId(null);
+      setShiftView('LIST');
     } catch (err) {
       setShiftErrors(extractFieldErrors(err));
       toast.error('Error guardando jornada', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -389,7 +417,9 @@ export function AcademicStructureManager({
       isActive: true,
     });
     setGradeErrors({});
-    setShowGradeForm(true);
+    setGradeSubTab('GENERAL');
+    setGradeView('FORM');
+    scrollTopSmooth();
   }
 
   function openEditGrade(g: GradeLevelItem) {
@@ -407,7 +437,9 @@ export function AcademicStructureManager({
       isActive: g.isActive,
     });
     setGradeErrors({});
-    setShowGradeForm(true);
+    setGradeSubTab('GENERAL');
+    setGradeView('FORM');
+    scrollTopSmooth();
   }
 
   async function submitGrade(e: FormEvent) {
@@ -418,7 +450,8 @@ export function AcademicStructureManager({
     if (gradeForm.name.trim().length < 2) errs.name = 'Nombre mínimo 2 caracteres.';
     if (Object.keys(errs).length > 0) {
       setGradeErrors(errs);
-      toast.warning('Revisa los campos del grado');
+      setGradeSubTab('GENERAL');
+      toast.warning('Revisa los campos marcados', 'Corrige los errores antes de guardar el grado.');
       return;
     }
 
@@ -431,6 +464,8 @@ export function AcademicStructureManager({
       methodologyCode: gradeForm.methodologyCode.trim() || null,
     };
 
+    setGradeErrors({});
+    setSaving(true);
     try {
       if (editingGradeId) {
         await apiFetch(`/api/academic/grades/${editingGradeId}`, {
@@ -438,16 +473,19 @@ export function AcademicStructureManager({
           token,
           body: payload,
         });
-        toast.success('Grado actualizado', payload.name);
+        toast.success('Grado actualizado', `${payload.name} (${payload.code}) fue guardado.`);
       } else {
         await apiFetch('/api/academic/grades', { method: 'POST', token, body: payload });
-        toast.success('Grado / CLEI creado', payload.name);
+        toast.success('Grado / CLEI creado', `${payload.name} (${payload.code}) quedó registrado.`);
       }
-      setShowGradeForm(false);
       await loadAll();
+      setEditingGradeId(null);
+      setGradeView('LIST');
     } catch (err) {
       setGradeErrors(extractFieldErrors(err));
       toast.error('Error guardando grado', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -484,8 +522,9 @@ export function AcademicStructureManager({
       isActive: true,
     });
     setGroupErrors({});
-    setGroupFormSubTab('BASE');
-    setShowGroupForm(true);
+    setGroupSubTab('BASE');
+    setGroupView('FORM');
+    scrollTopSmooth();
   }
 
   function openEditGroup(grp: AcademicGroupItem) {
@@ -502,8 +541,9 @@ export function AcademicStructureManager({
       isActive: grp.isActive,
     });
     setGroupErrors({});
-    setGroupFormSubTab('BASE');
-    setShowGroupForm(true);
+    setGroupSubTab('BASE');
+    setGroupView('FORM');
+    scrollTopSmooth();
   }
 
   async function submitGroup(e: FormEvent) {
@@ -522,9 +562,9 @@ export function AcademicStructureManager({
 
     if (Object.keys(errs).length > 0) {
       setGroupErrors(errs);
-      if (errs.maxCapacity && !errs.code && !errs.name) setGroupFormSubTab('CAPACITY');
-      else setGroupFormSubTab('BASE');
-      toast.warning('Revisa los campos del grupo');
+      if (errs.maxCapacity && !errs.code && !errs.name) setGroupSubTab('CAPACITY');
+      else setGroupSubTab('BASE');
+      toast.warning('Revisa los campos marcados', 'Corrige los errores antes de guardar el grupo.');
       return;
     }
 
@@ -536,6 +576,8 @@ export function AcademicStructureManager({
       maxCapacity: Number(groupForm.maxCapacity),
     };
 
+    setGroupErrors({});
+    setSaving(true);
     try {
       if (editingGroupId) {
         await apiFetch(`/api/academic/groups/${editingGroupId}`, {
@@ -543,18 +585,21 @@ export function AcademicStructureManager({
           token,
           body: payload,
         });
-        toast.success('Grupo actualizado', `${payload.name} (${payload.code}) guardado.`);
+        toast.success('Grupo actualizado', `${payload.name} (${payload.code}) fue guardado.`);
       } else {
         await apiFetch('/api/academic/groups', { method: 'POST', token, body: payload });
-        toast.success('Grupo creado', `${payload.name} (${payload.code}) listo para matrículas.`);
+        toast.success('Grupo creado', `${payload.name} (${payload.code}) quedó listo para matrículas.`);
       }
-      setShowGroupForm(false);
       await loadAll();
+      setEditingGroupId(null);
+      setGroupView('LIST');
     } catch (err) {
       const serverErrs = extractFieldErrors(err);
       setGroupErrors(serverErrs);
-      if (serverErrs.maxCapacity) setGroupFormSubTab('CAPACITY');
+      if (serverErrs.maxCapacity) setGroupSubTab('CAPACITY');
       toast.error('Error guardando grupo', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -592,6 +637,19 @@ export function AcademicStructureManager({
   const totalAvail = Math.max(0, totalCap - totalEnr);
   const currentYear = years.find((y) => y.isCurrent);
 
+  const primaryActionButton = (() => {
+    if (activeTab === 'YEARS') {
+      return { label: 'Nuevo Año Lectivo', onClick: openNewYear };
+    }
+    if (activeTab === 'SHIFTS') {
+      return { label: 'Nueva Jornada', onClick: openNewShift };
+    }
+    if (activeTab === 'GRADES') {
+      return { label: 'Nuevo Grado / CLEI', onClick: openNewGrade };
+    }
+    return { label: 'Nuevo Grupo', onClick: openNewGroup };
+  })();
+
   return (
     <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -602,13 +660,31 @@ export function AcademicStructureManager({
             <code>SELECT ... FOR UPDATE</code>) vinculados a tus Sedes Educativas.
           </p>
         </div>
-        {currentYear && (
-          <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
-            <Star className="h-3.5 w-3.5 fill-emerald-500 text-emerald-600" />
-            Año Vigente: {currentYear.name} ({currentYear.yearCode})
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={primaryActionButton.onClick}
+          className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
+          style={{ backgroundColor: 'var(--brand-primary)' }}
+        >
+          <Plus className="h-4 w-4" />
+          {primaryActionButton.label}
+        </button>
       </div>
+
+      {currentYear && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950">
+          <div className="flex items-center gap-2.5">
+            <Star className="h-4 w-4 shrink-0 fill-emerald-500 text-emerald-600" />
+            <span>
+              <strong>Año Lectivo Vigente:</strong> {currentYear.name} ({currentYear.yearCode}) ·{' '}
+              {toDateInput(currentYear.startsAt)} a {toDateInput(currentYear.endsAt)}
+            </span>
+          </div>
+          <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+            Activo para Grupos y Matrículas
+          </span>
+        </div>
+      )}
 
       <FormTabs
         activeTab={activeTab}
@@ -630,76 +706,188 @@ export function AcademicStructureManager({
           {/* TAB 1: AÑOS LECTIVOS */}
           {activeTab === 'YEARS' && (
             <div className="space-y-5">
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={openNewYear}
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <Plus className="h-4 w-4" />
-                  Nuevo Año Lectivo
-                </button>
-              </div>
+              <FormTabs
+                activeTab={yearView}
+                onChange={(id) => setYearView(id as 'LIST' | 'FORM')}
+                tabs={[
+                  { id: 'LIST', label: 'Directorio de Años Lectivos', icon: Calendar, badgeCount: years.length },
+                  {
+                    id: 'FORM',
+                    label: editingYearId ? `Editando: ${yearForm.yearCode}` : 'Registrar Año Lectivo',
+                    icon: editingYearId ? Pencil : Plus,
+                    hasError: Object.values(yearErrors).some(Boolean),
+                  },
+                ]}
+              />
 
-              {showYearForm && (
-                <form
-                  noValidate
-                  onSubmit={submitYear}
-                  className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-                >
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      {editingYearId ? 'Editar Año Lectivo' : 'Crear Año Lectivo'}
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setShowYearForm(false)}
-                      className="rounded-lg p-1 text-slate-500 hover:bg-slate-200"
+              {yearView === 'LIST' && (
+                <DataTable
+                  title="Años Lectivos"
+                  exportFilename="anios_lectivos"
+                  schoolName={schoolName}
+                  data={years}
+                  getRowKey={(y) => y.id}
+                  searchPlaceholder="Buscar por año o nombre..."
+                  emptyMessage="Aún no hay años lectivos creados. Crea el año vigente para iniciar."
+                  columns={[
+                    {
+                      key: 'year',
+                      header: 'Año Lectivo',
+                      render: (y) => (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-bold text-slate-900">{y.yearCode}</span>
+                          <span className="font-medium text-slate-800">{y.name}</span>
+                          {y.isCurrent && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
+                              <Star className="h-3 w-3 fill-emerald-500" />
+                              Vigente
+                            </span>
+                          )}
+                        </div>
+                      ),
+                      exportValue: (y) => `${y.yearCode} - ${y.name}${y.isCurrent ? ' [VIGENTE]' : ''}`,
+                    },
+                    {
+                      key: 'dates',
+                      header: 'Vigencia',
+                      render: (y) => (
+                        <span className="font-mono text-slate-600">
+                          {toDateInput(y.startsAt)} → {toDateInput(y.endsAt)}
+                        </span>
+                      ),
+                      exportValue: (y) => `${toDateInput(y.startsAt)} a ${toDateInput(y.endsAt)}`,
+                    },
+                    {
+                      key: 'counts',
+                      header: 'Grupos / Matrículas',
+                      render: (y) => (
+                        <span className="text-slate-700">
+                          <strong>{y._count?.groups ?? 0}</strong> grupos ·{' '}
+                          <strong>{y._count?.enrollments ?? 0}</strong> matrículas
+                        </span>
+                      ),
+                      exportValue: (y) =>
+                        `${y._count?.groups ?? 0} grupos / ${y._count?.enrollments ?? 0} matrículas`,
+                    },
+                    {
+                      key: 'status',
+                      header: 'Estado',
+                      render: (y) => (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            y.isClosed
+                              ? 'bg-slate-200 text-slate-700'
+                              : 'bg-blue-100 text-blue-800'
+                          }`}
+                        >
+                          {y.isClosed ? <Lock className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
+                          {y.isClosed ? 'Cerrado' : 'Abierto'}
+                        </span>
+                      ),
+                      exportValue: (y) => (y.isClosed ? 'Cerrado' : 'Abierto'),
+                    },
+                    {
+                      key: 'actions',
+                      header: 'Acciones',
+                      excludeFromExport: true,
+                      render: (y) => (
+                        <div className="flex flex-wrap gap-1.5">
+                          {!y.isCurrent && (
+                            <button
+                              type="button"
+                              onClick={() => handleSetCurrentYear(y)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                            >
+                              <Star className="h-3 w-3" />
+                              Vigente
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openEditYear(y)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Editar
+                          </button>
+                          {!y.isCurrent && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteYear(y)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+
+              {yearView === 'FORM' && (
+                <form noValidate onSubmit={submitYear} className="space-y-5">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <FormField
+                      label="Código del Año"
+                      required
+                      icon={Hash}
+                      error={yearErrors.yearCode}
+                      hint="Número entero de 4 dígitos (ej. 2026)."
                     >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                    <FormField label="Año (Código)" required icon={Hash} error={yearErrors.yearCode}>
                       <input
                         type="number"
                         value={yearForm.yearCode}
-                        onChange={(e) => setYearForm({ ...yearForm, yearCode: Number(e.target.value) })}
+                        onChange={(e) => {
+                          setYearForm({ ...yearForm, yearCode: Number(e.target.value) });
+                          setYearErrors((p) => ({ ...p, yearCode: '' }));
+                        }}
                         className={fieldInputClass(Boolean(yearErrors.yearCode))}
                       />
                     </FormField>
-                    <FormField label="Nombre del Año" required icon={Calendar} error={yearErrors.name}>
+
+                    <FormField label="Nombre del Año Lectivo" required icon={Calendar} error={yearErrors.name}>
                       <input
                         value={yearForm.name}
-                        onChange={(e) => setYearForm({ ...yearForm, name: e.target.value })}
+                        onChange={(e) => {
+                          setYearForm({ ...yearForm, name: e.target.value });
+                          setYearErrors((p) => ({ ...p, name: '' }));
+                        }}
                         placeholder="Año Lectivo 2026"
                         className={fieldInputClass(Boolean(yearErrors.name))}
                       />
                     </FormField>
+
                     <FormField label="Fecha de Inicio" required error={yearErrors.startsAt}>
                       <input
                         type="date"
                         value={yearForm.startsAt}
-                        onChange={(e) => setYearForm({ ...yearForm, startsAt: e.target.value })}
+                        onChange={(e) => {
+                          setYearForm({ ...yearForm, startsAt: e.target.value });
+                          setYearErrors((p) => ({ ...p, startsAt: '' }));
+                        }}
                         className={fieldInputClass(Boolean(yearErrors.startsAt))}
                       />
                     </FormField>
+
                     <FormField label="Fecha de Finalización" required error={yearErrors.endsAt}>
                       <input
                         type="date"
                         value={yearForm.endsAt}
-                        onChange={(e) => setYearForm({ ...yearForm, endsAt: e.target.value })}
+                        onChange={(e) => {
+                          setYearForm({ ...yearForm, endsAt: e.target.value });
+                          setYearErrors((p) => ({ ...p, endsAt: '' }));
+                        }}
                         className={fieldInputClass(Boolean(yearErrors.endsAt))}
                       />
                     </FormField>
-                  </div>
 
-                  <div className="flex flex-wrap gap-6 text-xs">
-                    <label className="inline-flex items-center gap-2 font-medium text-slate-800">
+                    <label className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 text-xs">
                       <input
                         type="checkbox"
                         checked={yearForm.isCurrent}
+                        disabled={editingYearIsCurrent}
                         onChange={(e) =>
                           setYearForm({
                             ...yearForm,
@@ -707,198 +895,206 @@ export function AcademicStructureManager({
                             isClosed: e.target.checked ? false : yearForm.isClosed,
                           })
                         }
+                        className="mt-0.5 h-4 w-4"
                       />
-                      Marcar como Año Lectivo Vigente
+                      <span>
+                        <strong className="flex items-center gap-1 text-slate-900">
+                          <Star className="h-3.5 w-3.5 text-emerald-600" />
+                          Designar como Año Lectivo Vigente
+                        </strong>
+                        <span className="mt-0.5 block text-slate-600">
+                          {editingYearIsCurrent
+                            ? 'Este es el año lectivo vigente actual. Para cambiarlo, marca otro año como vigente.'
+                            : 'Al activarlo, reemplazará atómicamente al año vigente anterior.'}
+                        </span>
+                      </span>
                     </label>
-                    <label className="inline-flex items-center gap-2 font-medium text-slate-800">
+
+                    <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
                       <input
                         type="checkbox"
-                        disabled={yearForm.isCurrent}
                         checked={yearForm.isCurrent ? false : yearForm.isClosed}
+                        disabled={yearForm.isCurrent}
                         onChange={(e) => setYearForm({ ...yearForm, isClosed: e.target.checked })}
+                        className="mt-0.5 h-4 w-4"
                       />
-                      Año Cerrado (bloquea nuevas matrículas)
+                      <span>
+                        <strong className="block text-slate-900">Año Lectivo Cerrado</strong>
+                        <span className="mt-0.5 block text-slate-600">
+                          Impide crear nuevos grupos o nuevas matrículas sobre este calendario.
+                        </span>
+                      </span>
                     </label>
                   </div>
 
-                  <div className="flex justify-end gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
                     <button
                       type="button"
-                      onClick={() => setShowYearForm(false)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                      onClick={() => {
+                        setEditingYearId(null);
+                        setYearView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <X className="h-4 w-4" />
                       Cancelar
                     </button>
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold text-white"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
                       style={{ backgroundColor: 'var(--brand-primary)' }}
                     >
-                      <Save className="h-3.5 w-3.5" />
-                      Guardar Año Lectivo
+                      <Save className="h-4 w-4" />
+                      {saving
+                        ? 'Guardando...'
+                        : editingYearId
+                          ? 'Actualizar Año Lectivo'
+                          : 'Guardar Año Lectivo'}
                     </button>
                   </div>
                 </form>
               )}
-
-              <DataTable
-                title="Años Lectivos"
-                exportFilename="anios_lectivos"
-                schoolName={schoolName}
-                data={years}
-                getRowKey={(y) => y.id}
-                searchPlaceholder="Buscar por año o nombre..."
-                emptyMessage="Aún no hay años lectivos creados. Crea el año vigente para iniciar."
-                columns={[
-                  {
-                    key: 'year',
-                    header: 'Año Lectivo',
-                    render: (y) => (
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-slate-900">{y.yearCode}</span>
-                        <span className="font-medium text-slate-800">{y.name}</span>
-                        {y.isCurrent && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                            <Star className="h-3 w-3 fill-emerald-500" />
-                            Vigente
-                          </span>
-                        )}
-                      </div>
-                    ),
-                    exportValue: (y) => `${y.yearCode} - ${y.name}${y.isCurrent ? ' [VIGENTE]' : ''}`,
-                  },
-                  {
-                    key: 'dates',
-                    header: 'Vigencia',
-                    render: (y) => (
-                      <span className="font-mono text-slate-600">
-                        {toDateInput(y.startsAt)} → {toDateInput(y.endsAt)}
-                      </span>
-                    ),
-                    exportValue: (y) => `${toDateInput(y.startsAt)} a ${toDateInput(y.endsAt)}`,
-                  },
-                  {
-                    key: 'counts',
-                    header: 'Grupos / Matrículas',
-                    render: (y) => (
-                      <span className="text-slate-700">
-                        <strong>{y._count?.groups ?? 0}</strong> grupos ·{' '}
-                        <strong>{y._count?.enrollments ?? 0}</strong> matrículas
-                      </span>
-                    ),
-                    exportValue: (y) =>
-                      `${y._count?.groups ?? 0} grupos / ${y._count?.enrollments ?? 0} matrículas`,
-                  },
-                  {
-                    key: 'status',
-                    header: 'Estado',
-                    render: (y) => (
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                          y.isClosed
-                            ? 'bg-slate-200 text-slate-700'
-                            : 'bg-blue-100 text-blue-800'
-                        }`}
-                      >
-                        {y.isClosed ? <Lock className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
-                        {y.isClosed ? 'Cerrado' : 'Abierto'}
-                      </span>
-                    ),
-                    exportValue: (y) => (y.isClosed ? 'Cerrado' : 'Abierto'),
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Acciones',
-                    excludeFromExport: true,
-                    render: (y) => (
-                      <div className="flex flex-wrap gap-1.5">
-                        {!y.isCurrent && (
-                          <button
-                            type="button"
-                            onClick={() => handleSetCurrentYear(y)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
-                          >
-                            <Star className="h-3 w-3" />
-                            Vigente
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => openEditYear(y)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          Editar
-                        </button>
-                        {!y.isCurrent && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteYear(y)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        )}
-                      </div>
-                    ),
-                  },
-                ]}
-              />
             </div>
           )}
 
           {/* TAB 2: JORNADAS */}
           {activeTab === 'SHIFTS' && (
             <div className="space-y-5">
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={openNewShift}
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <Plus className="h-4 w-4" />
-                  Nueva Jornada
-                </button>
-              </div>
+              <FormTabs
+                activeTab={shiftView}
+                onChange={(id) => setShiftView(id as 'LIST' | 'FORM')}
+                tabs={[
+                  { id: 'LIST', label: 'Directorio de Jornadas', icon: Clock, badgeCount: shifts.length },
+                  {
+                    id: 'FORM',
+                    label: editingShiftId ? `Editando: ${shiftForm.code || 'Jornada'}` : 'Registrar Nueva Jornada',
+                    icon: editingShiftId ? Pencil : Plus,
+                    hasError: Object.values(shiftErrors).some(Boolean),
+                  },
+                ]}
+              />
 
-              {showShiftForm && (
-                <form
-                  noValidate
-                  onSubmit={submitShift}
-                  className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-                >
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      {editingShiftId ? 'Editar Jornada' : 'Crear Jornada Escolar'}
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setShowShiftForm(false)}
-                      className="rounded-lg p-1 text-slate-500 hover:bg-slate-200"
+              {shiftView === 'LIST' && (
+                <DataTable
+                  title="Jornadas Escolares"
+                  exportFilename="jornadas_escolares"
+                  schoolName={schoolName}
+                  data={shifts}
+                  getRowKey={(s) => s.id}
+                  searchPlaceholder="Buscar por código, nombre o código SIMAT..."
+                  columns={[
+                    {
+                      key: 'code',
+                      header: 'Código',
+                      render: (s) => <span className="font-mono font-semibold text-slate-900">{s.code}</span>,
+                      exportValue: (s) => s.code,
+                    },
+                    {
+                      key: 'name',
+                      header: 'Jornada',
+                      render: (s) => <span className="font-medium text-slate-800">{s.name}</span>,
+                      exportValue: (s) => s.name,
+                    },
+                    {
+                      key: 'simat',
+                      header: 'SIMAT',
+                      render: (s) => <span className="font-mono text-slate-600">{s.simatCode || '—'}</span>,
+                      exportValue: (s) => s.simatCode || '',
+                    },
+                    {
+                      key: 'hours',
+                      header: 'Horario',
+                      render: (s) => (
+                        <span className="font-mono text-slate-600">
+                          {s.startsTime && s.endsTime ? `${s.startsTime} – ${s.endsTime}` : '—'}
+                        </span>
+                      ),
+                      exportValue: (s) =>
+                        s.startsTime && s.endsTime ? `${s.startsTime} - ${s.endsTime}` : '',
+                    },
+                    {
+                      key: 'groups',
+                      header: 'Grupos',
+                      render: (s) => <span>{s._count?.groups ?? 0}</span>,
+                      exportValue: (s) => s._count?.groups ?? 0,
+                    },
+                    {
+                      key: 'status',
+                      header: 'Estado',
+                      render: (s) => (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            s.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {s.isActive ? 'Activa' : 'Inactiva'}
+                        </span>
+                      ),
+                      exportValue: (s) => (s.isActive ? 'Activa' : 'Inactiva'),
+                    },
+                    {
+                      key: 'actions',
+                      header: 'Acciones',
+                      excludeFromExport: true,
+                      render: (s) => (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditShift(s)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteShift(s)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+
+              {shiftView === 'FORM' && (
+                <form noValidate onSubmit={submitShift} className="space-y-5">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <FormField
+                      label="Código de Jornada"
+                      required
+                      icon={Hash}
+                      error={shiftErrors.code}
+                      hint="Identificador único en mayúsculas (ej. MANANA, TARDE, NOCTURNA)."
                     >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-                    <FormField label="Código" required icon={Hash} error={shiftErrors.code}>
                       <input
                         value={shiftForm.code}
-                        onChange={(e) => setShiftForm({ ...shiftForm, code: e.target.value.toUpperCase() })}
+                        onChange={(e) => {
+                          setShiftForm({ ...shiftForm, code: e.target.value.toUpperCase() });
+                          setShiftErrors((p) => ({ ...p, code: '' }));
+                        }}
                         placeholder="MANANA"
                         className={fieldInputClass(Boolean(shiftErrors.code))}
                       />
                     </FormField>
-                    <FormField label="Nombre" required icon={Clock} error={shiftErrors.name} className="lg:col-span-2">
+
+                    <FormField label="Nombre de la Jornada" required icon={Clock} error={shiftErrors.name}>
                       <input
                         value={shiftForm.name}
-                        onChange={(e) => setShiftForm({ ...shiftForm, name: e.target.value })}
+                        onChange={(e) => {
+                          setShiftForm({ ...shiftForm, name: e.target.value });
+                          setShiftErrors((p) => ({ ...p, name: '' }));
+                        }}
                         placeholder="Jornada Mañana"
                         className={fieldInputClass(Boolean(shiftErrors.name))}
                       />
                     </FormField>
-                    <FormField label="Código SIMAT">
+
+                    <FormField label="Código SIMAT (opcional)" hint="1=Completa, 2=Mañana, 3=Tarde, 4=Nocturna, 5=Fin de Semana.">
                       <input
                         value={shiftForm.simatCode}
                         onChange={(e) => setShiftForm({ ...shiftForm, simatCode: e.target.value })}
@@ -906,8 +1102,9 @@ export function AcademicStructureManager({
                         className={fieldInputClass(false)}
                       />
                     </FormField>
-                    <div className="grid grid-cols-2 gap-2">
-                      <FormField label="Inicio">
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <FormField label="Hora de Inicio">
                         <input
                           type="time"
                           value={shiftForm.startsTime}
@@ -915,7 +1112,7 @@ export function AcademicStructureManager({
                           className={fieldInputClass(false)}
                         />
                       </FormField>
-                      <FormField label="Fin">
+                      <FormField label="Hora de Salida">
                         <input
                           type="time"
                           value={shiftForm.endsTime}
@@ -924,475 +1121,543 @@ export function AcademicStructureManager({
                         />
                       </FormField>
                     </div>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800">
+
+                    <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:col-span-2">
                       <input
                         type="checkbox"
                         checked={shiftForm.isActive}
                         onChange={(e) => setShiftForm({ ...shiftForm, isActive: e.target.checked })}
+                        className="mt-0.5 h-4 w-4"
                       />
-                      Jornada Activa
+                      <span>
+                        <strong className="block text-slate-900">Jornada Activa</strong>
+                        <span className="mt-0.5 block text-slate-600">
+                          Las jornadas activas se muestran disponibles al crear grupos académicos.
+                        </span>
+                      </span>
                     </label>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowShiftForm(false)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        Cancelar
-                      </button>
-                      <button
-                        type="submit"
-                        className="inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold text-white"
-                        style={{ backgroundColor: 'var(--brand-primary)' }}
-                      >
-                        <Save className="h-3.5 w-3.5" />
-                        Guardar Jornada
-                      </button>
-                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingShiftId(null);
+                        setShiftView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <X className="h-4 w-4" />
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      <Save className="h-4 w-4" />
+                      {saving ? 'Guardando...' : editingShiftId ? 'Actualizar Jornada' : 'Guardar Jornada'}
+                    </button>
                   </div>
                 </form>
               )}
-
-              <DataTable
-                title="Jornadas Escolares"
-                exportFilename="jornadas_escolares"
-                schoolName={schoolName}
-                data={shifts}
-                getRowKey={(s) => s.id}
-                searchPlaceholder="Buscar por código, nombre o código SIMAT..."
-                columns={[
-                  {
-                    key: 'code',
-                    header: 'Código',
-                    render: (s) => <span className="font-mono font-semibold text-slate-900">{s.code}</span>,
-                    exportValue: (s) => s.code,
-                  },
-                  {
-                    key: 'name',
-                    header: 'Jornada',
-                    render: (s) => <span className="font-medium text-slate-800">{s.name}</span>,
-                    exportValue: (s) => s.name,
-                  },
-                  {
-                    key: 'simat',
-                    header: 'SIMAT',
-                    render: (s) => <span className="font-mono text-slate-600">{s.simatCode || '—'}</span>,
-                    exportValue: (s) => s.simatCode || '',
-                  },
-                  {
-                    key: 'hours',
-                    header: 'Horario',
-                    render: (s) => (
-                      <span className="font-mono text-slate-600">
-                        {s.startsTime && s.endsTime ? `${s.startsTime} – ${s.endsTime}` : '—'}
-                      </span>
-                    ),
-                    exportValue: (s) =>
-                      s.startsTime && s.endsTime ? `${s.startsTime} - ${s.endsTime}` : '',
-                  },
-                  {
-                    key: 'groups',
-                    header: 'Grupos',
-                    render: (s) => <span>{s._count?.groups ?? 0}</span>,
-                    exportValue: (s) => s._count?.groups ?? 0,
-                  },
-                  {
-                    key: 'status',
-                    header: 'Estado',
-                    render: (s) => (
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                          s.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
-                        }`}
-                      >
-                        {s.isActive ? 'Activa' : 'Inactiva'}
-                      </span>
-                    ),
-                    exportValue: (s) => (s.isActive ? 'Activa' : 'Inactiva'),
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Acciones',
-                    excludeFromExport: true,
-                    render: (s) => (
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditShift(s)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteShift(s)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ),
-                  },
-                ]}
-              />
             </div>
           )}
 
           {/* TAB 3: GRADOS / CLEI */}
           {activeTab === 'GRADES' && (
             <div className="space-y-5">
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={openNewGrade}
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <Plus className="h-4 w-4" />
-                  Nuevo Grado / CLEI
-                </button>
-              </div>
-
-              {showGradeForm && (
-                <form
-                  noValidate
-                  onSubmit={submitGrade}
-                  className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-                >
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      {editingGradeId ? 'Editar Grado / CLEI' : 'Registrar Grado / CLEI'}
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setShowGradeForm(false)}
-                      className="rounded-lg p-1 text-slate-500 hover:bg-slate-200"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    <FormField label="Código" required icon={Hash} error={gradeErrors.code}>
-                      <input
-                        value={gradeForm.code}
-                        onChange={(e) => setGradeForm({ ...gradeForm, code: e.target.value.toUpperCase() })}
-                        placeholder="GRADO_06 o CLEI_3"
-                        className={fieldInputClass(Boolean(gradeErrors.code))}
-                      />
-                    </FormField>
-                    <FormField label="Nombre del Grado / Ciclo" required icon={GraduationCap} error={gradeErrors.name}>
-                      <input
-                        value={gradeForm.name}
-                        onChange={(e) => setGradeForm({ ...gradeForm, name: e.target.value })}
-                        placeholder="Sexto (6°)"
-                        className={fieldInputClass(Boolean(gradeErrors.name))}
-                      />
-                    </FormField>
-                    <FormField label="Código SIMAT (opcional)">
-                      <input
-                        value={gradeForm.simatGradeCode}
-                        onChange={(e) => setGradeForm({ ...gradeForm, simatGradeCode: e.target.value })}
-                        placeholder="0..11 o 21..26"
-                        className={fieldInputClass(false)}
-                      />
-                    </FormField>
-                    <FormField label="Nivel Educativo">
-                      <select
-                        value={gradeForm.educationLevel}
-                        onChange={(e) => setGradeForm({ ...gradeForm, educationLevel: e.target.value })}
-                        className={fieldInputClass(false)}
-                      >
-                        {Object.entries(EDUCATION_LEVEL_LABELS).map(([k, v]) => (
-                          <option key={k} value={k}>
-                            {v}
-                          </option>
-                        ))}
-                      </select>
-                    </FormField>
-                    <FormField label="Modalidad SIMAT">
-                      <select
-                        value={gradeForm.educationMode}
-                        onChange={(e) =>
-                          setGradeForm({
-                            ...gradeForm,
-                            educationMode: e.target.value as typeof gradeForm.educationMode,
-                          })
-                        }
-                        className={fieldInputClass(false)}
-                      >
-                        {Object.entries(EDUCATION_MODE_LABELS).map(([k, v]) => (
-                          <option key={k} value={k}>
-                            {v}
-                          </option>
-                        ))}
-                      </select>
-                    </FormField>
-                    <FormField label="Carácter Media">
-                      <select
-                        value={gradeForm.mediaCharacter}
-                        onChange={(e) =>
-                          setGradeForm({
-                            ...gradeForm,
-                            mediaCharacter: e.target.value as typeof gradeForm.mediaCharacter,
-                          })
-                        }
-                        className={fieldInputClass(false)}
-                      >
-                        {Object.entries(MEDIA_CHAR_LABELS).map(([k, v]) => (
-                          <option key={k} value={k}>
-                            {v}
-                          </option>
-                        ))}
-                      </select>
-                    </FormField>
-                    <FormField label="Especialidad (Media Técnica)">
-                      <input
-                        value={gradeForm.specialtyCode}
-                        onChange={(e) => setGradeForm({ ...gradeForm, specialtyCode: e.target.value })}
-                        placeholder="SISTEMAS / COMERCIAL"
-                        className={fieldInputClass(false)}
-                      />
-                    </FormField>
-                    <FormField label="Metodología (SIMAT)">
-                      <input
-                        value={gradeForm.methodologyCode}
-                        onChange={(e) => setGradeForm({ ...gradeForm, methodologyCode: e.target.value })}
-                        placeholder="TRADICIONAL / ESCUELA_NUEVA"
-                        className={fieldInputClass(false)}
-                      />
-                    </FormField>
-                    <FormField label="Orden visual">
-                      <input
-                        type="number"
-                        value={gradeForm.sortOrder}
-                        onChange={(e) => setGradeForm({ ...gradeForm, sortOrder: Number(e.target.value) })}
-                        className={fieldInputClass(false)}
-                      />
-                    </FormField>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800">
-                      <input
-                        type="checkbox"
-                        checked={gradeForm.isActive}
-                        onChange={(e) => setGradeForm({ ...gradeForm, isActive: e.target.checked })}
-                      />
-                      Grado / Ciclo Activo
-                    </label>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowGradeForm(false)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        Cancelar
-                      </button>
-                      <button
-                        type="submit"
-                        className="inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold text-white"
-                        style={{ backgroundColor: 'var(--brand-primary)' }}
-                      >
-                        <Save className="h-3.5 w-3.5" />
-                        Guardar Grado
-                      </button>
-                    </div>
-                  </div>
-                </form>
-              )}
-
-              <DataTable
-                title="Grados y Ciclos CLEI"
-                exportFilename="grados_clei"
-                schoolName={schoolName}
-                data={grades}
-                getRowKey={(g) => g.id}
-                defaultPageSize={20}
-                searchPlaceholder="Buscar por nombre, código, nivel o SIMAT..."
-                columns={[
+              <FormTabs
+                activeTab={gradeView}
+                onChange={(id) => setGradeView(id as 'LIST' | 'FORM')}
+                tabs={[
+                  { id: 'LIST', label: 'Catálogo de Grados y CLEI', icon: GraduationCap, badgeCount: grades.length },
                   {
-                    key: 'order',
-                    header: '#',
-                    render: (g) => <span className="font-mono text-slate-500">{g.sortOrder}</span>,
-                    exportValue: (g) => g.sortOrder,
-                  },
-                  {
-                    key: 'name',
-                    header: 'Grado / Ciclo',
-                    render: (g) => (
-                      <div>
-                        <p className="font-semibold text-slate-900">{g.name}</p>
-                        <p className="font-mono text-[11px] text-slate-500">
-                          {g.code} {g.simatGradeCode ? `· SIMAT ${g.simatGradeCode}` : ''}
-                        </p>
-                      </div>
-                    ),
-                    exportValue: (g) => `${g.name} (${g.code})`,
-                  },
-                  {
-                    key: 'level',
-                    header: 'Nivel y Modalidad',
-                    render: (g) => (
-                      <div>
-                        <p className="text-slate-800">
-                          {EDUCATION_LEVEL_LABELS[g.educationLevel] ?? g.educationLevel}
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          {EDUCATION_MODE_LABELS[g.educationMode] ?? g.educationMode}
-                          {g.mediaCharacter !== 'NOT_APPLICABLE'
-                            ? ` · Media ${MEDIA_CHAR_LABELS[g.mediaCharacter]}`
-                            : ''}
-                        </p>
-                      </div>
-                    ),
-                    exportValue: (g) =>
-                      `${EDUCATION_LEVEL_LABELS[g.educationLevel] ?? g.educationLevel} - ${EDUCATION_MODE_LABELS[g.educationMode] ?? g.educationMode}`,
-                  },
-                  {
-                    key: 'counts',
-                    header: 'Grupos / Malla',
-                    render: (g) => (
-                      <span className="text-slate-700">
-                        {g._count?.groups ?? 0} grp · {g._count?.curriculumPlans ?? 0} asig
-                      </span>
-                    ),
-                    exportValue: (g) => `${g._count?.groups ?? 0} grupos`,
-                  },
-                  {
-                    key: 'status',
-                    header: 'Estado',
-                    render: (g) => (
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                          g.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
-                        }`}
-                      >
-                        {g.isActive ? 'Activo' : 'Inactivo'}
-                      </span>
-                    ),
-                    exportValue: (g) => (g.isActive ? 'Activo' : 'Inactivo'),
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Acciones',
-                    excludeFromExport: true,
-                    render: (g) => (
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditGrade(g)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteGrade(g)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ),
+                    id: 'FORM',
+                    label: editingGradeId ? `Editando: ${gradeForm.code || 'Grado'}` : 'Registrar Grado / CLEI',
+                    icon: editingGradeId ? Pencil : Plus,
+                    hasError: Object.values(gradeErrors).some(Boolean),
                   },
                 ]}
               />
+
+              {gradeView === 'LIST' && (
+                <DataTable
+                  title="Grados y Ciclos CLEI"
+                  exportFilename="grados_clei"
+                  schoolName={schoolName}
+                  data={grades}
+                  getRowKey={(g) => g.id}
+                  defaultPageSize={20}
+                  searchPlaceholder="Buscar por nombre, código, nivel o SIMAT..."
+                  columns={[
+                    {
+                      key: 'order',
+                      header: '#',
+                      render: (g) => <span className="font-mono text-slate-500">{g.sortOrder}</span>,
+                      exportValue: (g) => g.sortOrder,
+                    },
+                    {
+                      key: 'name',
+                      header: 'Grado / Ciclo',
+                      render: (g) => (
+                        <div>
+                          <p className="font-semibold text-slate-900">{g.name}</p>
+                          <p className="font-mono text-[11px] text-slate-500">
+                            {g.code} {g.simatGradeCode ? `· SIMAT ${g.simatGradeCode}` : ''}
+                          </p>
+                        </div>
+                      ),
+                      exportValue: (g) => `${g.name} (${g.code})`,
+                    },
+                    {
+                      key: 'level',
+                      header: 'Nivel y Modalidad',
+                      render: (g) => (
+                        <div>
+                          <p className="text-slate-800">
+                            {EDUCATION_LEVEL_LABELS[g.educationLevel] ?? g.educationLevel}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {EDUCATION_MODE_LABELS[g.educationMode] ?? g.educationMode}
+                            {g.mediaCharacter !== 'NOT_APPLICABLE'
+                              ? ` · Media ${MEDIA_CHAR_LABELS[g.mediaCharacter]}`
+                              : ''}
+                          </p>
+                        </div>
+                      ),
+                      exportValue: (g) =>
+                        `${EDUCATION_LEVEL_LABELS[g.educationLevel] ?? g.educationLevel} - ${EDUCATION_MODE_LABELS[g.educationMode] ?? g.educationMode}`,
+                    },
+                    {
+                      key: 'counts',
+                      header: 'Grupos / Malla',
+                      render: (g) => (
+                        <span className="text-slate-700">
+                          {g._count?.groups ?? 0} grp · {g._count?.curriculumPlans ?? 0} asig
+                        </span>
+                      ),
+                      exportValue: (g) => `${g._count?.groups ?? 0} grupos`,
+                    },
+                    {
+                      key: 'status',
+                      header: 'Estado',
+                      render: (g) => (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            g.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {g.isActive ? 'Activo' : 'Inactivo'}
+                        </span>
+                      ),
+                      exportValue: (g) => (g.isActive ? 'Activo' : 'Inactivo'),
+                    },
+                    {
+                      key: 'actions',
+                      header: 'Acciones',
+                      excludeFromExport: true,
+                      render: (g) => (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditGrade(g)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteGrade(g)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+
+              {gradeView === 'FORM' && (
+                <form noValidate onSubmit={submitGrade} className="space-y-5">
+                  <FormTabs
+                    activeTab={gradeSubTab}
+                    onChange={(id) => setGradeSubTab(id as 'GENERAL' | 'SIMAT')}
+                    tabs={[
+                      {
+                        id: 'GENERAL',
+                        label: 'Identificación y Nivel',
+                        icon: GraduationCap,
+                        hasError: Boolean(gradeErrors.code || gradeErrors.name),
+                      },
+                      {
+                        id: 'SIMAT',
+                        label: 'Modalidad, Media y SIMAT',
+                        icon: Layers,
+                      },
+                    ]}
+                  />
+
+                  {gradeSubTab === 'GENERAL' && (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <FormField label="Código del Grado / CLEI" required icon={Hash} error={gradeErrors.code}>
+                        <input
+                          value={gradeForm.code}
+                          onChange={(e) => {
+                            setGradeForm({ ...gradeForm, code: e.target.value.toUpperCase() });
+                            setGradeErrors((p) => ({ ...p, code: '' }));
+                          }}
+                          placeholder="GRADO_06 o CLEI_3"
+                          className={fieldInputClass(Boolean(gradeErrors.code))}
+                        />
+                      </FormField>
+
+                      <FormField label="Nombre Visible" required icon={GraduationCap} error={gradeErrors.name}>
+                        <input
+                          value={gradeForm.name}
+                          onChange={(e) => {
+                            setGradeForm({ ...gradeForm, name: e.target.value });
+                            setGradeErrors((p) => ({ ...p, name: '' }));
+                          }}
+                          placeholder="Sexto (6°)"
+                          className={fieldInputClass(Boolean(gradeErrors.name))}
+                        />
+                      </FormField>
+
+                      <FormField label="Nivel Educativo">
+                        <select
+                          value={gradeForm.educationLevel}
+                          onChange={(e) => setGradeForm({ ...gradeForm, educationLevel: e.target.value })}
+                          className={fieldInputClass(false)}
+                        >
+                          {Object.entries(EDUCATION_LEVEL_LABELS).map(([k, v]) => (
+                            <option key={k} value={k}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                      </FormField>
+
+                      <FormField label="Orden de Visualización">
+                        <input
+                          type="number"
+                          value={gradeForm.sortOrder}
+                          onChange={(e) => setGradeForm({ ...gradeForm, sortOrder: Number(e.target.value) })}
+                          className={fieldInputClass(false)}
+                        />
+                      </FormField>
+
+                      <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:col-span-2">
+                        <input
+                          type="checkbox"
+                          checked={gradeForm.isActive}
+                          onChange={(e) => setGradeForm({ ...gradeForm, isActive: e.target.checked })}
+                          className="mt-0.5 h-4 w-4"
+                        />
+                        <span>
+                          <strong className="block text-slate-900">Grado / Ciclo Activo</strong>
+                          <span className="mt-0.5 block text-slate-600">
+                            Habilitado para crear grupos, mallas curriculares y matrículas.
+                          </span>
+                        </span>
+                      </label>
+                    </div>
+                  )}
+
+                  {gradeSubTab === 'SIMAT' && (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <FormField label="Código de Grado SIMAT (opcional)" hint="0=Transición, 1..11, 21..26=CLEI.">
+                        <input
+                          value={gradeForm.simatGradeCode}
+                          onChange={(e) => setGradeForm({ ...gradeForm, simatGradeCode: e.target.value })}
+                          placeholder="0..11 o 21..26"
+                          className={fieldInputClass(false)}
+                        />
+                      </FormField>
+
+                      <FormField label="Modalidad Educativa (SIMAT)">
+                        <select
+                          value={gradeForm.educationMode}
+                          onChange={(e) =>
+                            setGradeForm({
+                              ...gradeForm,
+                              educationMode: e.target.value as typeof gradeForm.educationMode,
+                            })
+                          }
+                          className={fieldInputClass(false)}
+                        >
+                          {Object.entries(EDUCATION_MODE_LABELS).map(([k, v]) => (
+                            <option key={k} value={k}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                      </FormField>
+
+                      <FormField label="Carácter Educación Media">
+                        <select
+                          value={gradeForm.mediaCharacter}
+                          onChange={(e) =>
+                            setGradeForm({
+                              ...gradeForm,
+                              mediaCharacter: e.target.value as typeof gradeForm.mediaCharacter,
+                            })
+                          }
+                          className={fieldInputClass(false)}
+                        >
+                          {Object.entries(MEDIA_CHAR_LABELS).map(([k, v]) => (
+                            <option key={k} value={k}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                      </FormField>
+
+                      <FormField label="Especialidad (Media Técnica)">
+                        <input
+                          value={gradeForm.specialtyCode}
+                          onChange={(e) => setGradeForm({ ...gradeForm, specialtyCode: e.target.value })}
+                          placeholder="SISTEMAS / COMERCIAL"
+                          className={fieldInputClass(false)}
+                        />
+                      </FormField>
+
+                      <FormField label="Metodología SIMAT" className="sm:col-span-2">
+                        <input
+                          value={gradeForm.methodologyCode}
+                          onChange={(e) => setGradeForm({ ...gradeForm, methodologyCode: e.target.value })}
+                          placeholder="TRADICIONAL / ESCUELA_NUEVA / ACELERACION"
+                          className={fieldInputClass(false)}
+                        />
+                      </FormField>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingGradeId(null);
+                        setGradeView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <X className="h-4 w-4" />
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      <Save className="h-4 w-4" />
+                      {saving ? 'Guardando...' : editingGradeId ? 'Actualizar Grado' : 'Guardar Grado'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
 
           {/* TAB 4: GRUPOS ACADÉMICOS Y CUPOS */}
           {activeTab === 'GROUPS' && (
             <div className="space-y-5">
-              {/* Filtros y KPI de cupos */}
-              <div className="grid gap-3 sm:grid-cols-4">
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-[11px] font-semibold uppercase text-slate-500">Grupos Filtrados</p>
-                  <p className="mt-1 text-xl font-bold text-slate-900">{filteredGroups.length}</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-[11px] font-semibold uppercase text-slate-500">Cupo Total</p>
-                  <p className="mt-1 text-xl font-bold text-slate-900">{totalCap}</p>
-                </div>
-                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3">
-                  <p className="text-[11px] font-semibold uppercase text-blue-700">Matriculados</p>
-                  <p className="mt-1 text-xl font-bold text-blue-900">{totalEnr}</p>
-                </div>
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
-                  <p className="text-[11px] font-semibold uppercase text-emerald-700">Cupos Disponibles</p>
-                  <p className="mt-1 text-xl font-bold text-emerald-900">{totalAvail}</p>
-                </div>
-              </div>
+              <FormTabs
+                activeTab={groupView}
+                onChange={(id) => setGroupView(id as 'LIST' | 'FORM')}
+                tabs={[
+                  { id: 'LIST', label: 'Directorio de Grupos y Cupos', icon: Users, badgeCount: filteredGroups.length },
+                  {
+                    id: 'FORM',
+                    label: editingGroupId ? `Editando: ${groupForm.code || 'Grupo'}` : 'Registrar Nuevo Grupo',
+                    icon: editingGroupId ? Pencil : Plus,
+                    hasError: Object.values(groupErrors).some(Boolean),
+                  },
+                ]}
+              />
 
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <div className="flex flex-wrap gap-3">
-                  <FormField label="Filtrar por Año Lectivo">
-                    <select
-                      value={groupYearFilter}
-                      onChange={(e) => setGroupYearFilter(e.target.value)}
-                      className={fieldInputClass(false)}
-                    >
-                      <option value="">Todos los años</option>
-                      {years.map((y) => (
-                        <option key={y.id} value={y.id}>
-                          {y.yearCode} — {y.name} {y.isCurrent ? '(Vigente)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </FormField>
-                  <FormField label="Filtrar por Sede">
-                    <select
-                      value={groupCampusFilter}
-                      onChange={(e) => setGroupCampusFilter(e.target.value)}
-                      className={fieldInputClass(false)}
-                    >
-                      <option value="">Todas las sedes</option>
-                      {campuses.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} ({c.code})
-                        </option>
-                      ))}
-                    </select>
-                  </FormField>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={openNewGroup}
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  <Plus className="h-4 w-4" />
-                  Nuevo Grupo Académico
-                </button>
-              </div>
-
-              {showGroupForm && (
-                <form
-                  noValidate
-                  onSubmit={submitGroup}
-                  className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-                >
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      {editingGroupId ? 'Editar Grupo Académico' : 'Crear Grupo Académico'}
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setShowGroupForm(false)}
-                      className="rounded-lg p-1 text-slate-500 hover:bg-slate-200"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
+              {groupView === 'LIST' && (
+                <div className="space-y-5">
+                  <div className="grid gap-3 sm:grid-cols-4">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                      <p className="text-[11px] font-semibold uppercase text-slate-500">Grupos Filtrados</p>
+                      <p className="mt-1 text-xl font-bold text-slate-900">{filteredGroups.length}</p>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                      <p className="text-[11px] font-semibold uppercase text-slate-500">Cupo Total</p>
+                      <p className="mt-1 text-xl font-bold text-slate-900">{totalCap}</p>
+                    </div>
+                    <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3">
+                      <p className="text-[11px] font-semibold uppercase text-blue-700">Matriculados</p>
+                      <p className="mt-1 text-xl font-bold text-blue-900">{totalEnr}</p>
+                    </div>
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
+                      <p className="text-[11px] font-semibold uppercase text-emerald-700">Cupos Disponibles</p>
+                      <p className="mt-1 text-xl font-bold text-emerald-900">{totalAvail}</p>
+                    </div>
                   </div>
 
+                  <div className="flex flex-wrap gap-3">
+                    <FormField label="Filtrar por Año Lectivo">
+                      <select
+                        value={groupYearFilter}
+                        onChange={(e) => setGroupYearFilter(e.target.value)}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todos los años</option>
+                        {years.map((y) => (
+                          <option key={y.id} value={y.id}>
+                            {y.yearCode} — {y.name} {y.isCurrent ? '(Vigente)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                    <FormField label="Filtrar por Sede">
+                      <select
+                        value={groupCampusFilter}
+                        onChange={(e) => setGroupCampusFilter(e.target.value)}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todas las sedes</option>
+                        {campuses.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.code})
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                  </div>
+
+                  <DataTable
+                    title="Grupos Académicos y Control de Cupos"
+                    exportFilename="grupos_academicos"
+                    schoolName={schoolName}
+                    data={filteredGroups}
+                    getRowKey={(g) => g.id}
+                    searchPlaceholder="Buscar por grupo, código, grado, sede o director..."
+                    emptyMessage="No hay grupos registrados para el filtro actual."
+                    columns={[
+                      {
+                        key: 'group',
+                        header: 'Grupo / Año',
+                        render: (g) => (
+                          <div>
+                            <p className="font-semibold text-slate-900">
+                              {g.name} <span className="font-mono text-slate-500">({g.code})</span>
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {g.academicYear.yearCode} · {g.gradeLevel.name}
+                            </p>
+                          </div>
+                        ),
+                        exportValue: (g) => `${g.name} (${g.code}) - ${g.gradeLevel.name} [${g.academicYear.yearCode}]`,
+                      },
+                      {
+                        key: 'campus',
+                        header: 'Sede y Jornada',
+                        render: (g) => (
+                          <div>
+                            <p className="font-medium text-slate-800">{g.campus.name}</p>
+                            <p className="text-[11px] text-slate-500">{g.shift.name}</p>
+                          </div>
+                        ),
+                        exportValue: (g) => `${g.campus.name} - ${g.shift.name}`,
+                      },
+                      {
+                        key: 'homeroom',
+                        header: 'Director de Grupo',
+                        render: (g) =>
+                          g.homeroomTeacher ? (
+                            <div>
+                              <p className="font-medium text-slate-900">
+                                {g.homeroomTeacher.user.firstName} {g.homeroomTeacher.user.lastName}
+                              </p>
+                              <p className="font-mono text-[11px] text-slate-500">
+                                {g.homeroomTeacher.user.email}
+                              </p>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">Sin asignar</span>
+                          ),
+                        exportValue: (g) =>
+                          g.homeroomTeacher
+                            ? `${g.homeroomTeacher.user.firstName} ${g.homeroomTeacher.user.lastName}`
+                            : 'Sin asignar',
+                      },
+                      {
+                        key: 'capacity',
+                        header: 'Cupos (FOR UPDATE)',
+                        render: (g) => (
+                          <div className="min-w-[140px]">
+                            <div className="flex items-center justify-between text-[11px] font-semibold">
+                              <span className={g.availableSeats === 0 ? 'text-red-700' : 'text-slate-800'}>
+                                {g.enrolledCount} / {g.maxCapacity}
+                              </span>
+                              <span className="text-slate-500">{g.availableSeats} disp.</span>
+                            </div>
+                            <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  g.occupancyPct >= 100
+                                    ? 'bg-red-600'
+                                    : g.occupancyPct >= 85
+                                      ? 'bg-amber-500'
+                                      : 'bg-emerald-600'
+                                }`}
+                                style={{ width: `${Math.min(100, g.occupancyPct)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ),
+                        exportValue: (g) => `${g.enrolledCount}/${g.maxCapacity} (${g.availableSeats} disponibles)`,
+                      },
+                      {
+                        key: 'actions',
+                        header: 'Acciones',
+                        excludeFromExport: true,
+                        render: (g) => (
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleRecalculateCapacity(g)}
+                              title="Recalcular cupos desde est_matriculas bajo FOR UPDATE"
+                              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditGroup(g)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteGroup(g)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ),
+                      },
+                    ]}
+                  />
+                </div>
+              )}
+
+              {groupView === 'FORM' && (
+                <form noValidate onSubmit={submitGroup} className="space-y-5">
                   <FormTabs
-                    activeTab={groupFormSubTab}
-                    onChange={(t) => setGroupFormSubTab(t as 'BASE' | 'CAPACITY')}
+                    activeTab={groupSubTab}
+                    onChange={(t) => setGroupSubTab(t as 'BASE' | 'CAPACITY')}
                     tabs={[
                       {
                         id: 'BASE',
@@ -1416,12 +1681,15 @@ export function AcademicStructureManager({
                     ]}
                   />
 
-                  {groupFormSubTab === 'BASE' && (
-                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {groupSubTab === 'BASE' && (
+                    <div className="grid gap-4 sm:grid-cols-2">
                       <FormField label="Año Lectivo" required error={groupErrors.academicYearId}>
                         <select
                           value={groupForm.academicYearId}
-                          onChange={(e) => setGroupForm({ ...groupForm, academicYearId: e.target.value })}
+                          onChange={(e) => {
+                            setGroupForm({ ...groupForm, academicYearId: e.target.value });
+                            setGroupErrors((p) => ({ ...p, academicYearId: '' }));
+                          }}
                           className={fieldInputClass(Boolean(groupErrors.academicYearId))}
                         >
                           <option value="">Selecciona año...</option>
@@ -1436,7 +1704,10 @@ export function AcademicStructureManager({
                       <FormField label="Sede Educativa" required error={groupErrors.campusId}>
                         <select
                           value={groupForm.campusId}
-                          onChange={(e) => setGroupForm({ ...groupForm, campusId: e.target.value })}
+                          onChange={(e) => {
+                            setGroupForm({ ...groupForm, campusId: e.target.value });
+                            setGroupErrors((p) => ({ ...p, campusId: '' }));
+                          }}
                           className={fieldInputClass(Boolean(groupErrors.campusId))}
                         >
                           <option value="">Selecciona sede...</option>
@@ -1451,7 +1722,10 @@ export function AcademicStructureManager({
                       <FormField label="Jornada" required error={groupErrors.shiftId}>
                         <select
                           value={groupForm.shiftId}
-                          onChange={(e) => setGroupForm({ ...groupForm, shiftId: e.target.value })}
+                          onChange={(e) => {
+                            setGroupForm({ ...groupForm, shiftId: e.target.value });
+                            setGroupErrors((p) => ({ ...p, shiftId: '' }));
+                          }}
                           className={fieldInputClass(Boolean(groupErrors.shiftId))}
                         >
                           <option value="">Selecciona jornada...</option>
@@ -1466,7 +1740,10 @@ export function AcademicStructureManager({
                       <FormField label="Grado / CLEI" required error={groupErrors.gradeLevelId}>
                         <select
                           value={groupForm.gradeLevelId}
-                          onChange={(e) => setGroupForm({ ...groupForm, gradeLevelId: e.target.value })}
+                          onChange={(e) => {
+                            setGroupForm({ ...groupForm, gradeLevelId: e.target.value });
+                            setGroupErrors((p) => ({ ...p, gradeLevelId: '' }));
+                          }}
                           className={fieldInputClass(Boolean(groupErrors.gradeLevelId))}
                         >
                           <option value="">Selecciona grado...</option>
@@ -1481,9 +1758,10 @@ export function AcademicStructureManager({
                       <FormField label="Código de Grupo" required icon={Hash} error={groupErrors.code}>
                         <input
                           value={groupForm.code}
-                          onChange={(e) =>
-                            setGroupForm({ ...groupForm, code: e.target.value.toUpperCase() })
-                          }
+                          onChange={(e) => {
+                            setGroupForm({ ...groupForm, code: e.target.value.toUpperCase() });
+                            setGroupErrors((p) => ({ ...p, code: '' }));
+                          }}
                           placeholder="601 o 10-A"
                           className={fieldInputClass(Boolean(groupErrors.code))}
                         />
@@ -1492,7 +1770,10 @@ export function AcademicStructureManager({
                       <FormField label="Nombre del Grupo" required icon={Users} error={groupErrors.name}>
                         <input
                           value={groupForm.name}
-                          onChange={(e) => setGroupForm({ ...groupForm, name: e.target.value })}
+                          onChange={(e) => {
+                            setGroupForm({ ...groupForm, name: e.target.value });
+                            setGroupErrors((p) => ({ ...p, name: '' }));
+                          }}
                           placeholder="Sexto 601"
                           className={fieldInputClass(Boolean(groupErrors.name))}
                         />
@@ -1500,7 +1781,7 @@ export function AcademicStructureManager({
                     </div>
                   )}
 
-                  {groupFormSubTab === 'CAPACITY' && (
+                  {groupSubTab === 'CAPACITY' && (
                     <div className="grid gap-4 sm:grid-cols-2">
                       <FormField
                         label="Cupo Máximo de Estudiantes"
@@ -1513,9 +1794,10 @@ export function AcademicStructureManager({
                           min={1}
                           max={200}
                           value={groupForm.maxCapacity}
-                          onChange={(e) =>
-                            setGroupForm({ ...groupForm, maxCapacity: Number(e.target.value) })
-                          }
+                          onChange={(e) => {
+                            setGroupForm({ ...groupForm, maxCapacity: Number(e.target.value) });
+                            setGroupErrors((p) => ({ ...p, maxCapacity: '' }));
+                          }}
                           className={fieldInputClass(Boolean(groupErrors.maxCapacity))}
                         />
                       </FormField>
@@ -1539,155 +1821,47 @@ export function AcademicStructureManager({
                         </select>
                       </FormField>
 
-                      <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 sm:col-span-2">
+                      <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:col-span-2">
                         <input
                           type="checkbox"
                           checked={groupForm.isActive}
                           onChange={(e) => setGroupForm({ ...groupForm, isActive: e.target.checked })}
+                          className="mt-0.5 h-4 w-4"
                         />
-                        Grupo activo y habilitado para recibir matrículas
+                        <span>
+                          <strong className="block text-slate-900">Grupo Activo</strong>
+                          <span className="mt-0.5 block text-slate-600">
+                            Los grupos activos están habilitados para recibir matrículas y carga docente.
+                          </span>
+                        </span>
                       </label>
                     </div>
                   )}
 
-                  <div className="flex justify-end gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
                     <button
                       type="button"
-                      onClick={() => setShowGroupForm(false)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                      onClick={() => {
+                        setEditingGroupId(null);
+                        setGroupView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <X className="h-4 w-4" />
                       Cancelar
                     </button>
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold text-white"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
                       style={{ backgroundColor: 'var(--brand-primary)' }}
                     >
-                      <Save className="h-3.5 w-3.5" />
-                      Guardar Grupo
+                      <Save className="h-4 w-4" />
+                      {saving ? 'Guardando...' : editingGroupId ? 'Actualizar Grupo' : 'Guardar Grupo'}
                     </button>
                   </div>
                 </form>
               )}
-
-              <DataTable
-                title="Grupos Académicos y Control de Cupos"
-                exportFilename="grupos_academicos"
-                schoolName={schoolName}
-                data={filteredGroups}
-                getRowKey={(g) => g.id}
-                searchPlaceholder="Buscar por grupo, código, grado, sede o director..."
-                emptyMessage="No hay grupos registrados para el filtro actual."
-                columns={[
-                  {
-                    key: 'group',
-                    header: 'Grupo / Año',
-                    render: (g) => (
-                      <div>
-                        <p className="font-semibold text-slate-900">
-                          {g.name} <span className="font-mono text-slate-500">({g.code})</span>
-                        </p>
-                        <p className="text-[11px] text-slate-500">
-                          {g.academicYear.yearCode} · {g.gradeLevel.name}
-                        </p>
-                      </div>
-                    ),
-                    exportValue: (g) => `${g.name} (${g.code}) - ${g.gradeLevel.name} [${g.academicYear.yearCode}]`,
-                  },
-                  {
-                    key: 'campus',
-                    header: 'Sede y Jornada',
-                    render: (g) => (
-                      <div>
-                        <p className="font-medium text-slate-800">{g.campus.name}</p>
-                        <p className="text-[11px] text-slate-500">{g.shift.name}</p>
-                      </div>
-                    ),
-                    exportValue: (g) => `${g.campus.name} - ${g.shift.name}`,
-                  },
-                  {
-                    key: 'homeroom',
-                    header: 'Director de Grupo',
-                    render: (g) =>
-                      g.homeroomTeacher ? (
-                        <div>
-                          <p className="font-medium text-slate-900">
-                            {g.homeroomTeacher.user.firstName} {g.homeroomTeacher.user.lastName}
-                          </p>
-                          <p className="font-mono text-[11px] text-slate-500">
-                            {g.homeroomTeacher.user.email}
-                          </p>
-                        </div>
-                      ) : (
-                        <span className="text-slate-400">Sin asignar</span>
-                      ),
-                    exportValue: (g) =>
-                      g.homeroomTeacher
-                        ? `${g.homeroomTeacher.user.firstName} ${g.homeroomTeacher.user.lastName}`
-                        : 'Sin asignar',
-                  },
-                  {
-                    key: 'capacity',
-                    header: 'Cupos (FOR UPDATE)',
-                    render: (g) => (
-                      <div className="min-w-[140px]">
-                        <div className="flex items-center justify-between text-[11px] font-semibold">
-                          <span className={g.availableSeats === 0 ? 'text-red-700' : 'text-slate-800'}>
-                            {g.enrolledCount} / {g.maxCapacity}
-                          </span>
-                          <span className="text-slate-500">{g.availableSeats} disp.</span>
-                        </div>
-                        <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                          <div
-                            className={`h-full rounded-full transition-all ${
-                              g.occupancyPct >= 100
-                                ? 'bg-red-600'
-                                : g.occupancyPct >= 85
-                                  ? 'bg-amber-500'
-                                  : 'bg-emerald-600'
-                            }`}
-                            style={{ width: `${Math.min(100, g.occupancyPct)}%` }}
-                          />
-                        </div>
-                      </div>
-                    ),
-                    exportValue: (g) => `${g.enrolledCount}/${g.maxCapacity} (${g.availableSeats} disponibles)`,
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Acciones',
-                    excludeFromExport: true,
-                    render: (g) => (
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleRecalculateCapacity(g)}
-                          title="Recalcular cupos desde est_matriculas bajo FOR UPDATE"
-                          className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
-                        >
-                          <RefreshCw className="h-3 w-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openEditGroup(g)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteGroup(g)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ),
-                  },
-                ]}
-              />
             </div>
           )}
         </>

@@ -30,6 +30,7 @@ import {
   MessageSquare,
   Newspaper,
   Palette,
+  Pencil,
   PenTool,
   Phone,
   Plus,
@@ -43,6 +44,7 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import { CampusesManager, type AdminCampusItem } from '@/components/admin/campuses-manager';
@@ -162,6 +164,7 @@ interface AdminUserItem {
   email: string;
   firstName: string;
   lastName: string;
+  phone?: string | null;
   status: string;
   hasPassword: boolean;
   roles: Array<{ code: string; name: string }>;
@@ -182,6 +185,7 @@ interface PostItem {
   postType: string;
   title: string;
   summary: string | null;
+  bodyHtml?: string;
   isPublished: boolean;
 }
 
@@ -191,6 +195,7 @@ interface MemoryItem {
   category: string;
   title: string;
   promotionLabel: string | null;
+  description?: string | null;
 }
 
 interface PqrsItem {
@@ -241,6 +246,13 @@ export default function SchoolAdminDashboardPage() {
   );
   const [heroTab, setHeroTab] = useState<'CAROUSEL' | 'SECTIONS'>('CAROUSEL');
   const [contentTab, setContentTab] = useState<'POSTS' | 'MEMORIES' | 'DOCS' | 'PQRS'>('POSTS');
+  const [postsView, setPostsView] = useState<'LIST' | 'FORM'>('LIST');
+  const [memoriesView, setMemoriesView] = useState<'LIST' | 'FORM'>('LIST');
+  const [docsView, setDocsView] = useState<'LIST' | 'FORM'>('LIST');
+  const [editingPostId, setEditingPostId] = useState<string | null>(null);
+  const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
+  const [editingDocId, setEditingDocId] = useState<string | null>(null);
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [accessTab, setAccessTab] = useState<'REGISTRATION' | 'AUTH_METHODS'>('REGISTRATION');
   const [usersTab, setUsersTab] = useState<'DIRECTORY' | 'CREATE' | 'REQUESTS'>('DIRECTORY');
   const [academicStructureTab, setAcademicStructureTab] = useState<StructureTabKey>('YEARS');
@@ -269,6 +281,8 @@ export default function SchoolAdminDashboardPage() {
     email: '',
     firstName: '',
     lastName: '',
+    phone: '',
+    status: 'ACTIVE' as 'ACTIVE' | 'PENDING_APPROVAL' | 'SUSPENDED' | 'INACTIVE',
     roleCode: 'TEACHER',
     password: '',
   });
@@ -597,23 +611,34 @@ export default function SchoolAdminDashboardPage() {
     if (newPost.bodyHtml.trim().length < 5) errs.bodyHtml = 'El contenido debe tener al menos 5 caracteres.';
     if (Object.keys(errs).length > 0) {
       setPostErrors(errs);
-      toast.warning('Revisa los campos', 'Completa título y contenido antes de publicar.');
+      toast.warning('Revisa los campos', 'Completa título y contenido antes de guardar.');
       return;
     }
     setPostErrors({});
     try {
-      await apiFetch('/api/admin/landing/posts', {
-        method: 'POST',
-        token: tenantToken,
-        body: { ...newPost, isPublished: true },
-      });
+      if (editingPostId) {
+        await apiFetch(`/api/admin/landing/posts/${editingPostId}`, {
+          method: 'PATCH',
+          token: tenantToken,
+          body: { ...newPost, isPublished: true },
+        });
+        toast.success('Publicación actualizada', newPost.title);
+      } else {
+        await apiFetch('/api/admin/landing/posts', {
+          method: 'POST',
+          token: tenantToken,
+          body: { ...newPost, isPublished: true },
+        });
+        toast.success('Publicación creada', 'Ya se muestra en la sección de Noticias y Eventos.');
+      }
+      setEditingPostId(null);
       setNewPost({ postType: 'NEWS', title: '', summary: '', bodyHtml: '' });
+      setPostsView('LIST');
       await loadAll(tenantToken);
       await refreshBootstrap();
-      toast.success('Publicación creada', 'Ya se muestra en la sección de Noticias y Eventos.');
     } catch (err) {
       setPostErrors(extractFieldErrors(err));
-      toast.error('Error publicando noticia', err instanceof Error ? err.message : '');
+      toast.error('Error guardando noticia', err instanceof Error ? err.message : '');
     }
   }
 
@@ -637,11 +662,22 @@ export default function SchoolAdminDashboardPage() {
     }
     setMemoryErrors({});
     try {
-      await apiFetch('/api/admin/landing/memories', {
-        method: 'POST',
-        token: tenantToken,
-        body: { ...newMemory, year: Number(newMemory.year), isPublished: true },
-      });
+      if (editingMemoryId) {
+        await apiFetch(`/api/admin/landing/memories/${editingMemoryId}`, {
+          method: 'PATCH',
+          token: tenantToken,
+          body: { ...newMemory, year: Number(newMemory.year), isPublished: true },
+        });
+        toast.success('Memoria institucional actualizada', newMemory.title);
+      } else {
+        await apiFetch('/api/admin/landing/memories', {
+          method: 'POST',
+          token: tenantToken,
+          body: { ...newMemory, year: Number(newMemory.year), isPublished: true },
+        });
+        toast.success('Memoria institucional guardada', 'Agregada al archivo histórico público.');
+      }
+      setEditingMemoryId(null);
       setNewMemory({
         year: new Date().getFullYear(),
         category: 'CULTURAL',
@@ -649,9 +685,9 @@ export default function SchoolAdminDashboardPage() {
         promotionLabel: '',
         description: '',
       });
+      setMemoriesView('LIST');
       await loadAll(tenantToken);
       await refreshBootstrap();
-      toast.success('Memoria institucional guardada', 'Agregada al archivo histórico público.');
     } catch (err) {
       setMemoryErrors(extractFieldErrors(err));
       toast.error('Error guardando memoria', err instanceof Error ? err.message : '');
@@ -693,19 +729,31 @@ export default function SchoolAdminDashboardPage() {
     }
     setDocErrors({});
     try {
-      await apiFetch('/api/admin/landing/documents', {
-        method: 'POST',
-        token: tenantToken,
-        body: {
-          category: newDoc.category,
-          title: newDoc.title,
-          description: newDoc.description || null,
-          versionCode: newDoc.versionCode || null,
-          validYear: Number(newDoc.validYear) || null,
-          fileId: newDoc.fileId,
-          isPublished: true,
-        },
-      });
+      const payload = {
+        category: newDoc.category,
+        title: newDoc.title,
+        description: newDoc.description || null,
+        versionCode: newDoc.versionCode || null,
+        validYear: Number(newDoc.validYear) || null,
+        fileId: newDoc.fileId,
+        isPublished: true,
+      };
+      if (editingDocId) {
+        await apiFetch(`/api/admin/landing/documents/${editingDocId}`, {
+          method: 'PATCH',
+          token: tenantToken,
+          body: payload,
+        });
+        toast.success('Documento actualizado', newDoc.title);
+      } else {
+        await apiFetch('/api/admin/landing/documents', {
+          method: 'POST',
+          token: tenantToken,
+          body: payload,
+        });
+        toast.success('Documento publicado', 'Ya está disponible en la página /documentos.');
+      }
+      setEditingDocId(null);
       setNewDoc({
         category: 'PEI',
         title: '',
@@ -715,12 +763,12 @@ export default function SchoolAdminDashboardPage() {
         fileId: '',
         fileName: '',
       });
+      setDocsView('LIST');
       await loadAll(tenantToken);
       await refreshBootstrap();
-      toast.success('Documento publicado', 'Ya está disponible en la página /documentos.');
     } catch (err) {
       setDocErrors(extractFieldErrors(err));
-      toast.error('Error publicando documento', err instanceof Error ? err.message : '');
+      toast.error('Error guardando documento', err instanceof Error ? err.message : '');
     }
   }
 
@@ -795,12 +843,12 @@ export default function SchoolAdminDashboardPage() {
     e.preventDefault();
     if (!tenantToken) return;
     const errs: FieldErrors = {};
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newUser.email)) {
+    if (!editingUserId && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newUser.email)) {
       errs.email = 'Ingresa un correo electrónico válido.';
     }
     if (newUser.firstName.trim().length < 2) errs.firstName = 'Mínimo 2 caracteres.';
     if (newUser.lastName.trim().length < 2) errs.lastName = 'Mínimo 2 caracteres.';
-    if (newUser.password && newUser.password.length < 8) {
+    if (!editingUserId && newUser.password && newUser.password.length < 8) {
       errs.password = 'Si defines contraseña inicial, debe tener al menos 8 caracteres, mayúscula, minúscula y número.';
     }
     if (Object.keys(errs).length > 0) {
@@ -810,24 +858,49 @@ export default function SchoolAdminDashboardPage() {
     }
     setUserErrors({});
     try {
-      await apiFetch('/api/admin/users', {
-        method: 'POST',
-        token: tenantToken,
-        body: {
-          email: newUser.email,
-          firstName: newUser.firstName,
-          lastName: newUser.lastName,
-          roleCodes: [newUser.roleCode],
-          ...(newUser.password ? { password: newUser.password } : {}),
-        },
+      if (editingUserId) {
+        await apiFetch(`/api/admin/users/${editingUserId}`, {
+          method: 'PATCH',
+          token: tenantToken,
+          body: {
+            firstName: newUser.firstName.trim(),
+            lastName: newUser.lastName.trim(),
+            phone: newUser.phone.trim() || null,
+            status: newUser.status,
+            roleCodes: [newUser.roleCode],
+          },
+        });
+        toast.success('Usuario actualizado', `${newUser.firstName} ${newUser.lastName} fue guardado.`);
+      } else {
+        await apiFetch('/api/admin/users', {
+          method: 'POST',
+          token: tenantToken,
+          body: {
+            email: newUser.email,
+            firstName: newUser.firstName,
+            lastName: newUser.lastName,
+            phone: newUser.phone.trim() || undefined,
+            roleCodes: [newUser.roleCode],
+            ...(newUser.password ? { password: newUser.password } : {}),
+          },
+        });
+        toast.success('Usuario creado', 'Ya puede iniciar sesión con su correo electrónico.');
+      }
+      setEditingUserId(null);
+      setNewUser({
+        email: '',
+        firstName: '',
+        lastName: '',
+        phone: '',
+        status: 'ACTIVE',
+        roleCode: 'TEACHER',
+        password: '',
       });
-      setNewUser({ email: '', firstName: '', lastName: '', roleCode: 'TEACHER', password: '' });
       await loadAll(tenantToken);
       setUsersTab('DIRECTORY');
-      toast.success('Usuario creado', 'Ya puede iniciar sesión con su correo electrónico.');
     } catch (err) {
       setUserErrors(extractFieldErrors(err));
-      toast.error('No se pudo crear el usuario', err instanceof Error ? err.message : '');
+      toast.error('No se pudo guardar el usuario', err instanceof Error ? err.message : '');
     }
   }
 
@@ -1812,369 +1885,585 @@ export default function SchoolAdminDashboardPage() {
           />
 
           {contentTab === 'POSTS' && (
-            <div className="space-y-6">
-              <form noValidate onSubmit={createLandingPost} className="space-y-4">
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <FormField label="Tipo de publicación">
-                    <select
-                      value={newPost.postType}
-                      onChange={(e) => setNewPost({ ...newPost, postType: e.target.value })}
-                      className={fieldInputClass(false)}
-                    >
-                      <option value="NEWS">Noticia</option>
-                      <option value="EVENT">Evento</option>
-                      <option value="ANNOUNCEMENT">Comunicado</option>
-                    </select>
-                  </FormField>
-
-                  <FormField label="Título" required error={postErrors.title}>
-                    <input
-                      placeholder="Ej. Inicio de clases Calendario A"
-                      value={newPost.title}
-                      onChange={(e) => {
-                        setNewPost({ ...newPost, title: e.target.value });
-                        setPostErrors((p) => ({ ...p, title: '' }));
-                      }}
-                      className={fieldInputClass(Boolean(postErrors.title))}
-                    />
-                  </FormField>
-                </div>
-
-                <FormField label="Resumen corto (opcional)">
-                  <input
-                    value={newPost.summary}
-                    onChange={(e) => setNewPost({ ...newPost, summary: e.target.value })}
-                    className={fieldInputClass(false)}
-                  />
-                </FormField>
-
-                <FormField label="Contenido" required error={postErrors.bodyHtml}>
-                  <textarea
-                    rows={4}
-                    value={newPost.bodyHtml}
-                    onChange={(e) => {
-                      setNewPost({ ...newPost, bodyHtml: e.target.value });
-                      setPostErrors((p) => ({ ...p, bodyHtml: '' }));
-                    }}
-                    className={fieldInputClass(Boolean(postErrors.bodyHtml))}
-                  />
-                </FormField>
-
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <FormTabs
+                  activeTab={postsView}
+                  onChange={(id) => setPostsView(id as 'LIST' | 'FORM')}
+                  tabs={[
+                    { id: 'LIST', label: 'Publicaciones', icon: Newspaper, badgeCount: posts.length },
+                    {
+                      id: 'FORM',
+                      label: editingPostId ? `Editando: ${newPost.title || 'Publicación'}` : 'Nueva Publicación',
+                      icon: editingPostId ? Pencil : Plus,
+                      hasError: Object.values(postErrors).some(Boolean),
+                    },
+                  ]}
+                />
                 <button
-                  type="submit"
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
+                  type="button"
+                  onClick={() => {
+                    setEditingPostId(null);
+                    setNewPost({ postType: 'NEWS', title: '', summary: '', bodyHtml: '' });
+                    setPostErrors({});
+                    setPostsView('FORM');
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
                   style={{ backgroundColor: 'var(--brand-primary)' }}
                 >
-                  <Send className="h-4 w-4" />
-                  Publicar en Portal
+                  <Plus className="h-4 w-4" />
+                  Nueva Publicación
                 </button>
-              </form>
+              </div>
 
-              <DataTable
-                title="Noticias y Eventos Publicados"
-                exportFilename="noticias_eventos"
-                schoolName={schoolConfig?.officialName}
-                data={posts}
-                getRowKey={(p) => p.id}
-                defaultPageSize={5}
-                searchPlaceholder="Buscar noticia, tipo o título..."
-                emptyMessage="No hay publicaciones registradas."
-                columns={[
-                  {
-                    key: 'type',
-                    header: 'Tipo',
-                    render: (p) => <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold">{p.postType}</span>,
-                    exportValue: (p) => p.postType,
-                  },
-                  {
-                    key: 'title',
-                    header: 'Título',
-                    render: (p) => (
-                      <div>
-                        <p className="font-semibold text-slate-900">{p.title}</p>
-                        {p.summary && <p className="text-slate-500">{p.summary}</p>}
-                      </div>
-                    ),
-                    exportValue: (p) => p.title,
-                    searchValue: (p) => `${p.title} ${p.summary ?? ''}`,
-                  },
-                  {
-                    key: 'published',
-                    header: 'Estado',
-                    render: (p) => (p.isPublished ? 'Publicada' : 'Borrador'),
-                    exportValue: (p) => (p.isPublished ? 'Publicada' : 'Borrador'),
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Acción',
-                    excludeFromExport: true,
-                    render: (p) => (
-                      <button
-                        type="button"
-                        onClick={() => deleteLandingPost(p.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-red-600 hover:bg-red-100"
+              {postsView === 'LIST' && (
+                <DataTable
+                  title="Noticias y Eventos Publicados"
+                  exportFilename="noticias_eventos"
+                  schoolName={schoolConfig?.officialName}
+                  data={posts}
+                  getRowKey={(p) => p.id}
+                  defaultPageSize={10}
+                  searchPlaceholder="Buscar noticia, tipo o título..."
+                  emptyMessage="No hay publicaciones registradas."
+                  columns={[
+                    {
+                      key: 'type',
+                      header: 'Tipo',
+                      render: (p) => <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold">{p.postType}</span>,
+                      exportValue: (p) => p.postType,
+                    },
+                    {
+                      key: 'title',
+                      header: 'Título',
+                      render: (p) => (
+                        <div>
+                          <p className="font-semibold text-slate-900">{p.title}</p>
+                          {p.summary && <p className="text-slate-500">{p.summary}</p>}
+                        </div>
+                      ),
+                      exportValue: (p) => p.title,
+                      searchValue: (p) => `${p.title} ${p.summary ?? ''}`,
+                    },
+                    {
+                      key: 'published',
+                      header: 'Estado',
+                      render: (p) => (p.isPublished ? 'Publicada' : 'Borrador'),
+                      exportValue: (p) => (p.isPublished ? 'Publicada' : 'Borrador'),
+                    },
+                    {
+                      key: 'actions',
+                      header: 'Acciones',
+                      excludeFromExport: true,
+                      render: (p) => (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPostId(p.id);
+                              setNewPost({
+                                postType: p.postType,
+                                title: p.title,
+                                summary: p.summary ?? '',
+                                bodyHtml: p.bodyHtml ?? '',
+                              });
+                              setPostErrors({});
+                              setPostsView('FORM');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteLandingPost(p.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+
+              {postsView === 'FORM' && (
+                <form noValidate onSubmit={createLandingPost} className="space-y-5">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <FormField label="Tipo de publicación">
+                      <select
+                        value={newPost.postType}
+                        onChange={(e) => setNewPost({ ...newPost, postType: e.target.value })}
+                        className={fieldInputClass(false)}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Quitar
-                      </button>
-                    ),
-                  },
-                ]}
-              />
+                        <option value="NEWS">Noticia</option>
+                        <option value="EVENT">Evento</option>
+                        <option value="ANNOUNCEMENT">Comunicado</option>
+                      </select>
+                    </FormField>
+
+                    <FormField label="Título" required error={postErrors.title}>
+                      <input
+                        placeholder="Ej. Inicio de clases Calendario A"
+                        value={newPost.title}
+                        onChange={(e) => {
+                          setNewPost({ ...newPost, title: e.target.value });
+                          setPostErrors((p) => ({ ...p, title: '' }));
+                        }}
+                        className={fieldInputClass(Boolean(postErrors.title))}
+                      />
+                    </FormField>
+                  </div>
+
+                  <FormField label="Resumen corto (opcional)">
+                    <input
+                      value={newPost.summary}
+                      onChange={(e) => setNewPost({ ...newPost, summary: e.target.value })}
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+
+                  <FormField label="Contenido" required error={postErrors.bodyHtml}>
+                    <textarea
+                      rows={5}
+                      value={newPost.bodyHtml}
+                      onChange={(e) => {
+                        setNewPost({ ...newPost, bodyHtml: e.target.value });
+                        setPostErrors((p) => ({ ...p, bodyHtml: '' }));
+                      }}
+                      className={fieldInputClass(Boolean(postErrors.bodyHtml))}
+                    />
+                  </FormField>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPostId(null);
+                        setPostsView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <X className="h-4 w-4" />
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      <Send className="h-4 w-4" />
+                      {editingPostId ? 'Actualizar Publicación' : 'Publicar en Portal'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
 
           {contentTab === 'MEMORIES' && (
-            <div className="space-y-6">
-              <form noValidate onSubmit={createLandingMemory} className="space-y-4">
-                <div className="grid gap-4 sm:grid-cols-3">
-                  <FormField label="Año" required error={memoryErrors.year}>
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <FormTabs
+                  activeTab={memoriesView}
+                  onChange={(id) => setMemoriesView(id as 'LIST' | 'FORM')}
+                  tabs={[
+                    { id: 'LIST', label: 'Archivo de Memorias', icon: History, badgeCount: memories.length },
+                    {
+                      id: 'FORM',
+                      label: editingMemoryId ? `Editando: ${newMemory.title || 'Memoria'}` : 'Registrar Memoria',
+                      icon: editingMemoryId ? Pencil : Plus,
+                      hasError: Object.values(memoryErrors).some(Boolean),
+                    },
+                  ]}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingMemoryId(null);
+                    setNewMemory({
+                      year: new Date().getFullYear(),
+                      category: 'CULTURAL',
+                      title: '',
+                      promotionLabel: '',
+                      description: '',
+                    });
+                    setMemoryErrors({});
+                    setMemoriesView('FORM');
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
+                  style={{ backgroundColor: 'var(--brand-primary)' }}
+                >
+                  <Plus className="h-4 w-4" />
+                  Nueva Memoria
+                </button>
+              </div>
+
+              {memoriesView === 'LIST' && (
+                <DataTable
+                  title="Memorias Institucionales"
+                  exportFilename="memorias_institucionales"
+                  schoolName={schoolConfig?.officialName}
+                  data={memories}
+                  getRowKey={(m) => m.id}
+                  defaultPageSize={10}
+                  searchPlaceholder="Buscar por año, categoría, promoción o título..."
+                  emptyMessage="No hay memorias históricas registradas."
+                  columns={[
+                    {
+                      key: 'year',
+                      header: 'Año',
+                      render: (m) => <span className="font-mono font-semibold">{m.year}</span>,
+                      exportValue: (m) => m.year,
+                    },
+                    {
+                      key: 'category',
+                      header: 'Categoría',
+                      render: (m) => <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold">{m.category}</span>,
+                      exportValue: (m) => m.category,
+                    },
+                    {
+                      key: 'title',
+                      header: 'Título y Promoción',
+                      render: (m) => (
+                        <div>
+                          <p className="font-semibold text-slate-900">{m.title}</p>
+                          {m.promotionLabel && <p className="text-slate-500">{m.promotionLabel}</p>}
+                        </div>
+                      ),
+                      exportValue: (m) => `${m.title}${m.promotionLabel ? ` (${m.promotionLabel})` : ''}`,
+                    },
+                    {
+                      key: 'actions',
+                      header: 'Acciones',
+                      excludeFromExport: true,
+                      render: (m) => (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingMemoryId(m.id);
+                              setNewMemory({
+                                year: m.year,
+                                category: m.category,
+                                title: m.title,
+                                promotionLabel: m.promotionLabel ?? '',
+                                description: m.description ?? '',
+                              });
+                              setMemoryErrors({});
+                              setMemoriesView('FORM');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteLandingMemory(m.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+
+              {memoriesView === 'FORM' && (
+                <form noValidate onSubmit={createLandingMemory} className="space-y-5">
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <FormField label="Año" required error={memoryErrors.year}>
+                      <input
+                        type="number"
+                        value={newMemory.year}
+                        onChange={(e) => {
+                          setNewMemory({ ...newMemory, year: Number(e.target.value) });
+                          setMemoryErrors((p) => ({ ...p, year: '' }));
+                        }}
+                        className={fieldInputClass(Boolean(memoryErrors.year))}
+                      />
+                    </FormField>
+
+                    <FormField label="Categoría" required error={memoryErrors.category}>
+                      <input
+                        placeholder="CULTURAL, EGRESADOS, DEPORTES..."
+                        value={newMemory.category}
+                        onChange={(e) => {
+                          setNewMemory({ ...newMemory, category: e.target.value });
+                          setMemoryErrors((p) => ({ ...p, category: '' }));
+                        }}
+                        className={fieldInputClass(Boolean(memoryErrors.category))}
+                      />
+                    </FormField>
+
+                    <FormField label="Promoción (opcional)">
+                      <input
+                        placeholder="Promoción 2025"
+                        value={newMemory.promotionLabel}
+                        onChange={(e) => setNewMemory({ ...newMemory, promotionLabel: e.target.value })}
+                        className={fieldInputClass(false)}
+                      />
+                    </FormField>
+                  </div>
+
+                  <FormField label="Título de la memoria" required error={memoryErrors.title}>
                     <input
-                      type="number"
-                      value={newMemory.year}
+                      value={newMemory.title}
                       onChange={(e) => {
-                        setNewMemory({ ...newMemory, year: Number(e.target.value) });
-                        setMemoryErrors((p) => ({ ...p, year: '' }));
+                        setNewMemory({ ...newMemory, title: e.target.value });
+                        setMemoryErrors((p) => ({ ...p, title: '' }));
                       }}
-                      className={fieldInputClass(Boolean(memoryErrors.year))}
+                      className={fieldInputClass(Boolean(memoryErrors.title))}
                     />
                   </FormField>
 
-                  <FormField label="Categoría" required error={memoryErrors.category}>
-                    <input
-                      placeholder="CULTURAL, EGRESADOS, DEPORTES..."
-                      value={newMemory.category}
-                      onChange={(e) => {
-                        setNewMemory({ ...newMemory, category: e.target.value });
-                        setMemoryErrors((p) => ({ ...p, category: '' }));
-                      }}
-                      className={fieldInputClass(Boolean(memoryErrors.category))}
-                    />
-                  </FormField>
-
-                  <FormField label="Promoción (opcional)">
-                    <input
-                      placeholder="Promoción 2025"
-                      value={newMemory.promotionLabel}
-                      onChange={(e) => setNewMemory({ ...newMemory, promotionLabel: e.target.value })}
+                  <FormField label="Descripción histórica">
+                    <textarea
+                      rows={4}
+                      value={newMemory.description}
+                      onChange={(e) => setNewMemory({ ...newMemory, description: e.target.value })}
                       className={fieldInputClass(false)}
                     />
                   </FormField>
-                </div>
 
-                <FormField label="Título de la memoria" required error={memoryErrors.title}>
-                  <input
-                    value={newMemory.title}
-                    onChange={(e) => {
-                      setNewMemory({ ...newMemory, title: e.target.value });
-                      setMemoryErrors((p) => ({ ...p, title: '' }));
-                    }}
-                    className={fieldInputClass(Boolean(memoryErrors.title))}
-                  />
-                </FormField>
-
-                <FormField label="Descripción histórica">
-                  <textarea
-                    rows={3}
-                    value={newMemory.description}
-                    onChange={(e) => setNewMemory({ ...newMemory, description: e.target.value })}
-                    className={fieldInputClass(false)}
-                  />
-                </FormField>
-
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
-                  style={{ backgroundColor: 'var(--brand-secondary)' }}
-                >
-                  <Save className="h-4 w-4" />
-                  Guardar Memoria
-                </button>
-              </form>
-
-              <DataTable
-                title="Memorias Institucionales"
-                exportFilename="memorias_institucionales"
-                schoolName={schoolConfig?.officialName}
-                data={memories}
-                getRowKey={(m) => m.id}
-                defaultPageSize={5}
-                searchPlaceholder="Buscar por año, categoría, promoción o título..."
-                emptyMessage="No hay memorias históricas registradas."
-                columns={[
-                  {
-                    key: 'year',
-                    header: 'Año',
-                    render: (m) => <span className="font-mono font-semibold">{m.year}</span>,
-                    exportValue: (m) => m.year,
-                  },
-                  {
-                    key: 'category',
-                    header: 'Categoría',
-                    render: (m) => <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold">{m.category}</span>,
-                    exportValue: (m) => m.category,
-                  },
-                  {
-                    key: 'title',
-                    header: 'Título y Promoción',
-                    render: (m) => (
-                      <div>
-                        <p className="font-semibold text-slate-900">{m.title}</p>
-                        {m.promotionLabel && <p className="text-slate-500">{m.promotionLabel}</p>}
-                      </div>
-                    ),
-                    exportValue: (m) => `${m.title}${m.promotionLabel ? ` (${m.promotionLabel})` : ''}`,
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Acción',
-                    excludeFromExport: true,
-                    render: (m) => (
-                      <button
-                        type="button"
-                        onClick={() => deleteLandingMemory(m.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-red-600 hover:bg-red-100"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Quitar
-                      </button>
-                    ),
-                  },
-                ]}
-              />
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingMemoryId(null);
+                        setMemoriesView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <X className="h-4 w-4" />
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      <Save className="h-4 w-4" />
+                      {editingMemoryId ? 'Actualizar Memoria' : 'Guardar Memoria'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
 
           {contentTab === 'DOCS' && (
-            <div className="space-y-6">
-              <form noValidate onSubmit={createInstitutionalDoc} className="space-y-4">
-                <div className="grid gap-4 sm:grid-cols-3">
-                  <FormField label="Categoría">
-                    <select
-                      value={newDoc.category}
-                      onChange={(e) => setNewDoc({ ...newDoc, category: e.target.value })}
-                      className={fieldInputClass(false)}
-                    >
-                      <option value="PEI">PEI</option>
-                      <option value="MANUAL_CONVIVENCIA">Manual de Convivencia</option>
-                      <option value="SIEE">SIEE (Decreto 1290)</option>
-                      <option value="RESOLUCION">Resolución</option>
-                      <option value="OTRO">Otro Documento</option>
-                    </select>
-                  </FormField>
-                  <FormField label="Año de vigencia">
-                    <input
-                      type="number"
-                      value={newDoc.validYear}
-                      onChange={(e) => setNewDoc({ ...newDoc, validYear: Number(e.target.value) })}
-                      className={fieldInputClass(false)}
-                    />
-                  </FormField>
-                  <FormField label="Versión (opcional)">
-                    <input
-                      value={newDoc.versionCode}
-                      onChange={(e) => setNewDoc({ ...newDoc, versionCode: e.target.value })}
-                      className={fieldInputClass(false)}
-                    />
-                  </FormField>
-                </div>
-
-                <FormField label="Título del documento" required error={docErrors.title}>
-                  <input
-                    placeholder="Ej. Sistema Institucional de Evaluación SIEE 2026"
-                    value={newDoc.title}
-                    onChange={(e) => {
-                      setNewDoc({ ...newDoc, title: e.target.value });
-                      setDocErrors((p) => ({ ...p, title: '' }));
-                    }}
-                    className={fieldInputClass(Boolean(docErrors.title))}
-                  />
-                </FormField>
-
-                <FormField label="Descripción breve (opcional)">
-                  <input
-                    value={newDoc.description}
-                    onChange={(e) => setNewDoc({ ...newDoc, description: e.target.value })}
-                    className={fieldInputClass(false)}
-                  />
-                </FormField>
-
-                <FormField label="Archivo PDF" required error={docErrors.fileId}>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-slate-400 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100">
-                      <Upload className="h-4 w-4 text-blue-600" />
-                      {uploadingDoc ? 'Subiendo archivo...' : 'Seleccionar PDF'}
-                      <input
-                        type="file"
-                        accept="application/pdf"
-                        disabled={uploadingDoc}
-                        onChange={handleDocFileUpload}
-                        className="hidden"
-                      />
-                    </label>
-                    {newDoc.fileName && (
-                      <span className="text-xs font-medium text-emerald-700">
-                        Cargado: {newDoc.fileName}
-                      </span>
-                    )}
-                  </div>
-                </FormField>
-
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <FormTabs
+                  activeTab={docsView}
+                  onChange={(id) => setDocsView(id as 'LIST' | 'FORM')}
+                  tabs={[
+                    { id: 'LIST', label: 'Documentos Publicados', icon: FileText, badgeCount: docs.length },
+                    {
+                      id: 'FORM',
+                      label: editingDocId ? `Editando: ${newDoc.title || 'Documento'}` : 'Publicar Documento PDF',
+                      icon: editingDocId ? Pencil : Plus,
+                      hasError: Object.values(docErrors).some(Boolean),
+                    },
+                  ]}
+                />
                 <button
-                  type="submit"
-                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
+                  type="button"
+                  onClick={() => {
+                    setEditingDocId(null);
+                    setNewDoc({
+                      category: 'PEI',
+                      title: '',
+                      description: '',
+                      versionCode: '1.0',
+                      validYear: new Date().getFullYear(),
+                      fileId: '',
+                      fileName: '',
+                    });
+                    setDocErrors({});
+                    setDocsView('FORM');
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
                   style={{ backgroundColor: 'var(--brand-primary)' }}
                 >
-                  <Save className="h-4 w-4" />
-                  Publicar Documento
+                  <Plus className="h-4 w-4" />
+                  Nuevo Documento
                 </button>
-              </form>
+              </div>
 
-              <DataTable
-                title="Documentos y Transparencia"
-                exportFilename="documentos_institucionales"
-                schoolName={schoolConfig?.officialName}
-                data={docs}
-                getRowKey={(d) => d.id}
-                defaultPageSize={5}
-                searchPlaceholder="Buscar documento por categoría, título o año..."
-                emptyMessage="No hay documentos institucionales publicados."
-                columns={[
-                  {
-                    key: 'category',
-                    header: 'Categoría',
-                    render: (d) => <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold">{d.category}</span>,
-                    exportValue: (d) => d.category,
-                  },
-                  {
-                    key: 'title',
-                    header: 'Título',
-                    render: (d) => <span className="font-semibold text-slate-900">{d.title}</span>,
-                    exportValue: (d) => d.title,
-                  },
-                  {
-                    key: 'year',
-                    header: 'Vigencia / Versión',
-                    render: (d) => `${d.validYear ?? '—'} ${d.versionCode ? `· v${d.versionCode}` : ''}`,
-                    exportValue: (d) => `${d.validYear ?? ''} ${d.versionCode ?? ''}`.trim(),
-                  },
-                  {
-                    key: 'actions',
-                    header: 'Acción',
-                    excludeFromExport: true,
-                    render: (d) => (
-                      <button
-                        type="button"
-                        onClick={() => deleteInstitutionalDoc(d.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-red-600 hover:bg-red-100"
+              {docsView === 'LIST' && (
+                <DataTable
+                  title="Documentos y Transparencia"
+                  exportFilename="documentos_institucionales"
+                  schoolName={schoolConfig?.officialName}
+                  data={docs}
+                  getRowKey={(d) => d.id}
+                  defaultPageSize={10}
+                  searchPlaceholder="Buscar documento por categoría, título o año..."
+                  emptyMessage="No hay documentos institucionales publicados."
+                  columns={[
+                    {
+                      key: 'category',
+                      header: 'Categoría',
+                      render: (d) => <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold">{d.category}</span>,
+                      exportValue: (d) => d.category,
+                    },
+                    {
+                      key: 'title',
+                      header: 'Título',
+                      render: (d) => <span className="font-semibold text-slate-900">{d.title}</span>,
+                      exportValue: (d) => d.title,
+                    },
+                    {
+                      key: 'year',
+                      header: 'Vigencia / Versión',
+                      render: (d) => `${d.validYear ?? '—'} ${d.versionCode ? `· v${d.versionCode}` : ''}`,
+                      exportValue: (d) => `${d.validYear ?? ''} ${d.versionCode ?? ''}`.trim(),
+                    },
+                    {
+                      key: 'actions',
+                      header: 'Acciones',
+                      excludeFromExport: true,
+                      render: (d) => (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingDocId(d.id);
+                              setNewDoc({
+                                category: d.category,
+                                title: d.title,
+                                description: d.description ?? '',
+                                versionCode: d.versionCode ?? '1.0',
+                                validYear: d.validYear ?? new Date().getFullYear(),
+                                fileId: d.fileId,
+                                fileName: 'Archivo actual conservado (opcional reemplazar)',
+                              });
+                              setDocErrors({});
+                              setDocsView('FORM');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteInstitutionalDoc(d.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+
+              {docsView === 'FORM' && (
+                <form noValidate onSubmit={createInstitutionalDoc} className="space-y-5">
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <FormField label="Categoría">
+                      <select
+                        value={newDoc.category}
+                        onChange={(e) => setNewDoc({ ...newDoc, category: e.target.value })}
+                        className={fieldInputClass(false)}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Quitar
-                      </button>
-                    ),
-                  },
-                ]}
-              />
+                        <option value="PEI">PEI</option>
+                        <option value="MANUAL_CONVIVENCIA">Manual de Convivencia</option>
+                        <option value="SIEE">SIEE (Decreto 1290)</option>
+                        <option value="RESOLUCION">Resolución</option>
+                        <option value="OTRO">Otro Documento</option>
+                      </select>
+                    </FormField>
+                    <FormField label="Año de vigencia">
+                      <input
+                        type="number"
+                        value={newDoc.validYear}
+                        onChange={(e) => setNewDoc({ ...newDoc, validYear: Number(e.target.value) })}
+                        className={fieldInputClass(false)}
+                      />
+                    </FormField>
+                    <FormField label="Versión (opcional)">
+                      <input
+                        value={newDoc.versionCode}
+                        onChange={(e) => setNewDoc({ ...newDoc, versionCode: e.target.value })}
+                        className={fieldInputClass(false)}
+                      />
+                    </FormField>
+                  </div>
+
+                  <FormField label="Título del documento" required error={docErrors.title}>
+                    <input
+                      placeholder="Ej. Sistema Institucional de Evaluación SIEE 2026"
+                      value={newDoc.title}
+                      onChange={(e) => {
+                        setNewDoc({ ...newDoc, title: e.target.value });
+                        setDocErrors((p) => ({ ...p, title: '' }));
+                      }}
+                      className={fieldInputClass(Boolean(docErrors.title))}
+                    />
+                  </FormField>
+
+                  <FormField label="Descripción breve (opcional)">
+                    <input
+                      value={newDoc.description}
+                      onChange={(e) => setNewDoc({ ...newDoc, description: e.target.value })}
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+
+                  <FormField label="Archivo PDF" required error={docErrors.fileId}>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-slate-400 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100">
+                        <Upload className="h-4 w-4 text-blue-600" />
+                        {uploadingDoc ? 'Subiendo archivo...' : 'Seleccionar PDF'}
+                        <input
+                          type="file"
+                          accept="application/pdf"
+                          disabled={uploadingDoc}
+                          onChange={handleDocFileUpload}
+                          className="hidden"
+                        />
+                      </label>
+                      {newDoc.fileName && (
+                        <span className="text-xs font-medium text-emerald-700">
+                          {newDoc.fileName}
+                        </span>
+                      )}
+                    </div>
+                  </FormField>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingDocId(null);
+                        setDocsView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <X className="h-4 w-4" />
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      <Save className="h-4 w-4" />
+                      {editingDocId ? 'Actualizar Documento' : 'Publicar Documento'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
 
@@ -2387,9 +2676,40 @@ export default function SchoolAdminDashboardPage() {
         </form>
       )}
 
-      {/* SECCIÓN 6: USUARIOS Y SOLICITUDES (POR PESTAÑAS) */}
+      {/* SECCIÓN 6: USUARIOS Y SOLICITUDES (POR PESTAÑAS ESTILO SEDES) */}
       {section === 'USERS' && (
         <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 className="text-lg font-bold text-slate-900">Usuarios y Solicitudes de Registro</h1>
+              <p className="text-xs text-slate-500">
+                Administra cuentas institucionales por correo electrónico, roles RBAC y bandeja de aprobación.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingUserId(null);
+                setNewUser({
+                  email: '',
+                  firstName: '',
+                  lastName: '',
+                  phone: '',
+                  status: 'ACTIVE',
+                  roleCode: 'TEACHER',
+                  password: '',
+                });
+                setUserErrors({});
+                setUsersTab('CREATE');
+              }}
+              className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
+              style={{ backgroundColor: 'var(--brand-primary)' }}
+            >
+              <UserPlus className="h-4 w-4" />
+              Nuevo Usuario
+            </button>
+          </div>
+
           <FormTabs
             activeTab={usersTab}
             onChange={(id) => setUsersTab(id as typeof usersTab)}
@@ -2397,9 +2717,9 @@ export default function SchoolAdminDashboardPage() {
               { id: 'DIRECTORY', label: 'Directorio de Usuarios', icon: Users, badgeCount: users.length },
               {
                 id: 'CREATE',
-                label: 'Crear Usuario Interno',
-                icon: UserPlus,
-                hasError: Object.keys(userErrors).length > 0,
+                label: editingUserId ? `Editando: ${newUser.email}` : 'Crear Usuario Interno',
+                icon: editingUserId ? Pencil : UserPlus,
+                hasError: Object.values(userErrors).some(Boolean),
               },
               {
                 id: 'REQUESTS',
@@ -2460,16 +2780,45 @@ export default function SchoolAdminDashboardPage() {
                   render: (u) => (u.hasPassword ? 'Definida' : 'Solo OTP'),
                   exportValue: (u) => (u.hasPassword ? 'Definida' : 'Solo OTP'),
                 },
+                {
+                  key: 'actions',
+                  header: 'Acciones',
+                  excludeFromExport: true,
+                  render: (u) => (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingUserId(u.id);
+                        setNewUser({
+                          email: u.email,
+                          firstName: u.firstName,
+                          lastName: u.lastName,
+                          phone: u.phone ?? '',
+                          status: u.status as 'ACTIVE' | 'PENDING_APPROVAL' | 'SUSPENDED' | 'INACTIVE',
+                          roleCode: u.roles[0]?.code ?? 'TEACHER',
+                          password: '',
+                        });
+                        setUserErrors({});
+                        setUsersTab('CREATE');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      Editar
+                    </button>
+                  ),
+                },
               ]}
             />
           )}
 
           {usersTab === 'CREATE' && (
-            <form noValidate onSubmit={handleCreateUser} className="space-y-4">
+            <form noValidate onSubmit={handleCreateUser} className="space-y-5">
               <div className="grid gap-4 sm:grid-cols-2">
                 <FormField label="Correo electrónico (usuario único)" required icon={Mail} error={userErrors.email}>
                   <input
                     type="email"
+                    disabled={Boolean(editingUserId)}
                     placeholder="docente@colegio.edu.co"
                     value={newUser.email}
                     onChange={(e) => {
@@ -2520,33 +2869,74 @@ export default function SchoolAdminDashboardPage() {
                   />
                 </FormField>
 
-                <FormField
-                  label="Contraseña inicial (opcional)"
-                  icon={KeyRound}
-                  error={userErrors.password}
-                  hint="Si la dejas vacía, el usuario podrá ingresar con código OTP al correo o definirla después."
-                  className="sm:col-span-2"
-                >
+                <FormField label="Teléfono (opcional)" icon={Phone}>
                   <input
-                    type="password"
-                    value={newUser.password}
-                    onChange={(e) => {
-                      setNewUser({ ...newUser, password: e.target.value });
-                      setUserErrors((p) => ({ ...p, password: '' }));
-                    }}
-                    className={fieldInputClass(Boolean(userErrors.password))}
+                    value={newUser.phone}
+                    onChange={(e) => setNewUser({ ...newUser, phone: e.target.value })}
+                    placeholder="3001234567"
+                    className={fieldInputClass(false)}
                   />
                 </FormField>
+
+                {editingUserId ? (
+                  <FormField label="Estado de la Cuenta">
+                    <select
+                      value={newUser.status}
+                      onChange={(e) =>
+                        setNewUser({
+                          ...newUser,
+                          status: e.target.value as typeof newUser.status,
+                        })
+                      }
+                      className={fieldInputClass(false)}
+                    >
+                      <option value="ACTIVE">ACTIVO</option>
+                      <option value="PENDING_APPROVAL">PENDIENTE APROBACIÓN</option>
+                      <option value="SUSPENDED">SUSPENDIDO</option>
+                      <option value="INACTIVE">INACTIVO</option>
+                    </select>
+                  </FormField>
+                ) : (
+                  <FormField
+                    label="Contraseña inicial (opcional)"
+                    icon={KeyRound}
+                    error={userErrors.password}
+                    hint="Si la dejas vacía, el usuario podrá ingresar con código OTP al correo o definirla después."
+                  >
+                    <input
+                      type="password"
+                      value={newUser.password}
+                      onChange={(e) => {
+                        setNewUser({ ...newUser, password: e.target.value });
+                        setUserErrors((p) => ({ ...p, password: '' }));
+                      }}
+                      className={fieldInputClass(Boolean(userErrors.password))}
+                    />
+                  </FormField>
+                )}
               </div>
 
-              <button
-                type="submit"
-                className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white"
-                style={{ backgroundColor: 'var(--brand-primary)' }}
-              >
-                <UserPlus className="h-4 w-4" />
-                Crear Usuario
-              </button>
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingUserId(null);
+                    setUsersTab('DIRECTORY');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <X className="h-4 w-4" />
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
+                  style={{ backgroundColor: 'var(--brand-primary)' }}
+                >
+                  <Save className="h-4 w-4" />
+                  {editingUserId ? 'Actualizar Usuario' : 'Crear Usuario'}
+                </button>
+              </div>
             </form>
           )}
 
