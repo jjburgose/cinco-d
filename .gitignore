@@ -22,8 +22,8 @@ apps/backend/node_modules/@prisma/client-tenant/
 !.env.example
 
 # Isolated tenant & platform storage
-storage/
-apps/backend/storage/
+/storage/
+/apps/backend/storage/
 
 # SSL keys & certificates (never commit private keys)
 *.key
