@@ -1,0 +1,352 @@
+// =============================================================================
+// CINCO D (5D) — Base de Datos Maestra de Plataforma SaaS (cincod_master)
+// Motor: MariaDB 11 (InnoDB) | Prisma ORM
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../node_modules/@prisma/client-master"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("MASTER_DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// ENUMS DE PLATAFORMA
+// -----------------------------------------------------------------------------
+
+enum TenantStatus {
+  PROVISIONING
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
+
+enum SubscriptionPlan {
+  STARTER
+  STANDARD
+  PREMIUM
+  ENTERPRISE
+}
+
+enum NormativePreset {
+  COLOMBIA_MEN
+  GENERIC_LATAM
+  CUSTOM
+}
+
+enum CalendarType {
+  CALENDAR_A
+  CALENDAR_B
+  CUSTOM
+}
+
+enum SuperAdminRole {
+  ROOT_SUPER_ADMIN
+  PLATFORM_OPERATOR
+  SUPPORT_AUDITOR
+}
+
+enum MasterOtpPurpose {
+  LOGIN
+  PASSWORD_SETUP
+}
+
+enum MigrationRunStatus {
+  PENDING
+  RUNNING
+  SUCCESS
+  PARTIAL_FAILURE
+  FAILED
+}
+
+enum TemplateCategory {
+  REPORT_CARD
+  CERTIFICATE
+  ROSTER_SHEET
+}
+
+// -----------------------------------------------------------------------------
+// SUPERADMINISTRADORES DE PLATAFORMA (No acceden a notas ni operación escolar)
+// -----------------------------------------------------------------------------
+
+model SuperAdmin {
+  id                  String         @id @default(uuid()) @db.Char(36)
+  email               String         @unique @db.VarChar(255)
+  fullName            String         @map("full_name") @db.VarChar(180)
+  role                SuperAdminRole @default(PLATFORM_OPERATOR)
+  passwordHash        String?        @map("password_hash") @db.VarChar(255)
+  isActive            Boolean        @default(true) @map("is_active")
+  failedLoginAttempts Int            @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime?      @map("locked_until") @db.DateTime(3)
+  lastLoginAt         DateTime?      @map("last_login_at") @db.DateTime(3)
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  refreshTokens   SuperAdminRefreshToken[]
+  emailLoginCodes SuperAdminEmailLoginCode[]
+  migrationRuns   MigrationRun[]
+  auditLogs       MasterAuditLog[]
+
+  @@index([role, isActive])
+  @@map("super_admins")
+}
+
+model SuperAdminRefreshToken {
+  id           String    @id @default(uuid()) @db.Char(36)
+  superAdminId String    @map("super_admin_id") @db.Char(36)
+  familyId     String    @map("family_id") @db.Char(36)
+  tokenHash    String    @unique @map("token_hash") @db.Char(64)
+  replacedById String?   @unique @map("replaced_by_id") @db.Char(36)
+  expiresAt    DateTime  @map("expires_at") @db.DateTime(3)
+  revokedAt    DateTime? @map("revoked_at") @db.DateTime(3)
+  ipAddress    String?   @map("ip_address") @db.VarChar(45)
+  userAgent    String?   @map("user_agent") @db.VarChar(512)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  superAdmin SuperAdmin              @relation(fields: [superAdminId], references: [id], onDelete: Cascade)
+  replacedBy SuperAdminRefreshToken? @relation("MasterTokenRotation", fields: [replacedById], references: [id])
+  replaces   SuperAdminRefreshToken? @relation("MasterTokenRotation")
+
+  @@index([superAdminId, familyId])
+  @@index([expiresAt])
+  @@map("super_admin_refresh_tokens")
+}
+
+model SuperAdminEmailLoginCode {
+  id           String           @id @default(uuid()) @db.Char(36)
+  superAdminId String           @map("super_admin_id") @db.Char(36)
+  purpose      MasterOtpPurpose @default(LOGIN)
+  codeHash     String           @map("code_hash") @db.Char(64)
+  attempts     Int              @default(0)
+  maxAttempts  Int              @default(3) @map("max_attempts")
+  expiresAt    DateTime         @map("expires_at") @db.DateTime(3)
+  consumedAt   DateTime?        @map("consumed_at") @db.DateTime(3)
+  requestedIp  String?          @map("requested_ip") @db.VarChar(45)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  superAdmin SuperAdmin @relation(fields: [superAdminId], references: [id], onDelete: Cascade)
+
+  @@index([superAdminId, purpose, expiresAt])
+  @@map("super_admin_email_login_codes")
+}
+
+// -----------------------------------------------------------------------------
+// COLEGIOS / TENANTS Y SUS BDs INDEPENDIENTES (cincod_colegio_{slug})
+// -----------------------------------------------------------------------------
+
+model Tenant {
+  id                  String           @id @default(uuid()) @db.Char(36)
+  slug                String           @unique @db.VarChar(64)
+  name                String           @db.VarChar(200)
+  subdomain           String           @unique @db.VarChar(64)
+  customDomain        String?          @unique @map("custom_domain") @db.VarChar(255)
+  countryCode         String           @default("CO") @map("country_code") @db.Char(2)
+  normativePreset     NormativePreset  @default(COLOMBIA_MEN) @map("normative_preset")
+  calendarType        CalendarType     @default(CALENDAR_A) @map("calendar_type")
+  currencyCode        String           @default("COP") @map("currency_code") @db.Char(3)
+  timezone            String           @default("America/Bogota") @db.VarChar(64)
+  locale              String           @default("es-CO") @db.VarChar(16)
+  status              TenantStatus     @default(PROVISIONING)
+  subscriptionPlan    SubscriptionPlan @default(STANDARD) @map("subscription_plan")
+  subscriptionStartsAt DateTime?       @map("subscription_starts_at") @db.DateTime(3)
+  subscriptionEndsAt  DateTime?        @map("subscription_ends_at") @db.DateTime(3)
+  maxStudents         Int              @default(1500) @map("max_students")
+  storageQuotaMb      Int              @default(10240) @map("storage_quota_mb")
+
+  // Conexión aislada por colegio (contraseña cifrada con KEK maestra AES-256-GCM)
+  dbName              String  @unique @map("db_name") @db.VarChar(100)
+  dbHost              String  @default("mariadb") @map("db_host") @db.VarChar(255)
+  dbPort              Int     @default(3306) @map("db_port")
+  dbUser              String  @map("db_user") @db.VarChar(100)
+  dbPasswordEncrypted String  @map("db_password_encrypted") @db.Text
+  dbKeyVersion        Int     @default(1) @map("db_key_version")
+
+  contactName  String? @map("contact_name") @db.VarChar(180)
+  contactEmail String? @map("contact_email") @db.VarChar(255)
+  contactPhone String? @map("contact_phone") @db.VarChar(40)
+  notes        String? @db.Text
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  moduleEntitlements   TenantModuleEntitlement[]
+  templateEntitlements TenantTemplateEntitlement[]
+  migrationResults     MigrationRunTenantResult[]
+
+  @@index([status, subscriptionPlan])
+  @@map("tenants")
+}
+
+// -----------------------------------------------------------------------------
+// CATÁLOGO GLOBAL DE MÓDULOS Y HABILITACIÓN POR PLAN/COLEGIO
+// -----------------------------------------------------------------------------
+
+model GlobalModule {
+  id           String  @id @default(uuid()) @db.Char(36)
+  code         String  @unique @db.VarChar(64)
+  name         String  @db.VarChar(120)
+  description  String? @db.Text
+  category     String  @db.VarChar(64)
+  isCore       Boolean @default(false) @map("is_core")
+  defaultOn    Boolean @default(true) @map("default_on")
+  minPlan      SubscriptionPlan @default(STARTER) @map("min_plan")
+  sortOrder    Int     @default(0) @map("sort_order")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  tenantEntitlements TenantModuleEntitlement[]
+
+  @@map("global_modules")
+}
+
+model TenantModuleEntitlement {
+  id        String  @id @default(uuid()) @db.Char(36)
+  tenantId  String  @map("tenant_id") @db.Char(36)
+  moduleId  String  @map("module_id") @db.Char(36)
+  isAllowed Boolean @default(true) @map("is_allowed")
+  reason    String? @db.VarChar(255)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  module GlobalModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, moduleId])
+  @@index([moduleId])
+  @@map("tenant_module_entitlements")
+}
+
+// -----------------------------------------------------------------------------
+// CATÁLOGO GLOBAL DE PAQUETES DE PLANTILLAS PDF (HTML/CSS -> PDF)
+// -----------------------------------------------------------------------------
+
+model TemplatePackage {
+  id           String           @id @default(uuid()) @db.Char(36)
+  code         String           @unique @db.VarChar(64)
+  name         String           @db.VarChar(120)
+  description  String?          @db.Text
+  minPlan      SubscriptionPlan @default(STARTER) @map("min_plan")
+  previewUrl   String?          @map("preview_url") @db.VarChar(500)
+  version      String           @default("1.0.0") @db.VarChar(32)
+  isActive     Boolean          @default(true) @map("is_active")
+  isDefault    Boolean          @default(false) @map("is_default")
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  items              TemplatePackageItem[]
+  tenantEntitlements TenantTemplateEntitlement[]
+
+  @@map("template_packages")
+}
+
+model TemplatePackageItem {
+  id            String           @id @default(uuid()) @db.Char(36)
+  packageId     String           @map("package_id") @db.Char(36)
+  category      TemplateCategory
+  templateKey   String           @map("template_key") @db.VarChar(80)
+  name          String           @db.VarChar(120)
+  htmlTemplate  String           @map("html_template") @db.LongText
+  cssTemplate   String           @map("css_template") @db.LongText
+  pageFormat    String           @default("LETTER") @map("page_format") @db.VarChar(24)
+  orientation   String           @default("PORTRAIT") @db.VarChar(16)
+  configSchema  Json?            @map("config_schema")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  package TemplatePackage @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@unique([packageId, category, templateKey])
+  @@map("template_package_items")
+}
+
+model TenantTemplateEntitlement {
+  id        String  @id @default(uuid()) @db.Char(36)
+  tenantId  String  @map("tenant_id") @db.Char(36)
+  packageId String  @map("package_id") @db.Char(36)
+  isAllowed Boolean @default(true) @map("is_allowed")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  package TemplatePackage @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, packageId])
+  @@index([packageId])
+  @@map("tenant_template_entitlements")
+}
+
+// -----------------------------------------------------------------------------
+// HISTORIAL DE MIGRACIONES EN BUCLE Y AUDITORÍA MAESTRA
+// -----------------------------------------------------------------------------
+
+model MigrationRun {
+  id            String             @id @default(uuid()) @db.Char(36)
+  triggeredById String?            @map("triggered_by_id") @db.Char(36)
+  targetVersion String             @map("target_version") @db.VarChar(80)
+  status        MigrationRunStatus @default(PENDING)
+  totalTenants  Int                @default(0) @map("total_tenants")
+  successCount  Int                @default(0) @map("success_count")
+  failureCount  Int                @default(0) @map("failure_count")
+  startedAt     DateTime           @default(now()) @map("started_at") @db.DateTime(3)
+  finishedAt    DateTime?          @map("finished_at") @db.DateTime(3)
+  summaryLog    String?            @map("summary_log") @db.Text
+
+  triggeredBy   SuperAdmin?                @relation(fields: [triggeredById], references: [id], onDelete: SetNull)
+  tenantResults MigrationRunTenantResult[]
+
+  @@index([triggeredById])
+  @@index([status, startedAt])
+  @@map("migration_runs")
+}
+
+model MigrationRunTenantResult {
+  id           String    @id @default(uuid()) @db.Char(36)
+  runId        String    @map("run_id") @db.Char(36)
+  tenantId     String    @map("tenant_id") @db.Char(36)
+  status       String    @db.VarChar(24)
+  durationMs   Int?      @map("duration_ms")
+  errorMessage String?   @map("error_message") @db.Text
+  executedAt   DateTime  @default(now()) @map("executed_at") @db.DateTime(3)
+
+  run    MigrationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, tenantId])
+  @@index([tenantId])
+  @@map("migration_run_tenant_results")
+}
+
+model MasterAuditLog {
+  id         String   @id @default(uuid()) @db.Char(36)
+  actorId    String?  @map("actor_id") @db.Char(36)
+  actorEmail String?  @map("actor_email") @db.VarChar(255)
+  action     String   @db.VarChar(120)
+  entityType String   @map("entity_type") @db.VarChar(80)
+  entityId   String?  @map("entity_id") @db.Char(36)
+  requestId  String?  @map("request_id") @db.VarChar(64)
+  ipAddress  String?  @map("ip_address") @db.VarChar(45)
+  beforeJson Json?    @map("before_json")
+  afterJson  Json?    @map("after_json")
+  createdAt  DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  actor SuperAdmin? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("master_audit_logs")
+}

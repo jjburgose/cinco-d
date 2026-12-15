@@ -1,0 +1,52 @@
+# Dependencies & package managers
+node_modules/
+.pnpm-store/
+
+# Build & framework outputs
+dist/
+build/
+.next/
+out/
+.turbo/
+coverage/
+*.tsbuildinfo
+
+# Prisma generated clients
+apps/backend/node_modules/@prisma/client-master/
+apps/backend/node_modules/@prisma/client-tenant/
+
+# Environment variables (keep templates)
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Isolated tenant & platform storage
+storage/
+apps/backend/storage/
+
+# SSL keys & certificates (never commit private keys)
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+!docs/**/*.pem.example
+
+# Logs & runtime files
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+*.pid
+*.seed
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.swp
+*.swo

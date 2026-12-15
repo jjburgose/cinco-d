@@ -1,0 +1,1499 @@
+// =============================================================================
+// CINCO D (5D) — Base de Datos Plantilla por Colegio (cincod_colegio_template)
+// Motor: MariaDB 11 (InnoDB) | Prisma ORM | Aislamiento BD-por-Tenant
+// Convenciones:
+//   - IDs: CHAR(36) UUID
+//   - Montos monetarios: DECIMAL(14,2)
+//   - Notas y ponderaciones: DECIMAL(5,2)
+//   - Timestamps: DATETIME(3) con created_at, updated_at, deleted_at
+//   - Identificador único de acceso: email VARCHAR(255) UNIQUE NOT NULL (sin username)
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../node_modules/@prisma/client-tenant"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("TENANT_DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// ENUMS DEL COLEGIO
+// -----------------------------------------------------------------------------
+
+enum UserStatus {
+  PENDING_APPROVAL
+  ACTIVE
+  SUSPENDED
+  INACTIVE
+}
+
+enum RegistrationApprovalMode {
+  MANUAL_REVIEW
+  EMAIL_OTP_AUTO
+}
+
+enum RegistrationRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum OtpPurpose {
+  LOGIN
+  PASSWORD_SETUP
+  PUBLIC_REGISTER
+}
+
+enum LandingModuleKey {
+  HERO
+  ABOUT
+  NEWS_EVENTS
+  MEMORIES
+  ACADEMIC_OFFER
+  INSTITUTIONAL_DOCS
+  ADMISSIONS_REGISTER
+  CONTACT_PQRS
+}
+
+enum LandingPostType {
+  NEWS
+  EVENT
+  ANNOUNCEMENT
+}
+
+enum PqrsType {
+  PETITION
+  COMPLAINT
+  CLAIM
+  SUGGESTION
+  CONTACT
+}
+
+enum PqrsStatus {
+  OPEN
+  IN_REVIEW
+  RESPONDED
+  CLOSED
+}
+
+enum DocumentType {
+  RC
+  TI
+  CC
+  CE
+  PPT
+  NES
+  PASAPORTE
+  OTHER
+}
+
+enum BiologicalSex {
+  M
+  F
+  INTERSEX
+  UNSPECIFIED
+}
+
+enum SimatEducationMode {
+  TRADITIONAL
+  CLEI
+  FLEXIBLE_MODEL
+  OTHER
+}
+
+enum MediaCharacter {
+  ACADEMIC
+  TECHNICAL
+  NOT_APPLICABLE
+}
+
+enum EnrollmentStatus {
+  INSCRITO
+  MATRICULADO
+  RETIRADO
+  GRADUADO
+  PROMOVIDO
+}
+
+enum DropoutRiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum GradingModelType {
+  DIRECT_PERIOD_GRADE
+  WEIGHTED_COMPONENTS
+  ACHIEVEMENT_INDICATORS
+}
+
+enum RoundingMode {
+  HALF_UP
+  TRUNCATE
+  CEIL
+}
+
+enum AcademicPeriodStatus {
+  UPCOMING
+  OPEN
+  CLOSED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  EXCUSED
+}
+
+enum ObserverSituationType {
+  TYPE_I
+  TYPE_II
+  TYPE_III
+  POSITIVE_RECOGNITION
+  FOLLOW_UP
+}
+
+enum SyncJobType {
+  SIMAT_IMPORT
+  SIMAT_EXPORT
+  SIMPADE_EXPORT
+}
+
+enum SyncJobStatus {
+  QUEUED
+  VALIDATING
+  PROCESSING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  FAILED
+}
+
+enum InvoiceStatus {
+  PENDING
+  PARTIAL
+  PAID
+  OVERDUE
+  VOIDED
+}
+
+enum PaymentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  REFUNDED
+}
+
+enum FileVisibility {
+  PUBLIC
+  SCHOOL_INTERNAL
+  RESTRICTED_SENSITIVE
+}
+
+// -----------------------------------------------------------------------------
+// 1. CONFIGURACIÓN WHITE-LABEL, NORMATIVA FLEXIBLE, ACCESO Y FEATURE FLAGS
+// -----------------------------------------------------------------------------
+
+model SchoolConfig {
+  id                  String   @id @default(uuid()) @db.Char(36)
+  officialName        String   @map("official_name") @db.VarChar(200)
+  shortName           String   @map("short_name") @db.VarChar(80)
+  slogan              String?  @db.VarChar(255)
+  daneCode            String?  @map("dane_code") @db.VarChar(32)
+  nit                 String?  @db.VarChar(32)
+  approvalResolution  String?  @map("approval_resolution") @db.VarChar(255)
+  icfesCode           String?  @map("icfes_code") @db.VarChar(32)
+
+  // Normativa flexible (preset Colombia MEN opcional o reglas propias)
+  normativePresetCode String   @default("COLOMBIA_MEN") @map("normative_preset_code") @db.VarChar(64)
+  normativeRulesJson  Json     @map("normative_rules_json")
+  calendarType        String   @default("CALENDAR_A") @map("calendar_type") @db.VarChar(24)
+  currencyCode        String   @default("COP") @map("currency_code") @db.Char(3)
+  timezone            String   @default("America/Bogota") @db.VarChar(64)
+  locale              String   @default("es-CO") @db.VarChar(16)
+
+  // White-Label CSS Variables (--brand-*) y activos visuales
+  brandPrimaryHex     String   @default("#1E3A8A") @map("brand_primary_hex") @db.VarChar(9)
+  brandSecondaryHex   String   @default("#0F766E") @map("brand_secondary_hex") @db.VarChar(9)
+  brandAccentHex      String   @default("#D97706") @map("brand_accent_hex") @db.VarChar(9)
+  brandHeaderBgHex    String   @default("#0F172A") @map("brand_header_bg_hex") @db.VarChar(9)
+  brandHeaderTextHex  String   @default("#FFFFFF") @map("brand_header_text_hex") @db.VarChar(9)
+  customCssTokensJson Json?    @map("custom_css_tokens_json")
+
+  logoFileId          String?  @map("logo_file_id") @db.Char(36)
+  bannerFileId        String?  @map("banner_file_id") @db.Char(36)
+  rectorSignatureId   String?  @map("rector_signature_id") @db.Char(36)
+  secretarySignatureId String? @map("secretary_signature_id") @db.Char(36)
+  rectorName          String?  @map("rector_name") @db.VarChar(180)
+  secretaryName       String?  @map("secretary_name") @db.VarChar(180)
+
+  // Contacto institucional público
+  address             String?  @db.VarChar(255)
+  cityName            String?  @map("city_name") @db.VarChar(120)
+  departmentName      String?  @map("department_name") @db.VarChar(120)
+  countryCode         String   @default("CO") @map("country_code") @db.Char(2)
+  phone               String?  @db.VarChar(40)
+  publicEmail         String?  @map("public_email") @db.VarChar(255)
+  websiteUrl          String?  @map("website_url") @db.VarChar(255)
+  socialLinksJson     Json?    @map("social_links_json")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  logoFile           StoredFile? @relation("SchoolLogoFile", fields: [logoFileId], references: [id], onDelete: SetNull)
+  bannerFile         StoredFile? @relation("SchoolBannerFile", fields: [bannerFileId], references: [id], onDelete: SetNull)
+  rectorSignature    StoredFile? @relation("RectorSignatureFile", fields: [rectorSignatureId], references: [id], onDelete: SetNull)
+  secretarySignature StoredFile? @relation("SecretarySignatureFile", fields: [secretarySignatureId], references: [id], onDelete: SetNull)
+
+  @@map("configuracion_colegio")
+}
+
+model AccessConfig {
+  id                         String                   @id @default(uuid()) @db.Char(36)
+  allowPublicRegistration    Boolean                  @default(false) @map("allow_public_registration")
+  allowedSelfRegisterRoles   Json                     @map("allowed_self_register_roles_json")
+  approvalMode               RegistrationApprovalMode @default(MANUAL_REVIEW) @map("approval_mode")
+  allowPasswordLogin         Boolean                  @default(true) @map("allow_password_login")
+  allowEmailOtpLogin         Boolean                  @default(true) @map("allow_email_otp_login")
+  otpExpiryMinutes           Int                      @default(10) @map("otp_expiry_minutes")
+  otpMaxAttempts             Int                      @default(3) @map("otp_max_attempts")
+  maxFailedLoginAttempts     Int                      @default(5) @map("max_failed_login_attempts")
+  lockoutDurationMinutes     Int                      @default(15) @map("lockout_duration_minutes")
+  requireHabeasDataConsent   Boolean                  @default(true) @map("require_habeas_data_consent")
+  habeasDataPolicyText       String?                  @map("habeas_data_policy_text") @db.Text
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@map("configuracion_acceso")
+}
+
+model TenantModule {
+  id           String   @id @default(uuid()) @db.Char(36)
+  moduleCode   String   @unique @map("module_code") @db.VarChar(64)
+  name         String   @db.VarChar(120)
+  isEnabled    Boolean  @default(true) @map("is_enabled")
+  settingsJson Json?    @map("settings_json")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@map("tenant_modules")
+}
+
+// -----------------------------------------------------------------------------
+// 2. PÁGINA INICIAL PÚBLICA MODULAR (landing_modules + contenidos)
+// -----------------------------------------------------------------------------
+
+model LandingModule {
+  id         String           @id @default(uuid()) @db.Char(36)
+  moduleKey  LandingModuleKey @unique @map("module_key")
+  title      String           @db.VarChar(150)
+  subtitle   String?          @db.VarChar(255)
+  isEnabled  Boolean          @default(true) @map("is_enabled")
+  sortOrder  Int              @default(0) @map("sort_order")
+  configJson Json             @map("config_json")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([isEnabled, sortOrder])
+  @@map("landing_modules")
+}
+
+model LandingPost {
+  id           String          @id @default(uuid()) @db.Char(36)
+  postType     LandingPostType @default(NEWS) @map("post_type")
+  slug         String          @unique @db.VarChar(160)
+  title        String          @db.VarChar(220)
+  summary      String?         @db.VarChar(500)
+  bodyHtml     String          @map("body_html") @db.LongText
+  coverFileId  String?         @map("cover_file_id") @db.Char(36)
+  eventStartAt DateTime?       @map("event_start_at") @db.DateTime(3)
+  eventEndAt   DateTime?       @map("event_end_at") @db.DateTime(3)
+  eventLocation String?        @map("event_location") @db.VarChar(200)
+  isFeatured   Boolean         @default(false) @map("is_featured")
+  isPublished  Boolean         @default(false) @map("is_published")
+  publishedAt  DateTime?       @map("published_at") @db.DateTime(3)
+  authorUserId String?         @map("author_user_id") @db.Char(36)
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  coverFile StoredFile? @relation("LandingPostCover", fields: [coverFileId], references: [id], onDelete: SetNull)
+  author    User?       @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
+
+  @@index([postType, isPublished, publishedAt])
+  @@index([coverFileId])
+  @@index([authorUserId])
+  @@map("landing_posts")
+}
+
+model InstitutionalMemory {
+  id               String    @id @default(uuid()) @db.Char(36)
+  year             Int
+  category         String    @db.VarChar(80)
+  promotionLabel   String?   @map("promotion_label") @db.VarChar(80)
+  title            String    @db.VarChar(200)
+  description      String?   @db.Text
+  mediaFilesJson   Json      @map("media_files_json")
+  isPublished      Boolean   @default(true) @map("is_published")
+  sortOrder        Int       @default(0) @map("sort_order")
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  @@index([year, category, isPublished])
+  @@map("institutional_memories")
+}
+
+model InstitutionalDocument {
+  id          String    @id @default(uuid()) @db.Char(36)
+  category    String    @db.VarChar(80)
+  title       String    @db.VarChar(200)
+  description String?   @db.Text
+  fileId      String    @map("file_id") @db.Char(36)
+  versionCode String?   @map("version_code") @db.VarChar(40)
+  validYear   Int?      @map("valid_year")
+  isPublished Boolean   @default(true) @map("is_published")
+  sortOrder   Int       @default(0) @map("sort_order")
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  file StoredFile @relation("InstitutionalDocFile", fields: [fileId], references: [id], onDelete: Restrict)
+
+  @@index([category, isPublished])
+  @@index([fileId])
+  @@map("institutional_documents")
+}
+
+model PqrsSubmission {
+  id             String     @id @default(uuid()) @db.Char(36)
+  radicado       String     @unique @db.VarChar(40)
+  pqrsType       PqrsType   @map("pqrs_type")
+  senderName     String     @map("sender_name") @db.VarChar(180)
+  senderEmail    String     @map("sender_email") @db.VarChar(255)
+  senderPhone    String?    @map("sender_phone") @db.VarChar(40)
+  subject        String     @db.VarChar(220)
+  message        String     @db.Text
+  status         PqrsStatus @default(OPEN)
+  assignedUserId String?    @map("assigned_user_id") @db.Char(36)
+  responseText   String?    @map("response_text") @db.Text
+  respondedAt    DateTime?  @map("responded_at") @db.DateTime(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  assignedUser User? @relation("PqrsAssignedUser", fields: [assignedUserId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([assignedUserId])
+  @@map("pqrs_submissions")
+}
+
+// -----------------------------------------------------------------------------
+// 3. USUARIOS (SOLO EMAIL), AUTENTICACIÓN DUAL, REGISTRO PÚBLICO Y RBAC
+// -----------------------------------------------------------------------------
+
+model User {
+  id                  String     @id @default(uuid()) @db.Char(36)
+  email               String     @unique @db.VarChar(255)
+  passwordHash        String?    @map("password_hash") @db.VarChar(255)
+  firstName           String     @map("first_name") @db.VarChar(100)
+  lastName            String     @map("last_name") @db.VarChar(100)
+  phone               String?    @db.VarChar(40)
+  documentType        DocumentType? @map("document_type")
+  documentNumber      String?    @map("document_number") @db.VarChar(40)
+  avatarFileId        String?    @map("avatar_file_id") @db.Char(36)
+  status              UserStatus @default(PENDING_APPROVAL)
+  emailVerifiedAt     DateTime?  @map("email_verified_at") @db.DateTime(3)
+  habeasDataAcceptedAt DateTime? @map("habeas_data_accepted_at") @db.DateTime(3)
+  failedLoginAttempts Int        @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime?  @map("locked_until") @db.DateTime(3)
+  lastLoginAt         DateTime?  @map("last_login_at") @db.DateTime(3)
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  avatarFile           StoredFile?                 @relation("UserAvatarFile", fields: [avatarFileId], references: [id], onDelete: SetNull)
+  userRoles            UserRole[]
+  refreshTokens        RefreshToken[]
+  emailLoginCodes      EmailLoginCode[]
+  registrationReviewed PublicRegistrationRequest[] @relation("RegistrationReviewedBy")
+  registrationCreated  PublicRegistrationRequest?  @relation("RegistrationCreatedUser")
+  teacherProfile       TeacherProfile?
+  studentProfile       Student?
+  guardianProfile      Guardian?
+  landingPosts         LandingPost[]
+  assignedPqrs         PqrsSubmission[]            @relation("PqrsAssignedUser")
+  observerEntries      StudentObserverEntry[]      @relation("ObserverAuthor")
+  counselingRecords    CounselingPiarRecord[]      @relation("CounselingAuthor")
+  sensitiveAccessLogs  SensitiveDataAccessLog[]
+  syncJobsRequested    SimatSimpadeSyncJob[]
+  issuedDocuments      IssuedDocument[]            @relation("DocumentIssuedBy")
+  uploadedFiles        StoredFile[]                @relation("StoredFileUploader")
+  auditLogs            AuditLog[]
+
+  @@index([status])
+  @@index([documentType, documentNumber])
+  @@index([avatarFileId])
+  @@map("usuarios")
+}
+
+model Role {
+  id          String  @id @default(uuid()) @db.Char(36)
+  code        String  @unique @db.VarChar(64)
+  name        String  @db.VarChar(120)
+  description String? @db.Text
+  isSystem    Boolean @default(true) @map("is_system")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  rolePermissions RolePermission[]
+  userRoles       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String  @id @default(uuid()) @db.Char(36)
+  code        String  @unique @db.VarChar(100) // formato modulo:accion
+  moduleCode  String  @map("module_code") @db.VarChar(64)
+  action      String  @db.VarChar(64)
+  description String? @db.VarChar(255)
+
+  rolePermissions RolePermission[]
+
+  @@index([moduleCode])
+  @@map("permisos")
+}
+
+model RolePermission {
+  id           String @id @default(uuid()) @db.Char(36)
+  roleId       String @map("role_id") @db.Char(36)
+  permissionId String @map("permission_id") @db.Char(36)
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@index([permissionId])
+  @@map("rol_permisos")
+}
+
+model UserRole {
+  id       String  @id @default(uuid()) @db.Char(36)
+  userId   String  @map("user_id") @db.Char(36)
+  roleId   String  @map("role_id") @db.Char(36)
+  campusId String? @map("campus_id") @db.Char(36) // NULL = alcance en todas las sedes
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role    @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  campus Campus? @relation(fields: [campusId], references: [id], onDelete: Cascade)
+
+  @@index([userId, roleId])
+  @@index([roleId])
+  @@index([campusId])
+  @@map("usuario_roles")
+}
+
+model RefreshToken {
+  id           String    @id @default(uuid()) @db.Char(36)
+  userId       String    @map("user_id") @db.Char(36)
+  familyId     String    @map("family_id") @db.Char(36)
+  tokenHash    String    @unique @map("token_hash") @db.Char(64)
+  replacedById String?   @unique @map("replaced_by_id") @db.Char(36)
+  expiresAt    DateTime  @map("expires_at") @db.DateTime(3)
+  revokedAt    DateTime? @map("revoked_at") @db.DateTime(3)
+  ipAddress    String?   @map("ip_address") @db.VarChar(45)
+  userAgent    String?   @map("user_agent") @db.VarChar(512)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replacedBy RefreshToken? @relation("TenantTokenRotation", fields: [replacedById], references: [id])
+  replaces   RefreshToken? @relation("TenantTokenRotation")
+
+  @@index([userId, familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model EmailLoginCode {
+  id          String     @id @default(uuid()) @db.Char(36)
+  userId      String?    @map("user_id") @db.Char(36)
+  email       String     @db.VarChar(255)
+  purpose     OtpPurpose @default(LOGIN)
+  codeHash    String     @map("code_hash") @db.Char(64)
+  attempts    Int        @default(0)
+  maxAttempts Int        @default(3) @map("max_attempts")
+  expiresAt   DateTime   @map("expires_at") @db.DateTime(3)
+  consumedAt  DateTime?  @map("consumed_at") @db.DateTime(3)
+  requestedIp String?    @map("requested_ip") @db.VarChar(45)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([email, purpose, expiresAt])
+  @@index([userId])
+  @@map("email_login_codes")
+}
+
+model PublicRegistrationRequest {
+  id                  String                    @id @default(uuid()) @db.Char(36)
+  email               String                    @db.VarChar(255)
+  requestedRoleCode   String                    @map("requested_role_code") @db.VarChar(64)
+  firstName           String                    @map("first_name") @db.VarChar(100)
+  lastName            String                    @map("last_name") @db.VarChar(100)
+  phone               String?                   @db.VarChar(40)
+  documentType        DocumentType?             @map("document_type")
+  documentNumber      String?                   @map("document_number") @db.VarChar(40)
+  payloadJson         Json?                     @map("payload_json")
+  habeasDataAccepted  Boolean                   @default(false) @map("habeas_data_accepted")
+  status              RegistrationRequestStatus @default(PENDING)
+  reviewedById        String?                   @map("reviewed_by_id") @db.Char(36)
+  reviewedAt          DateTime?                 @map("reviewed_at") @db.DateTime(3)
+  rejectionReason     String?                   @map("rejection_reason") @db.Text
+  createdUserId       String?                   @unique @map("created_user_id") @db.Char(36)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  reviewedBy  User? @relation("RegistrationReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  createdUser User? @relation("RegistrationCreatedUser", fields: [createdUserId], references: [id], onDelete: SetNull)
+
+  @@index([email, status])
+  @@index([reviewedById])
+  @@map("solicitudes_registro_publico")
+}
+
+// -----------------------------------------------------------------------------
+// 4. ESTRUCTURA ACADÉMICA Y CARGA DOCENTE (Compatible SIMAT / CLEI)
+// -----------------------------------------------------------------------------
+
+model AcademicYear {
+  id        String   @id @default(uuid()) @db.Char(36)
+  yearCode  Int      @unique @map("year_code")
+  name      String   @db.VarChar(80)
+  startsAt  DateTime @map("starts_at") @db.DateTime(3)
+  endsAt    DateTime @map("ends_at") @db.DateTime(3)
+  isCurrent Boolean  @default(false) @map("is_current")
+  isClosed  Boolean  @default(false) @map("is_closed")
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  groups           AcademicGroup[]
+  curriculumPlans  CurriculumPlan[]
+  periods          AcademicPeriod[]
+  enrollments      Enrollment[]
+  finalGrades      FinalSubjectGrade[]
+  feeConcepts      FeeConcept[]
+
+  @@map("anios_lectivos")
+}
+
+model Campus {
+  id                  String  @id @default(uuid()) @db.Char(36)
+  code                String  @unique @db.VarChar(32)
+  name                String  @db.VarChar(150)
+  daneCampusCode      String? @map("dane_campus_code") @db.VarChar(32)
+  simatConsecutive    String? @map("simat_consecutive") @db.VarChar(20)
+  address             String? @db.VarChar(255)
+  divipolaMunicipality String? @map("divipola_municipality") @db.VarChar(10)
+  zoneType            String? @map("zone_type") @db.VarChar(24) // URBANA / RURAL
+  isMain              Boolean @default(false) @map("is_main")
+  isActive            Boolean @default(true) @map("is_active")
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  groups    AcademicGroup[]
+  userRoles UserRole[]
+
+  @@map("sedes")
+}
+
+model Shift {
+  id          String  @id @default(uuid()) @db.Char(36)
+  code        String  @unique @db.VarChar(32)
+  name        String  @db.VarChar(80)
+  simatCode   String? @map("simat_code") @db.VarChar(16) // Completa, Mañana, Tarde, Nocturna, Fin de Semana
+  startsTime  String? @map("starts_time") @db.VarChar(8)
+  endsTime    String? @map("ends_time") @db.VarChar(8)
+  isActive    Boolean @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  groups AcademicGroup[]
+
+  @@map("jornadas")
+}
+
+model GradeLevel {
+  id             String             @id @default(uuid()) @db.Char(36)
+  code           String             @unique @db.VarChar(32)
+  name           String             @db.VarChar(100)
+  simatGradeCode String?            @map("simat_grade_code") @db.VarChar(16) // 0..11 o CLEI 1..6
+  educationLevel String             @map("education_level") @db.VarChar(48) // PREESCOLAR, BASICA_PRIMARIA, SECUNDARIA, MEDIA, CLEI
+  educationMode  SimatEducationMode @default(TRADITIONAL) @map("education_mode")
+  mediaCharacter MediaCharacter     @default(NOT_APPLICABLE) @map("media_character")
+  specialtyCode  String?            @map("specialty_code") @db.VarChar(64)
+  methodologyCode String?           @map("methodology_code") @db.VarChar(64)
+  sortOrder      Int                @default(0) @map("sort_order")
+  isActive       Boolean            @default(true) @map("is_active")
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  groups          AcademicGroup[]
+  curriculumPlans CurriculumPlan[]
+
+  @@index([sortOrder])
+  @@map("grados")
+}
+
+model AcademicGroup {
+  id              String  @id @default(uuid()) @db.Char(36)
+  academicYearId  String  @map("academic_year_id") @db.Char(36)
+  campusId        String  @map("campus_id") @db.Char(36)
+  shiftId         String  @map("shift_id") @db.Char(36)
+  gradeLevelId    String  @map("grade_level_id") @db.Char(36)
+  code            String  @db.VarChar(32)
+  name            String  @db.VarChar(80)
+  homeroomTeacherId String? @map("homeroom_teacher_id") @db.Char(36)
+  maxCapacity     Int     @default(40) @map("max_capacity")
+  enrolledCount   Int     @default(0) @map("enrolled_count") // Protegido con SELECT ... FOR UPDATE al matricular
+  isActive        Boolean @default(true) @map("is_active")
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  academicYear       AcademicYear        @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  campus             Campus              @relation(fields: [campusId], references: [id], onDelete: Restrict)
+  shift              Shift               @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  gradeLevel         GradeLevel          @relation(fields: [gradeLevelId], references: [id], onDelete: Restrict)
+  homeroomTeacher    TeacherProfile?     @relation("GroupHomeroomTeacher", fields: [homeroomTeacherId], references: [id], onDelete: SetNull)
+  enrollments        Enrollment[]
+  teacherAssignments TeacherAssignment[]
+  attendanceRecords  AttendanceRecord[]
+
+  @@unique([academicYearId, campusId, shiftId, gradeLevelId, code])
+  @@index([campusId])
+  @@index([shiftId])
+  @@index([gradeLevelId])
+  @@index([homeroomTeacherId])
+  @@map("grupos")
+}
+
+model Area {
+  id          String  @id @default(uuid()) @db.Char(36)
+  code        String  @unique @db.VarChar(32)
+  name        String  @db.VarChar(140)
+  isMandatory Boolean @default(true) @map("is_mandatory")
+  sortOrder   Int     @default(0) @map("sort_order")
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  subjects Subject[]
+
+  @@map("areas")
+}
+
+model Subject {
+  id          String  @id @default(uuid()) @db.Char(36)
+  areaId      String  @map("area_id") @db.Char(36)
+  code        String  @unique @db.VarChar(32)
+  name        String  @db.VarChar(140)
+  description String? @db.Text
+  isActive    Boolean @default(true) @map("is_active")
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  area               Area                   @relation(fields: [areaId], references: [id], onDelete: Restrict)
+  curriculumPlans    CurriculumPlan[]
+  teacherAssignments TeacherAssignment[]
+  indicators         AchievementIndicator[]
+  periodGrades       PeriodSubjectGrade[]
+  finalGrades        FinalSubjectGrade[]
+  attendanceRecords  AttendanceRecord[]
+
+  @@index([areaId])
+  @@map("asignaturas")
+}
+
+model CurriculumPlan {
+  id             String  @id @default(uuid()) @db.Char(36)
+  academicYearId String  @map("academic_year_id") @db.Char(36)
+  gradeLevelId   String  @map("grade_level_id") @db.Char(36)
+  subjectId      String  @map("subject_id") @db.Char(36)
+  weeklyHours    Int     @default(1) @map("weekly_hours")
+  areaWeightPct  Decimal @default(100.00) @map("area_weight_pct") @db.Decimal(5, 2)
+  isRequired     Boolean @default(true) @map("is_required")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  gradeLevel   GradeLevel   @relation(fields: [gradeLevelId], references: [id], onDelete: Cascade)
+  subject      Subject      @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+
+  @@unique([academicYearId, gradeLevelId, subjectId])
+  @@index([gradeLevelId])
+  @@index([subjectId])
+  @@map("mallas_curriculares")
+}
+
+model TeacherProfile {
+  id             String  @id @default(uuid()) @db.Char(36)
+  userId         String  @unique @map("user_id") @db.Char(36)
+  employeeCode   String? @unique @map("employee_code") @db.VarChar(40)
+  specialty      String? @db.VarChar(160)
+  scalingGrade   String? @map("scaling_grade") @db.VarChar(40)
+  isActive       Boolean @default(true) @map("is_active")
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  user               User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  homeroomGroups     AcademicGroup[]     @relation("GroupHomeroomTeacher")
+  teacherAssignments TeacherAssignment[]
+
+  @@map("docentes")
+}
+
+model TeacherAssignment {
+  id               String  @id @default(uuid()) @db.Char(36)
+  teacherId        String  @map("teacher_id") @db.Char(36)
+  academicGroupId  String  @map("academic_group_id") @db.Char(36)
+  subjectId        String  @map("subject_id") @db.Char(36)
+  weeklyHours      Int     @default(1) @map("weekly_hours")
+  isActive         Boolean @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  teacher       TeacherProfile       @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+  academicGroup AcademicGroup        @relation(fields: [academicGroupId], references: [id], onDelete: Cascade)
+  subject       Subject              @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  activities    GradeActivity[]
+  periodGrades  PeriodSubjectGrade[]
+
+  @@unique([academicGroupId, subjectId, teacherId])
+  @@index([teacherId, isActive])
+  @@index([subjectId])
+  @@map("carga_academica_docente")
+}
+
+// -----------------------------------------------------------------------------
+// 5. ESTUDIANTES, ACUDIENTES, MATRÍCULAS (SIMAT) Y PREVENCIÓN DESERCIÓN (SIMPADE)
+// -----------------------------------------------------------------------------
+
+model Student {
+  id                  String        @id @default(uuid()) @db.Char(36)
+  userId              String?       @unique @map("user_id") @db.Char(36)
+  studentCode         String        @unique @map("student_code") @db.VarChar(40)
+  documentType        DocumentType  @map("document_type")
+  documentNumber      String        @map("document_number") @db.VarChar(40)
+  expDepartmentCode   String?       @map("exp_department_code") @db.VarChar(10)
+  expMunicipalityCode String?       @map("exp_municipality_code") @db.VarChar(10)
+  firstName           String        @map("first_name") @db.VarChar(100)
+  middleName          String?       @map("middle_name") @db.VarChar(100)
+  lastName            String        @map("last_name") @db.VarChar(100)
+  secondLastName      String?       @map("second_last_name") @db.VarChar(100)
+  birthDate           DateTime      @map("birth_date") @db.DateTime(3)
+  biologicalSex       BiologicalSex @default(UNSPECIFIED) @map("biological_sex")
+  birthCountryCode    String        @default("CO") @map("birth_country_code") @db.Char(2)
+  birthDivipolaCode   String?       @map("birth_divipola_code") @db.VarChar(10)
+
+  // Campos SIMAT / Decreto 1421 (opcionales/adaptables por colegio)
+  residenceAddress    String? @map("residence_address") @db.VarChar(255)
+  residenceDivipola   String? @map("residence_divipola") @db.VarChar(10)
+  residenceZone       String? @map("residence_zone") @db.VarChar(24)
+  stratum             Int?
+  sisbenGroup         String? @map("sisben_group") @db.VarChar(16)
+  epsName             String? @map("eps_name") @db.VarChar(120)
+  bloodType           String? @map("blood_type") @db.VarChar(8)
+  ethnicGroup         String? @map("ethnic_group") @db.VarChar(80)
+  indigenousReserve   String? @map("indigenous_reserve") @db.VarChar(120)
+  disabilityType      String? @map("disability_type") @db.VarChar(120)
+  exceptionalAbility  String? @map("exceptional_ability") @db.VarChar(120)
+  conflictVictim      Boolean @default(false) @map("conflict_victim")
+  hasPiar             Boolean @default(false) @map("has_piar")
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  user              User?                  @relation(fields: [userId], references: [id], onDelete: SetNull)
+  guardians         StudentGuardian[]
+  enrollments       Enrollment[]
+  observerEntries   StudentObserverEntry[]
+  counselingRecords CounselingPiarRecord[]
+  invoices          StudentInvoice[]
+  issuedDocuments   IssuedDocument[]
+
+  @@unique([documentType, documentNumber])
+  @@index([lastName, firstName])
+  @@map("estudiantes")
+}
+
+model Guardian {
+  id                  String        @id @default(uuid()) @db.Char(36)
+  userId              String?       @unique @map("user_id") @db.Char(36)
+  documentType        DocumentType  @map("document_type")
+  documentNumber      String        @map("document_number") @db.VarChar(40)
+  firstName           String        @map("first_name") @db.VarChar(100)
+  lastName            String        @map("last_name") @db.VarChar(100)
+  email               String?       @db.VarChar(255)
+  phone               String?       @db.VarChar(40)
+  address             String?       @db.VarChar(255)
+  educationLevel      String?       @map("education_level") @db.VarChar(80) // Variable SIMPADE
+  occupation          String?       @db.VarChar(120)                       // Variable SIMPADE
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  user     User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  students StudentGuardian[]
+
+  @@unique([documentType, documentNumber])
+  @@index([email])
+  @@map("acudientes")
+}
+
+model StudentGuardian {
+  id                 String  @id @default(uuid()) @db.Char(36)
+  studentId          String  @map("student_id") @db.Char(36)
+  guardianId         String  @map("guardian_id") @db.Char(36)
+  relationship       String  @db.VarChar(64) // MADRE, PADRE, ABUELO, ACUDIENTE_LEGAL
+  isPrimaryGuardian  Boolean @default(false) @map("is_primary_guardian")
+  isFinancialPayer   Boolean @default(false) @map("is_financial_payer")
+  canPickUp          Boolean @default(true) @map("can_pick_up")
+
+  student  Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  guardian Guardian @relation(fields: [guardianId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, guardianId])
+  @@index([guardianId])
+  @@map("estudiante_acudientes")
+}
+
+model WithdrawalCauseCatalog {
+  id          String  @id @default(uuid()) @db.Char(36)
+  simpadeCode String  @unique @map("simpade_code") @db.VarChar(32)
+  category    String  @db.VarChar(80)
+  name        String  @db.VarChar(180)
+  description String? @db.Text
+  isActive    Boolean @default(true) @map("is_active")
+
+  enrollments Enrollment[]
+
+  @@map("catalogo_causas_retiro_simpade")
+}
+
+model Enrollment {
+  id                  String           @id @default(uuid()) @db.Char(36)
+  enrollmentCode      String           @unique @map("enrollment_code") @db.VarChar(40)
+  studentId           String           @map("student_id") @db.Char(36)
+  academicYearId      String           @map("academic_year_id") @db.Char(36)
+  academicGroupId     String           @map("academic_group_id") @db.Char(36)
+  status              EnrollmentStatus @default(INSCRITO)
+  enrolledAt          DateTime         @default(now()) @map("enrolled_at") @db.DateTime(3)
+  withdrawnAt         DateTime?        @map("withdrawn_at") @db.DateTime(3)
+  withdrawalCauseId   String?          @map("withdrawal_cause_id") @db.Char(36)
+  withdrawalNotes     String?          @map("withdrawal_notes") @db.Text
+  simatExternalId     String?          @map("simat_external_id") @db.VarChar(64)
+
+  // Variables SIMAT / SIMPADE por matrícula anual
+  isRepeating         Boolean @default(false) @map("is_repeating")
+  isOverAge           Boolean @default(false) @map("is_over_age")
+  receivesPae         Boolean @default(false) @map("receives_pae")
+  usesSchoolTransport Boolean @default(false) @map("uses_school_transport")
+  previousInstitution String? @map("previous_institution") @db.VarChar(180)
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  student         Student                 @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  academicYear    AcademicYear            @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  academicGroup   AcademicGroup           @relation(fields: [academicGroupId], references: [id], onDelete: Restrict)
+  withdrawalCause WithdrawalCauseCatalog? @relation(fields: [withdrawalCauseId], references: [id], onDelete: SetNull)
+  simpadeProfile  SimpadeProfile?
+  activityScores  ActivityScore[]
+  periodGrades    PeriodSubjectGrade[]
+  finalGrades     FinalSubjectGrade[]
+  attendance      AttendanceRecord[]
+
+  @@unique([studentId, academicYearId])
+  @@index([academicGroupId, status])
+  @@index([academicYearId, status])
+  @@index([withdrawalCauseId])
+  @@map("matriculas")
+}
+
+model SimpadeProfile {
+  id                   String           @id @default(uuid()) @db.Char(36)
+  enrollmentId         String           @unique @map("enrollment_id") @db.Char(36)
+  housingType          String?          @map("housing_type") @db.VarChar(64)
+  hasInternet          Boolean?         @map("has_internet")
+  hasComputerOrTablet  Boolean?         @map("has_computer_or_tablet")
+  commuteMinutes       Int?             @map("commute_minutes")
+  householdSize        Int?             @map("household_size")
+  priorAbsencesCount   Int              @default(0) @map("prior_absences_count")
+  riskLevel            DropoutRiskLevel @default(LOW) @map("risk_level")
+  riskScore            Decimal          @default(0.00) @map("risk_score") @db.Decimal(5, 2)
+
+  // Factores sociofamiliares sensibles cifrados con AES-256-GCM Envelope Encryption
+  sensitiveCiphertext  String? @map("sensitive_ciphertext") @db.LongText
+  sensitiveIv          String? @map("sensitive_iv") @db.VarChar(64)
+  sensitiveAuthTag     String? @map("sensitive_auth_tag") @db.VarChar(64)
+  sensitiveEncryptedDek String? @map("sensitive_encrypted_dek") @db.Text
+  keyVersion           Int     @default(1) @map("key_version")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  @@index([riskLevel])
+  @@map("perfiles_simpade")
+}
+
+// -----------------------------------------------------------------------------
+// 6. MOTOR PARAMETRIZABLE DE CALIFICACIONES "5D" Y ASISTENCIA
+// -----------------------------------------------------------------------------
+
+model GradingScaleConfig {
+  id                     String           @id @default(uuid()) @db.Char(36)
+  name                   String           @db.VarChar(120)
+  minScore               Decimal          @default(1.00) @map("min_score") @db.Decimal(5, 2)
+  maxScore               Decimal          @default(5.00) @map("max_score") @db.Decimal(5, 2)
+  passingScore           Decimal          @default(3.00) @map("passing_score") @db.Decimal(5, 2)
+  decimalPlaces          Int              @default(2) @map("decimal_places")
+  roundingMode           RoundingMode     @default(HALF_UP) @map("rounding_mode")
+  evaluationModel        GradingModelType @default(WEIGHTED_COMPONENTS) @map("evaluation_model")
+  periodsCount           Int              @default(4) @map("periods_count")
+  enablePeriodRecovery   Boolean          @default(true) @map("enable_period_recovery")
+  enableYearEndRecovery  Boolean          @default(true) @map("enable_year_end_recovery")
+  maxFailedAreasToPromote Int             @default(2) @map("max_failed_areas_to_promote")
+  isActive               Boolean          @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  performanceLevels    PerformanceLevel[]
+  evaluationComponents EvaluationComponent[]
+
+  @@map("configuracion_escala_5d")
+}
+
+model PerformanceLevel {
+  id               String  @id @default(uuid()) @db.Char(36)
+  scaleConfigId    String  @map("scale_config_id") @db.Char(36)
+  code             String  @db.VarChar(32) // SUPERIOR, ALTO, BASICO, BAJO
+  label            String  @db.VarChar(80)
+  minScore         Decimal @map("min_score") @db.Decimal(5, 2)
+  maxScore         Decimal @map("max_score") @db.Decimal(5, 2)
+  isPassing        Boolean @map("is_passing")
+  badgeColorHex    String  @default("#1E3A8A") @map("badge_color_hex") @db.VarChar(9)
+  sortOrder        Int     @default(0) @map("sort_order")
+
+  scaleConfig  GradingScaleConfig   @relation(fields: [scaleConfigId], references: [id], onDelete: Cascade)
+  periodGrades PeriodSubjectGrade[]
+  finalGrades  FinalSubjectGrade[]
+
+  @@unique([scaleConfigId, code])
+  @@index([scaleConfigId, sortOrder])
+  @@map("niveles_desempeno_5d")
+}
+
+model EvaluationComponent {
+  id            String  @id @default(uuid()) @db.Char(36)
+  scaleConfigId String  @map("scale_config_id") @db.Char(36)
+  code          String  @db.VarChar(32) // COGNITIVO, PROCEDIMENTAL, ACTITUDINAL
+  name          String  @db.VarChar(100)
+  weightPct     Decimal @map("weight_pct") @db.Decimal(5, 2)
+  sortOrder     Int     @default(0) @map("sort_order")
+
+  scaleConfig GradingScaleConfig @relation(fields: [scaleConfigId], references: [id], onDelete: Cascade)
+  activities  GradeActivity[]
+
+  @@unique([scaleConfigId, code])
+  @@map("componentes_evaluacion_5d")
+}
+
+model AcademicPeriod {
+  id                 String               @id @default(uuid()) @db.Char(36)
+  academicYearId     String               @map("academic_year_id") @db.Char(36)
+  periodNumber       Int                  @map("period_number")
+  name               String               @db.VarChar(80)
+  weightPct          Decimal              @map("weight_pct") @db.Decimal(5, 2)
+  startsAt           DateTime             @map("starts_at") @db.DateTime(3)
+  endsAt             DateTime             @map("ends_at") @db.DateTime(3)
+  gradeEntryOpensAt  DateTime             @map("grade_entry_opens_at") @db.DateTime(3) // Ventana ABAC docente
+  gradeEntryClosesAt DateTime             @map("grade_entry_closes_at") @db.DateTime(3)
+  status             AcademicPeriodStatus @default(UPCOMING)
+  closedAt           DateTime?            @map("closed_at") @db.DateTime(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  academicYear AcademicYear           @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  indicators   AchievementIndicator[]
+  activities   GradeActivity[]
+  periodGrades PeriodSubjectGrade[]
+  attendance   AttendanceRecord[]
+
+  @@unique([academicYearId, periodNumber])
+  @@index([status, gradeEntryOpensAt, gradeEntryClosesAt])
+  @@map("periodos_academicos")
+}
+
+model AchievementIndicator {
+  id               String  @id @default(uuid()) @db.Char(36)
+  academicPeriodId String  @map("academic_period_id") @db.Char(36)
+  subjectId        String  @map("subject_id") @db.Char(36)
+  code             String  @db.VarChar(40)
+  description      String  @db.Text
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  academicPeriod AcademicPeriod @relation(fields: [academicPeriodId], references: [id], onDelete: Cascade)
+  subject        Subject        @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+
+  @@unique([academicPeriodId, subjectId, code])
+  @@index([subjectId])
+  @@map("logros_indicadores")
+}
+
+model GradeActivity {
+  id                    String    @id @default(uuid()) @db.Char(36)
+  teacherAssignmentId   String    @map("teacher_assignment_id") @db.Char(36)
+  academicPeriodId      String    @map("academic_period_id") @db.Char(36)
+  evaluationComponentId String?   @map("evaluation_component_id") @db.Char(36)
+  title                 String    @db.VarChar(160)
+  description           String?   @db.Text
+  weightPct             Decimal   @default(100.00) @map("weight_pct") @db.Decimal(5, 2)
+  dueDate               DateTime? @map("due_date") @db.DateTime(3)
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  teacherAssignment   TeacherAssignment    @relation(fields: [teacherAssignmentId], references: [id], onDelete: Cascade)
+  academicPeriod      AcademicPeriod       @relation(fields: [academicPeriodId], references: [id], onDelete: Cascade)
+  evaluationComponent EvaluationComponent? @relation(fields: [evaluationComponentId], references: [id], onDelete: SetNull)
+  scores              ActivityScore[]
+
+  @@index([teacherAssignmentId, academicPeriodId])
+  @@index([academicPeriodId])
+  @@index([evaluationComponentId])
+  @@map("actividades_evaluativas")
+}
+
+model ActivityScore {
+  id           String   @id @default(uuid()) @db.Char(36)
+  activityId   String   @map("activity_id") @db.Char(36)
+  enrollmentId String   @map("enrollment_id") @db.Char(36)
+  score        Decimal  @db.Decimal(5, 2)
+  observations String?  @db.VarChar(255)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  activity   GradeActivity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  enrollment Enrollment    @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+
+  @@unique([activityId, enrollmentId])
+  @@index([enrollmentId])
+  @@map("notas_actividades")
+}
+
+model PeriodSubjectGrade {
+  id                       String   @id @default(uuid()) @db.Char(36)
+  enrollmentId             String   @map("enrollment_id") @db.Char(36)
+  subjectId                String   @map("subject_id") @db.Char(36)
+  academicPeriodId         String   @map("academic_period_id") @db.Char(36)
+  teacherAssignmentId      String?  @map("teacher_assignment_id") @db.Char(36)
+  numericScore             Decimal  @map("numeric_score") @db.Decimal(5, 2)
+  recoveryScore            Decimal? @map("recovery_score") @db.Decimal(5, 2)
+  finalPeriodScore         Decimal  @map("final_period_score") @db.Decimal(5, 2)
+  performanceLevelId       String?  @map("performance_level_id") @db.Char(36)
+  absencesCount            Int      @default(0) @map("absences_count")
+  teacherComments          String?  @map("teacher_comments") @db.Text
+  isLocked                 Boolean  @default(false) @map("is_locked")
+  closedModifyReason       String?  @map("closed_modify_reason") @db.Text
+  closedModifiedById       String?  @map("closed_modified_by_id") @db.Char(36)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  enrollment        Enrollment         @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  subject           Subject            @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  academicPeriod    AcademicPeriod     @relation(fields: [academicPeriodId], references: [id], onDelete: Cascade)
+  teacherAssignment TeacherAssignment? @relation(fields: [teacherAssignmentId], references: [id], onDelete: SetNull)
+  performanceLevel  PerformanceLevel?  @relation(fields: [performanceLevelId], references: [id], onDelete: SetNull)
+
+  @@unique([enrollmentId, subjectId, academicPeriodId])
+  @@index([academicPeriodId, subjectId])
+  @@index([teacherAssignmentId])
+  @@index([performanceLevelId])
+  @@map("calificaciones_periodo")
+}
+
+model FinalSubjectGrade {
+  id                 String   @id @default(uuid()) @db.Char(36)
+  enrollmentId       String   @map("enrollment_id") @db.Char(36)
+  subjectId          String   @map("subject_id") @db.Char(36)
+  academicYearId     String   @map("academic_year_id") @db.Char(36)
+  accumulatedScore   Decimal  @map("accumulated_score") @db.Decimal(5, 2)
+  yearEndRecovery    Decimal? @map("year_end_recovery") @db.Decimal(5, 2)
+  finalScore         Decimal  @map("final_score") @db.Decimal(5, 2)
+  performanceLevelId String?  @map("performance_level_id") @db.Char(36)
+  isPassed           Boolean  @map("is_passed")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  enrollment       Enrollment        @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  subject          Subject           @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  academicYear     AcademicYear      @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  performanceLevel PerformanceLevel? @relation(fields: [performanceLevelId], references: [id], onDelete: SetNull)
+
+  @@unique([enrollmentId, subjectId, academicYearId])
+  @@index([academicYearId, subjectId])
+  @@index([performanceLevelId])
+  @@map("calificaciones_finales_anio")
+}
+
+model AttendanceRecord {
+  id               String           @id @default(uuid()) @db.Char(36)
+  enrollmentId     String           @map("enrollment_id") @db.Char(36)
+  academicGroupId  String           @map("academic_group_id") @db.Char(36)
+  academicPeriodId String           @map("academic_period_id") @db.Char(36)
+  subjectId        String?          @map("subject_id") @db.Char(36) // NULL = asistencia diaria general
+  attendanceDate   DateTime         @map("attendance_date") @db.DateTime(3)
+  status           AttendanceStatus @default(PRESENT)
+  excuseNote       String?          @map("excuse_note") @db.VarChar(500)
+  excuseFileId     String?          @map("excuse_file_id") @db.Char(36)
+  recordedById     String?          @map("recorded_by_id") @db.Char(36)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  enrollment     Enrollment     @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  academicGroup  AcademicGroup  @relation(fields: [academicGroupId], references: [id], onDelete: Cascade)
+  academicPeriod AcademicPeriod @relation(fields: [academicPeriodId], references: [id], onDelete: Cascade)
+  subject        Subject?       @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  excuseFile     StoredFile?    @relation("AttendanceExcuseFile", fields: [excuseFileId], references: [id], onDelete: SetNull)
+
+  @@index([enrollmentId, attendanceDate])
+  @@index([academicGroupId, attendanceDate])
+  @@index([academicPeriodId])
+  @@index([subjectId])
+  @@index([excuseFileId])
+  @@map("asistencias")
+}
+
+// -----------------------------------------------------------------------------
+// 7. CONVIVENCIA (LEY 1620), PIAR (DECRETO 1421) Y AUDITORÍA DE DATOS SENSIBLES
+// -----------------------------------------------------------------------------
+
+model StudentObserverEntry {
+  id                  String                @id @default(uuid()) @db.Char(36)
+  studentId           String                @map("student_id") @db.Char(36)
+  authorUserId        String                @map("author_user_id") @db.Char(36)
+  situationType       ObserverSituationType @map("situation_type")
+  occurredAt          DateTime              @map("occurred_at") @db.DateTime(3)
+  title               String                @db.VarChar(180)
+  isConfidential      Boolean               @default(false) @map("is_confidential")
+  plainDescription    String?               @map("plain_description") @db.Text
+
+  // Cifrado AES-256-GCM Envelope Encryption obligatorio cuando isConfidential = true (faltas graves / Tipo II-III)
+  encryptedCiphertext String?               @map("encrypted_ciphertext") @db.LongText
+  encryptedIv         String?               @map("encrypted_iv") @db.VarChar(64)
+  encryptedAuthTag    String?               @map("encrypted_auth_tag") @db.VarChar(64)
+  encryptedDek        String?               @map("encrypted_dek") @db.Text
+  keyVersion          Int                   @default(1) @map("key_version")
+
+  guardianNotifiedAt  DateTime?             @map("guardian_notified_at") @db.DateTime(3)
+  commitmentSigned    Boolean               @default(false) @map("commitment_signed")
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  author  User    @relation("ObserverAuthor", fields: [authorUserId], references: [id], onDelete: Restrict)
+
+  @@index([studentId, occurredAt])
+  @@index([authorUserId])
+  @@index([situationType, isConfidential])
+  @@map("observador_estudiante")
+}
+
+model CounselingPiarRecord {
+  id                  String   @id @default(uuid()) @db.Char(36)
+  studentId           String   @map("student_id") @db.Char(36)
+  authorUserId        String   @map("author_user_id") @db.Char(36)
+  recordKind          String   @map("record_kind") @db.VarChar(48) // ORIENTACION_PSICOLOGIA, PIAR_DECRETO_1421
+  academicYearCode    Int      @map("academic_year_code")
+  summaryTitle        String   @map("summary_title") @db.VarChar(180)
+
+  // Contenido clínico / pedagógico PIAR 100% cifrado con AES-256-GCM Envelope Encryption
+  encryptedCiphertext String   @map("encrypted_ciphertext") @db.LongText
+  encryptedIv         String   @map("encrypted_iv") @db.VarChar(64)
+  encryptedAuthTag    String   @map("encrypted_auth_tag") @db.VarChar(64)
+  encryptedDek        String   @map("encrypted_dek") @db.Text
+  keyVersion          Int      @default(1) @map("key_version")
+
+  attachmentFileId    String?  @map("attachment_file_id") @db.Char(36)
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  student        Student     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  author         User        @relation("CounselingAuthor", fields: [authorUserId], references: [id], onDelete: Restrict)
+  attachmentFile StoredFile? @relation("PiarAttachmentFile", fields: [attachmentFileId], references: [id], onDelete: SetNull)
+
+  @@index([studentId, recordKind, academicYearCode])
+  @@index([authorUserId])
+  @@index([attachmentFileId])
+  @@map("fichas_orientacion_piar")
+}
+
+model SensitiveDataAccessLog {
+  id             String   @id @default(uuid()) @db.Char(36)
+  userId         String   @map("user_id") @db.Char(36)
+  resourceType   String   @map("resource_type") @db.VarChar(64) // COUNSELING_PIAR, OBSERVER_CONFIDENTIAL, SIMPADE_SENSITIVE
+  resourceId     String   @map("resource_id") @db.Char(36)
+  accessAction   String   @map("access_action") @db.VarChar(32) // READ, CREATE, UPDATE, EXPORT
+  justification  String?  @db.VarChar(255)
+  ipAddress      String?  @map("ip_address") @db.VarChar(45)
+  requestId      String?  @map("request_id") @db.VarChar(64)
+  accessedAt     DateTime @default(now()) @map("accessed_at") @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([resourceType, resourceId])
+  @@index([userId, accessedAt])
+  @@map("accesos_datos_sensibles")
+}
+
+// -----------------------------------------------------------------------------
+// 8. PAQUETES DE PLANTILLAS PDF, DOCUMENTOS EMITIDOS CON QR Y SYNC SIMAT/SIMPADE
+// -----------------------------------------------------------------------------
+
+model TenantTemplateSelection {
+  id                    String   @id @default(uuid()) @db.Char(36)
+  masterPackageId       String   @map("master_package_id") @db.Char(36)
+  masterPackageCode     String   @map("master_package_code") @db.VarChar(64)
+  reportCardTemplateKey String   @map("report_card_template_key") @db.VarChar(80)
+  certificateTemplateKey String  @map("certificate_template_key") @db.VarChar(80)
+  rosterTemplateKey     String   @map("roster_template_key") @db.VarChar(80)
+  overridesJson         Json?    @map("overrides_json")
+  isActive              Boolean  @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@map("configuracion_plantillas_colegio")
+}
+
+model IssuedDocument {
+  id               String    @id @default(uuid()) @db.Char(36)
+  documentKind     String    @map("document_kind") @db.VarChar(48) // BOLETIN, CERTIFICADO_ESTUDIO, CERTIFICADO_NOTAS, PLANILLA
+  verificationCode String    @unique @map("verification_code") @db.VarChar(64) // Código QR público
+  studentId        String?   @map("student_id") @db.Char(36)
+  academicYearCode Int?      @map("academic_year_code")
+  fileId           String    @map("file_id") @db.Char(36)
+  sha256Checksum   String    @map("sha256_checksum") @db.Char(64)
+  issuedById       String?   @map("issued_by_id") @db.Char(36)
+  issuedAt         DateTime  @default(now()) @map("issued_at") @db.DateTime(3)
+  revokedAt        DateTime? @map("revoked_at") @db.DateTime(3)
+  metadataJson     Json?     @map("metadata_json")
+
+  student  Student?   @relation(fields: [studentId], references: [id], onDelete: SetNull)
+  file     StoredFile @relation("IssuedDocFile", fields: [fileId], references: [id], onDelete: Restrict)
+  issuedBy User?      @relation("DocumentIssuedBy", fields: [issuedById], references: [id], onDelete: SetNull)
+
+  @@index([studentId, documentKind])
+  @@index([fileId])
+  @@index([issuedById])
+  @@map("documentos_emitidos")
+}
+
+model SimatSimpadeSyncJob {
+  id             String        @id @default(uuid()) @db.Char(36)
+  jobType        SyncJobType   @map("job_type")
+  status         SyncJobStatus @default(QUEUED)
+  requestedById  String?       @map("requested_by_id") @db.Char(36)
+  sourceFileId   String?       @map("source_file_id") @db.Char(36)
+  outputFileId   String?       @map("output_file_id") @db.Char(36)
+  totalRows      Int           @default(0) @map("total_rows")
+  processedRows  Int           @default(0) @map("processed_rows")
+  errorRows      Int           @default(0) @map("error_rows")
+  validationLog  Json?         @map("validation_log")
+  startedAt      DateTime?     @map("started_at") @db.DateTime(3)
+  finishedAt     DateTime?     @map("finished_at") @db.DateTime(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  requestedBy User?       @relation(fields: [requestedById], references: [id], onDelete: SetNull)
+  sourceFile  StoredFile? @relation("SyncSourceFile", fields: [sourceFileId], references: [id], onDelete: SetNull)
+  outputFile  StoredFile? @relation("SyncOutputFile", fields: [outputFileId], references: [id], onDelete: SetNull)
+
+  @@index([jobType, status])
+  @@index([requestedById])
+  @@index([sourceFileId])
+  @@index([outputFileId])
+  @@map("trabajos_sync_simat_simpade")
+}
+
+// -----------------------------------------------------------------------------
+// 9. FINANZAS (DECIMAL 14,2), ALMACENAMIENTO AISLADO Y AUDITORÍA INMUTABLE
+// -----------------------------------------------------------------------------
+
+model FeeConcept {
+  id             String  @id @default(uuid()) @db.Char(36)
+  academicYearId String  @map("academic_year_id") @db.Char(36)
+  code           String  @unique @db.VarChar(40)
+  name           String  @db.VarChar(140)
+  amount         Decimal @db.Decimal(14, 2)
+  isRecurring    Boolean @default(false) @map("is_recurring")
+  isActive       Boolean @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  academicYear AcademicYear     @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  invoices     StudentInvoice[]
+
+  @@index([academicYearId])
+  @@map("conceptos_cobro")
+}
+
+model StudentInvoice {
+  id            String        @id @default(uuid()) @db.Char(36)
+  invoiceNumber String        @unique @map("invoice_number") @db.VarChar(40)
+  studentId     String        @map("student_id") @db.Char(36)
+  feeConceptId  String        @map("fee_concept_id") @db.Char(36)
+  dueDate       DateTime      @map("due_date") @db.DateTime(3)
+  subtotal      Decimal       @db.Decimal(14, 2)
+  discount      Decimal       @default(0.00) @db.Decimal(14, 2)
+  totalAmount   Decimal       @map("total_amount") @db.Decimal(14, 2)
+  paidAmount    Decimal       @default(0.00) @map("paid_amount") @db.Decimal(14, 2)
+  status        InvoiceStatus @default(PENDING)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  student      Student              @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  feeConcept   FeeConcept           @relation(fields: [feeConceptId], references: [id], onDelete: Restrict)
+  transactions PaymentTransaction[]
+
+  @@index([studentId, status])
+  @@index([feeConceptId])
+  @@map("facturas_estudiante")
+}
+
+model PaymentTransaction {
+  id                String        @id @default(uuid()) @db.Char(36)
+  invoiceId         String        @map("invoice_id") @db.Char(36)
+  provider          String        @db.VarChar(48) // CASH, BANK_TRANSFER, WOMPI, PAYU, MERCADOPAGO
+  externalReference String?       @map("external_reference") @db.VarChar(120)
+  amount            Decimal       @db.Decimal(14, 2)
+  status            PaymentStatus @default(PENDING)
+  paidAt            DateTime?     @map("paid_at") @db.DateTime(3)
+  rawGatewayMeta    Json?         @map("raw_gateway_meta")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  invoice StudentInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([invoiceId, status])
+  @@map("transacciones_pago")
+}
+
+model StoredFile {
+  id               String         @id @default(uuid()) @db.Char(36)
+  storageKey       String         @unique @map("storage_key") @db.VarChar(500) // /storage/tenants/{slug}/...
+  originalFilename String         @map("original_filename") @db.VarChar(255)
+  declaredMime     String         @map("declared_mime") @db.VarChar(120)
+  detectedMime     String         @map("detected_mime") @db.VarChar(120) // Validado por magic bytes
+  sizeBytes        Int            @map("size_bytes")
+  sha256Checksum   String         @map("sha256_checksum") @db.Char(64)
+  visibility       FileVisibility @default(SCHOOL_INTERNAL)
+  uploadedById     String?        @map("uploaded_by_id") @db.Char(36)
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  uploadedBy         User?                   @relation("StoredFileUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  schoolLogos        SchoolConfig[]          @relation("SchoolLogoFile")
+  schoolBanners      SchoolConfig[]          @relation("SchoolBannerFile")
+  rectorSignatures   SchoolConfig[]          @relation("RectorSignatureFile")
+  secretarySignatures SchoolConfig[]         @relation("SecretarySignatureFile")
+  landingCovers      LandingPost[]           @relation("LandingPostCover")
+  institutionalDocs  InstitutionalDocument[] @relation("InstitutionalDocFile")
+  userAvatars        User[]                  @relation("UserAvatarFile")
+  attendanceExcuses  AttendanceRecord[]      @relation("AttendanceExcuseFile")
+  piarAttachments    CounselingPiarRecord[]  @relation("PiarAttachmentFile")
+  issuedDocuments    IssuedDocument[]        @relation("IssuedDocFile")
+  syncSourceFiles    SimatSimpadeSyncJob[]   @relation("SyncSourceFile")
+  syncOutputFiles    SimatSimpadeSyncJob[]   @relation("SyncOutputFile")
+
+  @@index([uploadedById])
+  @@index([visibility])
+  @@map("archivos_almacenados")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Char(36)
+  actorId    String?  @map("actor_id") @db.Char(36)
+  actorEmail String?  @map("actor_email") @db.VarChar(255)
+  action     String   @db.VarChar(120)
+  entityType String   @map("entity_type") @db.VarChar(80)
+  entityId   String?  @map("entity_id") @db.Char(36)
+  requestId  String?  @map("request_id") @db.VarChar(64)
+  ipAddress  String?  @map("ip_address") @db.VarChar(45)
+  beforeJson Json?    @map("before_json") // Campos sensibles redactados automáticamente
+  afterJson  Json?    @map("after_json")
+  createdAt  DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("auditoria")
+}
