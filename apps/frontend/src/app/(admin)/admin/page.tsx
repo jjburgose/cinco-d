@@ -20,6 +20,7 @@ import {
   KeyRound,
   Landmark,
   Layers,
+  LayoutDashboard,
   LayoutList,
   LayoutTemplate,
   Link2,
@@ -48,6 +49,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { CampusesManager, type AdminCampusItem } from '@/components/admin/campuses-manager';
+import { SchoolExecutiveDashboard } from '@/components/admin/school-executive-dashboard';
 import {
   AcademicCurriculumManager,
   type CurriculumTabKey,
@@ -220,6 +222,7 @@ interface InstitutionalDocItem {
 }
 
 type AdminSection =
+  | 'DASHBOARD'
   | 'INSTITUTION'
   | 'CAMPUSES'
   | 'WEB_DESIGN'
@@ -238,7 +241,7 @@ export default function SchoolAdminDashboardPage() {
   const { bootstrap, refreshBootstrap } = useBrand();
   const { tenantToken, tenantUser, setTenantSession, clearTenantSession } = useAuthStore();
 
-  const [section, setSection] = useState<AdminSection>('INSTITUTION');
+  const [section, setSection] = useState<AdminSection>('DASHBOARD');
   const [institutionTab, setInstitutionTab] = useState<'GENERAL' | 'GOVERNANCE' | 'LOGO'>('GENERAL');
   const [webDesignTab, setWebDesignTab] = useState<'COLORS' | 'FOOTER'>('COLORS');
   const [footerConfig, setFooterConfig] = useState<Required<FooterConfigData>>(() =>
@@ -366,6 +369,7 @@ export default function SchoolAdminDashboardPage() {
         } else if (
           rawSec &&
           [
+            'DASHBOARD',
             'INSTITUTION',
             'CAMPUSES',
             'WEB_DESIGN',
@@ -423,6 +427,18 @@ export default function SchoolAdminDashboardPage() {
       }
     },
     [tenantToken, loadAll],
+  );
+
+  const navigateToSection = useCallback(
+    (targetSection: string, targetTab?: string) => {
+      const qs = new URLSearchParams({ section: targetSection });
+      if (targetTab) qs.set('tab', targetTab);
+      navigateFromTargetUrl(`/admin?${qs.toString()}`);
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [navigateFromTargetUrl],
   );
 
   useEffect(() => {
@@ -944,6 +960,19 @@ export default function SchoolAdminDashboardPage() {
 
   const sidebarGroups: SidebarAccordionGroup[] = [
     {
+      id: 'overview',
+      label: 'Inicio',
+      icon: LayoutDashboard,
+      defaultOpen: true,
+      items: [
+        {
+          id: 'DASHBOARD',
+          label: 'Panel Ejecutivo',
+          icon: LayoutDashboard,
+        },
+      ],
+    },
+    {
       id: 'institution',
       label: 'Institución y Sedes',
       icon: Building2,
@@ -1034,6 +1063,11 @@ export default function SchoolAdminDashboardPage() {
         </>
       }
     >
+      {/* SECCIÓN 0: PANEL EJECUTIVO INICIAL (DASHBOARD) */}
+      {section === 'DASHBOARD' && tenantToken && (
+        <SchoolExecutiveDashboard token={tenantToken} onNavigate={navigateToSection} />
+      )}
+
       {/* SECCIÓN 1A: DATOS DE LA INSTITUCIÓN (GOBIERNO, NORMATIVA Y ESCUDO) */}
       {section === 'INSTITUTION' && schoolConfig && (
         <form

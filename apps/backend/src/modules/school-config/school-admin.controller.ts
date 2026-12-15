@@ -42,6 +42,7 @@ import {
   TenantJwtAuthGuard,
 } from '../rbac/guards';
 import { NotificationsService } from '../notifications/notifications.service';
+import { SchoolDashboardService } from './school-dashboard.service';
 
 const createUserSchema = z.object({
   email: normalizedEmailSchema,
@@ -80,7 +81,24 @@ export class SchoolAdminController {
     private readonly storageService: StorageService,
     private readonly auditService: AuditService,
     private readonly notificationsService: NotificationsService,
+    private readonly schoolDashboardService: SchoolDashboardService,
   ) {}
+
+  @Get('dashboard')
+  @RequirePermissions('academic:read')
+  @ApiOperation({
+    summary: 'Panel ejecutivo consolidado del colegio (matrícula, retiros SIMPADE, sedes, docentes, salud SIMAT)',
+  })
+  getExecutiveDashboard(
+    @Query('academicYearId') academicYearId: string | undefined,
+    @Query('campusId') campusId: string | undefined,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+  ) {
+    return this.schoolDashboardService.getExecutiveDashboard(
+      { academicYearId, campusId },
+      actor,
+    );
+  }
 
   private enrichSchoolConfig<
     T extends {

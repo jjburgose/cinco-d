@@ -24,6 +24,7 @@ import { PublicRegistrationController } from './modules/public-registration/publ
 import { PublicRegistrationService } from './modules/public-registration/public-registration.service';
 import { AbacService } from './modules/rbac/abac.service';
 import { SchoolAdminController } from './modules/school-config/school-admin.controller';
+import { SchoolDashboardService } from './modules/school-config/school-dashboard.service';
 import { SuperAdminController } from './modules/superadmin/superadmin.controller';
 import { SuperAdminService } from './modules/superadmin/superadmin.service';
 
@@ -90,6 +91,7 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
     PublicRegistrationService,
     SuperAdminService,
     NotificationsService,
+    SchoolDashboardService,
     AcademicService,
     EnrollmentsService,
   ],
