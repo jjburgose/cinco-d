@@ -97,15 +97,22 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 
 ---
 
-## 6. Estructura Académica y Matrículas (`/api/academic`, `/api/enrollments`)
+## 6. Estructura Académica y Matrículas (`/api/academic`, `/api/students`, `/api/guardians`, `/api/enrollments`)
 
 | Método | Ruta | Descripción |
 | --- | --- | --- |
-| `CRUD` | `/api/academic/years`, `campuses`, `shifts`, `grades`, `groups`, `areas`, `subjects` | Gestión de estructura institucional (compatible CLEI/SIMAT) |
-| `CRUD` | `/api/academic/curriculum-plans`, `teacher-assignments` | Mallas curriculares y carga académica docente (`ABAC-01`) |
-| `CRUD` | `/api/students`, `/api/guardians` | Ficha integral SIMAT/SIMPADE con campos opcionales |
-| `POST` | `/api/enrollments` | Matricula estudiante validando cupo con `SELECT ... FOR UPDATE` sobre `aca_grupos.enrolled_count` |
-| `PATCH` | `/api/enrollments/:id/withdraw` | Registra retiro oficial (`RETIRADO`) tipificado con `est_causas_retiro_simpade` |
+| `GET` | `/api/academic/summary`, `/api/academic/campuses` | Resumen académico de ocupación y sedes activas filtradas por alcance ABAC-04 |
+| `CRUD` | `/api/academic/years` (`POST /:id/set-current`), `shifts`, `grades` | Años lectivos con vigencia atómica, jornadas y grados/CLEI compatibles SIMAT |
+| `CRUD` | `/api/academic/groups` (`POST /:id/recalculate-capacity`) | Grupos académicos con validación de cupo máximo bajo `SELECT ... FOR UPDATE` |
+| `CRUD` | `/api/academic/areas`, `subjects`, `curriculum-plans` (`POST /clone`) | Áreas fundamentales, asignaturas y malla curricular clonable entre años |
+| `CRUD` | `/api/academic/teachers`, `teacher-candidates`, `teacher-assignments` | Planta docente (`aca_docentes`) y carga académica (`aca_carga_docente`) con alertas SSE |
+| `GET` | `/api/academic/my-load` | Carga académica y direcciones de grupo del docente autenticado (`ABAC-01`) |
+| `CRUD` | `/api/students` (`POST/DELETE /:id/guardians`), `/api/guardians` | Ficha integral SIMAT/Decreto 1421 con completitud adaptativa y acudientes |
+| `GET` / `POST` / `PATCH` | `/api/enrollments` | Matrícula escolar validando cupo con `SELECT ... FOR UPDATE` sobre `aca_grupos.enrolled_count` |
+| `PATCH` | `/api/enrollments/:id/transfer` | Traslado atómico entre grupos del mismo año con doble `SELECT ... FOR UPDATE` ordenado (sin deadlocks) |
+| `PATCH` | `/api/enrollments/:id/withdraw` | Retiro oficial (`RETIRADO`) tipificado con `est_causas_retiro_simpade` y liberación atómica de cupo |
+| `PUT` / `POST` | `/api/enrollments/:id/simpade`, `/api/enrollments/:id/simpade/sensitive` | Perfil SIMPADE con cálculo automático de riesgo y cifrado/descifrado AES-256-GCM auditado (`aud_datos_sensibles`) |
+| `GET` / `POST` / `PATCH` | `/api/enrollments/withdrawal-causes` | Catálogo oficial de causas de retiro SIMPADE (`est_causas_retiro_simpade`) |
 
 ---
 
