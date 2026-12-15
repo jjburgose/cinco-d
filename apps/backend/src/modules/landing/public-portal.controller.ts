@@ -1,0 +1,197 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
+import { ErrorCode } from '@cincod/shared-types';
+import { pqrsCreateSchema } from '@cincod/shared-validation';
+import { DomainException } from '../../core/exceptions/domain.exception';
+import { parseWithZod } from '../../core/pipes/zod-validation.pipe';
+import { StorageService } from '../../core/storage/storage.service';
+import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage';
+import { TenantRequiredGuard } from '../../core/tenancy/tenant.decorators';
+
+@ApiTags('Portal Público del Colegio (White-Label + Landing)')
+@Controller('public')
+@UseGuards(TenantRequiredGuard)
+export class PublicPortalController {
+  constructor(
+    private readonly tenantContextStorage: TenantContextStorage,
+    private readonly storageService: StorageService,
+  ) {}
+
+  @Get('bootstrap')
+  @ApiOperation({ summary: 'Bootstrap público del colegio: White-Label CSS, módulos habilitados y landing modular' })
+  async getBootstrap() {
+    const tenant = this.tenantContextStorage.getTenantOrThrow();
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+
+    const [schoolConfig, accessConfig, enabledModules, landingModules, recentPosts, memories, documents] =
+      await Promise.all([
+        prisma.schoolConfig.findFirst(),
+        prisma.accessConfig.findFirst({
+          select: {
+            allowPublicRegistration: true,
+            allowedSelfRegisterRoles: true,
+            approvalMode: true,
+            allowPasswordLogin: true,
+            allowEmailOtpLogin: true,
+            requireHabeasDataConsent: true,
+            habeasDataPolicyText: true,
+          },
+        }),
+        prisma.tenantModule.findMany({
+          where: { isEnabled: true },
+          select: { moduleCode: true },
+        }),
+        prisma.landingModule.findMany({
+          where: { isEnabled: true },
+          orderBy: { sortOrder: 'asc' },
+        }),
+        prisma.landingPost.findMany({
+          where: { isPublished: true, deletedAt: null },
+          orderBy: [{ isFeatured: 'desc' }, { publishedAt: 'desc' }],
+          take: 6,
+        }),
+        prisma.institutionalMemory.findMany({
+          where: { isPublished: true, deletedAt: null },
+          orderBy: [{ year: 'desc' }, { sortOrder: 'asc' }],
+          take: 8,
+        }),
+        prisma.institutionalDocument.findMany({
+          where: { isPublished: true, deletedAt: null },
+          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+          take: 20,
+        }),
+      ]);
+
+    const enabledModuleCodes = enabledModules.map((m) => m.moduleCode);
+    const registrationAvailable =
+      Boolean(accessConfig?.allowPublicRegistration) &&
+      enabledModuleCodes.includes('public_registration');
+
+    return {
+      tenant: {
+        id: tenant.id,
+        slug: tenant.slug,
+        subdomain: tenant.subdomain,
+        name: tenant.name,
+      },
+      schoolConfig: schoolConfig
+        ? {
+            ...schoolConfig,
+            logoUrl: schoolConfig.logoFileId ? `/api/public/assets/${schoolConfig.logoFileId}` : null,
+            bannerUrl: schoolConfig.bannerFileId ? `/api/public/assets/${schoolConfig.bannerFileId}` : null,
+          }
+        : null,
+      accessConfig: accessConfig
+        ? {
+            ...accessConfig,
+            allowPublicRegistration: registrationAvailable,
+          }
+        : null,
+      enabledModules: enabledModuleCodes,
+      landingModules,
+      recentPosts,
+      memories,
+      documents: documents.map((d) => ({
+        ...d,
+        downloadUrl: `/api/public/assets/${d.fileId}`,
+      })),
+    };
+  }
+
+  @Get('posts')
+  @ApiOperation({ summary: 'Lista noticias, eventos y comunicados públicos' })
+  async listPublicPosts(@Query('type') type?: string) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    return prisma.landingPost.findMany({
+      where: {
+        isPublished: true,
+        deletedAt: null,
+        ...(type && ['NEWS', 'EVENT', 'ANNOUNCEMENT'].includes(type)
+          ? { postType: type as 'NEWS' | 'EVENT' | 'ANNOUNCEMENT' }
+          : {}),
+      },
+      orderBy: [{ isFeatured: 'desc' }, { publishedAt: 'desc' }],
+      take: 30,
+    });
+  }
+
+  @Get('memories')
+  @ApiOperation({ summary: 'Lista memorias institucionales filtrables por año' })
+  async listPublicMemories(@Query('year') year?: string) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const parsedYear = year ? Number(year) : undefined;
+    return prisma.institutionalMemory.findMany({
+      where: {
+        isPublished: true,
+        deletedAt: null,
+        ...(parsedYear && !Number.isNaN(parsedYear) ? { year: parsedYear } : {}),
+      },
+      orderBy: [{ year: 'desc' }, { sortOrder: 'asc' }],
+    });
+  }
+
+  @Get('documents')
+  @ApiOperation({ summary: 'Lista documentos públicos de transparencia (PEI, Manual, SIEE)' })
+  async listPublicDocuments() {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const docs = await prisma.institutionalDocument.findMany({
+      where: { isPublished: true, deletedAt: null },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+    });
+    return docs.map((d) => ({ ...d, downloadUrl: `/api/public/assets/${d.fileId}` }));
+  }
+
+  @Post('pqrs')
+  @ApiOperation({ summary: 'Radica una petición, queja, reclamo, sugerencia o contacto (PQRS)' })
+  async submitPqrs(@Body() body: unknown) {
+    const dto = parseWithZod(pqrsCreateSchema, body);
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const radicado = `PQRS-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+
+    const created = await prisma.pqrsSubmission.create({
+      data: {
+        radicado,
+        pqrsType: dto.pqrsType,
+        senderName: dto.senderName,
+        senderEmail: dto.senderEmail,
+        senderPhone: dto.senderPhone ?? null,
+        subject: dto.subject,
+        message: dto.message,
+      },
+    });
+
+    return {
+      radicado: created.radicado,
+      status: created.status,
+      message: 'Tu solicitud fue radicada exitosamente.',
+    };
+  }
+
+  @Get('assets/:fileId')
+  @ApiOperation({ summary: 'Sirve un archivo público del colegio desde /storage/tenants/{slug}' })
+  async servePublicAsset(@Param('fileId') fileId: string, @Res() res: Response) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const record = await prisma.storedFile.findUnique({ where: { id: fileId } });
+
+    if (!record || record.deletedAt || record.visibility !== 'PUBLIC') {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Recurso público no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const buffer = await this.storageService.readTenantFile(record.storageKey);
+    res.setHeader('Content-Type', record.detectedMime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buffer);
+  }
+}

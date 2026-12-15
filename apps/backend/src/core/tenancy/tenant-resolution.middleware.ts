@@ -1,18 +1,13 @@
 import { HttpStatus, Injectable, NestMiddleware } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { NextFunction, Request, Response } from 'express';
-import { LRUCache } from 'lru-cache';
 import { ErrorCode, type ResolvedTenantContext } from '@cincod/shared-types';
 import type { EnvConfig } from '../../config/env.config';
 import { DomainException } from '../exceptions/domain.exception';
 import { MasterPrismaService } from '../prisma/master-prisma.service';
 import { TenantPrismaManager } from '../prisma/tenant-prisma.manager';
+import { TenantCacheService } from './tenant-cache.service';
 import { TenantContextStorage } from './tenant-context.storage';
-
-interface CachedTenantLookup {
-  status: string;
-  context: ResolvedTenantContext;
-}
 
 export interface RequestWithTenant extends Request {
   tenant?: ResolvedTenantContext;
@@ -23,7 +18,6 @@ const PLATFORM_EXEMPT_PREFIXES = ['/api/health', '/api/docs', '/api/superadmin']
 
 @Injectable()
 export class TenantResolutionMiddleware implements NestMiddleware {
-  private readonly tenantCache: LRUCache<string, CachedTenantLookup>;
   private readonly baseDomain: string;
   private readonly isDev: boolean;
 
@@ -31,15 +25,11 @@ export class TenantResolutionMiddleware implements NestMiddleware {
     private readonly configService: ConfigService<EnvConfig, true>,
     private readonly masterPrisma: MasterPrismaService,
     private readonly tenantPrismaManager: TenantPrismaManager,
+    private readonly tenantCache: TenantCacheService,
     private readonly tenantContextStorage: TenantContextStorage,
   ) {
     this.baseDomain = this.configService.get('PLATFORM_BASE_DOMAIN', { infer: true }).toLowerCase();
     this.isDev = this.configService.get('APP_ENV', { infer: true }) === 'development';
-
-    this.tenantCache = new LRUCache<string, CachedTenantLookup>({
-      max: 500,
-      ttl: this.configService.get('TENANT_CACHE_TTL_MS', { infer: true }),
-    });
   }
 
   private extractHostIdentifier(req: Request): { subdomain: string | null; customDomain: string | null } {
@@ -93,8 +83,8 @@ export class TenantResolutionMiddleware implements NestMiddleware {
     return { subdomain: null, customDomain: rawHost };
   }
 
-  invalidateCache(key: string): void {
-    this.tenantCache.delete(key.toLowerCase());
+  invalidateCache(subdomain: string): void {
+    this.tenantCache.invalidateTenant(subdomain);
   }
 
   async use(req: RequestWithTenant, _res: Response, next: NextFunction): Promise<void> {

@@ -18,6 +18,16 @@ const envSchema = z.object({
   TENANT_POOL_MAX_SIZE: z.coerce.number().int().min(5).max(500).default(50),
   TENANT_CACHE_TTL_MS: z.coerce.number().int().min(1000).max(300000).default(30000),
   STORAGE_ROOT: z.string().default('./storage/tenants'),
+  JWT_ACCESS_SECRET: z.string().min(24, 'JWT_ACCESS_SECRET debe tener al menos 24 caracteres'),
+  JWT_ACCESS_TTL: z.string().default('15m'),
+  JWT_REFRESH_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(7),
+  SMTP_ENABLED: z.string().optional().default('false'),
+  SMTP_HOST: z.string().default('127.0.0.1'),
+  SMTP_PORT: z.coerce.number().int().default(1026),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().default('CINCO D <no-reply@cincod.edu.co>'),
+  DEV_LOG_OTP: z.string().optional().default('false'),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

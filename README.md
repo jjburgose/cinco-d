@@ -40,7 +40,7 @@
 
 - [x] **Fase 1:** Arquitectura, estructura del monorepo, diseño ER + `schema.prisma` (`db_cincod` y `db_cincod_template` con prefijos funcionales de 3 letras), matriz RBAC/ABAC y contratos REST preliminares.
 - [x] **Fase 2:** Setup del monorepo (`pnpm` + `Turborepo`), Docker Compose, Apache 2.4 Reverse Proxy wildcard (`ProxyPreserveHost On`), Prisma Dual (`db_cincod` + `TenantPrismaManager` LRU), NestJS core (`:4100`), Next.js App Router shell (`:3100`) y scripts CLI (`db:seed:master`, `tenant:provision`, `tenant:migrate:all`).
-- [ ] **Fase 3:** Autenticación (correo+contraseña y correo+OTP), registro público configurable, rotación JWT/Refresh, paneles SuperAdmin/Admin, White-Label CSS y gestor de landing modular.
+- [x] **Fase 3:** Autenticación dual (correo+contraseña Argon2id y correo+OTP), registro público configurable (`MANUAL_REVIEW` / `EMAIL_OTP_AUTO`), rotación JWT/Refresh con detección de reuso (`family_id`), paneles SuperAdmin y Administrador del Colegio, White-Label CSS (`--brand-*`), storage aislado con magic bytes y gestor de página inicial modular + PQRS.
 - [ ] **Fase 4:** Estructura académica (años, sedes, jornadas, grados/CLEI, grupos con `FOR UPDATE`) y ficha integral de matrícula (SIMAT/SIMPADE).
 - [ ] **Fase 5:** Motor parametrizable de calificaciones 5D, planillas docentes con ABAC, nivelaciones y asistencia.
 - [ ] **Fase 6:** Motor HTML/CSS → PDF con paquetes de plantillas (Boletines, Certificados con QR y Planillas).
