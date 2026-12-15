@@ -9,6 +9,7 @@ import {
   Building2,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   ExternalLink,
   FileSpreadsheet,
   Globe,
@@ -18,6 +19,7 @@ import {
   Layers,
   LayoutList,
   LayoutTemplate,
+  Link2,
   Lock,
   LogOut,
   Mail,
@@ -26,10 +28,12 @@ import {
   Newspaper,
   Palette,
   Phone,
+  Plus,
   Power,
   Save,
   Send,
   Shield,
+  Trash2,
   Upload,
   UserPlus,
   Users,
@@ -38,6 +42,11 @@ import {
 import { applyBrandCssVariables, useBrand } from '@/components/branding/brand-provider';
 import { HeroBannerAdminEditor } from '@/components/landing/hero-banner-admin-editor';
 import type { HeroCarouselConfig } from '@/components/landing/hero-carousel';
+import {
+  extractFooterConfig,
+  type FooterConfigData,
+  type FooterLinkItem,
+} from '@/components/landing/public-shell';
 import {
   AccordionSidebarShell,
   type SidebarAccordionGroup,
@@ -76,6 +85,7 @@ interface SchoolConfigModel {
   phone: string | null;
   publicEmail: string | null;
   logoFileId: string | null;
+  socialLinksJson?: Record<string, unknown> | null;
 }
 
 interface AccessConfigModel {
@@ -170,7 +180,10 @@ export default function SchoolAdminDashboardPage() {
   const { tenantToken, tenantUser, setTenantSession, clearTenantSession } = useAuthStore();
 
   const [section, setSection] = useState<AdminSection>('BRANDING');
-  const [brandingTab, setBrandingTab] = useState<'GENERAL' | 'COLORS' | 'CONTACT'>('GENERAL');
+  const [brandingTab, setBrandingTab] = useState<'GENERAL' | 'COLORS' | 'CONTACT' | 'FOOTER'>('GENERAL');
+  const [footerConfig, setFooterConfig] = useState<Required<FooterConfigData>>(() =>
+    extractFooterConfig(null),
+  );
   const [heroTab, setHeroTab] = useState<'CAROUSEL' | 'SECTIONS'>('CAROUSEL');
   const [contentTab, setContentTab] = useState<'POSTS' | 'MEMORIES' | 'PQRS'>('POSTS');
   const [accessTab, setAccessTab] = useState<'REGISTRATION' | 'AUTH_METHODS'>('REGISTRATION');
@@ -231,6 +244,13 @@ export default function SchoolAdminDashboardPage() {
       apiFetch<RegistrationItem[]>('/api/admin/registrations', { token }),
     ]);
     setSchoolConfig(cfg);
+    setFooterConfig(
+      extractFooterConfig({
+        ...cfg,
+        id: '',
+        normativePresetCode: 'COLOMBIA_MEN',
+      }),
+    );
     setAccessConfig(acc);
     setModules(mods);
     setLandingModules(lMods);
@@ -325,6 +345,7 @@ export default function SchoolAdminDashboardPage() {
           cityName: schoolConfig.cityName || null,
           phone: schoolConfig.phone || null,
           publicEmail: schoolConfig.publicEmail || null,
+          socialLinksJson: footerConfig,
         },
       });
       setSchoolConfig(updated);
@@ -706,6 +727,11 @@ export default function SchoolAdminDashboardPage() {
                 icon: Phone,
                 hasError: Boolean(brandingErrors.publicEmail),
               },
+              {
+                id: 'FOOTER',
+                label: 'Pie de Página (3 Secciones)',
+                icon: Link2,
+              },
             ]}
           />
 
@@ -895,6 +921,203 @@ export default function SchoolAdminDashboardPage() {
                   className={fieldInputClass(Boolean(brandingErrors.publicEmail))}
                 />
               </FormField>
+            </div>
+          )}
+
+          {brandingTab === 'FOOTER' && (
+            <div className="space-y-6">
+              {/* Sección 1 del pie de página: Dirección y Contacto */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
+                  <MapPin className="h-4 w-4 text-blue-600" />
+                  Sección 1 — Dirección y Contacto
+                </h3>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <FormField label="Título de la columna">
+                    <input
+                      value={footerConfig.contactTitle}
+                      onChange={(e) =>
+                        setFooterConfig({ ...footerConfig, contactTitle: e.target.value })
+                      }
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+                  <p className="self-end pb-2 text-xs text-slate-500">
+                    Muestra automáticamente la dirección, ciudad, teléfono, correo y DANE/NIT de las pestañas anteriores.
+                  </p>
+                </div>
+              </div>
+
+              {/* Sección 2 del pie de página: Enlaces de Interés */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
+                    <Link2 className="h-4 w-4 text-blue-600" />
+                    Sección 2 — Enlaces de Interés
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFooterConfig({
+                        ...footerConfig,
+                        quickLinks: [
+                          ...footerConfig.quickLinks,
+                          { label: 'Nuevo enlace', href: '/acerca' },
+                        ],
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Agregar enlace
+                  </button>
+                </div>
+
+                <div className="mt-3 space-y-3">
+                  <FormField label="Título de la columna">
+                    <input
+                      value={footerConfig.linksTitle}
+                      onChange={(e) =>
+                        setFooterConfig({ ...footerConfig, linksTitle: e.target.value })
+                      }
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+
+                  <div className="space-y-2">
+                    {footerConfig.quickLinks.map((lnk: FooterLinkItem, idx: number) => (
+                      <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                        <input
+                          placeholder="Etiqueta (ej. Acerca del Colegio)"
+                          value={lnk.label}
+                          onChange={(e) => {
+                            const next = [...footerConfig.quickLinks];
+                            next[idx] = { ...next[idx], label: e.target.value };
+                            setFooterConfig({ ...footerConfig, quickLinks: next });
+                          }}
+                          className={fieldInputClass(false)}
+                        />
+                        <input
+                          placeholder="URL (/acerca, /contacto, https://...)"
+                          value={lnk.href}
+                          onChange={(e) => {
+                            const next = [...footerConfig.quickLinks];
+                            next[idx] = { ...next[idx], href: e.target.value };
+                            setFooterConfig({ ...footerConfig, quickLinks: next });
+                          }}
+                          className={fieldInputClass(false)}
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFooterConfig({
+                              ...footerConfig,
+                              quickLinks: footerConfig.quickLinks.filter((_, i) => i !== idx),
+                            })
+                          }
+                          className="rounded-lg border border-red-200 bg-red-50 px-2.5 text-red-600 hover:bg-red-100"
+                          title="Eliminar enlace"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Sección 3 del pie de página: Horarios de Atención, Redes y Aviso Legal */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
+                  <Clock className="h-4 w-4 text-blue-600" />
+                  Sección 3 — Horarios de Atención, Redes y Transparencia
+                </h3>
+                <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                  <FormField label="Título de la columna">
+                    <input
+                      value={footerConfig.scheduleTitle}
+                      onChange={(e) =>
+                        setFooterConfig({ ...footerConfig, scheduleTitle: e.target.value })
+                      }
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+
+                  <FormField label="WhatsApp institucional (opcional)">
+                    <input
+                      placeholder="573001234567"
+                      value={footerConfig.whatsappNumber}
+                      onChange={(e) =>
+                        setFooterConfig({ ...footerConfig, whatsappNumber: e.target.value })
+                      }
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+
+                  <FormField
+                    label="Horarios de atención (una línea por horario)"
+                    className="sm:col-span-2"
+                  >
+                    <textarea
+                      rows={3}
+                      value={footerConfig.scheduleLines.join('\n')}
+                      onChange={(e) =>
+                        setFooterConfig({
+                          ...footerConfig,
+                          scheduleLines: e.target.value
+                            .split('\n')
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+
+                  <FormField label="Facebook (URL opcional)">
+                    <input
+                      placeholder="https://facebook.com/..."
+                      value={footerConfig.facebookUrl}
+                      onChange={(e) =>
+                        setFooterConfig({ ...footerConfig, facebookUrl: e.target.value })
+                      }
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+
+                  <FormField label="Instagram (URL opcional)">
+                    <input
+                      placeholder="https://instagram.com/..."
+                      value={footerConfig.instagramUrl}
+                      onChange={(e) =>
+                        setFooterConfig({ ...footerConfig, instagramUrl: e.target.value })
+                      }
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+
+                  <FormField label="YouTube (URL opcional)">
+                    <input
+                      placeholder="https://youtube.com/..."
+                      value={footerConfig.youtubeUrl}
+                      onChange={(e) =>
+                        setFooterConfig({ ...footerConfig, youtubeUrl: e.target.value })
+                      }
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+
+                  <FormField label="Nota legal / Habeas Data">
+                    <input
+                      value={footerConfig.legalNote}
+                      onChange={(e) =>
+                        setFooterConfig({ ...footerConfig, legalNote: e.target.value })
+                      }
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+                </div>
+              </div>
             </div>
           )}
         </form>

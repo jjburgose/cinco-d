@@ -45,6 +45,7 @@ export interface PublicBootstrapData {
     phone?: string | null;
     publicEmail?: string | null;
     websiteUrl?: string | null;
+    socialLinksJson?: Record<string, unknown> | null;
   } | null;
   accessConfig: {
     allowPublicRegistration: boolean;

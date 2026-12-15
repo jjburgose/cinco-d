@@ -99,6 +99,7 @@ export class SchoolAdminController {
         bannerFileId: z.string().uuid().nullable().optional(),
         rectorSignatureId: z.string().uuid().nullable().optional(),
         secretarySignatureId: z.string().uuid().nullable().optional(),
+        socialLinksJson: z.record(z.unknown()).nullable().optional(),
       })
       .merge(schoolConfigUpdateSchema);
 
@@ -109,12 +110,21 @@ export class SchoolAdminController {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Configuración del colegio no inicializada.', HttpStatus.NOT_FOUND);
     }
 
+    const { normativeRulesJson, socialLinksJson, ...scalarFields } = dto;
     const updated = await prisma.schoolConfig.update({
       where: { id: current.id },
       data: {
-        ...dto,
-        ...(dto.normativeRulesJson
-          ? { normativeRulesJson: dto.normativeRulesJson as TenantPrisma.InputJsonValue }
+        ...scalarFields,
+        ...(normativeRulesJson !== undefined
+          ? { normativeRulesJson: normativeRulesJson as TenantPrisma.InputJsonValue }
+          : {}),
+        ...(socialLinksJson !== undefined
+          ? {
+              socialLinksJson:
+                socialLinksJson === null
+                  ? undefined
+                  : (socialLinksJson as TenantPrisma.InputJsonValue),
+            }
           : {}),
       },
     });

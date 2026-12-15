@@ -124,11 +124,11 @@ export function HeroCarousel({
               <img
                 src={slide.imageUrl}
                 alt={slide.title || schoolName}
-                className="h-full w-full object-cover object-center"
+                className="absolute inset-0 h-full w-full object-cover object-center"
               />
             ) : (
               <div
-                className="h-full w-full"
+                className="absolute inset-0 h-full w-full"
                 style={{
                   background: `linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-secondary) 100%)`,
                 }}

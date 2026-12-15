@@ -1,0 +1,405 @@
+'use client';
+
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { useState, type ReactNode } from 'react';
+import {
+  BookOpen,
+  Building2,
+  Calendar,
+  Clock,
+  ExternalLink,
+  FileText,
+  Globe,
+  History,
+  Home,
+  Link2,
+  LogIn,
+  Mail,
+  MapPin,
+  Menu,
+  MessageSquare,
+  Phone,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { useBrand, type PublicBootstrapData } from '@/components/branding/brand-provider';
+
+export interface FooterLinkItem {
+  label: string;
+  href: string;
+}
+
+export interface FooterConfigData {
+  contactTitle?: string;
+  linksTitle?: string;
+  quickLinks?: FooterLinkItem[];
+  scheduleTitle?: string;
+  scheduleLines?: string[];
+  facebookUrl?: string;
+  instagramUrl?: string;
+  youtubeUrl?: string;
+  whatsappNumber?: string;
+  legalNote?: string;
+}
+
+const DEFAULT_FOOTER_LINKS: FooterLinkItem[] = [
+  { label: 'Acerca del Colegio', href: '/acerca' },
+  { label: 'Memorias Institucionales', href: '/memorias' },
+  { label: 'Contacto y PQRS', href: '/contacto' },
+  { label: 'Iniciar Sesión 5D', href: '/login' },
+];
+
+const DEFAULT_SCHEDULE_LINES = [
+  'Lunes a Viernes: 7:00 a.m. – 3:00 p.m.',
+  'Atención Secretaría: 8:00 a.m. – 12:30 p.m.',
+  'Atención a Familias: con cita previa o buzón PQRS.',
+];
+
+const SECTION_NAV_MAP: Record<string, { href: string; label: string; icon: typeof Home }> = {
+  ABOUT: { href: '/acerca', label: 'Acerca', icon: Building2 },
+  NEWS_EVENTS: { href: '/#noticias', label: 'Noticias', icon: Calendar },
+  MEMORIES: { href: '/memorias', label: 'Memorias', icon: History },
+  ACADEMIC_OFFER: { href: '/#oferta', label: 'Oferta', icon: BookOpen },
+  INSTITUTIONAL_DOCS: { href: '/#documentos', label: 'Documentos', icon: FileText },
+  ADMISSIONS_REGISTER: { href: '/#admisiones', label: 'Admisiones', icon: UserPlus },
+  CONTACT_PQRS: { href: '/contacto', label: 'Contacto y PQRS', icon: MessageSquare },
+};
+
+export function extractFooterConfig(
+  school: PublicBootstrapData['schoolConfig'],
+): Required<FooterConfigData> {
+  const raw = (school?.socialLinksJson ?? {}) as Partial<FooterConfigData>;
+  return {
+    contactTitle: raw.contactTitle?.trim() || 'Dirección y Contacto',
+    linksTitle: raw.linksTitle?.trim() || 'Enlaces de Interés',
+    quickLinks:
+      Array.isArray(raw.quickLinks) && raw.quickLinks.length > 0
+        ? raw.quickLinks
+        : DEFAULT_FOOTER_LINKS,
+    scheduleTitle: raw.scheduleTitle?.trim() || 'Horarios y Atención',
+    scheduleLines:
+      Array.isArray(raw.scheduleLines) && raw.scheduleLines.length > 0
+        ? raw.scheduleLines
+        : DEFAULT_SCHEDULE_LINES,
+    facebookUrl: raw.facebookUrl?.trim() || '',
+    instagramUrl: raw.instagramUrl?.trim() || '',
+    youtubeUrl: raw.youtubeUrl?.trim() || '',
+    whatsappNumber: raw.whatsappNumber?.trim() || '',
+    legalNote:
+      raw.legalNote?.trim() ||
+      'Tratamiento de datos personales conforme a la Ley 1581 de 2012 (Habeas Data).',
+  };
+}
+
+export function PublicShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const { bootstrap } = useBrand();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  if (!bootstrap) {
+    return <>{children}</>;
+  }
+
+  const school = bootstrap.schoolConfig;
+  const allowRegister = Boolean(bootstrap.accessConfig?.allowPublicRegistration);
+  const footer = extractFooterConfig(school);
+
+  const navItems = bootstrap.landingModules
+    .filter((m) => m.moduleKey !== 'HERO' && SECTION_NAV_MAP[m.moduleKey])
+    .map((m) => ({
+      key: m.moduleKey,
+      href: SECTION_NAV_MAP[m.moduleKey].href,
+      label: SECTION_NAV_MAP[m.moduleKey].label,
+      icon: SECTION_NAV_MAP[m.moduleKey].icon,
+    }));
+
+  const hasSocials = Boolean(
+    footer.facebookUrl || footer.instagramUrl || footer.youtubeUrl || footer.whatsappNumber,
+  );
+
+  return (
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
+      {/* Menú Superior White-Label */}
+      <header
+        className="sticky top-0 z-30 border-b border-white/10 shadow-sm"
+        style={{
+          backgroundColor: 'var(--brand-header-bg)',
+          color: 'var(--brand-header-text)',
+        }}
+      >
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-3.5">
+          <Link href="/" className="flex shrink-0 items-center gap-3">
+            {school?.logoUrl ? (
+              <img
+                src={school.logoUrl}
+                alt={school.officialName}
+                className="h-10 w-10 rounded-lg bg-white object-contain p-1"
+              />
+            ) : (
+              <div
+                className="flex h-10 w-10 items-center justify-center rounded-lg font-bold text-white"
+                style={{ backgroundColor: 'var(--brand-primary)' }}
+              >
+                5D
+              </div>
+            )}
+            <div>
+              <p className="text-sm font-bold leading-tight sm:text-base">
+                {school?.officialName ?? bootstrap.tenant.name}
+              </p>
+              {school?.slogan && <p className="hidden text-xs opacity-80 sm:block">{school.slogan}</p>}
+            </div>
+          </Link>
+
+          <nav aria-label="Menú principal" className="hidden items-center gap-1 lg:flex">
+            <Link
+              href="/"
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition hover:bg-white/15 ${
+                pathname === '/' ? 'bg-white/15 font-semibold' : ''
+              }`}
+            >
+              <Home className="h-3.5 w-3.5" />
+              Inicio
+            </Link>
+            {navItems.map((item) => {
+              const NavIcon = item.icon;
+              const isActive = pathname === item.href;
+              return (
+                <Link
+                  key={item.key}
+                  href={item.href}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition hover:bg-white/15 ${
+                    isActive ? 'bg-white/15 font-semibold' : ''
+                  }`}
+                >
+                  <NavIcon className="h-3.5 w-3.5" />
+                  {item.label}
+                </Link>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-2">
+            {allowRegister && (
+              <Link
+                href="/registro"
+                className="hidden items-center gap-1.5 rounded-lg border border-white/30 px-3 py-1.5 text-xs font-medium transition hover:bg-white/10 sm:inline-flex"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                Registro
+              </Link>
+            )}
+            <Link
+              href="/login"
+              className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 sm:text-sm"
+              style={{ backgroundColor: 'var(--brand-accent)' }}
+            >
+              <LogIn className="h-4 w-4" />
+              Iniciar sesión
+            </Link>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Abrir menú"
+              className="rounded-lg border border-white/25 p-2 lg:hidden"
+            >
+              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+
+        {mobileMenuOpen && (
+          <nav className="border-t border-white/10 px-6 py-3 lg:hidden">
+            <div className="flex flex-col gap-1">
+              <Link
+                href="/"
+                onClick={() => setMobileMenuOpen(false)}
+                className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium hover:bg-white/10"
+              >
+                <Home className="h-4 w-4" />
+                Inicio
+              </Link>
+              {navItems.map((item) => {
+                const NavIcon = item.icon;
+                return (
+                  <Link
+                    key={item.key}
+                    href={item.href}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium hover:bg-white/10"
+                  >
+                    <NavIcon className="h-4 w-4" />
+                    {item.label}
+                  </Link>
+                );
+              })}
+              {allowRegister && (
+                <Link
+                  href="/registro"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium hover:bg-white/10"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  Registro en línea
+                </Link>
+              )}
+            </div>
+          </nav>
+        )}
+      </header>
+
+      {/* Contenido de la página */}
+      <main className="flex-1">{children}</main>
+
+      {/* Pie de Página Institucional de 3 Secciones Configurables desde /admin */}
+      <footer
+        className="border-t border-white/10"
+        style={{
+          backgroundColor: 'var(--brand-header-bg)',
+          color: 'var(--brand-header-text)',
+        }}
+      >
+        <div className="mx-auto grid max-w-6xl gap-8 px-6 py-12 md:grid-cols-3">
+          {/* Sección 1: Dirección y Contacto */}
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider">
+              <MapPin className="h-4 w-4 opacity-80" />
+              {footer.contactTitle}
+            </h3>
+            <p className="mt-3 text-sm font-semibold">
+              {school?.officialName ?? bootstrap.tenant.name}
+            </p>
+            <div className="mt-3 space-y-2 text-xs opacity-85">
+              <p className="flex items-start gap-2">
+                <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-75" />
+                <span>
+                  {school?.address || 'Dirección configurable desde el panel del colegio'}
+                  {school?.cityName ? ` · ${school.cityName}` : ''}
+                  {school?.departmentName ? `, ${school.departmentName}` : ''}
+                </span>
+              </p>
+              <p className="flex items-center gap-2">
+                <Phone className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                <span>{school?.phone || 'Teléfono por configurar'}</span>
+              </p>
+              <p className="flex items-center gap-2">
+                <Mail className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                <span>{school?.publicEmail || 'Correo institucional por configurar'}</span>
+              </p>
+              {school?.daneCode && (
+                <p className="pt-1 text-[11px] opacity-75">
+                  DANE: {school.daneCode} {school.nit ? `· NIT: ${school.nit}` : ''}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Sección 2: Enlaces de Interés */}
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider">
+              <Link2 className="h-4 w-4 opacity-80" />
+              {footer.linksTitle}
+            </h3>
+            <ul className="mt-3 space-y-2 text-xs">
+              {footer.quickLinks.map((lnk, idx) => {
+                const isExternal = lnk.href.startsWith('http');
+                return (
+                  <li key={`${lnk.href}-${idx}`}>
+                    {isExternal ? (
+                      <a
+                        href={lnk.href}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 opacity-85 transition hover:opacity-100 hover:underline"
+                      >
+                        <ExternalLink className="h-3 w-3 opacity-75" />
+                        {lnk.label}
+                      </a>
+                    ) : (
+                      <Link
+                        href={lnk.href}
+                        className="inline-flex items-center gap-1.5 opacity-85 transition hover:opacity-100 hover:underline"
+                      >
+                        <span className="opacity-60">›</span>
+                        {lnk.label}
+                      </Link>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          {/* Sección 3: Horarios de Atención, Redes y Transparencia */}
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider">
+              <Clock className="h-4 w-4 opacity-80" />
+              {footer.scheduleTitle}
+            </h3>
+            <ul className="mt-3 space-y-1.5 text-xs opacity-85">
+              {footer.scheduleLines.map((line, i) => (
+                <li key={i} className="flex items-start gap-2">
+                  <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-70" />
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+
+            {hasSocials && (
+              <div className="mt-4 flex flex-wrap gap-2">
+                {footer.facebookUrl && (
+                  <a
+                    href={footer.facebookUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2.5 py-1 text-[11px] font-medium hover:bg-white/20"
+                  >
+                    <Globe className="h-3 w-3" /> Facebook
+                  </a>
+                )}
+                {footer.instagramUrl && (
+                  <a
+                    href={footer.instagramUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2.5 py-1 text-[11px] font-medium hover:bg-white/20"
+                  >
+                    <Globe className="h-3 w-3" /> Instagram
+                  </a>
+                )}
+                {footer.youtubeUrl && (
+                  <a
+                    href={footer.youtubeUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2.5 py-1 text-[11px] font-medium hover:bg-white/20"
+                  >
+                    <Globe className="h-3 w-3" /> YouTube
+                  </a>
+                )}
+                {footer.whatsappNumber && (
+                  <a
+                    href={`https://wa.me/${footer.whatsappNumber.replace(/\D/g, '')}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md bg-emerald-600/80 px-2.5 py-1 text-[11px] font-medium hover:bg-emerald-600"
+                  >
+                    <MessageSquare className="h-3 w-3" /> WhatsApp
+                  </a>
+                )}
+              </div>
+            )}
+
+            <p className="mt-4 text-[11px] opacity-70">{footer.legalNote}</p>
+          </div>
+        </div>
+
+        <div className="border-t border-white/10 px-6 py-4 text-center text-xs opacity-75">
+          © {new Date().getFullYear()} {school?.officialName ?? bootstrap.tenant.name} · Plataforma
+          Académica <strong>CINCO D (5D)</strong>
+        </div>
+      </footer>
+    </div>
+  );
+}
