@@ -46,7 +46,31 @@ interface AcademicStructureManagerProps {
   schoolName?: string;
   campuses: AdminCampusItem[];
   initialTab?: StructureTabKey;
+  singleView?: boolean;
 }
+
+const STRUCTURE_VIEW_META: Record<StructureTabKey, { title: string; subtitle: string }> = {
+  YEARS: {
+    title: 'Años Lectivos',
+    subtitle:
+      'Define las vigencias académicas del colegio, fechas de inicio/cierre y el año lectivo vigente para grupos, malla y matrículas.',
+  },
+  SHIFTS: {
+    title: 'Jornadas Escolares',
+    subtitle:
+      'Configura las jornadas de operación (Mañana, Tarde, Única, Nocturna, Fin de Semana), horarios y equivalencia SIMAT.',
+  },
+  GRADES: {
+    title: 'Grados y CLEI',
+    subtitle:
+      'Parametriza los grados por nivel educativo (Preescolar, Básica, Media) y ciclos CLEI compatibles con reportes SIMAT.',
+  },
+  GROUPS: {
+    title: 'Grupos y Cupos',
+    subtitle:
+      'Crea y administra los grupos por Sede, Año Lectivo, Jornada y Grado con control transaccional de cupos y director de grupo.',
+  },
+};
 
 const EDUCATION_LEVEL_LABELS: Record<string, string> = {
   PREESCOLAR: 'Preescolar',
@@ -80,6 +104,7 @@ export function AcademicStructureManager({
   schoolName,
   campuses,
   initialTab = 'YEARS',
+  singleView = false,
 }: AcademicStructureManagerProps) {
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<StructureTabKey>(initialTab);
@@ -162,6 +187,10 @@ export function AcademicStructureManager({
 
   useEffect(() => {
     setActiveTab(initialTab);
+    setYearView('LIST');
+    setShiftView('LIST');
+    setGradeView('LIST');
+    setGroupView('LIST');
   }, [initialTab]);
 
   const loadAll = useCallback(async () => {
@@ -650,14 +679,24 @@ export function AcademicStructureManager({
     return { label: 'Nuevo Grupo', onClick: openNewGroup };
   })();
 
+  const activeMeta = STRUCTURE_VIEW_META[activeTab];
+
   return (
     <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-lg font-bold text-slate-900">Estructura Académica (SIMAT / CLEI)</h1>
+          <h1 className="text-lg font-bold text-slate-900">
+            {singleView ? activeMeta.title : 'Estructura Académica (SIMAT / CLEI)'}
+          </h1>
           <p className="text-xs text-slate-500">
-            Administra Años Lectivos, Jornadas, Grados/CLEI y Grupos con control transaccional de cupos (
-            <code>SELECT ... FOR UPDATE</code>) vinculados a tus Sedes Educativas.
+            {singleView ? (
+              activeMeta.subtitle
+            ) : (
+              <>
+                Administra Años Lectivos, Jornadas, Grados/CLEI y Grupos con control transaccional de cupos (
+                <code>SELECT ... FOR UPDATE</code>) vinculados a tus Sedes Educativas.
+              </>
+            )}
           </p>
         </div>
         <button
@@ -671,7 +710,7 @@ export function AcademicStructureManager({
         </button>
       </div>
 
-      {currentYear && (
+      {currentYear && (!singleView || activeTab === 'YEARS' || activeTab === 'GROUPS') && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950">
           <div className="flex items-center gap-2.5">
             <Star className="h-4 w-4 shrink-0 fill-emerald-500 text-emerald-600" />
@@ -686,16 +725,18 @@ export function AcademicStructureManager({
         </div>
       )}
 
-      <FormTabs
-        activeTab={activeTab}
-        onChange={(id) => setActiveTab(id as StructureTabKey)}
-        tabs={[
-          { id: 'YEARS', label: 'Años Lectivos', icon: Calendar, badgeCount: years.length },
-          { id: 'SHIFTS', label: 'Jornadas', icon: Clock, badgeCount: shifts.length },
-          { id: 'GRADES', label: 'Grados y CLEI', icon: GraduationCap, badgeCount: grades.length },
-          { id: 'GROUPS', label: 'Grupos y Cupos', icon: Users, badgeCount: groups.length },
-        ]}
-      />
+      {!singleView && (
+        <FormTabs
+          activeTab={activeTab}
+          onChange={(id) => setActiveTab(id as StructureTabKey)}
+          tabs={[
+            { id: 'YEARS', label: 'Años Lectivos', icon: Calendar, badgeCount: years.length },
+            { id: 'SHIFTS', label: 'Jornadas', icon: Clock, badgeCount: shifts.length },
+            { id: 'GRADES', label: 'Grados y CLEI', icon: GraduationCap, badgeCount: grades.length },
+            { id: 'GROUPS', label: 'Grupos y Cupos', icon: Users, badgeCount: groups.length },
+          ]}
+        />
+      )}
 
       {loading ? (
         <div className="flex justify-center py-10">

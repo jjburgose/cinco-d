@@ -51,7 +51,31 @@ interface EnrollmentsManagerProps {
   token: string;
   schoolName?: string;
   initialTab?: EnrollmentsTabKey;
+  singleView?: boolean;
 }
+
+const ENROLLMENTS_VIEW_META: Record<EnrollmentsTabKey, { title: string; subtitle: string }> = {
+  STUDENTS: {
+    title: 'Estudiantes (Ficha Integral SIMAT)',
+    subtitle:
+      'Registra y actualiza la ficha demográfica, de salud, inclusión (PIAR / Decreto 1421), vínculo de acudientes y completitud SIMAT.',
+  },
+  GUARDIANS: {
+    title: 'Acudientes y Responsables',
+    subtitle:
+      'Administra el directorio de padres, madres y acudientes legales con caracterización sociofamiliar compatible con SIMPADE.',
+  },
+  ENROLLMENTS: {
+    title: 'Matrículas y Novedades',
+    subtitle:
+      'Formaliza matrículas con control transaccional de cupos, ejecuta traslados de grupo, registra retiros y monitorea alertas tempranas SIMPADE.',
+  },
+  CAUSES: {
+    title: 'Causales de Retiro (SIMPADE)',
+    subtitle:
+      'Administra el catálogo de causales oficiales y propias para tipificar retiros estudiantiles y análisis de deserción SIMPADE.',
+  },
+};
 
 const DOC_TYPES = ['RC', 'TI', 'CC', 'CE', 'PPT', 'NES', 'PASAPORTE', 'OTHER'] as const;
 const BLOOD_TYPES = ['', 'O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'] as const;
@@ -130,6 +154,7 @@ export function EnrollmentsManager({
   token,
   schoolName,
   initialTab = 'ENROLLMENTS',
+  singleView = false,
 }: EnrollmentsManagerProps) {
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<EnrollmentsTabKey>(initialTab);
@@ -239,6 +264,10 @@ export function EnrollmentsManager({
 
   useEffect(() => {
     setActiveTab(initialTab);
+    setEnrollView('LIST');
+    setStudentView('LIST');
+    setGuardianView('LIST');
+    setCauseView('LIST');
   }, [initialTab]);
 
   const loadAll = useCallback(async () => {
@@ -993,16 +1022,24 @@ export function EnrollmentsManager({
     return { label: 'Nueva Causa SIMPADE', onClick: openNewCause };
   })();
 
+  const activeMeta = ENROLLMENTS_VIEW_META[activeTab];
+
   return (
     <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-lg font-bold text-slate-900">
-            Estudiantes y Matrículas (Ficha Integral SIMAT / SIMPADE)
+            {singleView ? activeMeta.title : 'Estudiantes y Matrículas (Ficha Integral SIMAT / SIMPADE)'}
           </h1>
           <p className="text-xs text-slate-500">
-            Gestiona la ficha integral estudiantil (Decreto 1421), acudientes, matrículas con bloqueo de cupos (
-            <code>SELECT ... FOR UPDATE</code>), retiros tipificados y alertas tempranas SIMPADE con cifrado AES-256-GCM.
+            {singleView ? (
+              activeMeta.subtitle
+            ) : (
+              <>
+                Gestiona la ficha integral estudiantil (Decreto 1421), acudientes, matrículas con bloqueo de cupos (
+                <code>SELECT ... FOR UPDATE</code>), retiros tipificados y alertas tempranas SIMPADE con cifrado AES-256-GCM.
+              </>
+            )}
           </p>
         </div>
         <button
@@ -1016,16 +1053,18 @@ export function EnrollmentsManager({
         </button>
       </div>
 
-      <FormTabs
-        activeTab={activeTab}
-        onChange={(id) => setActiveTab(id as EnrollmentsTabKey)}
-        tabs={[
-          { id: 'ENROLLMENTS', label: 'Matrículas del Año', icon: FileCheck2, badgeCount: enrollments.length },
-          { id: 'STUDENTS', label: 'Estudiantes (SIMAT)', icon: Contact, badgeCount: students.length },
-          { id: 'GUARDIANS', label: 'Acudientes', icon: Users, badgeCount: guardians.length },
-          { id: 'CAUSES', label: 'Causas Retiro SIMPADE', icon: AlertTriangle, badgeCount: causes.length },
-        ]}
-      />
+      {!singleView && (
+        <FormTabs
+          activeTab={activeTab}
+          onChange={(id) => setActiveTab(id as EnrollmentsTabKey)}
+          tabs={[
+            { id: 'ENROLLMENTS', label: 'Matrículas del Año', icon: FileCheck2, badgeCount: enrollments.length },
+            { id: 'STUDENTS', label: 'Estudiantes (SIMAT)', icon: Contact, badgeCount: students.length },
+            { id: 'GUARDIANS', label: 'Acudientes', icon: Users, badgeCount: guardians.length },
+            { id: 'CAUSES', label: 'Causas Retiro SIMPADE', icon: AlertTriangle, badgeCount: causes.length },
+          ]}
+        />
+      )}
 
       {loading ? (
         <div className="flex justify-center py-10">

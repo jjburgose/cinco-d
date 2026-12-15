@@ -4,14 +4,19 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   Award,
+  BookMarked,
   BookOpen,
   Building2,
+  Calendar,
   CheckCircle2,
   ClipboardCheck,
   ClipboardList,
   Clock,
+  Contact,
   ExternalLink,
+  FileCheck2,
   FileSpreadsheet,
   FileText,
   Globe,
@@ -38,8 +43,10 @@ import {
   Power,
   Save,
   Send,
+  Settings,
   Shield,
   Star,
+  TableProperties,
   Trash2,
   Upload,
   UserCheck,
@@ -225,15 +232,28 @@ type AdminSection =
   | 'DASHBOARD'
   | 'INSTITUTION'
   | 'CAMPUSES'
-  | 'WEB_DESIGN'
-  | 'MODULES'
-  | 'LANDING_HERO'
-  | 'LANDING_CONTENT'
-  | 'ACCESS'
-  | 'USERS'
-  | 'ACADEMIC_STRUCTURE'
+  | 'ACADEMIC_YEARS'
+  | 'ACADEMIC_SHIFTS'
+  | 'ACADEMIC_GRADES'
+  | 'ACADEMIC_GROUPS'
+  | 'ENROLLMENT_STUDENTS'
+  | 'ENROLLMENT_GUARDIANS'
+  | 'ENROLLMENT_MATRICULAS'
+  | 'ENROLLMENT_CAUSES'
+  | 'ACADEMIC_AREAS'
+  | 'ACADEMIC_SUBJECTS'
   | 'ACADEMIC_CURRICULUM'
-  | 'ACADEMIC_ENROLLMENTS';
+  | 'ACADEMIC_TEACHERS'
+  | 'ACADEMIC_ASSIGNMENTS'
+  | 'WEB_DESIGN'
+  | 'LANDING_HERO'
+  | 'LANDING_POSTS'
+  | 'LANDING_MEMORIES'
+  | 'LANDING_DOCS'
+  | 'LANDING_PQRS'
+  | 'MODULES'
+  | 'ACCESS'
+  | 'USERS';
 
 export default function SchoolAdminDashboardPage() {
   const router = useRouter();
@@ -248,7 +268,6 @@ export default function SchoolAdminDashboardPage() {
     extractFooterConfig(null),
   );
   const [heroTab, setHeroTab] = useState<'CAROUSEL' | 'SECTIONS'>('CAROUSEL');
-  const [contentTab, setContentTab] = useState<'POSTS' | 'MEMORIES' | 'DOCS' | 'PQRS'>('POSTS');
   const [postsView, setPostsView] = useState<'LIST' | 'FORM'>('LIST');
   const [memoriesView, setMemoriesView] = useState<'LIST' | 'FORM'>('LIST');
   const [docsView, setDocsView] = useState<'LIST' | 'FORM'>('LIST');
@@ -258,9 +277,6 @@ export default function SchoolAdminDashboardPage() {
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [accessTab, setAccessTab] = useState<'REGISTRATION' | 'AUTH_METHODS'>('REGISTRATION');
   const [usersTab, setUsersTab] = useState<'DIRECTORY' | 'CREATE' | 'REQUESTS'>('DIRECTORY');
-  const [academicStructureTab, setAcademicStructureTab] = useState<StructureTabKey>('YEARS');
-  const [academicCurriculumTab, setAcademicCurriculumTab] = useState<CurriculumTabKey>('AREAS');
-  const [enrollmentsTab, setEnrollmentsTab] = useState<EnrollmentsTabKey>('ENROLLMENTS');
 
   const [loading, setLoading] = useState(true);
 
@@ -362,25 +378,59 @@ export default function SchoolAdminDashboardPage() {
         const rawSec = parsed.searchParams.get('section');
         const tab = parsed.searchParams.get('tab');
 
-        // Compatibilidad con enlaces históricos hacia BRANDING
+        // Compatibilidad con enlaces históricos y notificaciones SSE
         let sec: AdminSection | null = null;
         if (rawSec === 'BRANDING') {
           sec = tab === 'COLORS' || tab === 'FOOTER' ? 'WEB_DESIGN' : 'INSTITUTION';
+        } else if (rawSec === 'ACADEMIC_STRUCTURE') {
+          if (tab === 'SHIFTS') sec = 'ACADEMIC_SHIFTS';
+          else if (tab === 'GRADES') sec = 'ACADEMIC_GRADES';
+          else if (tab === 'GROUPS') sec = 'ACADEMIC_GROUPS';
+          else sec = 'ACADEMIC_YEARS';
+        } else if (rawSec === 'ACADEMIC_CURRICULUM' && tab) {
+          if (tab === 'AREAS') sec = 'ACADEMIC_AREAS';
+          else if (tab === 'SUBJECTS') sec = 'ACADEMIC_SUBJECTS';
+          else if (tab === 'TEACHERS') sec = 'ACADEMIC_TEACHERS';
+          else if (tab === 'ASSIGNMENTS') sec = 'ACADEMIC_ASSIGNMENTS';
+          else sec = 'ACADEMIC_CURRICULUM';
+        } else if (rawSec === 'ACADEMIC_ENROLLMENTS') {
+          if (tab === 'STUDENTS') sec = 'ENROLLMENT_STUDENTS';
+          else if (tab === 'GUARDIANS') sec = 'ENROLLMENT_GUARDIANS';
+          else if (tab === 'CAUSES') sec = 'ENROLLMENT_CAUSES';
+          else sec = 'ENROLLMENT_MATRICULAS';
+        } else if (rawSec === 'LANDING_CONTENT') {
+          if (tab === 'MEMORIES') sec = 'LANDING_MEMORIES';
+          else if (tab === 'DOCS') sec = 'LANDING_DOCS';
+          else if (tab === 'PQRS') sec = 'LANDING_PQRS';
+          else sec = 'LANDING_POSTS';
         } else if (
           rawSec &&
           [
             'DASHBOARD',
             'INSTITUTION',
             'CAMPUSES',
+            'ACADEMIC_YEARS',
+            'ACADEMIC_SHIFTS',
+            'ACADEMIC_GRADES',
+            'ACADEMIC_GROUPS',
+            'ENROLLMENT_STUDENTS',
+            'ENROLLMENT_GUARDIANS',
+            'ENROLLMENT_MATRICULAS',
+            'ENROLLMENT_CAUSES',
+            'ACADEMIC_AREAS',
+            'ACADEMIC_SUBJECTS',
+            'ACADEMIC_CURRICULUM',
+            'ACADEMIC_TEACHERS',
+            'ACADEMIC_ASSIGNMENTS',
             'WEB_DESIGN',
-            'MODULES',
             'LANDING_HERO',
-            'LANDING_CONTENT',
+            'LANDING_POSTS',
+            'LANDING_MEMORIES',
+            'LANDING_DOCS',
+            'LANDING_PQRS',
+            'MODULES',
             'ACCESS',
             'USERS',
-            'ACADEMIC_STRUCTURE',
-            'ACADEMIC_CURRICULUM',
-            'ACADEMIC_ENROLLMENTS',
           ].includes(rawSec)
         ) {
           sec = rawSec as AdminSection;
@@ -388,11 +438,12 @@ export default function SchoolAdminDashboardPage() {
 
         if (sec) {
           setSection(sec);
+          setPostsView('LIST');
+          setMemoriesView('LIST');
+          setDocsView('LIST');
         }
         if (tab) {
-          if (sec === 'LANDING_CONTENT' && ['POSTS', 'MEMORIES', 'DOCS', 'PQRS'].includes(tab)) {
-            setContentTab(tab as 'POSTS' | 'MEMORIES' | 'DOCS' | 'PQRS');
-          } else if (sec === 'USERS' && ['DIRECTORY', 'CREATE', 'REQUESTS'].includes(tab)) {
+          if (sec === 'USERS' && ['DIRECTORY', 'CREATE', 'REQUESTS'].includes(tab)) {
             setUsersTab(tab as 'DIRECTORY' | 'CREATE' | 'REQUESTS');
           } else if (sec === 'INSTITUTION' && ['GENERAL', 'GOVERNANCE', 'LOGO'].includes(tab)) {
             setInstitutionTab(tab as 'GENERAL' | 'GOVERNANCE' | 'LOGO');
@@ -402,21 +453,6 @@ export default function SchoolAdminDashboardPage() {
             setHeroTab(tab as 'CAROUSEL' | 'SECTIONS');
           } else if (sec === 'ACCESS' && ['REGISTRATION', 'AUTH_METHODS'].includes(tab)) {
             setAccessTab(tab as 'REGISTRATION' | 'AUTH_METHODS');
-          } else if (
-            sec === 'ACADEMIC_STRUCTURE' &&
-            ['YEARS', 'SHIFTS', 'GRADES', 'GROUPS'].includes(tab)
-          ) {
-            setAcademicStructureTab(tab as StructureTabKey);
-          } else if (
-            sec === 'ACADEMIC_CURRICULUM' &&
-            ['AREAS', 'SUBJECTS', 'CURRICULUM', 'TEACHERS', 'ASSIGNMENTS'].includes(tab)
-          ) {
-            setAcademicCurriculumTab(tab as CurriculumTabKey);
-          } else if (
-            sec === 'ACADEMIC_ENROLLMENTS' &&
-            ['ENROLLMENTS', 'STUDENTS', 'GUARDIANS', 'CAUSES'].includes(tab)
-          ) {
-            setEnrollmentsTab(tab as EnrollmentsTabKey);
           }
         }
         if (tenantToken) {
@@ -973,22 +1009,9 @@ export default function SchoolAdminDashboardPage() {
       ],
     },
     {
-      id: 'academic_roadmap',
-      label: 'Gestión Académica 5D',
-      icon: GraduationCap,
-      defaultOpen: true,
-      items: [
-        { id: 'ACADEMIC_STRUCTURE', label: 'Estructura y Grupos', icon: BookOpen },
-        { id: 'ACADEMIC_CURRICULUM', label: 'Áreas, Malla y Carga', icon: ClipboardList },
-        { id: 'ACADEMIC_ENROLLMENTS', label: 'Estudiantes y Matrículas', icon: UserPlus },
-        { id: 'f5', label: 'Motor Calificaciones 5D', icon: Award, disabled: true, disabledLabel: 'Fase 5' },
-        { id: 'f6', label: 'Plantillas y Boletines PDF', icon: FileSpreadsheet, disabled: true, disabledLabel: 'Fase 6' },
-      ],
-    },
-    {
-      id: 'institution',
-      label: 'Institución y Sedes',
-      icon: Building2,
+      id: 'configuration',
+      label: 'Configuración',
+      icon: Settings,
       defaultOpen: false,
       items: [
         { id: 'INSTITUTION', label: 'Datos de la Institución', icon: Landmark },
@@ -998,6 +1021,37 @@ export default function SchoolAdminDashboardPage() {
           icon: MapPin,
           badgeCount: campuses.length,
         },
+        { id: 'ACADEMIC_YEARS', label: 'Años Lectivos', icon: Calendar },
+        { id: 'ACADEMIC_SHIFTS', label: 'Jornadas', icon: Clock },
+        { id: 'ACADEMIC_GRADES', label: 'Grados y CLEI', icon: BookOpen },
+        { id: 'ACADEMIC_GROUPS', label: 'Grupos y Cupos', icon: Users },
+      ],
+    },
+    {
+      id: 'enrollment',
+      label: 'Inscripción y Matrícula',
+      icon: UserPlus,
+      defaultOpen: true,
+      items: [
+        { id: 'ENROLLMENT_STUDENTS', label: 'Estudiantes', icon: Contact },
+        { id: 'ENROLLMENT_GUARDIANS', label: 'Acudientes', icon: Users },
+        { id: 'ENROLLMENT_MATRICULAS', label: 'Matrículas y Novedades', icon: FileCheck2 },
+        { id: 'ENROLLMENT_CAUSES', label: 'Causales de Retiro', icon: AlertTriangle },
+      ],
+    },
+    {
+      id: 'academic_roadmap',
+      label: 'Gestión Académica 5D',
+      icon: GraduationCap,
+      defaultOpen: true,
+      items: [
+        { id: 'ACADEMIC_AREAS', label: 'Áreas Académicas', icon: Layers },
+        { id: 'ACADEMIC_SUBJECTS', label: 'Asignaturas', icon: BookMarked },
+        { id: 'ACADEMIC_CURRICULUM', label: 'Malla Curricular', icon: TableProperties },
+        { id: 'ACADEMIC_TEACHERS', label: 'Docentes', icon: UserCheck },
+        { id: 'ACADEMIC_ASSIGNMENTS', label: 'Carga Académica', icon: ClipboardList },
+        { id: 'f5', label: 'Calificaciones 5D', icon: Award, disabled: true, disabledLabel: 'Fase 5' },
+        { id: 'f6', label: 'Boletines PDF', icon: FileSpreadsheet, disabled: true, disabledLabel: 'Fase 6' },
       ],
     },
     {
@@ -1008,21 +1062,24 @@ export default function SchoolAdminDashboardPage() {
       items: [
         { id: 'WEB_DESIGN', label: 'Diseño Web y Pie de Página', icon: Palette },
         { id: 'LANDING_HERO', label: 'Banner y Secciones', icon: LayoutTemplate },
+        { id: 'LANDING_POSTS', label: 'Noticias y Comunicados', icon: Newspaper },
+        { id: 'LANDING_MEMORIES', label: 'Memorias y Galería', icon: History },
+        { id: 'LANDING_DOCS', label: 'Documentos Públicos', icon: FileText },
         {
-          id: 'LANDING_CONTENT',
-          label: 'Noticias, Memorias, Docs y PQRS',
-          icon: Newspaper,
+          id: 'LANDING_PQRS',
+          label: 'Buzón PQRS',
+          icon: MessageSquare,
           badgeCount: openPqrsCount,
         },
       ],
     },
     {
       id: 'security',
-      label: 'Seguridad y Comunidad',
+      label: 'Seguridad y Sistema',
       icon: Shield,
       defaultOpen: false,
       items: [
-        { id: 'MODULES', label: 'Módulos (Feature Flags)', icon: Layers },
+        { id: 'MODULES', label: 'Módulos del Sistema', icon: Layers },
         { id: 'ACCESS', label: 'Política de Acceso', icon: Lock },
         {
           id: 'USERS',
@@ -1034,6 +1091,63 @@ export default function SchoolAdminDashboardPage() {
     },
   ];
 
+  const activeStructureTab: StructureTabKey | null =
+    section === 'ACADEMIC_YEARS'
+      ? 'YEARS'
+      : section === 'ACADEMIC_SHIFTS'
+        ? 'SHIFTS'
+        : section === 'ACADEMIC_GRADES'
+          ? 'GRADES'
+          : section === 'ACADEMIC_GROUPS'
+            ? 'GROUPS'
+            : null;
+
+  const activeCurriculumTab: CurriculumTabKey | null =
+    section === 'ACADEMIC_AREAS'
+      ? 'AREAS'
+      : section === 'ACADEMIC_SUBJECTS'
+        ? 'SUBJECTS'
+        : section === 'ACADEMIC_CURRICULUM'
+          ? 'CURRICULUM'
+          : section === 'ACADEMIC_TEACHERS'
+            ? 'TEACHERS'
+            : section === 'ACADEMIC_ASSIGNMENTS'
+              ? 'ASSIGNMENTS'
+              : null;
+
+  const activeEnrollmentTab: EnrollmentsTabKey | null =
+    section === 'ENROLLMENT_STUDENTS'
+      ? 'STUDENTS'
+      : section === 'ENROLLMENT_GUARDIANS'
+        ? 'GUARDIANS'
+        : section === 'ENROLLMENT_MATRICULAS'
+          ? 'ENROLLMENTS'
+          : section === 'ENROLLMENT_CAUSES'
+            ? 'CAUSES'
+            : null;
+
+  const landingContentMeta: Record<
+    'LANDING_POSTS' | 'LANDING_MEMORIES' | 'LANDING_DOCS' | 'LANDING_PQRS',
+    { title: string; subtitle: string }
+  > = {
+    LANDING_POSTS: {
+      title: 'Noticias y Comunicados',
+      subtitle: 'Publica noticias, circulares y eventos institucionales en el portal público web.',
+    },
+    LANDING_MEMORIES: {
+      title: 'Memorias y Galería Institucional',
+      subtitle: 'Conserva la memoria histórica, eventos culturales, deportivos y promociones del colegio.',
+    },
+    LANDING_DOCS: {
+      title: 'Documentos Públicos y Transparencia',
+      subtitle: 'Publica el PEI, Manual de Convivencia, SIEE, resoluciones y documentos PDF descargables.',
+    },
+    LANDING_PQRS: {
+      title: 'Buzón de Solicitudes PQRS',
+      subtitle: 'Gestiona peticiones, quejas, reclamos y sugerencias radicadas desde el portal público.',
+    },
+  };
+
   return (
     <AccordionSidebarShell
       brandTitle={schoolConfig?.officialName ?? 'Panel Administrador'}
@@ -1041,7 +1155,12 @@ export default function SchoolAdminDashboardPage() {
       brandLogoUrl={bootstrap?.schoolConfig?.logoUrl}
       groups={sidebarGroups}
       activeItemId={section}
-      onSelectItem={(id) => setSection(id as AdminSection)}
+      onSelectItem={(id) => {
+        setSection(id as AdminSection);
+        setPostsView('LIST');
+        setMemoriesView('LIST');
+        setDocsView('LIST');
+      }}
       onNotificationNavigate={navigateFromTargetUrl}
       headerActions={
         <>
@@ -1881,44 +2000,20 @@ export default function SchoolAdminDashboardPage() {
         </div>
       )}
 
-      {/* SECCIÓN 4: CONTENIDOS Y PQRS (POR PESTAÑAS) */}
-      {section === 'LANDING_CONTENT' && (
+      {/* SECCIÓN 4: CONTENIDOS DEL PORTAL PÚBLICO Y PQRS (ENTRADAS INDEPENDIENTES) */}
+      {(section === 'LANDING_POSTS' ||
+        section === 'LANDING_MEMORIES' ||
+        section === 'LANDING_DOCS' ||
+        section === 'LANDING_PQRS') && (
         <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <FormTabs
-            activeTab={contentTab}
-            onChange={(id) => setContentTab(id as typeof contentTab)}
-            tabs={[
-              {
-                id: 'POSTS',
-                label: 'Noticias y Eventos',
-                icon: Newspaper,
-                badgeCount: posts.length,
-                hasError: Object.keys(postErrors).length > 0,
-              },
-              {
-                id: 'MEMORIES',
-                label: 'Memorias Institucionales',
-                icon: History,
-                badgeCount: memories.length,
-                hasError: Object.keys(memoryErrors).length > 0,
-              },
-              {
-                id: 'DOCS',
-                label: 'Documentos y Transparencia',
-                icon: FileText,
-                badgeCount: docs.length,
-                hasError: Object.keys(docErrors).length > 0,
-              },
-              {
-                id: 'PQRS',
-                label: 'Bandeja PQRS',
-                icon: MessageSquare,
-                badgeCount: pqrsList.length,
-              },
-            ]}
-          />
+          <div>
+            <h1 className="text-lg font-bold text-slate-900">
+              {landingContentMeta[section].title}
+            </h1>
+            <p className="text-xs text-slate-500">{landingContentMeta[section].subtitle}</p>
+          </div>
 
-          {contentTab === 'POSTS' && (
+          {section === 'LANDING_POSTS' && (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <FormTabs
@@ -2097,7 +2192,7 @@ export default function SchoolAdminDashboardPage() {
             </div>
           )}
 
-          {contentTab === 'MEMORIES' && (
+          {section === 'LANDING_MEMORIES' && (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <FormTabs
@@ -2291,7 +2386,7 @@ export default function SchoolAdminDashboardPage() {
             </div>
           )}
 
-          {contentTab === 'DOCS' && (
+          {section === 'LANDING_DOCS' && (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <FormTabs
@@ -2501,7 +2596,7 @@ export default function SchoolAdminDashboardPage() {
             </div>
           )}
 
-          {contentTab === 'PQRS' && (
+          {section === 'LANDING_PQRS' && (
             <DataTable
               title="Bandeja de Solicitudes PQRS"
               exportFilename="bandeja_pqrs"
@@ -3044,31 +3139,34 @@ export default function SchoolAdminDashboardPage() {
         </div>
       )}
 
-      {/* SECCIÓN 4A: FASE 4 — ESTRUCTURA ACADÉMICA Y GRUPOS (AÑOS, JORNADAS, GRADOS/CLEI, GRUPOS) */}
-      {section === 'ACADEMIC_STRUCTURE' && tenantToken && (
+      {/* CONFIGURACIÓN BASE: AÑOS LECTIVOS, JORNADAS, GRADOS/CLEI Y GRUPOS (VISTA DIRECTA SIN DOBLE PESTAÑA) */}
+      {activeStructureTab && tenantToken && (
         <AcademicStructureManager
           token={tenantToken}
           schoolName={schoolConfig?.officialName}
           campuses={campuses}
-          initialTab={academicStructureTab}
+          initialTab={activeStructureTab}
+          singleView
         />
       )}
 
-      {/* SECCIÓN 4B: FASE 4 — ÁREAS, ASIGNATURAS, MALLA CURRICULAR Y CARGA DOCENTE */}
-      {section === 'ACADEMIC_CURRICULUM' && tenantToken && (
+      {/* GESTIÓN ACADÉMICA 5D: ÁREAS, ASIGNATURAS, MALLA, DOCENTES Y CARGA (VISTA DIRECTA) */}
+      {activeCurriculumTab && tenantToken && (
         <AcademicCurriculumManager
           token={tenantToken}
           schoolName={schoolConfig?.officialName}
-          initialTab={academicCurriculumTab}
+          initialTab={activeCurriculumTab}
+          singleView
         />
       )}
 
-      {/* SECCIÓN 4C: FASE 4 — ESTUDIANTES (SIMAT), ACUDIENTES Y MATRÍCULAS (FOR UPDATE / SIMPADE) */}
-      {section === 'ACADEMIC_ENROLLMENTS' && tenantToken && (
+      {/* INSCRIPCIÓN Y MATRÍCULA: ESTUDIANTES, ACUDIENTES, MATRÍCULAS Y CAUSALES SIMPADE (VISTA DIRECTA) */}
+      {activeEnrollmentTab && tenantToken && (
         <EnrollmentsManager
           token={tenantToken}
           schoolName={schoolConfig?.officialName}
-          initialTab={enrollmentsTab}
+          initialTab={activeEnrollmentTab}
+          singleView
         />
       )}
     </AccordionSidebarShell>

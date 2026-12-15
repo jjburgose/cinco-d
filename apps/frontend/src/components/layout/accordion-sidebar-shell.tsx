@@ -264,13 +264,13 @@ export function AccordionSidebarShell({
                             : undefined
                         }
                       >
-                        <span className="flex items-center gap-2.5 truncate">
+                        <span className="flex min-w-0 items-center gap-2.5 truncate">
                           <ItemIcon className="h-4 w-4 shrink-0" />
                           <span className="truncate">{item.label}</span>
                         </span>
                         {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
                           <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold ${
                               isActive
                                 ? 'bg-white/25 text-white'
                                 : 'bg-amber-100 text-amber-800'
@@ -280,7 +280,7 @@ export function AccordionSidebarShell({
                           </span>
                         )}
                         {item.disabled && item.disabledLabel && (
-                          <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-slate-500">
+                          <span className="shrink-0 whitespace-nowrap rounded bg-slate-200/70 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-slate-500">
                             {item.disabledLabel}
                           </span>
                         )}

@@ -45,12 +45,42 @@ interface AcademicCurriculumManagerProps {
   token: string;
   schoolName?: string;
   initialTab?: CurriculumTabKey;
+  singleView?: boolean;
 }
+
+const CURRICULUM_VIEW_META: Record<CurriculumTabKey, { title: string; subtitle: string }> = {
+  AREAS: {
+    title: 'Áreas Académicas',
+    subtitle:
+      'Define las áreas fundamentales y optativas del plan de estudios según la Ley 115 de 1994.',
+  },
+  SUBJECTS: {
+    title: 'Asignaturas',
+    subtitle:
+      'Registra las asignaturas asociadas a cada área académica para conformar la malla curricular.',
+  },
+  CURRICULUM: {
+    title: 'Malla Curricular',
+    subtitle:
+      'Configura las asignaturas por año lectivo y grado, intensidad horaria semanal, peso porcentual y clonación entre vigencias.',
+  },
+  TEACHERS: {
+    title: 'Planta Docente',
+    subtitle:
+      'Administra el directorio de docentes vinculados al colegio, su código interno, especialidad y escalafón.',
+  },
+  ASSIGNMENTS: {
+    title: 'Carga Académica Docente',
+    subtitle:
+      'Asigna cada docente a sus grupos y asignaturas del año lectivo (regla de alcance ABAC-01 para planillas 5D).',
+  },
+};
 
 export function AcademicCurriculumManager({
   token,
   schoolName,
   initialTab = 'AREAS',
+  singleView = false,
 }: AcademicCurriculumManagerProps) {
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<CurriculumTabKey>(initialTab);
@@ -142,6 +172,11 @@ export function AcademicCurriculumManager({
 
   useEffect(() => {
     setActiveTab(initialTab);
+    setAreaView('LIST');
+    setSubjectView('LIST');
+    setPlanView('LIST');
+    setTeacherView('LIST');
+    setLoadView('LIST');
   }, [initialTab]);
 
   const loadAll = useCallback(async () => {
@@ -765,13 +800,19 @@ export function AcademicCurriculumManager({
     return { label: 'Asignar Carga', onClick: openNewLoad };
   })();
 
+  const activeMeta = CURRICULUM_VIEW_META[activeTab];
+
   return (
     <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-lg font-bold text-slate-900">Áreas, Malla Curricular y Carga Docente</h1>
+          <h1 className="text-lg font-bold text-slate-900">
+            {singleView ? activeMeta.title : 'Áreas, Malla Curricular y Carga Docente'}
+          </h1>
           <p className="text-xs text-slate-500">
-            Configura áreas fundamentales (Ley 115), asignaturas, intensidad horaria por grado y la carga académica docente que regirá la política ABAC-01 en planillas 5D.
+            {singleView
+              ? activeMeta.subtitle
+              : 'Configura áreas fundamentales (Ley 115), asignaturas, intensidad horaria por grado y la carga académica docente que regirá la política ABAC-01 en planillas 5D.'}
           </p>
         </div>
         <button
@@ -785,17 +826,19 @@ export function AcademicCurriculumManager({
         </button>
       </div>
 
-      <FormTabs
-        activeTab={activeTab}
-        onChange={(id) => setActiveTab(id as CurriculumTabKey)}
-        tabs={[
-          { id: 'AREAS', label: 'Áreas', icon: Layers, badgeCount: areas.length },
-          { id: 'SUBJECTS', label: 'Asignaturas', icon: BookMarked, badgeCount: subjects.length },
-          { id: 'CURRICULUM', label: 'Malla Curricular', icon: TableProperties, badgeCount: plans.length },
-          { id: 'TEACHERS', label: 'Planta Docente', icon: UserCheck, badgeCount: teachers.length },
-          { id: 'ASSIGNMENTS', label: 'Carga Académica', icon: ClipboardList, badgeCount: assignments.length },
-        ]}
-      />
+      {!singleView && (
+        <FormTabs
+          activeTab={activeTab}
+          onChange={(id) => setActiveTab(id as CurriculumTabKey)}
+          tabs={[
+            { id: 'AREAS', label: 'Áreas', icon: Layers, badgeCount: areas.length },
+            { id: 'SUBJECTS', label: 'Asignaturas', icon: BookMarked, badgeCount: subjects.length },
+            { id: 'CURRICULUM', label: 'Malla Curricular', icon: TableProperties, badgeCount: plans.length },
+            { id: 'TEACHERS', label: 'Planta Docente', icon: UserCheck, badgeCount: teachers.length },
+            { id: 'ASSIGNMENTS', label: 'Carga Académica', icon: ClipboardList, badgeCount: assignments.length },
+          ]}
+        />
+      )}
 
       {loading ? (
         <div className="flex justify-center py-10">
