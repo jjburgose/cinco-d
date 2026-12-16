@@ -41,6 +41,7 @@ import {
   type SidebarAccordionGroup,
 } from '@/components/layout/accordion-sidebar-shell';
 import { TenantManagePanel } from '@/components/superadmin/tenant-manage-panel';
+import { buildTenantPortalUrl } from '@/lib/tenant-url';
 import {
   PLAN_LABELS,
   PLAN_RANK,
@@ -678,20 +679,23 @@ export default function SuperAdminConsolePage() {
                 {
                   key: 'name',
                   header: 'Colegio / Subdominio',
-                  render: (t) => (
-                    <div>
-                      <p className="font-semibold text-white">{t.name}</p>
-                      <a
-                        href={`http://${t.subdomain}.localhost:3100`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-mono text-xs text-blue-400 hover:underline"
-                      >
-                        {t.subdomain}.localhost:3100
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    </div>
-                  ),
+                  render: (t) => {
+                    const portal = buildTenantPortalUrl(t.subdomain, t.customDomain);
+                    return (
+                      <div>
+                        <p className="font-semibold text-white">{t.name}</p>
+                        <a
+                          href={portal.href}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 font-mono text-xs text-blue-400 hover:underline"
+                        >
+                          {portal.label}
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
+                    );
+                  },
                   exportValue: (t) => `${t.name} (${t.subdomain})`,
                 },
                 {

@@ -19,6 +19,7 @@ const PLATFORM_EXEMPT_PREFIXES = ['/api/health', '/api/docs', '/api/superadmin']
 @Injectable()
 export class TenantResolutionMiddleware implements NestMiddleware {
   private readonly baseDomain: string;
+  private readonly platformAdminHosts: Set<string>;
   private readonly isDev: boolean;
 
   constructor(
@@ -29,6 +30,13 @@ export class TenantResolutionMiddleware implements NestMiddleware {
     private readonly tenantContextStorage: TenantContextStorage,
   ) {
     this.baseDomain = this.configService.get('PLATFORM_BASE_DOMAIN', { infer: true }).toLowerCase();
+    const rawAdminHosts = this.configService.get('PLATFORM_ADMIN_HOSTS', { infer: true }) || '';
+    this.platformAdminHosts = new Set(
+      rawAdminHosts
+        .split(',')
+        .map((h) => h.trim().toLowerCase())
+        .filter(Boolean),
+    );
     this.isDev = this.configService.get('APP_ENV', { infer: true }) === 'development';
   }
 
@@ -65,8 +73,12 @@ export class TenantResolutionMiddleware implements NestMiddleware {
       }
     }
 
-    // Dominio raíz de plataforma (ej. cincod.edu.co o cincod.local)
-    if (rawHost === this.baseDomain || rawHost === `www.${this.baseDomain}`) {
+    // Dominio raíz de plataforma o hosts explícitos de consola SuperAdmin (ej. app.nexuscloud.com.co)
+    if (
+      rawHost === this.baseDomain ||
+      rawHost === `www.${this.baseDomain}` ||
+      this.platformAdminHosts.has(rawHost)
+    ) {
       return { subdomain: null, customDomain: null };
     }
 

@@ -16,6 +16,7 @@ import { HeroCarousel, type HeroCarouselConfig } from '@/components/landing/hero
 import { PublicShell } from '@/components/landing/public-shell';
 import { PublicPagination } from '@/components/ui/public-pagination';
 import { apiFetch } from '@/lib/api';
+import { buildTenantPortalUrl } from '@/lib/tenant-url';
 
 interface PaginatedPost {
   id: string;
@@ -106,18 +107,30 @@ export function PublicPortal() {
 
             <div className="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur">
               <GraduationCap className="h-8 w-8 text-emerald-400" />
-              <h2 className="mt-4 text-xl font-semibold">Portal Colegio Demo (5D)</h2>
+              <h2 className="mt-4 text-xl font-semibold">Portales Institucionales (5D)</h2>
               <p className="mt-2 text-sm text-slate-300">
-                Explora el portal White-Label modular, el inicio de sesión dual (contraseña / OTP) y
-                el panel del Administrador del Colegio.
+                Cada colegio accede desde su propio subdominio con portal White-Label modular,
+                inicio de sesión dual (contraseña / OTP) y base de datos aislada.
               </p>
-              <a
-                href="http://demo.localhost:3100/"
-                className="mt-5 inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500"
-              >
-                <LogIn className="h-4 w-4" />
-                Abrir demo.localhost:3100
-              </a>
+              {typeof window !== 'undefined' &&
+              (window.location.hostname === 'localhost' ||
+                window.location.hostname.endsWith('.localhost')) ? (
+                <a
+                  href={buildTenantPortalUrl('demo').href}
+                  className="mt-5 inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500"
+                >
+                  <LogIn className="h-4 w-4" />
+                  Abrir {buildTenantPortalUrl('demo').label}
+                </a>
+              ) : (
+                <Link
+                  href="/superadmin-login"
+                  className="mt-5 inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500"
+                >
+                  <LogIn className="h-4 w-4" />
+                  Gestionar Colegios Activos
+                </Link>
+              )}
             </div>
           </div>
         </div>

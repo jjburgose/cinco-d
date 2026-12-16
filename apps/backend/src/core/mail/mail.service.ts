@@ -29,10 +29,11 @@ export class MailService {
     if (this.smtpEnabled) {
       const user = this.configService.get('SMTP_USER', { infer: true });
       const pass = this.configService.get('SMTP_PASS', { infer: true });
+      const smtpPort = this.configService.get('SMTP_PORT', { infer: true });
       this.transporter = nodemailer.createTransport({
         host: this.configService.get('SMTP_HOST', { infer: true }),
-        port: this.configService.get('SMTP_PORT', { infer: true }),
-        secure: false,
+        port: smtpPort,
+        secure: smtpPort === 465,
         ...(user ? { auth: { user, pass } } : {}),
       });
     }

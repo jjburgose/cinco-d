@@ -34,6 +34,7 @@ import {
 import { FormTabs } from '@/components/ui/form-tabs';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+import { buildTenantPortalUrl } from '@/lib/tenant-url';
 import {
   PLAN_LABELS,
   PLAN_RANK,
@@ -363,7 +364,7 @@ export function TenantManagePanel({
 
         <div className="flex flex-wrap items-center gap-2">
           <a
-            href={`http://${tenant.subdomain}.localhost:3100`}
+            href={buildTenantPortalUrl(tenant.subdomain, tenant.customDomain).href}
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"

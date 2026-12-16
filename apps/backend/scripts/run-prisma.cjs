@@ -9,7 +9,7 @@ const args = process.argv.slice(2);
 const result = spawnSync('pnpm', ['exec', 'prisma', ...args], {
   cwd: path.resolve(__dirname, '..'),
   stdio: 'inherit',
-  shell: true,
+  shell: process.platform === 'win32',
   env: process.env,
 });
 

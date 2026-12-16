@@ -3,6 +3,7 @@ import { execSync } from 'child_process';
 import mysql from 'mysql2/promise';
 import * as path from 'path';
 import { PrismaClient as MasterPrismaClient } from '../apps/backend/node_modules/@prisma/client-master';
+import { hashPasswordForRuntime } from './lib/password-helper';
 
 const GLOBAL_MODULES_SEED = [
   { code: 'landing_page', name: 'Página Inicial Pública Modular', category: 'WEB', isCore: true, defaultOn: true, minPlan: 'STARTER' as const, sortOrder: 1 },
@@ -75,14 +76,22 @@ async function main(): Promise<void> {
   const prisma = new MasterPrismaClient();
   try {
     const rootEmail = (process.env.SUPERADMIN_EMAIL || 'jjburgose@gmail.com').toLowerCase();
+    const initialPassword = (process.env.SUPERADMIN_INITIAL_PASSWORD || '').trim();
+    const existingRoot = await prisma.superAdmin.findUnique({ where: { email: rootEmail } });
+    const hashedInitial = initialPassword.length >= 8 ? hashPasswordForRuntime(initialPassword) : null;
+
     await prisma.superAdmin.upsert({
       where: { email: rootEmail },
-      update: { isActive: true },
+      update: {
+        isActive: true,
+        ...(hashedInitial && !existingRoot?.passwordHash ? { passwordHash: hashedInitial } : {}),
+      },
       create: {
         email: rootEmail,
         fullName: 'SuperAdministrador CINCO D',
         role: 'ROOT_SUPER_ADMIN',
         isActive: true,
+        ...(hashedInitial ? { passwordHash: hashedInitial } : {}),
       },
     });
     console.log(`[seed-master] SuperAdmin raíz asegurado: ${rootEmail}`);

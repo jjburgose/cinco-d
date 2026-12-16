@@ -12,6 +12,7 @@ const envSchema = z.object({
   MASTER_DATABASE_URL: z.string().min(1),
   TENANT_DATABASE_URL: z.string().optional(),
   PLATFORM_BASE_DOMAIN: z.string().min(1).default('cincod.local'),
+  PLATFORM_ADMIN_HOSTS: z.string().optional().default(''),
   APP_KEK_V1: z
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, 'APP_KEK_V1 debe ser una clave hexadecimal de 64 caracteres (32 bytes)'),

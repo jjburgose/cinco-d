@@ -10,6 +10,7 @@ import { COLOMBIA_MEN_PRESET } from '../apps/backend/prisma/tenant/presets/colom
 import { GENERIC_LATAM_PRESET } from '../apps/backend/prisma/tenant/presets/generic-latam.preset';
 import { encryptCompactSecret } from './lib/crypto-helper';
 import { syncTenantDefaultRbac } from './lib/default-rbac';
+import { hashPasswordForRuntime } from './lib/password-helper';
 
 function parseCliArgs(argv: string[]): Record<string, string> {
   const parsed: Record<string, string> = {};
@@ -100,11 +101,19 @@ async function main(): Promise<void> {
   const masterPrisma = new MasterPrismaClient();
   const dbPasswordEncrypted = encryptCompactSecret(dbPassword, 1);
 
+  const customDomain = (rawArgs['custom-domain'] || '').trim().toLowerCase() || null;
+  const adminInitialPassword = (
+    rawArgs['admin-password'] ||
+    process.env.SCHOOL_ADMIN_INITIAL_PASSWORD ||
+    ''
+  ).trim();
+
   const tenant = await masterPrisma.tenant.upsert({
     where: { slug: input.slug },
     update: {
       name: input.name,
       subdomain: input.subdomain || input.slug,
+      ...(customDomain ? { customDomain } : {}),
       normativePreset: input.normativePreset,
       calendarType: input.calendarType,
       countryCode: input.countryCode,
@@ -127,6 +136,7 @@ async function main(): Promise<void> {
       slug: input.slug,
       name: input.name,
       subdomain: input.subdomain || input.slug,
+      customDomain,
       normativePreset: input.normativePreset,
       calendarType: input.calendarType,
       countryCode: input.countryCode,
@@ -265,16 +275,26 @@ async function main(): Promise<void> {
     const roleMap = await syncTenantDefaultRbac(tenantPrisma);
     const adminRoleId = roleMap.get('SCHOOL_ADMIN')!;
 
-    // 5.6 Usuario SCHOOL_ADMIN inicial (acceso por email; contraseña configurable por OTP setup)
+    // 5.6 Usuario SCHOOL_ADMIN inicial (acceso por email; contraseña inicial opcional o vía OTP setup)
+    const existingAdminUser = await tenantPrisma.user.findUnique({ where: { email: input.adminEmail } });
+    const hashedAdminPassword =
+      adminInitialPassword.length >= 8 ? hashPasswordForRuntime(adminInitialPassword) : null;
+
     const adminUser = await tenantPrisma.user.upsert({
       where: { email: input.adminEmail },
-      update: { status: 'ACTIVE' },
+      update: {
+        status: 'ACTIVE',
+        ...(hashedAdminPassword && !existingAdminUser?.passwordHash
+          ? { passwordHash: hashedAdminPassword }
+          : {}),
+      },
       create: {
         email: input.adminEmail,
         firstName: input.adminFirstName,
         lastName: input.adminLastName,
         status: 'ACTIVE',
         emailVerifiedAt: new Date(),
+        ...(hashedAdminPassword ? { passwordHash: hashedAdminPassword } : {}),
       },
     });
 
