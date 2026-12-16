@@ -10,6 +10,8 @@ import {
   BookOpen,
   Building2,
   Calendar,
+  CalendarCheck,
+  CalendarClock,
   CheckCircle2,
   ClipboardCheck,
   ClipboardList,
@@ -45,6 +47,7 @@ import {
   Send,
   Settings,
   Shield,
+  SlidersHorizontal,
   Star,
   TableProperties,
   Trash2,
@@ -69,6 +72,10 @@ import {
   EnrollmentsManager,
   type EnrollmentsTabKey,
 } from '@/components/admin/academic/enrollments-manager';
+import { AttendanceManager } from '@/components/grading/attendance-manager';
+import { GradebookManager } from '@/components/grading/gradebook-manager';
+import { GradingPeriodsManager } from '@/components/grading/grading-periods-manager';
+import { GradingScaleManager } from '@/components/grading/grading-scale-manager';
 import { applyBrandCssVariables, useBrand } from '@/components/branding/brand-provider';
 import { HeroBannerAdminEditor } from '@/components/landing/hero-banner-admin-editor';
 import type { HeroCarouselConfig } from '@/components/landing/hero-carousel';
@@ -247,6 +254,10 @@ type AdminSection =
   | 'ACADEMIC_CURRICULUM'
   | 'ACADEMIC_TEACHERS'
   | 'ACADEMIC_ASSIGNMENTS'
+  | 'GRADING_SCALE'
+  | 'GRADING_PERIODS'
+  | 'GRADING_GRADEBOOK'
+  | 'ATTENDANCE_CONTROL'
   | 'WEB_DESIGN'
   | 'LANDING_HERO'
   | 'LANDING_POSTS'
@@ -424,6 +435,10 @@ export default function SchoolAdminDashboardPage() {
             'ACADEMIC_CURRICULUM',
             'ACADEMIC_TEACHERS',
             'ACADEMIC_ASSIGNMENTS',
+            'GRADING_SCALE',
+            'GRADING_PERIODS',
+            'GRADING_GRADEBOOK',
+            'ATTENDANCE_CONTROL',
             'WEB_DESIGN',
             'LANDING_HERO',
             'LANDING_POSTS',
@@ -1052,7 +1067,10 @@ export default function SchoolAdminDashboardPage() {
         { id: 'ACADEMIC_CURRICULUM', label: 'Malla Curricular', icon: TableProperties },
         { id: 'ACADEMIC_TEACHERS', label: 'Docentes', icon: UserCheck },
         { id: 'ACADEMIC_ASSIGNMENTS', label: 'Carga Académica', icon: ClipboardList },
-        { id: 'f5', label: 'Calificaciones 5D', icon: Award, disabled: true, disabledLabel: 'Fase 5' },
+        { id: 'GRADING_SCALE', label: 'Escala y Componentes 5D', icon: SlidersHorizontal },
+        { id: 'GRADING_PERIODS', label: 'Periodos y Ventanas ABAC', icon: CalendarClock },
+        { id: 'GRADING_GRADEBOOK', label: 'Planillas y Consolidado 5D', icon: Award },
+        { id: 'ATTENDANCE_CONTROL', label: 'Control de Asistencia', icon: CalendarCheck },
         { id: 'f6', label: 'Boletines PDF', icon: FileSpreadsheet, disabled: true, disabledLabel: 'Fase 6' },
       ],
     },
@@ -3160,6 +3178,28 @@ export default function SchoolAdminDashboardPage() {
           schoolName={schoolConfig?.officialName}
           initialTab={activeEnrollmentTab}
           singleView
+        />
+      )}
+
+      {/* FASE 5: MOTOR PARAMETRIZABLE DE CALIFICACIONES 5D Y CONTROL DE ASISTENCIA */}
+      {section === 'GRADING_SCALE' && tenantToken && (
+        <GradingScaleManager token={tenantToken} schoolName={schoolConfig?.officialName} />
+      )}
+      {section === 'GRADING_PERIODS' && tenantToken && (
+        <GradingPeriodsManager token={tenantToken} schoolName={schoolConfig?.officialName} />
+      )}
+      {section === 'GRADING_GRADEBOOK' && tenantToken && (
+        <GradebookManager
+          token={tenantToken}
+          schoolName={schoolConfig?.officialName}
+          roleMode="ADMIN"
+        />
+      )}
+      {section === 'ATTENDANCE_CONTROL' && tenantToken && (
+        <AttendanceManager
+          token={tenantToken}
+          schoolName={schoolConfig?.officialName}
+          roleMode="ADMIN"
         />
       )}
     </AccordionSidebarShell>

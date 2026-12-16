@@ -19,6 +19,8 @@ import type {
   TeacherProfileItem,
 } from '@/components/admin/academic/types';
 import { useBrand } from '@/components/branding/brand-provider';
+import { AttendanceManager } from '@/components/grading/attendance-manager';
+import { GradebookManager } from '@/components/grading/gradebook-manager';
 import {
   AccordionSidebarShell,
   type SidebarAccordionGroup,
@@ -42,7 +44,9 @@ export default function TeacherShellPage() {
   const { bootstrap } = useBrand();
   const { tenantToken, tenantUser, setTenantSession, clearTenantSession } = useAuthStore();
 
-  const [active, setActive] = useState('groups');
+  const [active, setActive] = useState<'groups' | 'grades' | 'attendance'>('groups');
+  const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(undefined);
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loadData, setLoadData] = useState<MyTeacherLoadResponse | null>(null);
 
@@ -60,6 +64,24 @@ export default function TeacherShellPage() {
     },
     [toast],
   );
+
+  const navigateFromTargetUrl = useCallback((targetUrl: string) => {
+    try {
+      const parsed = new URL(targetUrl, window.location.origin);
+      const sec = parsed.searchParams.get('section');
+      if (sec === 'grades' || sec === 'attendance' || sec === 'groups') {
+        setActive(sec);
+      }
+    } catch {
+      // Ignorar URL externa
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.search) {
+      navigateFromTargetUrl(window.location.href);
+    }
+  }, [navigateFromTargetUrl]);
 
   useEffect(() => {
     async function init() {
@@ -91,6 +113,18 @@ export default function TeacherShellPage() {
     router.push('/login');
   }
 
+  function openGradebookFor(groupId: string, subjectId: string) {
+    setSelectedGroupId(groupId);
+    setSelectedSubjectId(subjectId);
+    setActive('grades');
+  }
+
+  function openAttendanceFor(groupId: string, subjectId?: string) {
+    setSelectedGroupId(groupId);
+    setSelectedSubjectId(subjectId ?? '');
+    setActive('attendance');
+  }
+
   const groups: SidebarAccordionGroup[] = [
     {
       id: 'load',
@@ -104,8 +138,16 @@ export default function TeacherShellPage() {
           icon: Users,
           badgeCount: loadData?.assignments.length,
         },
-        { id: 'grades', label: 'Planillas 5D por Periodo', icon: Award, disabled: true, disabledLabel: 'Fase 5' },
-        { id: 'attendance', label: 'Control de Asistencia', icon: CalendarCheck, disabled: true, disabledLabel: 'Fase 5' },
+        {
+          id: 'grades',
+          label: 'Planillas 5D por Periodo',
+          icon: Award,
+        },
+        {
+          id: 'attendance',
+          label: 'Control de Asistencia',
+          icon: CalendarCheck,
+        },
       ],
     },
     {
@@ -114,7 +156,13 @@ export default function TeacherShellPage() {
       icon: ClipboardList,
       defaultOpen: true,
       items: [
-        { id: 'observer', label: 'Observador del Estudiante', icon: FileWarning, disabled: true, disabledLabel: 'Fase 7' },
+        {
+          id: 'observer',
+          label: 'Observador del Estudiante',
+          icon: FileWarning,
+          disabled: true,
+          disabledLabel: 'Fase 7',
+        },
       ],
     },
   ];
@@ -126,7 +174,8 @@ export default function TeacherShellPage() {
       brandLogoUrl={bootstrap?.schoolConfig?.logoUrl}
       groups={groups}
       activeItemId={active}
-      onSelectItem={setActive}
+      onSelectItem={(id) => setActive(id as 'groups' | 'grades' | 'attendance')}
+      onNotificationNavigate={navigateFromTargetUrl}
       headerActions={
         <>
           <Link
@@ -151,7 +200,7 @@ export default function TeacherShellPage() {
         <div className="flex justify-center py-12">
           <div className="h-8 w-8 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
         </div>
-      ) : (
+      ) : active === 'groups' ? (
         <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
@@ -175,7 +224,8 @@ export default function TeacherShellPage() {
 
           {!loadData?.hasProfile ? (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
-              Tu usuario aún no ha sido vinculado en la Planta Docente (<code>aca_docentes</code>). Solicita al Administrador o Coordinador Académico vincular tu cuenta.
+              Tu usuario aún no ha sido vinculado en la Planta Docente (<code>aca_docentes</code>).
+              Solicita al Administrador o Coordinador Académico vincular tu cuenta.
             </div>
           ) : (
             <>
@@ -184,13 +234,23 @@ export default function TeacherShellPage() {
                   <p className="font-bold text-slate-800">Dirección de Grupo asignada:</p>
                   <div className="mt-2 flex flex-wrap gap-2">
                     {loadData.homeroomGroups.map((g) => (
-                      <span
+                      <div
                         key={g.id}
-                        className="rounded-full bg-white px-3 py-1 font-semibold text-slate-800 ring-1 ring-slate-200"
+                        className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1 font-semibold text-slate-800 ring-1 ring-slate-200"
                       >
-                        {g.name} ({g.gradeLevel.name} · {g.campus.name} · {g.enrolledCount}/
-                        {g.maxCapacity} est.)
-                      </span>
+                        <span>
+                          {g.name} ({g.gradeLevel.name} · {g.campus.name} · {g.enrolledCount}/
+                          {g.maxCapacity} est.)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openAttendanceFor(g.id)}
+                          className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-800 hover:bg-blue-100"
+                        >
+                          <CalendarCheck className="h-3 w-3" />
+                          Asistencia Diaria
+                        </button>
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -238,12 +298,54 @@ export default function TeacherShellPage() {
                     render: (a) => <span className="font-mono font-bold">{a.weeklyHours} h/sem</span>,
                     exportValue: (a) => `${a.weeklyHours} h/sem`,
                   },
+                  {
+                    key: 'actions',
+                    header: 'Accesos Directos',
+                    excludeFromExport: true,
+                    render: (a) => (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openGradebookFor(a.academicGroupId, a.subjectId)}
+                          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-90"
+                          style={{ backgroundColor: 'var(--brand-primary)' }}
+                        >
+                          <Award className="h-3 w-3" />
+                          Planilla 5D
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openAttendanceFor(a.academicGroupId, a.subjectId)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <CalendarCheck className="h-3 w-3" />
+                          Asistencia
+                        </button>
+                      </div>
+                    ),
+                  },
                 ]}
               />
             </>
           )}
         </div>
-      )}
+      ) : active === 'grades' && tenantToken ? (
+        <GradebookManager
+          token={tenantToken}
+          schoolName={bootstrap?.schoolConfig?.officialName}
+          roleMode="TEACHER"
+          initialGroupId={selectedGroupId}
+          initialSubjectId={selectedSubjectId}
+        />
+      ) : active === 'attendance' && tenantToken ? (
+        <AttendanceManager
+          token={tenantToken}
+          schoolName={bootstrap?.schoolConfig?.officialName}
+          roleMode="TEACHER"
+          initialGroupId={selectedGroupId}
+          initialSubjectId={selectedSubjectId}
+        />
+      ) : null}
     </AccordionSidebarShell>
   );
 }
