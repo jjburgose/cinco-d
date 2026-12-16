@@ -1,4 +1,4 @@
-# Contratos REST Preliminares (`/api`) — CINCO D (5D)
+# Contratos REST (`/api`) — CINCO D (5D)
 
 Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en puerto `4100`), documentados automáticamente con OpenAPI/Swagger en `/api/docs` y enrutados desde **Apache 2.4** preservando la cabecera `Host`.
 
@@ -124,16 +124,33 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 
 ---
 
-## 7. Motor 5D, Asistencia, Plantillas PDF, Convivencia y SIMAT/SIMPADE
+## 7. Motor Parametrizable de Calificaciones 5D (`/api/grading`) y Asistencia (`/api/attendance`)
+
+> Protegidos por `ModuleEnabledGuard` (`ABAC-08`: `@RequireModule('grades_5d')` / `@RequireModule('attendance')`) y validación contextual `ABAC-01`, `ABAC-02`, `ABAC-03` y `ABAC-04`.
 
 | Método | Ruta | Descripción |
 | --- | --- | --- |
-| `GET` / `PUT` | `/api/grading-5d/scale-config` | Configura escala (por defecto `1.00–5.00`), niveles de Desempeño, componentes y periodos |
-| `GET` / `PUT` | `/api/grading-5d/periods/:periodId/sheet` | Planilla docente 5D (`ABAC-01`, `ABAC-02`) con cálculo automático de promedio y desempeño |
-| `PATCH` | `/api/grading-5d/period-grades/:id/override-closed` | Corrección excepcional en periodo cerrado (`grades:modify_closed` + `ABAC-03` + auditoría) |
-| `POST` / `GET` | `/api/attendance/group/:groupId` | Toma e historial de asistencia diaria o por asignatura (`ABAC-01`) |
-| `GET` / `PUT` | `/api/templates/selection` | Selecciona paquete de plantillas PDF habilitado para el colegio |
-| `POST` | `/api/documents/generate` | Genera PDF (Boletín 5D, Certificado con QR, Planilla) heredando CSS y firmas del colegio |
+| `GET` | `/api/grading/workspace` | Contexto de trabajo 5D (escala activa, periodos, grupos y carga filtrados por `ABAC-01`/`ABAC-04`) |
+| `GET` / `POST` / `PATCH` | `/api/grading/scales`, `/scales/active`, `/scales/:id`, `POST /scales/:id/activate` | Gestión y activación atómica de escalas parametrizables (`eva_escalas_5d`, por defecto `1.00–5.00`) |
+| `POST` / `PATCH` / `DELETE` | `/api/grading/performance-levels` (`/performance-levels/:id`) | Niveles de desempeño (`eva_desempenos_5d`) con validación anti-solapamiento (`409`) |
+| `POST` / `PATCH` / `DELETE` | `/api/grading/components` (`/components/:id`) | Componentes evaluativos ponderados (`eva_componentes_5d`, tope máximo 100%) |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/grading/periods`, `POST /periods/generate`, `PATCH /periods/:id/status` | Periodos académicos (`eva_periodos`), generación automática, ventanas temporales `ABAC-02` y cierre con bloqueo `ABAC-03` + recálculo anual |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/grading/indicators` (`/indicators/:id`) | Logros e indicadores de desempeño (`eva_logros`, sujetos a `ABAC-01`) |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/grading/activities` (`/activities/:id`) | Actividades evaluativas (`eva_actividades`, sujetas a `ABAC-01`, `ABAC-02` y `ABAC-03`) |
+| `GET` / `PUT` | `/api/grading/sheet`, `PUT /api/grading/activity-scores` | Planilla 5D completa por grupo/asignatura/periodo y guardado en lote (cálculo ponderado, nivelación de periodo y override auditado `ABAC-03` con `closedModifyReason` ≥ 15 caracteres en `aud_eventos`) |
+| `GET` / `POST` / `PUT` | `/api/grading/consolidated`, `POST /consolidated/:academicGroupId/recalculate`, `PUT /final-grades/recovery` | Consolidado anual definitivo con áreas (`aca_mallas_curriculares`), análisis de promoción y nivelación de fin de año (`eva_calificaciones_finales`) |
+| `GET` | `/api/attendance/workspace` | Contexto de grupos, periodos y asignaturas habilitadas para asistencia (`ABAC-01`/`ABAC-04`) |
+| `GET` / `PUT` | `/api/attendance/sheet` | Toma en lote de asistencia diaria o por asignatura (`asi_asistencias`), sincronización de `absencesCount` en `eva_calificaciones_periodo` y alertas tempranas SSE SIMPADE |
+| `GET` / `PATCH` | `/api/attendance/records`, `/records/:id`, `GET /api/attendance/summary` | Historial de asistencia, registro/edición de excusas con re-sincronización de faltas y resumen de tasas/alertas por grupo |
+
+---
+
+## 8. Contratos Previstos para Fases 6–7 (Plantillas PDF + QR, Convivencia/PIAR y SIMAT/SIMPADE)
+
+| Método | Ruta | Descripción |
+| --- | --- | --- |
+| `GET` / `PUT` | `/api/templates/selection` | Selecciona paquete de plantillas PDF habilitado para el colegio (`ten_plantillas_habilitadas` → `cfg_plantillas`) |
+| `POST` | `/api/documents/generate` | Genera PDF (Boletín 5D, Certificado con QR, Planilla) heredando CSS y firmas del colegio (`doc_archivos`, `doc_emitidos`) |
 | `CRUD` | `/api/observer/entries` | Anotaciones de convivencia Ley 1620 (cifrado AES-256-GCM en `is_confidential = true`) |
 | `CRUD` | `/api/piar-counseling/records` | Fichas PIAR/orientación 100% cifradas AES-256-GCM (`ABAC-06` + `aud_datos_sensibles`) |
 | `POST` / `GET` | `/api/simat-simpade/jobs` | Importación con pre-validación SIMAT, exportación CSV/XLSX SIMAT y alertas de deserción SIMPADE |

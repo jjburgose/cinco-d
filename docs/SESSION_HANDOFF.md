@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-16  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git:** Commits locales registrados en `main` tras el cierre de **Fase 5 de 9** (**sin `git push`** hasta autorización explícita del usuario).
+> **Estado Git:** `main` sincronizada con `origin/main` tras el cierre de **Fases 1–5 + Consola SuperAdmin SaaS** (futuros `git push` solo se ejecutan cuando el usuario lo indique explícitamente).
 
 ---
 

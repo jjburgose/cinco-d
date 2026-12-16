@@ -23,28 +23,30 @@
 
 ---
 
-## Documentación de la Fase 1 (Arquitectura y Modelado)
+## Documentación del Proyecto
 
 | Entregable | Descripción | Documento |
 | --- | --- | --- |
+| **Plan de Acción por Fases** | Estado real de avance por fase (Fases 1–9), entregables completados y hoja de ruta vigente | [phase-action-plan.md](docs/architecture/phase-action-plan.md) |
+| **Handoff de Sesión** | Resumen técnico detallado del estado actual, pruebas verificadas y siguiente paso exacto | [SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md) |
 | **Estructura del Monorepo y Proxy Apache** | Árbol completo de directorios (`pnpm` + `Turborepo`), arquitectura modular y flujo de enrutamiento con Apache 2.4 | [monorepo-structure.md](docs/architecture/monorepo-structure.md) |
 | **Esquema Prisma Maestro (`db_cincod`)** | Tenants, SuperAdmins, módulos globales, paquetes de plantillas, historial de migraciones y auditoría (prefijos `adm_`, `ten_`, `mod_`, `tpl_`, `mig_`, `aud_`) | [master/schema.prisma](apps/backend/prisma/master/schema.prisma) |
-| **Esquema Prisma Plantilla Colegio (`db_cincod_template`)** | Configuración White-Label, registro configurable, landing modular, usuarios/RBAC, estructura SIMAT/SIMPADE, motor 5D, convivencia/PIAR cifrado, plantillas PDF y auditoría (prefijos `cfg_`, `web_`, `seg_`, `aca_`, `est_`, `eva_`, `asi_`, `cnv_`, `doc_`, `syn_`, `fin_`, `aud_`) | [tenant/schema.prisma](apps/backend/prisma/tenant/schema.prisma) |
+| **Esquema Prisma Plantilla Colegio (`db_cincod_template`)** | Configuración White-Label, registro configurable, landing modular, usuarios/RBAC, estructura SIMAT/SIMPADE, motor 5D, convivencia/PIAR cifrado, plantillas PDF y auditoría (prefijos `cfg_`, `web_`, `seg_`, `aca_`, `est_`, `eva_`, `asi_`, `cnv_`, `doc_`, `syn_`, `fin_`, `not_`, `aud_`) | [tenant/schema.prisma](apps/backend/prisma/tenant/schema.prisma) |
 | **Diseño Entidad-Relación (ER) y Cifrado** | Diagramas ER (Mermaid), convenciones MariaDB 11, envelope encryption AES-256-GCM y mapeo SIMAT/SIMPADE | [er-design.md](docs/database/er-design.md) |
 | **Matriz RBAC y Políticas ABAC** | Separación SuperAdmin vs. SchoolAdmin, catálogo `modulo:accion` y las 9 políticas ABAC escolares | [rbac-abac-matrix.md](docs/architecture/rbac-abac-matrix.md) |
-| **Estándares de UI/UX** | Menú vertical izquierdo tipo acordeón, formularios por pestañas, validaciones por campo, alertas top-right e iconografía obligatoria | [ui-ux-standards.md](docs/architecture/ui-ux-standards.md) |
-| **Contratos REST Preliminares** | Especificación de endpoints `/api`, sobres estándar de respuesta/error y flujos de autenticación | [rest-contracts.md](docs/api/rest-contracts.md) |
+| **Estándares de UI/UX** | Menú vertical izquierdo tipo acordeón, formularios por pestañas, validaciones por campo, alertas SSE, `DataTable` con imprimir/Excel e iconografía obligatoria | [ui-ux-standards.md](docs/architecture/ui-ux-standards.md) |
+| **Contratos REST (`/api`)** | Especificación de endpoints `/api`, sobres estándar de respuesta/error y flujos de autenticación | [rest-contracts.md](docs/api/rest-contracts.md) |
 
 ---
 
-## Plan de Ejecución por Fases
+## Plan de Ejecución por Fases (Progreso global: ~64% — Fase 5 de 9 completada)
 
-- [x] **Fase 1:** Arquitectura, estructura del monorepo, diseño ER + `schema.prisma` (`db_cincod` y `db_cincod_template` con prefijos funcionales de 3 letras), matriz RBAC/ABAC y contratos REST preliminares.
+- [x] **Fase 1:** Arquitectura, estructura del monorepo, diseño ER + `schema.prisma` (`db_cincod` y `db_cincod_template` con prefijos funcionales de 3 letras), matriz RBAC/ABAC y contratos REST.
 - [x] **Fase 2:** Setup del monorepo (`pnpm` + `Turborepo`), Docker Compose, Apache 2.4 Reverse Proxy wildcard (`ProxyPreserveHost On`), Prisma Dual (`db_cincod` + `TenantPrismaManager` LRU), NestJS core (`:4100`), Next.js App Router shell (`:3100`) y scripts CLI (`db:seed:master`, `tenant:provision`, `tenant:migrate:all`).
-- [x] **Fase 3:** Autenticación dual (correo+contraseña Argon2id y correo+OTP), registro público configurable (`MANUAL_REVIEW` / `EMAIL_OTP_AUTO`), rotación JWT/Refresh con detección de reuso (`family_id`), paneles SuperAdmin y Administrador del Colegio, White-Label CSS (`--brand-*`), storage aislado con magic bytes y gestor de página inicial modular + PQRS.
-- [ ] **Fase 4:** Estructura académica (años, sedes, jornadas, grados/CLEI, grupos con `FOR UPDATE`) y ficha integral de matrícula (SIMAT/SIMPADE).
-- [ ] **Fase 5:** Motor parametrizable de calificaciones 5D, planillas docentes con ABAC, nivelaciones y asistencia.
-- [ ] **Fase 6:** Motor HTML/CSS → PDF con paquetes de plantillas (Boletines, Certificados con QR y Planillas).
+- [x] **Fase 3:** Autenticación dual (correo+contraseña Argon2id y correo+OTP), registro público configurable (`MANUAL_REVIEW` / `EMAIL_OTP_AUTO`), rotación JWT/Refresh con detección de reuso (`family_id`), White-Label CSS (`--brand-*`), storage aislado con magic bytes, portal público modular + PQRS, alertas SSE (`not_notificaciones`), `DataTable` con imprimir/Excel, sedes (`aca_sedes`) y **Plano de Control SuperAdmin SaaS completo** (sincronización en vivo `ten_modulos_habilitados → cfg_modulos`, suscripciones, plantillas, salud técnica BD, migraciones en bucle y auditoría maestra).
+- [x] **Fase 4:** Estructura académica (años lectivos, jornadas, grados/CLEI, grupos con bloqueo pesimista `SELECT ... FOR UPDATE`, áreas, asignaturas, malla curricular clonable, planta y carga docente con `ABAC-01`), ficha integral SIMAT/Decreto 1421, acudientes, traslados atómicos, retiros SIMPADE, perfil preventivo cifrado AES-256-GCM (`aud_datos_sensibles`) y Dashboard ejecutivo `/admin`.
+- [x] **Fase 5:** Motor parametrizable de calificaciones 5D (`eva_escalas_5d`, `eva_desempenos_5d`, `eva_componentes_5d`, `eva_periodos` con ventanas temporales `ABAC-02` y bloqueo `ABAC-03`, `eva_logros`, `eva_actividades`, planillas docentes `/docente` y `/admin`, nivelaciones de periodo y fin de año, consolidado anual con promoción por áreas) y control de asistencia (`asi_asistencias`) con sincronización de faltas y alertas SSE SIMPADE.
+- [ ] **Fase 6:** Motor HTML/CSS → PDF con paquetes de plantillas (Boletines, Certificados con QR y verificación pública `/api/public/verify-document/:code`, y Planillas).
 - [ ] **Fase 7:** Convivencia (observador) y PIAR cifrados con AES-256-GCM, interoperabilidad CSV/XLSX SIMAT/SIMPADE, alertas de deserción y portal de familias.
 - [ ] **Fase 8:** Finanzas (`DECIMAL(14,2)`), generador de horarios, admisiones en línea y analítica.
 - [ ] **Fase 9:** Pruebas de aislamiento, concurrencia y seguridad, endurecimiento Apache/TLS, CI/CD y backups cifrados.
