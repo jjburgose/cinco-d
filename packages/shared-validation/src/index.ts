@@ -1,12 +1,16 @@
 import { z } from 'zod';
 import {
+  ACADEMIC_PERIOD_STATUSES,
+  ATTENDANCE_STATUSES,
   BIOLOGICAL_SEX_VALUES,
   DOCUMENT_TYPES,
   EDUCATION_LEVELS,
   ENROLLMENT_STATUSES,
+  GRADING_MODEL_TYPES,
   GUARDIAN_RELATIONSHIPS,
   MEDIA_CHARACTERS,
   NORMATIVE_PRESETS,
+  ROUNDING_MODES,
   SELF_REGISTER_ALLOWED_ROLES,
   SIMAT_EDUCATION_MODES,
 } from '@cincod/shared-types';
@@ -600,4 +604,317 @@ export type WithdrawalCauseCreateInput = z.infer<typeof withdrawalCauseCreateSch
 
 export const withdrawalCauseUpdateSchema = withdrawalCauseCreateSchema.partial();
 export type WithdrawalCauseUpdateInput = z.infer<typeof withdrawalCauseUpdateSchema>;
+
+// =============================================================================
+// FASE 5: MOTOR PARAMETRIZABLE DE CALIFICACIONES "5D" Y ASISTENCIA
+// =============================================================================
+
+const dateTimeStringSchema = z
+  .string()
+  .trim()
+  .min(8, 'Debe ingresar una fecha/hora válida')
+  .refine((val) => !Number.isNaN(Date.parse(val)), 'Fecha u hora inválida');
+
+// 1. Escala 5D (eva_escalas_5d)
+const gradingScaleBaseSchema = z.object({
+  name: z.string().trim().min(3, 'El nombre de la escala debe tener al menos 3 caracteres').max(120),
+  minScore: z.coerce.number().min(0, 'La nota mínima no puede ser negativa').max(1000),
+  maxScore: z.coerce.number().min(0.1, 'La nota máxima debe ser mayor a 0').max(1000),
+  passingScore: z.coerce.number().min(0).max(1000),
+  decimalPlaces: z.coerce.number().int('Los decimales deben ser un número entero').min(0).max(2).default(2),
+  roundingMode: z.enum(ROUNDING_MODES).default('HALF_UP'),
+  evaluationModel: z.enum(GRADING_MODEL_TYPES).default('WEIGHTED_COMPONENTS'),
+  periodsCount: z.coerce.number().int().min(1, 'Mínimo 1 periodo').max(6, 'Máximo 6 periodos').default(4),
+  enablePeriodRecovery: z.boolean().optional().default(true),
+  enableYearEndRecovery: z.boolean().optional().default(true),
+  maxFailedAreasToPromote: z.coerce.number().int().min(0).max(15).default(2),
+  isActive: z.boolean().optional().default(true),
+});
+
+export const gradingScaleCreateSchema = gradingScaleBaseSchema
+  .refine((d) => d.maxScore > d.minScore, {
+    message: 'La nota máxima debe ser mayor que la nota mínima',
+    path: ['maxScore'],
+  })
+  .refine((d) => d.passingScore >= d.minScore && d.passingScore <= d.maxScore, {
+    message: 'La nota aprobatoria debe estar dentro del rango [mínima, máxima]',
+    path: ['passingScore'],
+  });
+export type GradingScaleCreateInput = z.infer<typeof gradingScaleCreateSchema>;
+
+export const gradingScaleUpdateSchema = gradingScaleBaseSchema.partial().superRefine((d, ctx) => {
+  if (d.minScore !== undefined && d.maxScore !== undefined && d.maxScore <= d.minScore) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'La nota máxima debe ser mayor que la nota mínima',
+      path: ['maxScore'],
+    });
+  }
+  if (
+    d.passingScore !== undefined &&
+    ((d.minScore !== undefined && d.passingScore < d.minScore) ||
+      (d.maxScore !== undefined && d.passingScore > d.maxScore))
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'La nota aprobatoria debe estar dentro del rango de la escala',
+      path: ['passingScore'],
+    });
+  }
+});
+export type GradingScaleUpdateInput = z.infer<typeof gradingScaleUpdateSchema>;
+
+// 2. Niveles de desempeño (eva_desempenos_5d)
+const performanceLevelBaseSchema = z.object({
+  scaleConfigId: z.string().uuid('Debe seleccionar una escala 5D válida'),
+  code: upperCodeSchema,
+  label: z.string().trim().min(2, 'La etiqueta debe tener al menos 2 caracteres').max(80),
+  minScore: z.coerce.number().min(0).max(1000),
+  maxScore: z.coerce.number().min(0).max(1000),
+  isPassing: z.boolean(),
+  badgeColorHex: hexColorSchema.default('#1E3A8A'),
+  sortOrder: z.coerce.number().int().min(0).max(99).default(0),
+});
+
+export const performanceLevelCreateSchema = performanceLevelBaseSchema.refine(
+  (d) => d.maxScore >= d.minScore,
+  {
+    message: 'La nota máxima del nivel debe ser mayor o igual a la mínima',
+    path: ['maxScore'],
+  },
+);
+export type PerformanceLevelCreateInput = z.infer<typeof performanceLevelCreateSchema>;
+
+export const performanceLevelUpdateSchema = performanceLevelBaseSchema
+  .omit({ scaleConfigId: true })
+  .partial()
+  .refine(
+    (d) => {
+      if (d.minScore !== undefined && d.maxScore !== undefined) {
+        return d.maxScore >= d.minScore;
+      }
+      return true;
+    },
+    {
+      message: 'La nota máxima del nivel debe ser mayor o igual a la mínima',
+      path: ['maxScore'],
+    },
+  );
+export type PerformanceLevelUpdateInput = z.infer<typeof performanceLevelUpdateSchema>;
+
+// 3. Componentes de evaluación 5D (eva_componentes_5d)
+export const evaluationComponentCreateSchema = z.object({
+  scaleConfigId: z.string().uuid('Debe seleccionar una escala 5D válida'),
+  code: upperCodeSchema,
+  name: z.string().trim().min(2, 'El nombre del componente debe tener al menos 2 caracteres').max(100),
+  weightPct: z.coerce
+    .number()
+    .min(0.01, 'El porcentaje debe ser mayor a 0%')
+    .max(100, 'El porcentaje no puede superar 100%'),
+  sortOrder: z.coerce.number().int().min(0).max(99).default(0),
+});
+export type EvaluationComponentCreateInput = z.infer<typeof evaluationComponentCreateSchema>;
+
+export const evaluationComponentUpdateSchema = evaluationComponentCreateSchema
+  .omit({ scaleConfigId: true })
+  .partial();
+export type EvaluationComponentUpdateInput = z.infer<typeof evaluationComponentUpdateSchema>;
+
+// 4. Periodos académicos con ventanas ABAC-02/ABAC-03 (eva_periodos)
+const academicPeriodBaseSchema = z.object({
+  academicYearId: z.string().uuid('Debe seleccionar un año lectivo válido'),
+  periodNumber: z.coerce.number().int('El número de periodo debe ser entero').min(1).max(12),
+  name: z.string().trim().min(2, 'El nombre del periodo es obligatorio').max(80),
+  weightPct: z.coerce
+    .number()
+    .min(0.01, 'El peso del periodo debe ser mayor a 0%')
+    .max(100, 'El peso del periodo no puede superar 100%'),
+  startsAt: dateTimeStringSchema,
+  endsAt: dateTimeStringSchema,
+  gradeEntryOpensAt: dateTimeStringSchema,
+  gradeEntryClosesAt: dateTimeStringSchema,
+  status: z.enum(ACADEMIC_PERIOD_STATUSES).optional().default('UPCOMING'),
+});
+
+export const academicPeriodCreateSchema = academicPeriodBaseSchema
+  .refine((d) => Date.parse(d.endsAt) > Date.parse(d.startsAt), {
+    message: 'La fecha de cierre del periodo debe ser posterior al inicio',
+    path: ['endsAt'],
+  })
+  .refine((d) => Date.parse(d.gradeEntryClosesAt) > Date.parse(d.gradeEntryOpensAt), {
+    message: 'El cierre de ventana de digitación debe ser posterior a la apertura',
+    path: ['gradeEntryClosesAt'],
+  });
+export type AcademicPeriodCreateInput = z.infer<typeof academicPeriodCreateSchema>;
+
+export const academicPeriodUpdateSchema = academicPeriodBaseSchema
+  .omit({ academicYearId: true })
+  .partial()
+  .superRefine((d, ctx) => {
+    if (d.startsAt && d.endsAt && Date.parse(d.endsAt) <= Date.parse(d.startsAt)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'La fecha de cierre del periodo debe ser posterior al inicio',
+        path: ['endsAt'],
+      });
+    }
+    if (
+      d.gradeEntryOpensAt &&
+      d.gradeEntryClosesAt &&
+      Date.parse(d.gradeEntryClosesAt) <= Date.parse(d.gradeEntryOpensAt)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'El cierre de ventana de digitación debe ser posterior a la apertura',
+        path: ['gradeEntryClosesAt'],
+      });
+    }
+  });
+export type AcademicPeriodUpdateInput = z.infer<typeof academicPeriodUpdateSchema>;
+
+export const academicPeriodGenerateSchema = z.object({
+  academicYearId: z.string().uuid('Debe seleccionar un año lectivo válido'),
+  periodsCount: z.coerce.number().int().min(1).max(6).optional(),
+  openFirstPeriod: z.boolean().optional().default(true),
+});
+export type AcademicPeriodGenerateInput = z.infer<typeof academicPeriodGenerateSchema>;
+
+export const academicPeriodStatusChangeSchema = z.object({
+  status: z.enum(ACADEMIC_PERIOD_STATUSES),
+  gradeEntryOpensAt: dateTimeStringSchema.optional(),
+  gradeEntryClosesAt: dateTimeStringSchema.optional(),
+  reason: z.string().trim().max(500).optional(),
+});
+export type AcademicPeriodStatusChangeInput = z.infer<typeof academicPeriodStatusChangeSchema>;
+
+// 5. Logros e indicadores (eva_logros)
+export const achievementIndicatorCreateSchema = z.object({
+  academicPeriodId: z.string().uuid('Debe seleccionar un periodo académico válido'),
+  subjectId: z.string().uuid('Debe seleccionar una asignatura válida'),
+  code: upperCodeSchema,
+  description: z
+    .string()
+    .trim()
+    .min(5, 'La descripción del logro debe tener al menos 5 caracteres')
+    .max(2000),
+});
+export type AchievementIndicatorCreateInput = z.infer<typeof achievementIndicatorCreateSchema>;
+
+export const achievementIndicatorUpdateSchema = z.object({
+  code: upperCodeSchema.optional(),
+  description: z
+    .string()
+    .trim()
+    .min(5, 'La descripción del logro debe tener al menos 5 caracteres')
+    .max(2000)
+    .optional(),
+});
+export type AchievementIndicatorUpdateInput = z.infer<typeof achievementIndicatorUpdateSchema>;
+
+// 6. Actividades evaluativas (eva_actividades)
+export const gradeActivityCreateSchema = z.object({
+  teacherAssignmentId: z.string().uuid('Debe seleccionar una asignación académica válida'),
+  academicPeriodId: z.string().uuid('Debe seleccionar un periodo académico válido'),
+  evaluationComponentId: z.string().uuid('Componente de evaluación inválido').nullable().optional(),
+  title: z.string().trim().min(2, 'El título de la actividad debe tener al menos 2 caracteres').max(160),
+  description: z.string().trim().max(2000).nullable().optional(),
+  weightPct: z.coerce
+    .number()
+    .min(0.01, 'El peso debe ser mayor a 0%')
+    .max(100, 'El peso no puede superar 100%')
+    .default(100),
+  dueDate: dateStringSchema.nullable().optional(),
+  closedModifyReason: z.string().trim().max(1000).optional(),
+});
+export type GradeActivityCreateInput = z.infer<typeof gradeActivityCreateSchema>;
+
+export const gradeActivityUpdateSchema = z.object({
+  evaluationComponentId: z.string().uuid('Componente de evaluación inválido').nullable().optional(),
+  title: z.string().trim().min(2, 'El título de la actividad debe tener al menos 2 caracteres').max(160).optional(),
+  description: z.string().trim().max(2000).nullable().optional(),
+  weightPct: z.coerce.number().min(0.01).max(100).optional(),
+  dueDate: dateStringSchema.nullable().optional(),
+  closedModifyReason: z.string().trim().max(1000).optional(),
+});
+export type GradeActivityUpdateInput = z.infer<typeof gradeActivityUpdateSchema>;
+
+// 7. Notas de actividades (eva_notas_actividades) y Calificaciones de periodo (eva_calificaciones_periodo)
+export const activityScoresBatchSchema = z.object({
+  activityId: z.string().uuid('Actividad inválida'),
+  closedModifyReason: z.string().trim().max(1000).optional(),
+  scores: z
+    .array(
+      z.object({
+        enrollmentId: z.string().uuid('Matrícula inválida'),
+        score: z.coerce.number().min(0).max(1000),
+        observations: z.string().trim().max(255).nullable().optional(),
+      }),
+    )
+    .min(1, 'Debe enviar al menos una calificación'),
+});
+export type ActivityScoresBatchInput = z.infer<typeof activityScoresBatchSchema>;
+
+export const periodGradesBatchSchema = z.object({
+  academicGroupId: z.string().uuid('Debe seleccionar un grupo válido'),
+  subjectId: z.string().uuid('Debe seleccionar una asignatura válida'),
+  academicPeriodId: z.string().uuid('Debe seleccionar un periodo válido'),
+  teacherAssignmentId: z.string().uuid().optional(),
+  closedModifyReason: z.string().trim().max(1000).optional(),
+  entries: z
+    .array(
+      z.object({
+        enrollmentId: z.string().uuid('Matrícula inválida'),
+        numericScore: z.coerce.number().min(0).max(1000).optional(),
+        recoveryScore: z.coerce.number().min(0).max(1000).nullable().optional(),
+        absencesCount: z.coerce.number().int().min(0).max(365).optional(),
+        teacherComments: z.string().trim().max(2000).nullable().optional(),
+        activityScores: z
+          .array(
+            z.object({
+              activityId: z.string().uuid('Actividad inválida'),
+              score: z.coerce.number().min(0).max(1000).nullable(),
+              observations: z.string().trim().max(255).nullable().optional(),
+            }),
+          )
+          .optional(),
+      }),
+    )
+    .min(1, 'Debe enviar al menos un estudiante en la planilla'),
+});
+export type PeriodGradesBatchInput = z.infer<typeof periodGradesBatchSchema>;
+
+export const yearEndRecoveryUpsertSchema = z.object({
+  enrollmentId: z.string().uuid('Matrícula inválida'),
+  subjectId: z.string().uuid('Asignatura inválida'),
+  academicYearId: z.string().uuid('Año lectivo inválido'),
+  yearEndRecovery: z.coerce.number().min(0).max(1000).nullable(),
+  reason: z.string().trim().max(1000).optional(),
+});
+export type YearEndRecoveryUpsertInput = z.infer<typeof yearEndRecoveryUpsertSchema>;
+
+// 8. Control de Asistencia (asi_asistencias)
+export const attendanceBatchUpsertSchema = z.object({
+  academicGroupId: z.string().uuid('Debe seleccionar un grupo válido'),
+  academicPeriodId: z.string().uuid('Debe seleccionar un periodo académico válido'),
+  subjectId: z.string().uuid('Asignatura inválida').nullable().optional(),
+  attendanceDate: dateStringSchema,
+  records: z
+    .array(
+      z.object({
+        enrollmentId: z.string().uuid('Matrícula inválida'),
+        status: z.enum(ATTENDANCE_STATUSES),
+        excuseNote: z.string().trim().max(500).nullable().optional(),
+        excuseFileId: z.string().uuid().nullable().optional(),
+      }),
+    )
+    .min(1, 'Debe incluir al menos un estudiante en el registro de asistencia'),
+});
+export type AttendanceBatchUpsertInput = z.infer<typeof attendanceBatchUpsertSchema>;
+
+export const attendanceExcuseUpdateSchema = z.object({
+  status: z.enum(ATTENDANCE_STATUSES),
+  excuseNote: z.string().trim().max(500).nullable().optional(),
+  excuseFileId: z.string().uuid().nullable().optional(),
+});
+export type AttendanceExcuseUpdateInput = z.infer<typeof attendanceExcuseUpdateSchema>;
 

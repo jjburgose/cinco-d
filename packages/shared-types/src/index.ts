@@ -109,6 +109,22 @@ export const GUARDIAN_RELATIONSHIPS = [
 ] as const;
 export type GuardianRelationshipCode = (typeof GUARDIAN_RELATIONSHIPS)[number];
 
+export const GRADING_MODEL_TYPES = [
+  'DIRECT_PERIOD_GRADE',
+  'WEIGHTED_COMPONENTS',
+  'ACHIEVEMENT_INDICATORS',
+] as const;
+export type GradingModelTypeCode = (typeof GRADING_MODEL_TYPES)[number];
+
+export const ROUNDING_MODES = ['HALF_UP', 'TRUNCATE', 'CEIL'] as const;
+export type RoundingModeCode = (typeof ROUNDING_MODES)[number];
+
+export const ACADEMIC_PERIOD_STATUSES = ['UPCOMING', 'OPEN', 'CLOSED'] as const;
+export type AcademicPeriodStatusCode = (typeof ACADEMIC_PERIOD_STATUSES)[number];
+
+export const ATTENDANCE_STATUSES = ['PRESENT', 'ABSENT', 'LATE', 'EXCUSED'] as const;
+export type AttendanceStatusCode = (typeof ATTENDANCE_STATUSES)[number];
+
 export const PERMISSION_CODES = [
   'school_config:read',
   'school_config:update',
