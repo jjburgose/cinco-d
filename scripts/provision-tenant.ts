@@ -2,17 +2,14 @@ import 'dotenv/config';
 import { execSync } from 'child_process';
 import mysql from 'mysql2/promise';
 import * as path from 'path';
-import {
-  LANDING_MODULE_KEYS,
-  PERMISSION_CODES,
-  SCHOOL_ROLE_CODES,
-} from '@cincod/shared-types';
+import { LANDING_MODULE_KEYS } from '@cincod/shared-types';
 import { provisionTenantSchema } from '@cincod/shared-validation';
 import { PrismaClient as MasterPrismaClient } from '../apps/backend/node_modules/@prisma/client-master';
 import { PrismaClient as TenantPrismaClient } from '../apps/backend/node_modules/@prisma/client-tenant';
 import { COLOMBIA_MEN_PRESET } from '../apps/backend/prisma/tenant/presets/colombia-men.preset';
 import { GENERIC_LATAM_PRESET } from '../apps/backend/prisma/tenant/presets/generic-latam.preset';
 import { encryptCompactSecret } from './lib/crypto-helper';
+import { syncTenantDefaultRbac } from './lib/default-rbac';
 
 function parseCliArgs(argv: string[]): Record<string, string> {
   const parsed: Record<string, string> = {};
@@ -28,20 +25,6 @@ function parseCliArgs(argv: string[]): Record<string, string> {
   }
   return parsed;
 }
-
-const ROLE_LABELS: Record<string, string> = {
-  SCHOOL_ADMIN: 'Administrador del Colegio',
-  RECTOR: 'Rector(a)',
-  ACADEMIC_COORDINATOR: 'Coordinador Académico',
-  DISCIPLINE_COORDINATOR: 'Coordinador de Convivencia',
-  TEACHER: 'Docente',
-  SECRETARY: 'Secretaría Académica',
-  COUNSELOR: 'Orientación y Psicología (PIAR)',
-  FINANCE_MANAGER: 'Gestión Financiera',
-  STUDENT: 'Estudiante',
-  GUARDIAN: 'Acudiente / Padre de Familia',
-  ASPIRANT: 'Aspirante',
-};
 
 const LANDING_TITLES: Record<string, string> = {
   HERO: 'Portada Institucional',
@@ -279,143 +262,8 @@ async function main(): Promise<void> {
     }
 
     // 5.5 Roles y permisos RBAC base (seg_roles, seg_permisos, seg_rol_permisos)
-    const roleMap = new Map<string, string>();
-    for (const code of SCHOOL_ROLE_CODES) {
-      const role = await tenantPrisma.role.upsert({
-        where: { code },
-        update: { name: ROLE_LABELS[code] || code },
-        create: { code, name: ROLE_LABELS[code] || code, isSystem: true },
-      });
-      roleMap.set(code, role.id);
-    }
-
+    const roleMap = await syncTenantDefaultRbac(tenantPrisma);
     const adminRoleId = roleMap.get('SCHOOL_ADMIN')!;
-    const permIdByCode = new Map<string, string>();
-    for (const permCode of PERMISSION_CODES) {
-      const [moduleCode, action] = permCode.split(':');
-      const perm = await tenantPrisma.permission.upsert({
-        where: { code: permCode },
-        update: {},
-        create: { code: permCode, moduleCode, action },
-      });
-      permIdByCode.set(permCode, perm.id);
-      await tenantPrisma.rolePermission.upsert({
-        where: { roleId_permissionId: { roleId: adminRoleId, permissionId: perm.id } },
-        update: {},
-        create: { roleId: adminRoleId, permissionId: perm.id },
-      });
-    }
-
-    // Permisos RBAC predeterminados para roles escolares (Matriz RBAC oficial)
-    const defaultRolePermissions: Record<string, string[]> = {
-      RECTOR: [
-        'school_config:read',
-        'landing:manage',
-        'landing:publish',
-        'pqrs:read',
-        'pqrs:respond',
-        'users:read',
-        'academic:read',
-        'students:read',
-        'enrollments:read',
-        'grades:read',
-        'attendance:read',
-        'simpade:read',
-        'audit:read',
-      ],
-      ACADEMIC_COORDINATOR: [
-        'landing:manage',
-        'landing:publish',
-        'pqrs:read',
-        'pqrs:respond',
-        'academic:read',
-        'academic:manage',
-        'teacher_load:manage',
-        'students:read',
-        'students:write',
-        'enrollments:read',
-        'enrollments:manage',
-        'enrollments:withdraw',
-        'grading_config:manage',
-        'periods:manage',
-        'grades:read',
-        'grades:write',
-        'grades:modify_closed',
-        'grades:publish',
-        'attendance:read',
-        'attendance:write',
-        'observer:read',
-        'observer:write',
-        'piar:read',
-        'simat:import',
-        'simat:export',
-        'simpade:read',
-        'simpade:export',
-        'documents:generate',
-      ],
-      SECRETARY: [
-        'landing:manage',
-        'landing:publish',
-        'pqrs:read',
-        'pqrs:respond',
-        'users:approve_registration',
-        'academic:read',
-        'students:read',
-        'students:write',
-        'enrollments:read',
-        'enrollments:manage',
-        'enrollments:withdraw',
-        'grades:read',
-        'attendance:read',
-        'simat:import',
-        'simat:export',
-        'simpade:read',
-        'simpade:export',
-        'documents:generate',
-      ],
-      TEACHER: [
-        'academic:read',
-        'students:read',
-        'enrollments:read',
-        'grades:read',
-        'grades:write',
-        'attendance:read',
-        'attendance:write',
-        'observer:read',
-        'observer:write',
-        'piar:read',
-        'documents:generate',
-      ],
-      COUNSELOR: [
-        'academic:read',
-        'students:read',
-        'enrollments:read',
-        'attendance:read',
-        'observer:read',
-        'observer:write',
-        'observer:read_confidential',
-        'piar:read',
-        'piar:write',
-        'counseling:read',
-        'counseling:write',
-        'simpade:read',
-        'simpade:export',
-      ],
-    };
-
-    for (const [roleCode, perms] of Object.entries(defaultRolePermissions)) {
-      const rId = roleMap.get(roleCode);
-      if (!rId) continue;
-      for (const pCode of perms) {
-        const pId = permIdByCode.get(pCode);
-        if (!pId) continue;
-        await tenantPrisma.rolePermission.upsert({
-          where: { roleId_permissionId: { roleId: rId, permissionId: pId } },
-          update: {},
-          create: { roleId: rId, permissionId: pId },
-        });
-      }
-    }
 
     // 5.6 Usuario SCHOOL_ADMIN inicial (acceso por email; contraseña configurable por OTP setup)
     const adminUser = await tenantPrisma.user.upsert({
@@ -456,11 +304,11 @@ async function main(): Promise<void> {
       }
     }
 
-    // 5.8 Precarga del preset normativo (Sede Principal, Año Lectivo vigente, Escala 5D, Jornadas, Grados/CLEI, Áreas y Causas SIMPADE)
-    const existingYear = await tenantPrisma.academicYear.findFirst({ where: { deletedAt: null } });
-    if (!existingYear) {
+    // 5.8 Precarga del preset normativo (Sede Principal, Año Lectivo vigente, Periodos iniciales, Escala 5D, Jornadas, Grados/CLEI, Áreas y Causas SIMPADE)
+    let activeYear = await tenantPrisma.academicYear.findFirst({ where: { deletedAt: null } });
+    if (!activeYear) {
       const currentYearNum = new Date().getFullYear();
-      await tenantPrisma.academicYear.create({
+      activeYear = await tenantPrisma.academicYear.create({
         data: {
           yearCode: currentYearNum,
           name: `Año Lectivo ${currentYearNum}`,
@@ -470,6 +318,48 @@ async function main(): Promise<void> {
           isClosed: false,
         },
       });
+    }
+
+    const existingPeriodsCount = await tenantPrisma.academicPeriod.count({
+      where: { academicYearId: activeYear.id },
+    });
+    if (existingPeriodsCount === 0) {
+      const pCount = preset.gradingScale.periodsCount || 4;
+      const totalMs = Math.max(
+        1000 * 60 * 60 * 24 * pCount,
+        activeYear.endsAt.getTime() - activeYear.startsAt.getTime(),
+      );
+      const sliceMs = Math.floor(totalMs / pCount);
+      const baseWeight = Math.floor((100 / pCount) * 100) / 100;
+      const now = new Date();
+      for (let i = 0; i < pCount; i += 1) {
+        const startsAt = new Date(activeYear.startsAt.getTime() + sliceMs * i);
+        const endsAt =
+          i === pCount - 1
+            ? new Date(activeYear.endsAt.getTime())
+            : new Date(activeYear.startsAt.getTime() + sliceMs * (i + 1) - 1000);
+        const weightPct =
+          i === pCount - 1 ? Number((100 - baseWeight * (pCount - 1)).toFixed(2)) : baseWeight;
+        let opensAt = new Date(startsAt.getTime());
+        let closesAt = new Date(endsAt.getTime());
+        if (i === 0) {
+          if (now < opensAt) opensAt = new Date(now.getTime() - 60 * 60 * 1000);
+          if (now > closesAt) closesAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+        }
+        await tenantPrisma.academicPeriod.create({
+          data: {
+            academicYearId: activeYear.id,
+            periodNumber: i + 1,
+            name: `Periodo ${i + 1}`,
+            weightPct,
+            startsAt,
+            endsAt,
+            gradeEntryOpensAt: opensAt,
+            gradeEntryClosesAt: closesAt,
+            status: i === 0 ? 'OPEN' : 'UPCOMING',
+          },
+        });
+      }
     }
 
     const existingMainCampus = await tenantPrisma.campus.findFirst({ where: { deletedAt: null } });

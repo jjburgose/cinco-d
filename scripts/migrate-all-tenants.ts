@@ -3,7 +3,9 @@ import { execSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { PrismaClient as MasterPrismaClient } from '../apps/backend/node_modules/@prisma/client-master';
+import { PrismaClient as TenantPrismaClient } from '../apps/backend/node_modules/@prisma/client-tenant';
 import { decryptCompactSecret } from './lib/crypto-helper';
+import { syncTenantDefaultRbac } from './lib/default-rbac';
 
 async function main(): Promise<void> {
   const masterPrisma = new MasterPrismaClient();
@@ -55,6 +57,16 @@ async function main(): Promise<void> {
           stdio: 'pipe',
           env: { ...process.env, TENANT_DATABASE_URL: tenantUrl },
         });
+
+        // Sincronizar permisos RBAC oficiales (idempotente) en colegios existentes
+        const tenantPrisma = new TenantPrismaClient({
+          datasources: { db: { url: tenantUrl } },
+        });
+        try {
+          await syncTenantDefaultRbac(tenantPrisma);
+        } finally {
+          await tenantPrisma.$disconnect();
+        }
 
         const durationMs = Date.now() - started;
         successCount += 1;

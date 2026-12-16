@@ -8,6 +8,8 @@ import { CoreModule } from './core/core.module';
 import { TenantResolutionMiddleware } from './core/tenancy/tenant-resolution.middleware';
 import { AcademicController } from './modules/academic/academic.controller';
 import { AcademicService } from './modules/academic/academic.service';
+import { AttendanceController } from './modules/attendance/attendance.controller';
+import { AttendanceService } from './modules/attendance/attendance.service';
 import { SuperAdminAuthController } from './modules/auth/superadmin-auth.controller';
 import { SuperAdminAuthService } from './modules/auth/superadmin-auth.service';
 import { TenantAuthController } from './modules/auth/tenant-auth.controller';
@@ -16,6 +18,8 @@ import { EnrollmentsController } from './modules/enrollments/enrollments.control
 import { EnrollmentsService } from './modules/enrollments/enrollments.service';
 import { GuardiansController } from './modules/enrollments/guardians.controller';
 import { StudentsController } from './modules/enrollments/students.controller';
+import { Grading5dController } from './modules/grading-5d/grading-5d.controller';
+import { Grading5dService } from './modules/grading-5d/grading-5d.service';
 import { LandingAdminController } from './modules/landing/landing-admin.controller';
 import { PublicPortalController } from './modules/landing/public-portal.controller';
 import { NotificationsController } from './modules/notifications/notifications.controller';
@@ -83,6 +87,8 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
     StudentsController,
     GuardiansController,
     EnrollmentsController,
+    Grading5dController,
+    AttendanceController,
   ],
   providers: [
     AbacService,
@@ -94,6 +100,8 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
     SchoolDashboardService,
     AcademicService,
     EnrollmentsService,
+    Grading5dService,
+    AttendanceService,
   ],
 })
 export class AppModule implements NestModule {

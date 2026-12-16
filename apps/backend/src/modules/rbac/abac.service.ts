@@ -2,10 +2,53 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode } from '@cincod/shared-types';
 import { DomainException } from '../../core/exceptions/domain.exception';
 import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage';
+import type { TenantAccessJwtPayload } from './auth.types';
+
+export interface GradeWindowCheckResult {
+  isClosedOverride: boolean;
+  closedModifyReason: string | null;
+}
 
 @Injectable()
 export class AbacService {
   constructor(private readonly tenantContextStorage: TenantContextStorage) {}
+
+  // ===========================================================================
+  // HELPERS DE ROLES ESCOLARES
+  // ===========================================================================
+
+  isAcademicManager(actor: TenantAccessJwtPayload): boolean {
+    return (
+      actor.roles.includes('SCHOOL_ADMIN') || actor.roles.includes('ACADEMIC_COORDINATOR')
+    );
+  }
+
+  hasGlobalGradesReadRole(actor: TenantAccessJwtPayload): boolean {
+    return (
+      this.isAcademicManager(actor) ||
+      actor.roles.includes('RECTOR') ||
+      actor.roles.includes('SECRETARY')
+    );
+  }
+
+  hasGlobalAttendanceWriteRole(actor: TenantAccessJwtPayload): boolean {
+    return (
+      this.isAcademicManager(actor) || actor.roles.includes('DISCIPLINE_COORDINATOR')
+    );
+  }
+
+  hasGlobalAttendanceReadRole(actor: TenantAccessJwtPayload): boolean {
+    return (
+      this.hasGlobalAttendanceWriteRole(actor) ||
+      actor.roles.includes('RECTOR') ||
+      actor.roles.includes('SECRETARY') ||
+      actor.roles.includes('COUNSELOR')
+    );
+  }
+
+  // ===========================================================================
+  // ABAC-04: ALCANCE ESTRICTO POR SEDE (campus_id)
+  // ===========================================================================
 
   /**
    * ABAC-04: Retorna `null` si el usuario tiene alcance global (algún rol con campus_id = NULL)
@@ -45,6 +88,10 @@ export class AbacService {
     }
   }
 
+  // ===========================================================================
+  // ABAC-01: CARGA ACADÉMICA DOCENTE Y DIRECCIÓN DE GRUPO
+  // ===========================================================================
+
   /**
    * ABAC-01: Obtiene el perfil docente activo vinculado al usuario autenticado.
    */
@@ -54,9 +101,401 @@ export class AbacService {
       where: { userId, deletedAt: null },
       include: {
         user: {
-          select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true },
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            phone: true,
+            status: true,
+          },
         },
       },
     });
+  }
+
+  /**
+   * ABAC-01 + ABAC-04: Valida que el actor pueda leer o escribir calificaciones/actividades
+   * para el par (academicGroupId, subjectId).
+   */
+  async assertTeacherLoadAccess(
+    actor: TenantAccessJwtPayload,
+    academicGroupId: string,
+    subjectId: string,
+    mode: 'read' | 'write',
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const group = await prisma.academicGroup.findFirst({
+      where: { id: academicGroupId, deletedAt: null },
+      include: {
+        academicYear: true,
+        campus: true,
+        shift: true,
+        gradeLevel: true,
+      },
+    });
+
+    if (!group) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'Grupo académico no encontrado.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    await this.assertCampusAccess(actor.sub, group.campusId);
+
+    const isPrivileged =
+      mode === 'read' ? this.hasGlobalGradesReadRole(actor) : this.isAcademicManager(actor);
+
+    if (isPrivileged) {
+      const assignment = await prisma.teacherAssignment.findFirst({
+        where: { academicGroupId, subjectId, isActive: true },
+        include: {
+          teacher: {
+            include: {
+              user: { select: { id: true, email: true, firstName: true, lastName: true } },
+            },
+          },
+          subject: { include: { area: true } },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+
+      return {
+        isTeacherScoped: false,
+        group,
+        teacherProfile: null,
+        teacherAssignment: assignment,
+      };
+    }
+
+    const teacherProfile = await this.findTeacherProfileByUserId(actor.sub);
+    if (!teacherProfile || !teacherProfile.isActive) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN_TEACHER_LOAD,
+        'Tu cuenta no posee un perfil docente activo para acceder a esta planilla (ABAC-01).',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    const assignment = await prisma.teacherAssignment.findFirst({
+      where: {
+        teacherId: teacherProfile.id,
+        academicGroupId,
+        subjectId,
+        isActive: true,
+      },
+      include: {
+        teacher: {
+          include: {
+            user: { select: { id: true, email: true, firstName: true, lastName: true } },
+          },
+        },
+        subject: { include: { area: true } },
+      },
+    });
+
+    if (!assignment) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN_TEACHER_LOAD,
+        'No tienes asignada esta asignatura en el grupo seleccionado dentro de tu carga docente activa (ABAC-01).',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    return {
+      isTeacherScoped: true,
+      group,
+      teacherProfile,
+      teacherAssignment: assignment,
+    };
+  }
+
+  /**
+   * ABAC-01 + ABAC-04: Valida acceso a una asignación docente específica (`aca_carga_docente`).
+   */
+  async assertTeacherAssignmentAccess(
+    actor: TenantAccessJwtPayload,
+    teacherAssignmentId: string,
+    mode: 'read' | 'write',
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const assignment = await prisma.teacherAssignment.findFirst({
+      where: { id: teacherAssignmentId },
+      include: {
+        teacher: {
+          include: {
+            user: { select: { id: true, email: true, firstName: true, lastName: true } },
+          },
+        },
+        academicGroup: {
+          include: {
+            academicYear: true,
+            campus: true,
+            shift: true,
+            gradeLevel: true,
+          },
+        },
+        subject: { include: { area: true } },
+      },
+    });
+
+    if (!assignment || assignment.academicGroup.deletedAt) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'Asignación de carga docente no encontrada.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    await this.assertCampusAccess(actor.sub, assignment.academicGroup.campusId);
+
+    const isPrivileged =
+      mode === 'read' ? this.hasGlobalGradesReadRole(actor) : this.isAcademicManager(actor);
+
+    if (!isPrivileged) {
+      const teacherProfile = await this.findTeacherProfileByUserId(actor.sub);
+      if (
+        !teacherProfile ||
+        !teacherProfile.isActive ||
+        !assignment.isActive ||
+        assignment.teacherId !== teacherProfile.id
+      ) {
+        throw new DomainException(
+          ErrorCode.FORBIDDEN_TEACHER_LOAD,
+          'Solo puedes gestionar actividades y notas de tu propia carga docente activa (ABAC-01).',
+          HttpStatus.FORBIDDEN,
+        );
+      }
+    }
+
+    return assignment;
+  }
+
+  /**
+   * ABAC-01: Valida que un docente tenga al menos una carga activa en una asignatura
+   * (usado para gestionar logros `eva_logros` por asignatura y periodo).
+   */
+  async assertTeacherSubjectAccess(
+    actor: TenantAccessJwtPayload,
+    subjectId: string,
+    academicYearId: string | undefined,
+    mode: 'read' | 'write',
+  ): Promise<void> {
+    const isPrivileged =
+      mode === 'read' ? this.hasGlobalGradesReadRole(actor) : this.isAcademicManager(actor);
+    if (isPrivileged) return;
+
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const teacherProfile = await this.findTeacherProfileByUserId(actor.sub);
+    if (!teacherProfile || !teacherProfile.isActive) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN_TEACHER_LOAD,
+        'No tienes un perfil docente activo para operar sobre logros de esta asignatura (ABAC-01).',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    const matchingLoad = await prisma.teacherAssignment.findFirst({
+      where: {
+        teacherId: teacherProfile.id,
+        subjectId,
+        isActive: true,
+        academicGroup: {
+          deletedAt: null,
+          ...(academicYearId ? { academicYearId } : {}),
+        },
+      },
+      select: { id: true },
+    });
+
+    if (!matchingLoad) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN_TEACHER_LOAD,
+        'Solo puedes consultar o gestionar logros de las asignaturas presentes en tu carga docente activa (ABAC-01).',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+  }
+
+  /**
+   * ABAC-01 + ABAC-04: Valida acceso a toma o consulta de asistencia (`asi_asistencias`).
+   * - Asistencia por asignatura (`subjectId != null`): requiere asignación activa en `aca_carga_docente`.
+   * - Asistencia diaria general (`subjectId == null`): requiere ser Director de Grupo (`homeroomTeacherId`)
+   *   (en lectura también se permite a docentes con carga activa en ese grupo).
+   */
+  async assertAttendanceAccess(
+    actor: TenantAccessJwtPayload,
+    academicGroupId: string,
+    subjectId: string | null | undefined,
+    mode: 'read' | 'write',
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const group = await prisma.academicGroup.findFirst({
+      where: { id: academicGroupId, deletedAt: null },
+      include: {
+        academicYear: true,
+        campus: true,
+        shift: true,
+        gradeLevel: true,
+      },
+    });
+
+    if (!group) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'Grupo académico no encontrado.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    await this.assertCampusAccess(actor.sub, group.campusId);
+
+    const isPrivileged =
+      mode === 'read'
+        ? this.hasGlobalAttendanceReadRole(actor)
+        : this.hasGlobalAttendanceWriteRole(actor);
+
+    if (isPrivileged) {
+      return { isTeacherScoped: false, group, teacherProfile: null };
+    }
+
+    const teacherProfile = await this.findTeacherProfileByUserId(actor.sub);
+    if (!teacherProfile || !teacherProfile.isActive) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN_TEACHER_LOAD,
+        'Tu cuenta no posee un perfil docente activo para operar asistencia (ABAC-01).',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    if (subjectId) {
+      const assignment = await prisma.teacherAssignment.findFirst({
+        where: {
+          teacherId: teacherProfile.id,
+          academicGroupId,
+          subjectId,
+          isActive: true,
+        },
+        select: { id: true },
+      });
+
+      if (!assignment) {
+        throw new DomainException(
+          ErrorCode.FORBIDDEN_TEACHER_LOAD,
+          'No tienes carga docente activa para registrar asistencia en esta asignatura y grupo (ABAC-01).',
+          HttpStatus.FORBIDDEN,
+        );
+      }
+    } else {
+      const isHomeroom = group.homeroomTeacherId === teacherProfile.id;
+      if (!isHomeroom) {
+        if (mode === 'read') {
+          const teachesInGroup = await prisma.teacherAssignment.findFirst({
+            where: {
+              teacherId: teacherProfile.id,
+              academicGroupId,
+              isActive: true,
+            },
+            select: { id: true },
+          });
+          if (!teachesInGroup) {
+            throw new DomainException(
+              ErrorCode.FORBIDDEN_TEACHER_LOAD,
+              'Solo puedes consultar asistencia de grupos asignados a tu carga o dirección de grupo (ABAC-01).',
+              HttpStatus.FORBIDDEN,
+            );
+          }
+        } else {
+          throw new DomainException(
+            ErrorCode.FORBIDDEN_TEACHER_LOAD,
+            'La asistencia diaria general solo puede registrarla el Director de Grupo o un Coordinador (ABAC-01). Selecciona una asignatura de tu carga docente.',
+            HttpStatus.FORBIDDEN,
+          );
+        }
+      }
+    }
+
+    return { isTeacherScoped: true, group, teacherProfile };
+  }
+
+  // ===========================================================================
+  // ABAC-02 (VENTANA TEMPORAL) Y ABAC-03 (INMUTABILIDAD PERIODO CERRADO)
+  // ===========================================================================
+
+  assertGradeWriteWindowAndLock(
+    actor: TenantAccessJwtPayload,
+    period: {
+      id: string;
+      name: string;
+      status: 'UPCOMING' | 'OPEN' | 'CLOSED';
+      gradeEntryOpensAt: Date;
+      gradeEntryClosesAt: Date;
+    },
+    options?: {
+      hasLockedGrade?: boolean;
+      closedModifyReason?: string | null;
+      now?: Date;
+    },
+  ): GradeWindowCheckResult {
+    const isClosedOrLocked = period.status === 'CLOSED' || Boolean(options?.hasLockedGrade);
+
+    // ABAC-03: Inmutabilidad de periodos cerrados o notas bloqueadas
+    if (isClosedOrLocked) {
+      const canModifyClosed = actor.permissions.includes('grades:modify_closed');
+      if (!canModifyClosed) {
+        throw new DomainException(
+          ErrorCode.GRADE_PERIOD_CLOSED,
+          `El periodo "${period.name}" está cerrado o las calificaciones están bloqueadas. Se requiere el permiso grades:modify_closed para realizar modificaciones (ABAC-03).`,
+          HttpStatus.LOCKED,
+        );
+      }
+
+      const reason = (options?.closedModifyReason ?? '').trim();
+      if (reason.length < 15) {
+        throw new DomainException(
+          ErrorCode.GRADE_PERIOD_CLOSED,
+          'Para modificar calificaciones en un periodo cerrado o bloqueado debes ingresar una justificación de al menos 15 caracteres (ABAC-03).',
+          HttpStatus.LOCKED,
+          [
+            {
+              field: 'closedModifyReason',
+              message: 'La justificación obligatoria debe tener al menos 15 caracteres.',
+            },
+          ],
+        );
+      }
+
+      return {
+        isClosedOverride: true,
+        closedModifyReason: reason,
+      };
+    }
+
+    // ABAC-02: Ventana temporal abierta obligatoria para docentes
+    if (!this.isAcademicManager(actor)) {
+      const now = options?.now ?? new Date();
+      if (period.status !== 'OPEN') {
+        throw new DomainException(
+          ErrorCode.PERIOD_ENTRY_WINDOW_CLOSED,
+          `El periodo "${period.name}" no se encuentra habilitado (estado actual: ${period.status}). No es posible digitar calificaciones (ABAC-02).`,
+          HttpStatus.LOCKED,
+        );
+      }
+
+      if (now < period.gradeEntryOpensAt || now > period.gradeEntryClosesAt) {
+        throw new DomainException(
+          ErrorCode.PERIOD_ENTRY_WINDOW_CLOSED,
+          `La ventana de digitación de notas para "${period.name}" está cerrada. Horario habilitado: ${period.gradeEntryOpensAt.toISOString()} a ${period.gradeEntryClosesAt.toISOString()} (ABAC-02).`,
+          HttpStatus.LOCKED,
+        );
+      }
+    }
+
+    return {
+      isClosedOverride: false,
+      closedModifyReason: null,
+    };
   }
 }
