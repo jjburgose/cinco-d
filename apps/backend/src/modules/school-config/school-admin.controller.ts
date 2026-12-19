@@ -20,6 +20,7 @@ import { z } from 'zod';
 import { ErrorCode } from '@cincod/shared-types';
 import {
   accessConfigUpdateSchema,
+  approveRegistrationOptionsSchema,
   campusCreateSchema,
   campusUpdateSchema,
   normalizedEmailSchema,
@@ -41,6 +42,7 @@ import {
   RequirePermissions,
   TenantJwtAuthGuard,
 } from '../rbac/guards';
+import { EnrollmentsService } from '../enrollments/enrollments.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SchoolDashboardService } from './school-dashboard.service';
 
@@ -82,6 +84,7 @@ export class SchoolAdminController {
     private readonly auditService: AuditService,
     private readonly notificationsService: NotificationsService,
     private readonly schoolDashboardService: SchoolDashboardService,
+    private readonly enrollmentsService: EnrollmentsService,
   ) {}
 
   @Get('dashboard')
@@ -949,23 +952,32 @@ export class SchoolAdminController {
 
   @Get('registrations')
   @RequirePermissions('users:approve_registration')
-  @ApiOperation({ summary: 'Lista solicitudes de registro público (seg_solicitudes_registro)' })
+  @ApiOperation({
+    summary:
+      'Lista solicitudes de registro público con vista previa de reconciliación (estudiante/acudiente existente y diff de contacto)',
+  })
   async listRegistrations() {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    return prisma.publicRegistrationRequest.findMany({
+    const rows = await prisma.publicRegistrationRequest.findMany({
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
+    return this.enrollmentsService.buildPublicRegistrationReconciliation(rows);
   }
 
   @Post('registrations/:id/approve')
   @RequirePermissions('users:approve_registration')
-  @ApiOperation({ summary: 'Aprueba manualmente una solicitud de registro público y activa la cuenta' })
+  @ApiOperation({
+    summary:
+      'Aprueba una solicitud de registro público, reconcilia estudiante/acudiente sin duplicados y opcionalmente crea inscripción (INSCRITO)',
+  })
   async approveRegistration(
     @Param('id') id: string,
+    @Body() body: unknown,
     @CurrentUser() actor: TenantAccessJwtPayload,
     @Req() req: AuthenticatedTenantRequest,
   ) {
+    const options = parseWithZod(approveRegistrationOptionsSchema, body ?? {});
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const request = await prisma.publicRegistrationRequest.findUnique({ where: { id } });
     if (!request || request.status !== 'PENDING' || !request.createdUserId) {
@@ -977,7 +989,7 @@ export class SchoolAdminController {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Rol solicitado no existe.', HttpStatus.NOT_FOUND);
     }
 
-    await prisma.$transaction(async (tx) => {
+    const reconciliation = await prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: request.createdUserId! },
         data: { status: 'ACTIVE', emailVerifiedAt: new Date() },
@@ -985,10 +997,12 @@ export class SchoolAdminController {
       await tx.userRole.create({
         data: { userId: request.createdUserId!, roleId: role.id, campusId: null },
       });
+      const rec = await this.enrollmentsService.reconcileRegistrationInTx(tx, request, options);
       await tx.publicRegistrationRequest.update({
         where: { id },
         data: { status: 'APPROVED', reviewedById: actor.sub, reviewedAt: new Date() },
       });
+      return rec;
     });
 
     await this.auditService.logTenant({
@@ -999,19 +1013,22 @@ export class SchoolAdminController {
       entityId: id,
       ipAddress: req.ip,
       requestId: typeof req.id === 'string' ? req.id : undefined,
+      after: { options, reconciliation },
     });
 
     await this.notificationsService.notifyUser(request.createdUserId, {
       category: 'PUBLIC_REGISTRATION',
       severity: 'SUCCESS',
       title: 'Tu cuenta fue aprobada',
-      message: 'El colegio activó tu acceso a la plataforma CINCO D (5D).',
+      message: reconciliation.enrollmentCode
+        ? `El colegio activó tu acceso y registró tu inscripción (${reconciliation.enrollmentCode}).`
+        : 'El colegio activó tu acceso a la plataforma CINCO D (5D).',
       targetUrl: '/familia',
       entityType: 'PUBLIC_REGISTRATION_REQUEST',
       entityId: id,
     });
 
-    return { id, status: 'APPROVED' };
+    return { id, status: 'APPROVED', reconciliation };
   }
 
   @Post('registrations/:id/reject')

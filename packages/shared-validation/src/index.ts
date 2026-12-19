@@ -102,14 +102,74 @@ export const passwordSetupSchema = z.object({
   newPassword: strongPasswordSchema,
 });
 
+export const publicRegisterGuardianPayloadSchema = z.object({
+  documentType: z.enum(DOCUMENT_TYPES),
+  documentNumber: z.string().trim().min(4, 'Documento mínimo 4 caracteres').max(40),
+  firstName: z.string().trim().min(2, 'Nombre obligatorio').max(100),
+  lastName: z.string().trim().min(2, 'Apellido obligatorio').max(100),
+  phone: z.string().trim().max(40).nullable().optional(),
+  email: normalizedEmailSchema.nullable().optional(),
+  address: z.string().trim().max(255).nullable().optional(),
+  relationship: z.enum(GUARDIAN_RELATIONSHIPS).default('ACUDIENTE_LEGAL'),
+  isPrimaryGuardian: z.boolean().optional().default(true),
+});
+
+export const publicRegisterStudentPayloadSchema = z.object({
+  documentType: z.enum(DOCUMENT_TYPES),
+  documentNumber: z.string().trim().min(4, 'Documento mínimo 4 caracteres').max(40),
+  firstName: z.string().trim().min(2, 'Primer nombre obligatorio').max(100),
+  middleName: z.string().trim().max(100).nullable().optional(),
+  lastName: z.string().trim().min(2, 'Primer apellido obligatorio').max(100),
+  secondLastName: z.string().trim().max(100).nullable().optional(),
+  birthDate: z
+    .string()
+    .trim()
+    .min(8, 'Fecha de nacimiento inválida')
+    .refine((val) => !Number.isNaN(Date.parse(val)), 'Fecha inválida'),
+  biologicalSex: z.enum(BIOLOGICAL_SEX_VALUES).default('UNSPECIFIED'),
+  relationship: z.enum(GUARDIAN_RELATIONSHIPS).default('ACUDIENTE_LEGAL'),
+  isPrimaryGuardian: z.boolean().optional().default(true),
+});
+
 export const publicRegisterSchema = z.object({
   email: normalizedEmailSchema,
-  firstName: z.string().trim().min(2).max(100),
-  lastName: z.string().trim().min(2).max(100),
+  firstName: z.string().trim().min(2, 'El primer nombre es obligatorio').max(100),
+  middleName: z.string().trim().max(100).nullable().optional(),
+  lastName: z.string().trim().min(2, 'El primer apellido es obligatorio').max(100),
+  secondLastName: z.string().trim().max(100).nullable().optional(),
   phone: z.string().trim().max(40).optional(),
+  address: z.string().trim().max(255).nullable().optional(),
+  residenceZone: z.enum(['URBANA', 'RURAL']).nullable().optional(),
+  documentType: z.enum(DOCUMENT_TYPES).optional(),
+  documentNumber: z.string().trim().min(4).max(40).optional(),
+  birthDate: z
+    .string()
+    .trim()
+    .refine((val) => !val || !Number.isNaN(Date.parse(val)), 'Fecha inválida')
+    .nullable()
+    .optional(),
+  biologicalSex: z.enum(BIOLOGICAL_SEX_VALUES).optional(),
   requestedRoleCode: z.enum(SELF_REGISTER_ALLOWED_ROLES),
+  desiredAcademicYearId: z.string().uuid().nullable().optional(),
+  desiredCampusId: z.string().uuid().nullable().optional(),
+  desiredShiftId: z.string().uuid().nullable().optional(),
+  desiredGradeLevelId: z.string().uuid().nullable().optional(),
+  guardianData: publicRegisterGuardianPayloadSchema.nullable().optional(),
+  studentData: publicRegisterStudentPayloadSchema.nullable().optional(),
   habeasDataAccepted: z.boolean(),
 });
+export type PublicRegisterInput = z.infer<typeof publicRegisterSchema>;
+
+export const approveRegistrationOptionsSchema = z
+  .object({
+    updateExistingGuardianContact: z.boolean().optional().default(true),
+    createInscription: z.boolean().optional().default(true),
+    academicYearId: z.string().uuid().nullable().optional(),
+    academicGroupId: z.string().uuid().nullable().optional(),
+  })
+  .optional()
+  .default({});
+export type ApproveRegistrationOptionsInput = z.infer<typeof approveRegistrationOptionsSchema>;
 
 export const schoolConfigUpdateSchema = z.object({
   officialName: z.string().trim().min(3).max(200).optional(),
@@ -369,6 +429,48 @@ export type AcademicGroupCreateInput = z.infer<typeof academicGroupCreateSchema>
 export const academicGroupUpdateSchema = academicGroupCreateSchema.partial();
 export type AcademicGroupUpdateInput = z.infer<typeof academicGroupUpdateSchema>;
 
+export const academicGroupBulkGenerateSchema = z.object({
+  academicYearId: z.string().uuid('Debe seleccionar un año lectivo válido'),
+  campusIds: z.array(z.string().uuid()).min(1, 'Seleccione al menos una sede educativa'),
+  shiftIds: z.array(z.string().uuid()).min(1, 'Seleccione al menos una jornada'),
+  gradeLevelIds: z.array(z.string().uuid()).min(1, 'Seleccione al menos un grado/CLEI'),
+  groupCodes: z
+    .array(upperCodeSchema)
+    .min(1, 'Indique al menos un código de grupo (ej. A, B, 01)')
+    .max(20, 'Máximo 20 códigos de grupo por operación'),
+  maxCapacity: z.coerce.number().int().min(1).max(200).default(40),
+  includeCampusInName: z.boolean().optional().default(true),
+});
+export type AcademicGroupBulkGenerateInput = z.infer<typeof academicGroupBulkGenerateSchema>;
+
+export const academicGroupCloneYearSchema = z.object({
+  sourceAcademicYearId: z.string().uuid('Año lectivo origen inválido'),
+  targetAcademicYearId: z.string().uuid('Año lectivo destino inválido'),
+  campusIds: z.array(z.string().uuid()).optional(),
+  copyHomeroomTeachers: z.boolean().optional().default(false),
+});
+export type AcademicGroupCloneYearInput = z.infer<typeof academicGroupCloneYearSchema>;
+
+export const academicGroupBulkUpdateSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        id: z.string().uuid('ID de grupo inválido'),
+        maxCapacity: z.coerce.number().int().min(1).max(200).optional(),
+        homeroomTeacherId: z.string().uuid('Docente inválido').nullable().optional(),
+        isActive: z.boolean().optional(),
+      }),
+    )
+    .min(1, 'Debe enviar al menos un grupo para actualizar')
+    .max(200),
+});
+export type AcademicGroupBulkUpdateInput = z.infer<typeof academicGroupBulkUpdateSchema>;
+
+export const academicGroupBulkDeleteSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1, 'Seleccione al menos un grupo para eliminar').max(200),
+});
+export type AcademicGroupBulkDeleteInput = z.infer<typeof academicGroupBulkDeleteSchema>;
+
 // 5. Áreas Académicas (aca_areas)
 export const areaCreateSchema = z.object({
   code: upperCodeSchema,
@@ -537,8 +639,68 @@ export const studentGuardianLinkSchema = z.object({
   isPrimaryGuardian: z.boolean().optional().default(false),
   isFinancialPayer: z.boolean().optional().default(false),
   canPickUp: z.boolean().optional().default(true),
+  updateContact: z
+    .object({
+      address: z.string().trim().max(255).nullable().optional(),
+      phone: z.string().trim().max(40).nullable().optional(),
+      email: normalizedEmailSchema.nullable().optional(),
+      occupation: z.string().trim().max(120).nullable().optional(),
+      educationLevel: z.string().trim().max(80).nullable().optional(),
+    })
+    .optional(),
 });
 export type StudentGuardianLinkInput = z.infer<typeof studentGuardianLinkSchema>;
+
+export const studentGuardianInlineUpsertSchema = z.discriminatedUnion('mode', [
+  z.object({
+    mode: z.literal('EXISTING'),
+    guardianId: z.string().uuid('Debe seleccionar un acudiente existente'),
+    relationship: z.enum(GUARDIAN_RELATIONSHIPS).default('ACUDIENTE_LEGAL'),
+    isPrimaryGuardian: z.boolean().optional().default(true),
+    isFinancialPayer: z.boolean().optional().default(false),
+    canPickUp: z.boolean().optional().default(true),
+    updateContact: z
+      .object({
+        address: z.string().trim().max(255).nullable().optional(),
+        phone: z.string().trim().max(40).nullable().optional(),
+        email: normalizedEmailSchema.nullable().optional(),
+        occupation: z.string().trim().max(120).nullable().optional(),
+        educationLevel: z.string().trim().max(80).nullable().optional(),
+      })
+      .optional(),
+  }),
+  z.object({
+    mode: z.literal('NEW'),
+    documentType: z.enum(DOCUMENT_TYPES),
+    documentNumber: z.string().trim().min(4, 'Documento mínimo 4 caracteres').max(40),
+    firstName: z.string().trim().min(2, 'El nombre del acudiente es obligatorio').max(100),
+    lastName: z.string().trim().min(2, 'El apellido del acudiente es obligatorio').max(100),
+    email: normalizedEmailSchema.nullable().optional(),
+    phone: z.string().trim().max(40).nullable().optional(),
+    address: z.string().trim().max(255).nullable().optional(),
+    educationLevel: z.string().trim().max(80).nullable().optional(),
+    occupation: z.string().trim().max(120).nullable().optional(),
+    relationship: z.enum(GUARDIAN_RELATIONSHIPS).default('ACUDIENTE_LEGAL'),
+    isPrimaryGuardian: z.boolean().optional().default(true),
+    isFinancialPayer: z.boolean().optional().default(false),
+    canPickUp: z.boolean().optional().default(true),
+  }),
+]);
+export type StudentGuardianInlineUpsertInput = z.infer<typeof studentGuardianInlineUpsertSchema>;
+
+export const basicStudentInlineSchema = z.object({
+  documentType: z.enum(DOCUMENT_TYPES),
+  documentNumber: z.string().trim().min(4, 'El número de documento debe tener al menos 4 caracteres').max(40),
+  firstName: z.string().trim().min(2, 'El primer nombre es obligatorio').max(100),
+  middleName: z.string().trim().max(100).nullable().optional(),
+  lastName: z.string().trim().min(2, 'El primer apellido es obligatorio').max(100),
+  secondLastName: z.string().trim().max(100).nullable().optional(),
+  birthDate: dateStringSchema,
+  biologicalSex: z.enum(BIOLOGICAL_SEX_VALUES).default('UNSPECIFIED'),
+  residenceAddress: z.string().trim().max(255).nullable().optional(),
+  residenceZone: z.enum(['URBANA', 'RURAL']).nullable().optional(),
+});
+export type BasicStudentInlineInput = z.infer<typeof basicStudentInlineSchema>;
 
 // 11. Perfil SIMPADE (est_perfiles_simpade — factores sensibles cifrados AES-256-GCM)
 export const simpadeProfileUpsertSchema = z.object({
@@ -552,21 +714,60 @@ export const simpadeProfileUpsertSchema = z.object({
 });
 export type SimpadeProfileUpsertInput = z.infer<typeof simpadeProfileUpsertSchema>;
 
-// 12. Matrículas (est_matriculas — con control de cupos FOR UPDATE)
-export const enrollmentCreateSchema = z.object({
-  studentId: z.string().uuid('Debe seleccionar un estudiante válido'),
-  academicYearId: z.string().uuid('Debe seleccionar un año lectivo válido'),
-  academicGroupId: z.string().uuid('Debe seleccionar un grupo académico válido'),
-  enrollmentCode: z.string().trim().toUpperCase().max(40).optional(),
-  status: z.enum(['INSCRITO', 'MATRICULADO']).optional().default('MATRICULADO'),
+// 11.5 Inscripciones internas (módulo admissions) y Formalización a Matrícula
+export const inscriptionCreateSchema = z
+  .object({
+    academicYearId: z.string().uuid('Debe seleccionar un año lectivo válido'),
+    campusId: z.string().uuid('Debe seleccionar una sede educativa válida'),
+    shiftId: z.string().uuid('Debe seleccionar una jornada válida'),
+    gradeLevelId: z.string().uuid('Debe seleccionar un grado válido'),
+    academicGroupId: z.string().uuid('Grupo inválido').nullable().optional(),
+    existingStudentId: z.string().uuid('Estudiante inválido').nullable().optional(),
+    student: basicStudentInlineSchema.nullable().optional(),
+    guardian: studentGuardianInlineUpsertSchema.nullable().optional(),
+    previousInstitution: z.string().trim().max(180).nullable().optional(),
+  })
+  .refine((d) => Boolean(d.existingStudentId) || Boolean(d.student), {
+    message: 'Debe seleccionar un estudiante existente o ingresar los datos básicos del documento',
+    path: ['student'],
+  });
+export type InscriptionCreateInput = z.infer<typeof inscriptionCreateSchema>;
+
+export const enrollmentFormalizeSchema = z.object({
+  academicGroupId: z.string().uuid('Debe seleccionar un grupo académico válido').optional(),
   simatExternalId: z.string().trim().max(64).nullable().optional(),
-  isRepeating: z.boolean().optional().default(false),
-  isOverAge: z.boolean().optional().default(false),
-  receivesPae: z.boolean().optional().default(false),
-  usesSchoolTransport: z.boolean().optional().default(false),
+  isRepeating: z.boolean().optional(),
+  isOverAge: z.boolean().optional(),
+  receivesPae: z.boolean().optional(),
+  usesSchoolTransport: z.boolean().optional(),
   previousInstitution: z.string().trim().max(180).nullable().optional(),
   simpadeProfile: simpadeProfileUpsertSchema.optional(),
+  guardian: studentGuardianInlineUpsertSchema.nullable().optional(),
 });
+export type EnrollmentFormalizeInput = z.infer<typeof enrollmentFormalizeSchema>;
+
+// 12. Matrículas (est_matriculas — con control de cupos FOR UPDATE; directa o desde inscrito)
+export const enrollmentCreateSchema = z
+  .object({
+    studentId: z.string().uuid('Debe seleccionar un estudiante válido').optional(),
+    student: basicStudentInlineSchema.optional(),
+    guardian: studentGuardianInlineUpsertSchema.nullable().optional(),
+    academicYearId: z.string().uuid('Debe seleccionar un año lectivo válido'),
+    academicGroupId: z.string().uuid('Debe seleccionar un grupo académico válido'),
+    enrollmentCode: z.string().trim().toUpperCase().max(40).optional(),
+    status: z.enum(['INSCRITO', 'MATRICULADO']).optional().default('MATRICULADO'),
+    simatExternalId: z.string().trim().max(64).nullable().optional(),
+    isRepeating: z.boolean().optional().default(false),
+    isOverAge: z.boolean().optional().default(false),
+    receivesPae: z.boolean().optional().default(false),
+    usesSchoolTransport: z.boolean().optional().default(false),
+    previousInstitution: z.string().trim().max(180).nullable().optional(),
+    simpadeProfile: simpadeProfileUpsertSchema.optional(),
+  })
+  .refine((d) => Boolean(d.studentId) || Boolean(d.student), {
+    message: 'Debe seleccionar un estudiante existente o ingresar los datos básicos de identidad',
+    path: ['studentId'],
+  });
 export type EnrollmentCreateInput = z.infer<typeof enrollmentCreateSchema>;
 
 export const enrollmentUpdateSchema = z.object({

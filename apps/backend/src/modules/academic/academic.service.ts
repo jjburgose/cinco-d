@@ -1,6 +1,10 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode } from '@cincod/shared-types';
 import type {
+  AcademicGroupBulkDeleteInput,
+  AcademicGroupBulkGenerateInput,
+  AcademicGroupBulkUpdateInput,
+  AcademicGroupCloneYearInput,
   AcademicGroupCreateInput,
   AcademicGroupUpdateInput,
   AcademicYearCreateInput,
@@ -741,16 +745,141 @@ export class AcademicService {
           },
         },
         _count: {
-          select: { teacherAssignments: { where: { isActive: true } } },
+          select: {
+            teacherAssignments: { where: { isActive: true } },
+            enrollments: { where: { deletedAt: null } },
+            attendanceRecords: true,
+          },
+        },
+        enrollments: {
+          where: { deletedAt: null, status: { in: ['INSCRITO', 'MATRICULADO'] } },
+          select: { status: true },
         },
       },
     });
 
-    return groups.map((g) => ({
-      ...g,
-      availableSeats: Math.max(0, g.maxCapacity - g.enrolledCount),
-      occupancyPct: g.maxCapacity > 0 ? Math.min(100, Math.round((g.enrolledCount / g.maxCapacity) * 100)) : 0,
+    return groups.map((g) => {
+      const inscribedCount = g.enrollments.filter((e) => e.status === 'INSCRITO').length;
+      const matriculatedCount = g.enrollments.filter((e) => e.status === 'MATRICULADO').length;
+      const totalEnrollmentsCount = g._count.enrollments;
+      const canDelete = totalEnrollmentsCount === 0 && g._count.attendanceRecords === 0;
+      const { enrollments: _ignoredEnrollments, ...rest } = g;
+      return {
+        ...rest,
+        inscribedCount,
+        matriculatedCount,
+        totalEnrollmentsCount,
+        canDelete,
+        availableSeats: Math.max(0, g.maxCapacity - g.enrolledCount),
+        occupancyPct: g.maxCapacity > 0 ? Math.min(100, Math.round((g.enrolledCount / g.maxCapacity) * 100)) : 0,
+      };
+    });
+  }
+
+  async getOfferStats(
+    filters: {
+      academicYearId?: string;
+      campusId?: string;
+      shiftId?: string;
+      gradeLevelId?: string;
+    },
+    actor: TenantAccessJwtPayload,
+  ) {
+    const groups = await this.listGroups(filters, actor);
+
+    const byGradeMap = new Map<
+      string,
+      {
+        gradeLevelId: string;
+        gradeCode: string;
+        gradeName: string;
+        educationLevel: string;
+        groupsCount: number;
+        maxCapacity: number;
+        enrolledCount: number;
+        inscribedCount: number;
+        availableSeats: number;
+        occupancyPct: number;
+      }
+    >();
+
+    for (const g of groups) {
+      const existing = byGradeMap.get(g.gradeLevelId);
+      if (existing) {
+        existing.groupsCount += 1;
+        existing.maxCapacity += g.maxCapacity;
+        existing.enrolledCount += g.enrolledCount;
+        existing.inscribedCount += g.inscribedCount;
+      } else {
+        byGradeMap.set(g.gradeLevelId, {
+          gradeLevelId: g.gradeLevelId,
+          gradeCode: g.gradeLevel.code,
+          gradeName: g.gradeLevel.name,
+          educationLevel: g.gradeLevel.educationLevel,
+          groupsCount: 1,
+          maxCapacity: g.maxCapacity,
+          enrolledCount: g.enrolledCount,
+          inscribedCount: g.inscribedCount,
+          availableSeats: 0,
+          occupancyPct: 0,
+        });
+      }
+    }
+
+    const byGrade = Array.from(byGradeMap.values()).map((row) => ({
+      ...row,
+      availableSeats: Math.max(0, row.maxCapacity - row.enrolledCount),
+      occupancyPct:
+        row.maxCapacity > 0 ? Math.min(100, Math.round((row.enrolledCount / row.maxCapacity) * 100)) : 0,
     }));
+
+    const totals = groups.reduce(
+      (acc, g) => {
+        acc.groupsCount += 1;
+        acc.maxCapacity += g.maxCapacity;
+        acc.enrolledCount += g.enrolledCount;
+        acc.inscribedCount += g.inscribedCount;
+        return acc;
+      },
+      { groupsCount: 0, maxCapacity: 0, enrolledCount: 0, inscribedCount: 0 },
+    );
+
+    return {
+      totals: {
+        ...totals,
+        availableSeats: Math.max(0, totals.maxCapacity - totals.enrolledCount),
+        occupancyPct:
+          totals.maxCapacity > 0
+            ? Math.min(100, Math.round((totals.enrolledCount / totals.maxCapacity) * 100))
+            : 0,
+      },
+      byGrade,
+      byGroup: groups.map((g) => ({
+        id: g.id,
+        code: g.code,
+        name: g.name,
+        academicYearId: g.academicYearId,
+        campusId: g.campusId,
+        campusName: g.campus.name,
+        shiftId: g.shiftId,
+        shiftName: g.shift.name,
+        gradeLevelId: g.gradeLevelId,
+        gradeCode: g.gradeLevel.code,
+        gradeName: g.gradeLevel.name,
+        homeroomTeacherId: g.homeroomTeacherId,
+        homeroomTeacherName: g.homeroomTeacher
+          ? `${g.homeroomTeacher.user.firstName} ${g.homeroomTeacher.user.lastName}`.trim()
+          : null,
+        maxCapacity: g.maxCapacity,
+        enrolledCount: g.enrolledCount,
+        inscribedCount: g.inscribedCount,
+        totalEnrollmentsCount: g.totalEnrollmentsCount,
+        availableSeats: g.availableSeats,
+        occupancyPct: g.occupancyPct,
+        canDelete: g.canDelete,
+        isActive: g.isActive,
+      })),
+    };
   }
 
   async createGroup(
@@ -801,17 +930,18 @@ export class AcademicService {
       }
     }
 
-    const dup = await prisma.academicGroup.findFirst({
+    const existingSameTuple = await prisma.academicGroup.findUnique({
       where: {
-        academicYearId: dto.academicYearId,
-        campusId: dto.campusId,
-        shiftId: dto.shiftId,
-        gradeLevelId: dto.gradeLevelId,
-        code: dto.code,
-        deletedAt: null,
+        academicYearId_campusId_shiftId_gradeLevelId_code: {
+          academicYearId: dto.academicYearId,
+          campusId: dto.campusId,
+          shiftId: dto.shiftId,
+          gradeLevelId: dto.gradeLevelId,
+          code: dto.code,
+        },
       },
     });
-    if (dup) {
+    if (existingSameTuple && !existingSameTuple.deletedAt) {
       throw new DomainException(
         ErrorCode.CONFLICT,
         `Ya existe el grupo "${dto.code}" para ese año, sede, jornada y grado.`,
@@ -820,29 +950,49 @@ export class AcademicService {
       );
     }
 
-    const created = await prisma.academicGroup.create({
-      data: {
-        academicYearId: dto.academicYearId,
-        campusId: dto.campusId,
-        shiftId: dto.shiftId,
-        gradeLevelId: dto.gradeLevelId,
-        code: dto.code,
-        name: dto.name,
-        homeroomTeacherId: dto.homeroomTeacherId || null,
-        maxCapacity: dto.maxCapacity,
-        enrolledCount: 0,
-        isActive: dto.isActive ?? true,
-      },
-      include: {
-        academicYear: { select: { id: true, yearCode: true, name: true } },
-        campus: { select: { id: true, code: true, name: true } },
-        shift: { select: { id: true, code: true, name: true } },
-        gradeLevel: { select: { id: true, code: true, name: true } },
-        homeroomTeacher: {
-          include: { user: { select: { id: true, email: true, firstName: true, lastName: true } } },
-        },
-      },
-    });
+    const created = existingSameTuple?.deletedAt
+      ? await prisma.academicGroup.update({
+          where: { id: existingSameTuple.id },
+          data: {
+            name: dto.name,
+            homeroomTeacherId: dto.homeroomTeacherId || null,
+            maxCapacity: dto.maxCapacity,
+            isActive: dto.isActive ?? true,
+            deletedAt: null,
+          },
+          include: {
+            academicYear: { select: { id: true, yearCode: true, name: true } },
+            campus: { select: { id: true, code: true, name: true } },
+            shift: { select: { id: true, code: true, name: true } },
+            gradeLevel: { select: { id: true, code: true, name: true } },
+            homeroomTeacher: {
+              include: { user: { select: { id: true, email: true, firstName: true, lastName: true } } },
+            },
+          },
+        })
+      : await prisma.academicGroup.create({
+          data: {
+            academicYearId: dto.academicYearId,
+            campusId: dto.campusId,
+            shiftId: dto.shiftId,
+            gradeLevelId: dto.gradeLevelId,
+            code: dto.code,
+            name: dto.name,
+            homeroomTeacherId: dto.homeroomTeacherId || null,
+            maxCapacity: dto.maxCapacity,
+            enrolledCount: 0,
+            isActive: dto.isActive ?? true,
+          },
+          include: {
+            academicYear: { select: { id: true, yearCode: true, name: true } },
+            campus: { select: { id: true, code: true, name: true } },
+            shift: { select: { id: true, code: true, name: true } },
+            gradeLevel: { select: { id: true, code: true, name: true } },
+            homeroomTeacher: {
+              include: { user: { select: { id: true, email: true, firstName: true, lastName: true } } },
+            },
+          },
+        });
 
     await this.auditService.logTenant({
       actorId: actor.sub,
@@ -978,7 +1128,7 @@ export class AcademicService {
         where: {
           academicGroupId: id,
           deletedAt: null,
-          status: { in: ['INSCRITO', 'MATRICULADO'] },
+          status: 'MATRICULADO',
         },
       });
       return tx.academicGroup.update({
@@ -1013,21 +1163,34 @@ export class AcademicService {
     }
     await this.abacService.assertCampusAccess(actor.sub, target.campusId);
 
-    const activeEnrollments = await prisma.enrollment.count({
-      where: { academicGroupId: id, deletedAt: null },
-    });
+    const [activeEnrollments, allEnrollments, attendanceCount] = await Promise.all([
+      prisma.enrollment.count({ where: { academicGroupId: id, deletedAt: null } }),
+      prisma.enrollment.count({ where: { academicGroupId: id } }),
+      prisma.attendanceRecord.count({ where: { academicGroupId: id } }),
+    ]);
     if (activeEnrollments > 0) {
       throw new DomainException(
         ErrorCode.CONFLICT,
-        `El grupo tiene ${activeEnrollments} matrícula(s) registradas. Traslada los estudiantes o desactiva el grupo.`,
+        `El grupo ${target.name} tiene ${activeEnrollments} estudiante(s) registrado(s). No se puede eliminar mientras existan estudiantes en el grupo.`,
+        HttpStatus.CONFLICT,
+      );
+    }
+    if (attendanceCount > 0) {
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        `El grupo ${target.name} tiene registros históricos de asistencia. Desactívalo en lugar de eliminarlo.`,
         HttpStatus.CONFLICT,
       );
     }
 
-    await prisma.academicGroup.update({
-      where: { id },
-      data: { deletedAt: new Date(), isActive: false },
-    });
+    if (allEnrollments === 0) {
+      await prisma.academicGroup.delete({ where: { id } });
+    } else {
+      await prisma.academicGroup.update({
+        where: { id },
+        data: { deletedAt: new Date(), isActive: false },
+      });
+    }
 
     await this.auditService.logTenant({
       actorId: actor.sub,
@@ -1041,6 +1204,435 @@ export class AcademicService {
     });
 
     return { id, deleted: true };
+  }
+
+  async bulkGenerateGroups(
+    dto: AcademicGroupBulkGenerateInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    for (const campusId of dto.campusIds) {
+      await this.abacService.assertCampusAccess(actor.sub, campusId);
+    }
+
+    const [year, campuses, shifts, grades] = await Promise.all([
+      prisma.academicYear.findFirst({ where: { id: dto.academicYearId, deletedAt: null } }),
+      prisma.campus.findMany({ where: { id: { in: dto.campusIds }, deletedAt: null, isActive: true } }),
+      prisma.shift.findMany({ where: { id: { in: dto.shiftIds }, isActive: true } }),
+      prisma.gradeLevel.findMany({
+        where: { id: { in: dto.gradeLevelIds }, deletedAt: null, isActive: true },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      }),
+    ]);
+
+    if (!year) {
+      throw new DomainException(ErrorCode.VALIDATION_ERROR, 'Año lectivo no encontrado.', HttpStatus.BAD_REQUEST);
+    }
+    if (year.isClosed) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `El año lectivo ${year.name} está cerrado y no permite generar nuevos grupos.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    if (campuses.length === 0 || shifts.length === 0 || grades.length === 0) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Verifica que las sedes, jornadas y grados seleccionados se encuentren activos.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const uniqueCodes = Array.from(new Set(dto.groupCodes.map((c) => c.trim().toUpperCase()).filter(Boolean)));
+    const totalRequested = campuses.length * shifts.length * grades.length * uniqueCodes.length;
+    if (totalRequested > 300) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `La matriz solicitada genera ${totalRequested} grupos (límite máximo por lote: 300). Divide la operación por sede o jornada.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    let createdCount = 0;
+    let reactivatedCount = 0;
+    let skippedCount = 0;
+
+    await prisma.$transaction(async (tx) => {
+      for (const campus of campuses) {
+        for (const shift of shifts) {
+          for (const grade of grades) {
+            for (const code of uniqueCodes) {
+              const labelName = dto.includeCampusInName
+                ? `${grade.name} ${code} (${campus.name})`.slice(0, 80)
+                : `${grade.name} ${code}`.slice(0, 80);
+
+              const existing = await tx.academicGroup.findUnique({
+                where: {
+                  academicYearId_campusId_shiftId_gradeLevelId_code: {
+                    academicYearId: year.id,
+                    campusId: campus.id,
+                    shiftId: shift.id,
+                    gradeLevelId: grade.id,
+                    code,
+                  },
+                },
+              });
+
+              if (existing && !existing.deletedAt) {
+                skippedCount += 1;
+                continue;
+              }
+
+              if (existing && existing.deletedAt) {
+                await tx.academicGroup.update({
+                  where: { id: existing.id },
+                  data: {
+                    name: labelName,
+                    maxCapacity: dto.maxCapacity,
+                    isActive: true,
+                    deletedAt: null,
+                  },
+                });
+                reactivatedCount += 1;
+              } else {
+                await tx.academicGroup.create({
+                  data: {
+                    academicYearId: year.id,
+                    campusId: campus.id,
+                    shiftId: shift.id,
+                    gradeLevelId: grade.id,
+                    code,
+                    name: labelName,
+                    maxCapacity: dto.maxCapacity,
+                    enrolledCount: 0,
+                    isActive: true,
+                  },
+                });
+                createdCount += 1;
+              }
+            }
+          }
+        }
+      }
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'ACADEMIC_GROUPS_BULK_GENERATED',
+      entityType: 'ACADEMIC_GROUP',
+      entityId: year.id,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      after: {
+        academicYearId: year.id,
+        totalRequested,
+        createdCount,
+        reactivatedCount,
+        skippedCount,
+        maxCapacity: dto.maxCapacity,
+      },
+    });
+
+    return {
+      academicYearId: year.id,
+      totalRequested,
+      createdCount: createdCount + reactivatedCount,
+      reactivatedCount,
+      skippedCount,
+    };
+  }
+
+  async cloneGroupsFromYear(
+    dto: AcademicGroupCloneYearInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    if (dto.sourceAcademicYearId === dto.targetAcademicYearId) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'El año lectivo origen y destino deben ser diferentes.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+
+    const [sourceYear, targetYear] = await Promise.all([
+      prisma.academicYear.findFirst({ where: { id: dto.sourceAcademicYearId, deletedAt: null } }),
+      prisma.academicYear.findFirst({ where: { id: dto.targetAcademicYearId, deletedAt: null } }),
+    ]);
+
+    if (!sourceYear || !targetYear) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo origen o destino no encontrado.', HttpStatus.NOT_FOUND);
+    }
+    if (targetYear.isClosed) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `El año destino ${targetYear.name} está cerrado y no admite nuevos grupos.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    if (dto.campusIds && dto.campusIds.length > 0) {
+      for (const cId of dto.campusIds) {
+        await this.abacService.assertCampusAccess(actor.sub, cId);
+      }
+    }
+
+    const sourceGroups = await prisma.academicGroup.findMany({
+      where: {
+        academicYearId: sourceYear.id,
+        deletedAt: null,
+        isActive: true,
+        ...(dto.campusIds && dto.campusIds.length > 0
+          ? { campusId: { in: dto.campusIds } }
+          : allowedCampuses !== null
+            ? { campusId: { in: allowedCampuses } }
+            : {}),
+      },
+      include: {
+        homeroomTeacher: { select: { id: true, isActive: true, deletedAt: true } },
+      },
+    });
+
+    let createdCount = 0;
+    let skippedCount = 0;
+
+    await prisma.$transaction(async (tx) => {
+      for (const src of sourceGroups) {
+        const existing = await tx.academicGroup.findUnique({
+          where: {
+            academicYearId_campusId_shiftId_gradeLevelId_code: {
+              academicYearId: targetYear.id,
+              campusId: src.campusId,
+              shiftId: src.shiftId,
+              gradeLevelId: src.gradeLevelId,
+              code: src.code,
+            },
+          },
+        });
+
+        if (existing && !existing.deletedAt) {
+          skippedCount += 1;
+          continue;
+        }
+
+        const homeroomTeacherId =
+          dto.copyHomeroomTeachers && src.homeroomTeacher && src.homeroomTeacher.isActive && !src.homeroomTeacher.deletedAt
+            ? src.homeroomTeacher.id
+            : null;
+
+        if (existing && existing.deletedAt) {
+          await tx.academicGroup.update({
+            where: { id: existing.id },
+            data: {
+              name: src.name,
+              maxCapacity: src.maxCapacity,
+              homeroomTeacherId,
+              isActive: true,
+              deletedAt: null,
+            },
+          });
+        } else {
+          await tx.academicGroup.create({
+            data: {
+              academicYearId: targetYear.id,
+              campusId: src.campusId,
+              shiftId: src.shiftId,
+              gradeLevelId: src.gradeLevelId,
+              code: src.code,
+              name: src.name,
+              maxCapacity: src.maxCapacity,
+              homeroomTeacherId,
+              enrolledCount: 0,
+              isActive: true,
+            },
+          });
+        }
+        createdCount += 1;
+      }
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'ACADEMIC_GROUPS_CLONED',
+      entityType: 'ACADEMIC_GROUP',
+      entityId: targetYear.id,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      after: {
+        sourceAcademicYearId: sourceYear.id,
+        targetAcademicYearId: targetYear.id,
+        createdCount,
+        skippedCount,
+        copyHomeroomTeachers: dto.copyHomeroomTeachers ?? false,
+      },
+    });
+
+    return {
+      sourceAcademicYearId: sourceYear.id,
+      targetAcademicYearId: targetYear.id,
+      createdCount,
+      skippedCount,
+      totalSource: sourceGroups.length,
+    };
+  }
+
+  async bulkUpdateGroups(
+    dto: AcademicGroupBulkUpdateInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const sortedItems = [...dto.items].sort((a, b) => a.id.localeCompare(b.id));
+
+    // Validar docentes activos si se envían
+    const teacherIds = Array.from(
+      new Set(
+        sortedItems
+          .map((it) => it.homeroomTeacherId)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0),
+      ),
+    );
+    if (teacherIds.length > 0) {
+      const activeTeachers = await prisma.teacherProfile.findMany({
+        where: { id: { in: teacherIds }, deletedAt: null, isActive: true },
+        select: { id: true },
+      });
+      const activeSet = new Set(activeTeachers.map((t) => t.id));
+      for (const tid of teacherIds) {
+        if (!activeSet.has(tid)) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            'Uno de los directores de grupo seleccionados no existe o está inactivo.',
+            HttpStatus.BAD_REQUEST,
+          );
+        }
+      }
+    }
+
+    const updatedCount = await prisma.$transaction(async (tx) => {
+      let count = 0;
+      for (const item of sortedItems) {
+        const lockedRows = await tx.$queryRaw<
+          Array<{
+            id: string;
+            campus_id: string;
+            name: string;
+            max_capacity: number;
+            enrolled_count: number;
+            deleted_at: Date | null;
+          }>
+        >`SELECT id, campus_id, name, max_capacity, enrolled_count, deleted_at FROM aca_grupos WHERE id = ${item.id} FOR UPDATE`;
+        const locked = lockedRows[0];
+        if (!locked || locked.deleted_at) {
+          throw new DomainException(ErrorCode.NOT_FOUND, `Grupo ${item.id} no encontrado.`, HttpStatus.NOT_FOUND);
+        }
+
+        await this.abacService.assertCampusAccess(actor.sub, locked.campus_id);
+
+        if (item.maxCapacity !== undefined && item.maxCapacity < Number(locked.enrolled_count)) {
+          throw new DomainException(
+            ErrorCode.GROUP_CAPACITY_EXCEEDED,
+            `No puedes reducir el cupo de ${locked.name} a ${item.maxCapacity} porque tiene ${locked.enrolled_count} estudiante(s) matriculado(s).`,
+            HttpStatus.CONFLICT,
+          );
+        }
+
+        await tx.academicGroup.update({
+          where: { id: item.id },
+          data: {
+            ...(item.maxCapacity !== undefined ? { maxCapacity: item.maxCapacity } : {}),
+            ...(item.homeroomTeacherId !== undefined ? { homeroomTeacherId: item.homeroomTeacherId } : {}),
+            ...(item.isActive !== undefined ? { isActive: item.isActive } : {}),
+          },
+        });
+        count += 1;
+      }
+      return count;
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'ACADEMIC_GROUPS_BULK_UPDATED',
+      entityType: 'ACADEMIC_GROUP',
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      after: { updatedCount, items: sortedItems },
+    });
+
+    return { updatedCount };
+  }
+
+  async bulkDeleteGroups(
+    dto: AcademicGroupBulkDeleteInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const deletedIds: string[] = [];
+    const skipped: Array<{ id: string; name: string; reason: string }> = [];
+
+    for (const id of Array.from(new Set(dto.ids))) {
+      const target = await prisma.academicGroup.findUnique({ where: { id } });
+      if (!target || target.deletedAt) {
+        skipped.push({ id, name: id, reason: 'Grupo no encontrado o ya archivado.' });
+        continue;
+      }
+      await this.abacService.assertCampusAccess(actor.sub, target.campusId);
+
+      const [activeEnrollments, allEnrollments, attendanceCount] = await Promise.all([
+        prisma.enrollment.count({ where: { academicGroupId: id, deletedAt: null } }),
+        prisma.enrollment.count({ where: { academicGroupId: id } }),
+        prisma.attendanceRecord.count({ where: { academicGroupId: id } }),
+      ]);
+
+      if (activeEnrollments > 0) {
+        skipped.push({
+          id,
+          name: target.name,
+          reason: `Tiene ${activeEnrollments} estudiante(s) registrado(s).`,
+        });
+        continue;
+      }
+      if (attendanceCount > 0) {
+        skipped.push({
+          id,
+          name: target.name,
+          reason: `Tiene ${attendanceCount} registro(s) históricos de asistencia.`,
+        });
+        continue;
+      }
+
+      if (allEnrollments === 0) {
+        await prisma.academicGroup.delete({ where: { id } });
+      } else {
+        await prisma.academicGroup.update({
+          where: { id },
+          data: { deletedAt: new Date(), isActive: false },
+        });
+      }
+      deletedIds.push(id);
+    }
+
+    if (deletedIds.length > 0) {
+      await this.auditService.logTenant({
+        actorId: actor.sub,
+        actorEmail: actor.email,
+        action: 'ACADEMIC_GROUPS_BULK_DELETED',
+        entityType: 'ACADEMIC_GROUP',
+        ipAddress: meta.ipAddress,
+        requestId: meta.requestId,
+        after: { deletedIds, skippedCount: skipped.length },
+      });
+    }
+
+    return { deletedCount: deletedIds.length, deletedIds, skipped };
   }
 
   // ===========================================================================

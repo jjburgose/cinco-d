@@ -17,7 +17,7 @@ const GLOBAL_MODULES_SEED = [
   { code: 'family_portal', name: 'Portal Familias y Estudiantes', category: 'PORTAL', isCore: false, defaultOn: true, minPlan: 'STARTER' as const, sortOrder: 9 },
   { code: 'finance', name: 'Finanzas y Pensiones', category: 'ADMIN', isCore: false, defaultOn: false, minPlan: 'PREMIUM' as const, sortOrder: 10 },
   { code: 'schedules', name: 'Generador de Horarios', category: 'ACADEMIC', isCore: false, defaultOn: false, minPlan: 'PREMIUM' as const, sortOrder: 11 },
-  { code: 'admissions', name: 'Admisiones en Línea', category: 'ADMIN', isCore: false, defaultOn: false, minPlan: 'PREMIUM' as const, sortOrder: 12 },
+  { code: 'admissions', name: 'Inscripciones y Admisiones', category: 'ADMIN', isCore: false, defaultOn: true, minPlan: 'STARTER' as const, sortOrder: 12 },
 ];
 
 const TEMPLATE_PACKAGES_SEED = [

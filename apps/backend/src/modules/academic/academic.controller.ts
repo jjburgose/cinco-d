@@ -12,6 +12,10 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  academicGroupBulkDeleteSchema,
+  academicGroupBulkGenerateSchema,
+  academicGroupBulkUpdateSchema,
+  academicGroupCloneYearSchema,
   academicGroupCreateSchema,
   academicGroupUpdateSchema,
   academicYearCreateSchema,
@@ -224,12 +228,28 @@ export class AcademicController {
   }
 
   // ---------------------------------------------------------------------------
-  // GRUPOS ACADÉMICOS Y CUPOS (aca_grupos)
+  // GRUPOS ACADÉMICOS Y CUPOS (aca_grupos — gestión individual y masiva por año)
   // ---------------------------------------------------------------------------
+
+  @Get('offer-stats')
+  @RequirePermissions('academic:read')
+  @ApiOperation({ summary: 'Indicadores consolidados de oferta, matriculados e inscritos por grado y grupo' })
+  getOfferStats(
+    @Query('academicYearId') academicYearId: string | undefined,
+    @Query('campusId') campusId: string | undefined,
+    @Query('shiftId') shiftId: string | undefined,
+    @Query('gradeLevelId') gradeLevelId: string | undefined,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+  ) {
+    return this.academicService.getOfferStats(
+      { academicYearId, campusId, shiftId, gradeLevelId },
+      actor,
+    );
+  }
 
   @Get('groups')
   @RequirePermissions('academic:read')
-  @ApiOperation({ summary: 'Lista grupos académicos con ocupación y cupos disponibles' })
+  @ApiOperation({ summary: 'Lista grupos académicos con ocupación, inscritos y cupos disponibles' })
   listGroups(
     @Query('academicYearId') academicYearId: string | undefined,
     @Query('campusId') campusId: string | undefined,
@@ -241,6 +261,54 @@ export class AcademicController {
       { academicYearId, campusId, shiftId, gradeLevelId },
       actor,
     );
+  }
+
+  @Post('groups/bulk-generate')
+  @RequirePermissions('academic:manage')
+  @ApiOperation({ summary: 'Genera masivamente grupos por matriz Sedes × Jornadas × Grados × Códigos para un año lectivo' })
+  bulkGenerateGroups(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(academicGroupBulkGenerateSchema, body);
+    return this.academicService.bulkGenerateGroups(dto, actor, extractMeta(req));
+  }
+
+  @Post('groups/clone-year')
+  @RequirePermissions('academic:manage')
+  @ApiOperation({ summary: 'Clona la oferta de grupos (sedes, jornadas, grados, cupos y opcionalmente directores) desde otro año lectivo' })
+  cloneGroupsFromYear(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(academicGroupCloneYearSchema, body);
+    return this.academicService.cloneGroupsFromYear(dto, actor, extractMeta(req));
+  }
+
+  @Patch('groups/bulk-update')
+  @RequirePermissions('academic:manage')
+  @ApiOperation({ summary: 'Actualiza masivamente cupos (FOR UPDATE) y directores de grupo en un lote atómico' })
+  bulkUpdateGroups(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(academicGroupBulkUpdateSchema, body);
+    return this.academicService.bulkUpdateGroups(dto, actor, extractMeta(req));
+  }
+
+  @Post('groups/bulk-delete')
+  @RequirePermissions('academic:manage')
+  @ApiOperation({ summary: 'Elimina en lote únicamente los grupos que no tengan estudiantes ni historial de asistencia' })
+  bulkDeleteGroups(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(academicGroupBulkDeleteSchema, body);
+    return this.academicService.bulkDeleteGroups(dto, actor, extractMeta(req));
   }
 
   @Post('groups')

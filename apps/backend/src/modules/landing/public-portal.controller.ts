@@ -165,6 +165,7 @@ export class PublicPortalController {
           }
         : null,
       enabledModules: enabledModuleCodes,
+      admissionsEnabled: enabledModuleCodes.includes('admissions'),
       landingModules,
       recentPosts,
       memories,
@@ -172,6 +173,102 @@ export class PublicPortalController {
         ...d,
         downloadUrl: `/api/public/assets/${d.fileId}`,
       })),
+    };
+  }
+
+  @Get('offer')
+  @ApiOperation({
+    summary:
+      'Oferta académica pública no sensible (Años abiertos, Sedes, Jornadas, Grados y combinaciones con grupos activos)',
+  })
+  async getPublicOffer() {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+
+    const [accessConfig, enabledModules] = await Promise.all([
+      prisma.accessConfig.findFirst({ select: { allowPublicRegistration: true } }),
+      prisma.tenantModule.findMany({
+        where: { isEnabled: true, moduleCode: { in: ['public_registration', 'admissions'] } },
+        select: { moduleCode: true },
+      }),
+    ]);
+
+    const enabledSet = new Set(enabledModules.map((m) => m.moduleCode));
+    const registrationAvailable =
+      Boolean(accessConfig?.allowPublicRegistration) && enabledSet.has('public_registration');
+
+    if (!registrationAvailable) {
+      return {
+        available: false,
+        admissionsEnabled: enabledSet.has('admissions'),
+        academicYears: [],
+        campuses: [],
+        shifts: [],
+        grades: [],
+        offerCombinations: [],
+      };
+    }
+
+    const [academicYears, campuses, shifts, grades, activeGroups] = await Promise.all([
+      prisma.academicYear.findMany({
+        where: { deletedAt: null, isClosed: false },
+        orderBy: [{ isCurrent: 'desc' }, { yearCode: 'desc' }],
+        select: { id: true, yearCode: true, name: true, isCurrent: true },
+      }),
+      prisma.campus.findMany({
+        where: { deletedAt: null, isActive: true },
+        orderBy: [{ isMain: 'desc' }, { name: 'asc' }],
+        select: { id: true, code: true, name: true, isMain: true, address: true, cityName: true },
+      }),
+      prisma.shift.findMany({
+        where: { isActive: true },
+        orderBy: { name: 'asc' },
+        select: { id: true, code: true, name: true, startsTime: true, endsTime: true },
+      }),
+      prisma.gradeLevel.findMany({
+        where: { deletedAt: null, isActive: true },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+        select: { id: true, code: true, name: true, educationLevel: true, sortOrder: true },
+      }),
+      prisma.academicGroup.findMany({
+        where: {
+          deletedAt: null,
+          isActive: true,
+          academicYear: { deletedAt: null, isClosed: false },
+        },
+        select: {
+          academicYearId: true,
+          campusId: true,
+          shiftId: true,
+          gradeLevelId: true,
+        },
+      }),
+    ]);
+
+    // Deduplicar combinaciones (Año, Sede, Jornada, Grado) sin exponer cupos ni datos personales (Ley 1581)
+    const comboMap = new Map<
+      string,
+      { academicYearId: string; campusId: string; shiftId: string; gradeLevelId: string }
+    >();
+    for (const g of activeGroups) {
+      const key = `${g.academicYearId}|${g.campusId}|${g.shiftId}|${g.gradeLevelId}`;
+      if (!comboMap.has(key)) {
+        comboMap.set(key, {
+          academicYearId: g.academicYearId,
+          campusId: g.campusId,
+          shiftId: g.shiftId,
+          gradeLevelId: g.gradeLevelId,
+        });
+      }
+    }
+
+    return {
+      available: true,
+      admissionsEnabled: enabledSet.has('admissions'),
+      academicYears,
+      campuses,
+      shifts,
+      grades,
+      offerCombinations: Array.from(comboMap.values()),
     };
   }
 

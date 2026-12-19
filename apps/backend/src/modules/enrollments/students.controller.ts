@@ -48,6 +48,16 @@ export class StudentsController {
     return this.enrollmentsService.listStudents(search);
   }
 
+  @Get('lookup')
+  @RequirePermissions('students:read')
+  @ApiOperation({ summary: 'Busca un estudiante por tipo y número de documento para reutilizar ficha sin duplicados' })
+  lookupStudent(
+    @Query('documentType') documentType: string | undefined,
+    @Query('documentNumber') documentNumber: string | undefined,
+  ) {
+    return this.enrollmentsService.lookupStudentByDocument(documentType ?? '', documentNumber ?? '');
+  }
+
   @Get(':id')
   @RequirePermissions('students:read')
   @ApiOperation({ summary: 'Obtiene la ficha integral completa de un estudiante' })
@@ -93,7 +103,7 @@ export class StudentsController {
 
   @Post(':id/guardians')
   @RequirePermissions('students:write')
-  @ApiOperation({ summary: 'Vincula un acudiente al estudiante (con gestión atómica de acudiente principal)' })
+  @ApiOperation({ summary: 'Vincula un acudiente al estudiante (con actualización de contacto y gestión atómica de acudiente principal)' })
   linkGuardian(
     @Param('id') studentId: string,
     @Body() body: unknown,
@@ -102,6 +112,18 @@ export class StudentsController {
   ) {
     const dto = parseWithZod(studentGuardianLinkSchema, body);
     return this.enrollmentsService.linkGuardianToStudent(studentId, dto, actor, extractMeta(req));
+  }
+
+  @Patch(':id/guardians/:guardianId/primary')
+  @RequirePermissions('students:write')
+  @ApiOperation({ summary: 'Designa atómicamente a un acudiente vinculado como único acudiente principal del estudiante' })
+  setPrimaryGuardian(
+    @Param('id') studentId: string,
+    @Param('guardianId') guardianId: string,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.enrollmentsService.setPrimaryGuardian(studentId, guardianId, actor, extractMeta(req));
   }
 
   @Delete(':id/guardians/:guardianId')

@@ -206,10 +206,10 @@ export class SchoolDashboardService {
 
     const activeGroups = groups.filter((g) => g.isActive);
 
-    // 1. KPIs de Matrícula, Cupo y Retiros
+    // 1. KPIs de Matrícula, Cupo y Retiros (solo MATRICULADO ocupa cupo en aca_grupos)
     const enrolledActive = enrollments.filter((e) => e.status === 'MATRICULADO').length;
     const enrolledInscrito = enrollments.filter((e) => e.status === 'INSCRITO').length;
-    const enrolledTotalOccupying = enrolledActive + enrolledInscrito;
+    const enrolledTotalOccupying = enrolledActive;
     const promotedOrGraduated = enrollments.filter(
       (e) => e.status === 'PROMOVIDO' || e.status === 'GRADUADO',
     ).length;

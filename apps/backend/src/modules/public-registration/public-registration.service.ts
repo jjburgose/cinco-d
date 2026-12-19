@@ -1,10 +1,13 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
+import type { Prisma as TenantPrisma } from '@prisma/client-tenant';
 import { ErrorCode, SELF_REGISTER_ALLOWED_ROLES } from '@cincod/shared-types';
+import type { PublicRegisterInput } from '@cincod/shared-validation';
 import { AuditService } from '../../core/audit/audit.service';
 import { PasswordService } from '../../core/crypto/password.service';
 import { DomainException } from '../../core/exceptions/domain.exception';
 import { MailService } from '../../core/mail/mail.service';
 import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage';
+import { EnrollmentsService } from '../enrollments/enrollments.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
 const HARD_ALLOWED_SET = new Set<string>(SELF_REGISTER_ALLOWED_ROLES);
@@ -17,17 +20,11 @@ export class PublicRegistrationService {
     private readonly mailService: MailService,
     private readonly auditService: AuditService,
     private readonly notificationsService: NotificationsService,
+    private readonly enrollmentsService: EnrollmentsService,
   ) {}
 
   async register(
-    dto: {
-      email: string;
-      firstName: string;
-      lastName: string;
-      phone?: string;
-      requestedRoleCode: string;
-      habeasDataAccepted: boolean;
-    },
+    dto: PublicRegisterInput,
     meta: { ipAddress?: string; requestId?: string },
   ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
@@ -85,6 +82,22 @@ export class PublicRegistrationService {
       },
     });
 
+    // Construir payload estructurado sin revelar si el documento existe en el colegio (Ley 1581)
+    const structuredPayload: Record<string, unknown> = {
+      middleName: dto.middleName || null,
+      secondLastName: dto.secondLastName || null,
+      birthDate: dto.birthDate || null,
+      biologicalSex: dto.biologicalSex ?? 'UNSPECIFIED',
+      address: dto.address || null,
+      residenceZone: dto.residenceZone || null,
+      desiredAcademicYearId: dto.desiredAcademicYearId || null,
+      desiredCampusId: dto.desiredCampusId || null,
+      desiredShiftId: dto.desiredShiftId || null,
+      desiredGradeLevelId: dto.desiredGradeLevelId || null,
+      guardianData: dto.guardianData ?? null,
+      studentData: dto.studentData ?? null,
+    };
+
     const request = await prisma.publicRegistrationRequest.create({
       data: {
         email,
@@ -92,6 +105,9 @@ export class PublicRegistrationService {
         firstName: dto.firstName,
         lastName: dto.lastName,
         phone: dto.phone ?? null,
+        documentType: dto.documentType ?? null,
+        documentNumber: dto.documentNumber?.trim() || null,
+        payloadJson: structuredPayload as TenantPrisma.InputJsonValue,
         habeasDataAccepted: dto.habeasDataAccepted,
         status: 'PENDING',
         createdUserId: user.id,
@@ -205,7 +221,7 @@ export class PublicRegistrationService {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Rol solicitado no existe.', HttpStatus.NOT_FOUND);
     }
 
-    await prisma.$transaction(async (tx) => {
+    const reconciliation = await prisma.$transaction(async (tx) => {
       await tx.emailLoginCode.update({
         where: { id: latest.id },
         data: { consumedAt: new Date() },
@@ -217,10 +233,15 @@ export class PublicRegistrationService {
       await tx.userRole.create({
         data: { userId: request.createdUserId!, roleId: role.id, campusId: null },
       });
+      const rec = await this.enrollmentsService.reconcileRegistrationInTx(tx, request, {
+        updateExistingGuardianContact: true,
+        createInscription: true,
+      });
       await tx.publicRegistrationRequest.update({
         where: { id: request.id },
         data: { status: 'APPROVED', reviewedAt: new Date() },
       });
+      return rec;
     });
 
     await this.auditService.logTenant({
@@ -231,10 +252,12 @@ export class PublicRegistrationService {
       entityId: request.id,
       ipAddress: meta.ipAddress,
       requestId: meta.requestId,
+      after: reconciliation,
     });
 
     return {
       status: 'ACTIVE',
+      reconciliation,
       message: 'Cuenta verificada y activada automáticamente. Ya puedes iniciar sesión con OTP o definir contraseña.',
     };
   }

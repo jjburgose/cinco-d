@@ -14,6 +14,7 @@ import { SuperAdminAuthController } from './modules/auth/superadmin-auth.control
 import { SuperAdminAuthService } from './modules/auth/superadmin-auth.service';
 import { TenantAuthController } from './modules/auth/tenant-auth.controller';
 import { TenantAuthService } from './modules/auth/tenant-auth.service';
+import { AdmissionsController } from './modules/enrollments/admissions.controller';
 import { EnrollmentsController } from './modules/enrollments/enrollments.controller';
 import { EnrollmentsService } from './modules/enrollments/enrollments.service';
 import { GuardiansController } from './modules/enrollments/guardians.controller';
@@ -87,6 +88,7 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
     StudentsController,
     GuardiansController,
     EnrollmentsController,
+    AdmissionsController,
     Grading5dController,
     AttendanceController,
   ],

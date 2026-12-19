@@ -14,6 +14,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
   enrollmentCreateSchema,
+  enrollmentFormalizeSchema,
   enrollmentTransferSchema,
   enrollmentUpdateSchema,
   enrollmentWithdrawSchema,
@@ -97,17 +98,34 @@ export class EnrollmentsController {
 
   @Get()
   @RequirePermissions('enrollments:read')
-  @ApiOperation({ summary: 'Lista matrículas filtrables por año, grupo, sede, estado o riesgo SIMPADE' })
+  @ApiOperation({
+    summary:
+      'Lista matrículas filtrables por año, sede, jornada, grado, grupo, estado, riesgo SIMPADE o alerta sin acudiente',
+  })
   listEnrollments(
     @Query('academicYearId') academicYearId: string | undefined,
     @Query('academicGroupId') academicGroupId: string | undefined,
     @Query('campusId') campusId: string | undefined,
+    @Query('shiftId') shiftId: string | undefined,
+    @Query('gradeLevelId') gradeLevelId: string | undefined,
     @Query('status') status: string | undefined,
     @Query('riskLevel') riskLevel: string | undefined,
+    @Query('missingGuardian') missingGuardian: string | undefined,
+    @Query('search') search: string | undefined,
     @CurrentUser() actor: TenantAccessJwtPayload,
   ) {
     return this.enrollmentsService.listEnrollments(
-      { academicYearId, academicGroupId, campusId, status, riskLevel },
+      {
+        academicYearId,
+        academicGroupId,
+        campusId,
+        shiftId,
+        gradeLevelId,
+        status,
+        riskLevel,
+        missingGuardian: missingGuardian === 'true',
+        search,
+      },
       actor,
     );
   }
@@ -115,7 +133,8 @@ export class EnrollmentsController {
   @Post()
   @RequirePermissions('enrollments:manage')
   @ApiOperation({
-    summary: 'Crea una matrícula controlando cupos atómicamente con SELECT ... FOR UPDATE sobre aca_grupos',
+    summary:
+      'Crea una matrícula (directa o con estudiante existente) controlando cupos atómicamente con SELECT ... FOR UPDATE sobre aca_grupos',
   })
   createEnrollment(
     @Body() body: unknown,
@@ -124,6 +143,22 @@ export class EnrollmentsController {
   ) {
     const dto = parseWithZod(enrollmentCreateSchema, body);
     return this.enrollmentsService.createEnrollment(dto, actor, extractMeta(req));
+  }
+
+  @Post(':id/formalize')
+  @RequirePermissions('enrollments:manage')
+  @ApiOperation({
+    summary:
+      'Formaliza una inscripción (INSCRITO → MATRICULADO) validando cupo bajo FOR UPDATE y aplicando acudiente/SIMAT/SIMPADE',
+  })
+  formalizeEnrollment(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(enrollmentFormalizeSchema, body ?? {});
+    return this.enrollmentsService.formalizeEnrollment(id, dto, actor, extractMeta(req));
   }
 
   @Patch(':id')
