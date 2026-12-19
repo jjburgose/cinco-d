@@ -13,6 +13,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { formatAcademicGroupShortLabel } from '@cincod/shared-validation';
 import type { EnrollmentItem } from './types';
 
 interface EnrollmentSheetPreviewModalProps {
@@ -173,7 +174,7 @@ export function EnrollmentSheetPreviewModal({
                     Grupo Asignado
                   </span>
                   <strong className="text-slate-900">
-                    {enrollment.academicGroup.name} ({enrollment.academicGroup.code})
+                    {formatAcademicGroupShortLabel(enrollment.academicGroup)}
                   </strong>
                 </div>
               </div>

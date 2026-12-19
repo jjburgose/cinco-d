@@ -28,6 +28,8 @@ import {
   compareSimatGrades,
   compareSimatGroups,
   compareSimatShifts,
+  formatAcademicGroupLabel,
+  formatAcademicGroupShortLabel,
 } from '@cincod/shared-validation';
 import type { AdminCampusItem } from '@/components/admin/campuses-manager';
 import { DataTable } from '@/components/ui/data-table';
@@ -159,7 +161,7 @@ export function AcademicStructureManager({
     gradeLevelIds: [] as string[],
     groupCodesText: 'A, B',
     maxCapacity: 35,
-    includeCampusInName: true,
+    includeCampusInName: false,
   });
 
   // Form Clonación entre Años Lectivos
@@ -605,7 +607,7 @@ export function AcademicStructureManager({
       shiftId: grp.shiftId,
       gradeLevelId: grp.gradeLevelId,
       code: grp.code,
-      name: grp.name,
+      name: grp.name ?? '',
       homeroomTeacherId: grp.homeroomTeacherId ?? '',
       maxCapacity: grp.maxCapacity,
       isActive: grp.isActive,
@@ -625,7 +627,6 @@ export function AcademicStructureManager({
     if (!groupForm.shiftId) errs.shiftId = 'Selecciona una jornada.';
     if (!groupForm.gradeLevelId) errs.gradeLevelId = 'Selecciona un grado/CLEI.';
     if (!code || !/^[A-Z0-9_-]+$/.test(code)) errs.code = 'Código alfanumérico (ej. 601, 10-A).';
-    if (!groupForm.name.trim()) errs.name = 'Ingresa el nombre visible del grupo.';
     if (groupForm.maxCapacity < 1 || groupForm.maxCapacity > 200) {
       errs.maxCapacity = 'El cupo debe estar entre 1 y 200 estudiantes.';
     }
@@ -641,10 +642,11 @@ export function AcademicStructureManager({
     const payload = {
       ...groupForm,
       code,
-      name: groupForm.name.trim(),
+      name: groupForm.name.trim() || null,
       homeroomTeacherId: groupForm.homeroomTeacherId || null,
       maxCapacity: Number(groupForm.maxCapacity),
     };
+    const displayLabel = formatAcademicGroupShortLabel({ code: payload.code, name: payload.name });
 
     setGroupErrors({});
     setSaving(true);
@@ -655,10 +657,10 @@ export function AcademicStructureManager({
           token,
           body: payload,
         });
-        toast.success('Grupo actualizado', `${payload.name} (${payload.code}) fue guardado.`);
+        toast.success('Grupo actualizado', `${displayLabel} fue guardado.`);
       } else {
         await apiFetch('/api/academic/groups', { method: 'POST', token, body: payload });
-        toast.success('Grupo creado', `${payload.name} (${payload.code}) quedó listo para matrículas.`);
+        toast.success('Grupo creado', `${displayLabel} quedó listo para matrículas.`);
       }
       await loadAll();
       setEditingGroupId(null);
@@ -679,7 +681,10 @@ export function AcademicStructureManager({
         method: 'POST',
         token,
       });
-      toast.success('Cupo sincronizado (FOR UPDATE)', `Ocupación de ${grp.name} recalculada desde matrículas.`);
+      toast.success(
+        'Cupo sincronizado (FOR UPDATE)',
+        `Ocupación de ${formatAcademicGroupLabel(grp)} recalculada desde matrículas.`,
+      );
       await loadAll();
     } catch (err) {
       toast.error('Error recalculando cupo', err instanceof Error ? err.message : '');
@@ -687,16 +692,17 @@ export function AcademicStructureManager({
   }
 
   async function handleDeleteGroup(grp: AcademicGroupItem) {
+    const label = formatAcademicGroupLabel(grp);
     if (grp.canDelete === false) {
       toast.warning(
         'Grupo con estudiantes registrados',
-        `No puedes eliminar ${grp.name} porque tiene ${grp.totalEnrollmentsCount ?? grp.enrolledCount} estudiante(s) vinculado(s).`,
+        `No puedes eliminar ${label} porque tiene ${grp.totalEnrollmentsCount ?? grp.enrolledCount} estudiante(s) vinculado(s).`,
       );
       return;
     }
     try {
       await apiFetch(`/api/academic/groups/${grp.id}`, { method: 'DELETE', token });
-      toast.success('Grupo eliminado', `${grp.name} fue eliminado correctamente.`);
+      toast.success('Grupo eliminado', `${label} fue eliminado correctamente.`);
       setSelectedEmptyGroupIds((prev) => prev.filter((id) => id !== grp.id));
       await loadAll();
     } catch (err) {
@@ -719,7 +725,7 @@ export function AcademicStructureManager({
         : grades.filter((g) => g.isActive).map((g) => g.id),
       groupCodesText: 'A',
       maxCapacity: defaultGroupCapacity,
-      includeCampusInName: true,
+      includeCampusInName: false,
     });
     setGroupView('BULK_GENERATE');
   }
@@ -2216,8 +2222,7 @@ export function AcademicStructureManager({
                                   </td>
                                   <td className="px-3 py-2">
                                     <p className="font-semibold text-slate-900">
-                                      {g.name}{' '}
-                                      <span className="font-mono text-slate-500">({g.code})</span>
+                                      {formatAcademicGroupShortLabel(g)}
                                     </p>
                                     <p className="text-[11px] text-slate-500">{g.gradeLevel.name}</p>
                                   </td>
@@ -2315,7 +2320,7 @@ export function AcademicStructureManager({
                           render: (g) => (
                             <div>
                               <p className="font-semibold text-slate-900">
-                                {g.name} <span className="font-mono text-slate-500">({g.code})</span>
+                                {formatAcademicGroupShortLabel(g)}
                               </p>
                               <p className="text-[11px] text-slate-500">
                                 {g.academicYear.yearCode} · {g.gradeLevel.name}
@@ -2323,7 +2328,7 @@ export function AcademicStructureManager({
                             </div>
                           ),
                           exportValue: (g) =>
-                            `${g.name} (${g.code}) - ${g.gradeLevel.name} [${g.academicYear.yearCode}]`,
+                            `${formatAcademicGroupLabel(g)} [${g.academicYear.yearCode}]`,
                         },
                         {
                           key: 'campus',
@@ -2906,14 +2911,19 @@ export function AcademicStructureManager({
                         />
                       </FormField>
 
-                      <FormField label="Nombre del Grupo" required icon={Users} error={groupErrors.name}>
+                      <FormField
+                        label="Nombre del Grupo (opcional)"
+                        icon={Users}
+                        error={groupErrors.name}
+                        hint="Opcional. Si se deja vacío, se identificará automáticamente por Grado y Código."
+                      >
                         <input
                           value={groupForm.name}
                           onChange={(e) => {
                             setGroupForm({ ...groupForm, name: e.target.value });
                             setGroupErrors((p) => ({ ...p, name: '' }));
                           }}
-                          placeholder="Sexto 601"
+                          placeholder="Opcional (ej. Bilingüe, Aula Taller)"
                           className={fieldInputClass(Boolean(groupErrors.name))}
                         />
                       </FormField>

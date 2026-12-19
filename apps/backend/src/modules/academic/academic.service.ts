@@ -4,6 +4,8 @@ import {
   compareSimatGrades,
   compareSimatGroups,
   compareSimatShifts,
+  formatAcademicGroupLabel,
+  formatAcademicGroupShortLabel,
   resolveInstitutionalSettings,
   type AcademicGroupBulkDeleteInput,
   type AcademicGroupBulkGenerateInput,
@@ -987,11 +989,13 @@ export class AcademicService {
       );
     }
 
+    const normalizedName = dto.name?.trim() || null;
+
     const created = existingSameTuple?.deletedAt
       ? await prisma.academicGroup.update({
           where: { id: existingSameTuple.id },
           data: {
-            name: dto.name,
+            name: normalizedName,
             homeroomTeacherId: dto.homeroomTeacherId || null,
             maxCapacity: dto.maxCapacity,
             isActive: dto.isActive ?? true,
@@ -1014,7 +1018,7 @@ export class AcademicService {
             shiftId: dto.shiftId,
             gradeLevelId: dto.gradeLevelId,
             code: dto.code,
-            name: dto.name,
+            name: normalizedName,
             homeroomTeacherId: dto.homeroomTeacherId || null,
             maxCapacity: dto.maxCapacity,
             enrolledCount: 0,
@@ -1124,7 +1128,7 @@ export class AcademicService {
           ...(dto.shiftId !== undefined ? { shiftId: dto.shiftId } : {}),
           ...(dto.gradeLevelId !== undefined ? { gradeLevelId: dto.gradeLevelId } : {}),
           ...(dto.code !== undefined ? { code: dto.code } : {}),
-          ...(dto.name !== undefined ? { name: dto.name } : {}),
+          ...(dto.name !== undefined ? { name: dto.name?.trim() || null } : {}),
           ...(dto.homeroomTeacherId !== undefined ? { homeroomTeacherId: dto.homeroomTeacherId || null } : {}),
           ...(dto.maxCapacity !== undefined ? { maxCapacity: dto.maxCapacity } : {}),
           ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
@@ -1206,7 +1210,10 @@ export class AcademicService {
 
   async deleteGroup(id: string, actor: TenantAccessJwtPayload, meta: RequestAuditMeta) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    const target = await prisma.academicGroup.findUnique({ where: { id } });
+    const target = await prisma.academicGroup.findUnique({
+      where: { id },
+      include: { gradeLevel: { select: { name: true } } },
+    });
     if (!target || target.deletedAt) {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Grupo académico no encontrado.', HttpStatus.NOT_FOUND);
     }
@@ -1217,17 +1224,18 @@ export class AcademicService {
       prisma.enrollment.count({ where: { academicGroupId: id } }),
       prisma.attendanceRecord.count({ where: { academicGroupId: id } }),
     ]);
+    const targetLabel = formatAcademicGroupLabel(target);
     if (activeEnrollments > 0) {
       throw new DomainException(
         ErrorCode.CONFLICT,
-        `El grupo ${target.name} tiene ${activeEnrollments} estudiante(s) registrado(s). No se puede eliminar mientras existan estudiantes en el grupo.`,
+        `El grupo ${targetLabel} tiene ${activeEnrollments} estudiante(s) registrado(s). No se puede eliminar mientras existan estudiantes en el grupo.`,
         HttpStatus.CONFLICT,
       );
     }
     if (attendanceCount > 0) {
       throw new DomainException(
         ErrorCode.CONFLICT,
-        `El grupo ${target.name} tiene registros históricos de asistencia. Desactívalo en lugar de eliminarlo.`,
+        `El grupo ${targetLabel} tiene registros históricos de asistencia. Desactívalo en lugar de eliminarlo.`,
         HttpStatus.CONFLICT,
       );
     }
@@ -1312,10 +1320,6 @@ export class AcademicService {
         for (const shift of shifts) {
           for (const grade of grades) {
             for (const code of uniqueCodes) {
-              const labelName = dto.includeCampusInName
-                ? `${grade.name} ${code} (${campus.name})`.slice(0, 80)
-                : `${grade.name} ${code}`.slice(0, 80);
-
               const existing = await tx.academicGroup.findUnique({
                 where: {
                   academicYearId_campusId_shiftId_gradeLevelId_code: {
@@ -1337,7 +1341,7 @@ export class AcademicService {
                 await tx.academicGroup.update({
                   where: { id: existing.id },
                   data: {
-                    name: labelName,
+                    name: null,
                     maxCapacity: dto.maxCapacity,
                     isActive: true,
                     deletedAt: null,
@@ -1352,7 +1356,7 @@ export class AcademicService {
                     shiftId: shift.id,
                     gradeLevelId: grade.id,
                     code,
-                    name: labelName,
+                    name: null,
                     maxCapacity: dto.maxCapacity,
                     enrolledCount: 0,
                     isActive: true,
@@ -1579,12 +1583,13 @@ export class AcademicService {
           Array<{
             id: string;
             campus_id: string;
-            name: string;
+            code: string;
+            name: string | null;
             max_capacity: number;
             enrolled_count: number;
             deleted_at: Date | null;
           }>
-        >`SELECT id, campus_id, name, max_capacity, enrolled_count, deleted_at FROM aca_grupos WHERE id = ${item.id} FOR UPDATE`;
+        >`SELECT id, campus_id, code, name, max_capacity, enrolled_count, deleted_at FROM aca_grupos WHERE id = ${item.id} FOR UPDATE`;
         const locked = lockedRows[0];
         if (!locked || locked.deleted_at) {
           throw new DomainException(ErrorCode.NOT_FOUND, `Grupo ${item.id} no encontrado.`, HttpStatus.NOT_FOUND);
@@ -1599,7 +1604,7 @@ export class AcademicService {
         ) {
           throw new DomainException(
             ErrorCode.GROUP_CAPACITY_EXCEEDED,
-            `No puedes reducir el cupo de ${locked.name} a ${item.maxCapacity} porque tiene ${locked.enrolled_count} estudiante(s) matriculado(s).`,
+            `No puedes reducir el cupo de ${formatAcademicGroupShortLabel(locked)} a ${item.maxCapacity} porque tiene ${locked.enrolled_count} estudiante(s) matriculado(s).`,
             HttpStatus.CONFLICT,
           );
         }
@@ -1640,7 +1645,10 @@ export class AcademicService {
     const skipped: Array<{ id: string; name: string; reason: string }> = [];
 
     for (const id of Array.from(new Set(dto.ids))) {
-      const target = await prisma.academicGroup.findUnique({ where: { id } });
+      const target = await prisma.academicGroup.findUnique({
+        where: { id },
+        include: { gradeLevel: { select: { name: true } } },
+      });
       if (!target || target.deletedAt) {
         skipped.push({ id, name: id, reason: 'Grupo no encontrado o ya archivado.' });
         continue;
@@ -1653,10 +1661,11 @@ export class AcademicService {
         prisma.attendanceRecord.count({ where: { academicGroupId: id } }),
       ]);
 
+      const targetLabel = formatAcademicGroupLabel(target);
       if (activeEnrollments > 0) {
         skipped.push({
           id,
-          name: target.name,
+          name: targetLabel,
           reason: `Tiene ${activeEnrollments} estudiante(s) registrado(s).`,
         });
         continue;
@@ -1664,7 +1673,7 @@ export class AcademicService {
       if (attendanceCount > 0) {
         skipped.push({
           id,
-          name: target.name,
+          name: targetLabel,
           reason: `Tiene ${attendanceCount} registro(s) históricos de asistencia.`,
         });
         continue;
@@ -2291,7 +2300,12 @@ export class AcademicService {
         },
         homeroomGroups: {
           where: { deletedAt: null, isActive: true },
-          select: { id: true, code: true, name: true },
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            gradeLevel: { select: { id: true, code: true, name: true, simatGradeCode: true } },
+          },
         },
       },
     });
@@ -2609,10 +2623,11 @@ export class AcademicService {
         },
       },
     });
+    const groupLabel = formatAcademicGroupLabel(group);
     if (dup) {
       throw new DomainException(
         ErrorCode.CONFLICT,
-        `El docente ya tiene asignada "${subject.name}" en el grupo ${group.name}.`,
+        `El docente ya tiene asignada "${subject.name}" en ${groupLabel}.`,
         HttpStatus.CONFLICT,
       );
     }
@@ -2657,8 +2672,8 @@ export class AcademicService {
       .notifyUser(teacher.userId, {
         category: 'ACADEMIC_LOAD',
         severity: 'INFO',
-        title: `Nueva carga académica asignada (${group.name})`,
-        message: `Se te asignó ${subject.name} (${dto.weeklyHours} h/sem) en ${group.gradeLevel.name} — ${group.name} (${group.academicYear.name}).`,
+        title: `Nueva carga académica asignada (${groupLabel})`,
+        message: `Se te asignó ${subject.name} (${dto.weeklyHours} h/sem) en ${groupLabel} (${group.academicYear.name}).`,
         targetUrl: '/docente',
         entityType: 'TEACHER_ASSIGNMENT',
         entityId: created.id,

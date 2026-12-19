@@ -27,6 +27,7 @@ import {
   Users,
   Utensils,
 } from 'lucide-react';
+import { formatAcademicGroupLabel } from '@cincod/shared-validation';
 import { DataTable } from '@/components/ui/data-table';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
@@ -148,7 +149,7 @@ export interface ExecutiveDashboardData {
     groupsNearCapacity: Array<{
       id: string;
       code: string;
-      name: string;
+      name: string | null;
       gradeName: string;
       campusName: string;
       shiftName: string;
@@ -1043,7 +1044,11 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
                   >
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-slate-900">
-                        {grp.name} ({grp.gradeName})
+                        {formatAcademicGroupLabel({
+                          code: grp.code,
+                          name: grp.name,
+                          gradeName: grp.gradeName,
+                        })}
                       </p>
                       <p className="truncate text-[11px] text-slate-500">
                         {grp.campusName} · {grp.shiftName}

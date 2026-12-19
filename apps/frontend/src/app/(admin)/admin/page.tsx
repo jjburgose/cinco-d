@@ -61,7 +61,10 @@ import {
 import { CampusesManager, type AdminCampusItem } from '@/components/admin/campuses-manager';
 import { InstitutionalSettingsManager } from '@/components/admin/institutional-settings-manager';
 import { SchoolExecutiveDashboard } from '@/components/admin/school-executive-dashboard';
-import type { InstitutionalSettings } from '@cincod/shared-validation';
+import {
+  formatAcademicGroupShortLabel,
+  type InstitutionalSettings,
+} from '@cincod/shared-validation';
 import {
   AcademicCurriculumManager,
   type CurriculumTabKey,
@@ -3474,7 +3477,7 @@ export default function SchoolAdminDashboardPage() {
                                   >
                                     {reviewingRegistration.reconciliation.matchingGroups.map((g) => (
                                       <option key={g.id} value={g.id}>
-                                        {g.name} ({g.code}) — {g.enrolledCount}/{g.maxCapacity} mat.
+                                        {formatAcademicGroupShortLabel(g)} — {g.enrolledCount}/{g.maxCapacity} mat.
                                       </option>
                                     ))}
                                   </SearchableSelect>

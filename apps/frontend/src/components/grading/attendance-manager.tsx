@@ -18,6 +18,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { formatAcademicGroupLabel } from '@cincod/shared-validation';
 import { DataTable } from '@/components/ui/data-table';
 import { FormField, fieldInputClass } from '@/components/ui/form-field';
 import { FormTabs } from '@/components/ui/form-tabs';
@@ -416,7 +417,7 @@ export function AttendanceManager({
           >
             {filteredGroups.map((g) => (
               <option key={g.id} value={g.id}>
-                {g.name} ({g.gradeLevel.name})
+                {formatAcademicGroupLabel(g)} · {g.campus.name}
               </option>
             ))}
           </SearchableSelect>
@@ -855,7 +856,7 @@ export function AttendanceManager({
           </div>
 
           <DataTable
-            title={`Resumen de Asistencia — ${summary.group.name}`}
+            title={`Resumen de Asistencia — ${formatAcademicGroupLabel(summary.group)}`}
             exportFilename={`resumen_asistencia_${summary.group.code}`}
             schoolName={schoolName}
             data={summary.students}

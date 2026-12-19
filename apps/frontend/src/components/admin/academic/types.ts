@@ -56,7 +56,12 @@ export interface TeacherProfileItem {
     phone?: string | null;
     status: string;
   };
-  homeroomGroups?: Array<{ id: string; code: string; name: string }>;
+  homeroomGroups?: Array<{
+    id: string;
+    code: string;
+    name: string | null;
+    gradeLevel?: { id: string; code: string; name: string; simatGradeCode?: string | null };
+  }>;
 }
 
 export interface TeacherCandidateItem {
@@ -74,7 +79,7 @@ export interface AcademicGroupItem {
   shiftId: string;
   gradeLevelId: string;
   code: string;
-  name: string;
+  name: string | null;
   homeroomTeacherId: string | null;
   maxCapacity: number;
   enrolledCount: number;
@@ -121,7 +126,7 @@ export interface OfferGradeStat {
 export interface OfferGroupStat {
   id: string;
   code: string;
-  name: string;
+  name: string | null;
   academicYearId: string;
   campusId: string;
   campusName: string;
@@ -202,7 +207,7 @@ export interface TeacherAssignmentItem {
   academicGroup: {
     id: string;
     code: string;
-    name: string;
+    name: string | null;
     maxCapacity?: number;
     enrolledCount?: number;
     academicYear: { id: string; yearCode: number; name: string };
@@ -305,7 +310,7 @@ export interface StudentItem {
     academicGroup: {
       id: string;
       code: string;
-      name: string;
+      name: string | null;
       campus: { id: string; code: string; name: string };
       gradeLevel: { id: string; code: string; name: string };
       shift: { id: string; code: string; name: string };
@@ -376,7 +381,7 @@ export interface EnrollmentItem {
   academicGroup: {
     id: string;
     code: string;
-    name: string;
+    name: string | null;
     maxCapacity: number;
     enrolledCount: number;
     campus: { id: string; code: string; name: string };
@@ -478,7 +483,7 @@ export interface RegistrationReconciliationData {
   matchingGroups: Array<{
     id: string;
     code: string;
-    name: string;
+    name: string | null;
     maxCapacity: number;
     enrolledCount: number;
   }>;

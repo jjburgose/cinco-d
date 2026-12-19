@@ -3,6 +3,7 @@ import type { AttendanceStatus } from '@prisma/client-tenant';
 import { ErrorCode } from '@cincod/shared-types';
 import {
   compareSimatGroups,
+  formatAcademicGroupLabel,
   resolveInstitutionalSettings,
   type AttendanceBatchUpsertInput,
   type AttendanceExcuseUpdateInput,
@@ -630,7 +631,7 @@ export class AttendanceService {
         {
           category: 'ATTENDANCE_ALERT',
           severity: 'WARNING',
-          title: `Alerta de ausentismo en ${access.group.name}`,
+          title: `Alerta de ausentismo en ${formatAcademicGroupLabel(access.group)}`,
           message: `${highAbsenceAlerts.length} estudiante(s) alcanzan ${instSettings.attendanceAlertThreshold}+ inasistencias en ${period.name}: ${names}.`,
           targetUrl: '/admin?section=ATTENDANCE_CONTROL',
           entityType: 'AcademicGroup',

@@ -34,6 +34,8 @@ import {
   compareSimatGrades,
   compareSimatGroups,
   compareSimatShifts,
+  formatAcademicGroupLabel,
+  formatAcademicGroupShortLabel,
   type InstitutionalSettings,
 } from '@cincod/shared-validation';
 import { DataTable } from '@/components/ui/data-table';
@@ -1477,7 +1479,7 @@ export function EnrollmentsManager({
                         <span>
                           <strong>Matrícula {recentlyEnrolledItem.enrollmentCode} registrada:</strong>{' '}
                           {recentlyEnrolledItem.student.fullName} en{' '}
-                          {recentlyEnrolledItem.academicGroup.name}.
+                          {formatAcademicGroupLabel(recentlyEnrolledItem.academicGroup)}.
                           {recentlyEnrolledItem.missingGuardianWarning && (
                             <span className="ml-1.5 font-semibold text-amber-800">
                               (Falta asignar acudiente principal)
@@ -1596,7 +1598,7 @@ export function EnrollmentsManager({
                             )
                             .map((g) => (
                               <option key={g.id} value={g.id}>
-                                {g.name} ({g.code}) — {g.enrolledCount}/{g.maxCapacity}
+                                {formatAcademicGroupLabel(g)} — {g.enrolledCount}/{g.maxCapacity}
                               </option>
                             ))}
                         </SearchableSelect>
@@ -1683,7 +1685,7 @@ export function EnrollmentsManager({
                         render: (e) => (
                           <div>
                             <p className="font-medium text-slate-900">
-                              {e.academicGroup.gradeLevel.name} · {e.academicGroup.name}
+                              {formatAcademicGroupLabel(e.academicGroup)}
                             </p>
                             <p className="text-[11px] text-slate-500">
                               {e.academicGroup.campus.name} · {e.academicGroup.shift.name}
@@ -1691,7 +1693,7 @@ export function EnrollmentsManager({
                           </div>
                         ),
                         exportValue: (e) =>
-                          `${e.academicGroup.campus.name} - ${e.academicGroup.shift.name} - ${e.academicGroup.gradeLevel.name} - ${e.academicGroup.name}`,
+                          `${e.academicGroup.campus.name} - ${e.academicGroup.shift.name} - ${formatAcademicGroupLabel(e.academicGroup)}`,
                       },
                       {
                         key: 'guardian',
@@ -1848,7 +1850,8 @@ export function EnrollmentsManager({
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-blue-950">
                     <div>
                       <strong>Matrícula {editingEnrollment.enrollmentCode}:</strong>{' '}
-                      {editingEnrollment.student.fullName} · {editingEnrollment.academicGroup.name} (
+                      {editingEnrollment.student.fullName} ·{' '}
+                      {formatAcademicGroupLabel(editingEnrollment.academicGroup)} (
                       {editingEnrollment.academicYear.yearCode}). Para cambiar de grupo usa{' '}
                       <strong>Trasladar</strong> y para retiros usa <strong>Retiro SIMPADE</strong>.
                     </div>
@@ -2166,8 +2169,8 @@ export function EnrollmentsManager({
                             <option value="">Selecciona un grupo...</option>
                             {wizardFilteredGroups.map((g) => (
                               <option key={g.id} value={g.id}>
-                                {g.name} ({g.code}) · {g.gradeLevel.name} · {g.campus.code} ·{' '}
-                                {g.shift.name} — {g.enrolledCount}/{g.maxCapacity} mat.
+                                {formatAcademicGroupLabel(g)} · {g.campus.code} · {g.shift.name} —{' '}
+                                {g.enrolledCount}/{g.maxCapacity} mat.
                               </option>
                             ))}
                           </SearchableSelect>
@@ -2191,7 +2194,8 @@ export function EnrollmentsManager({
                             />
                             <div>
                               <p className="font-bold">
-                                Advertencia: el grupo {selectedEnrollGroup.name} alcanzó su cupo
+                                Advertencia: el grupo{' '}
+                                {formatAcademicGroupLabel(selectedEnrollGroup)} alcanzó su cupo
                                 máximo ({selectedEnrollGroup.enrolledCount}/
                                 {selectedEnrollGroup.maxCapacity})
                               </p>
@@ -2247,10 +2251,7 @@ export function EnrollmentsManager({
                                   <div className="flex items-start justify-between gap-2">
                                     <div>
                                       <p className="font-bold text-slate-900">
-                                        {g.name}{' '}
-                                        <span className="font-mono text-[11px] font-normal text-slate-500">
-                                          ({g.code})
-                                        </span>
+                                        {formatAcademicGroupShortLabel(g)}
                                       </p>
                                       <p className="text-[11px] text-slate-500">
                                         {g.gradeLevel.name} · {g.campus.name} · {g.shift.name}
@@ -2816,7 +2817,7 @@ export function EnrollmentsManager({
                             <strong>Ubicación:</strong> {selectedEnrollGroup.academicYear.name} ·{' '}
                             {selectedEnrollGroup.campus.name} · {selectedEnrollGroup.shift.name} ·{' '}
                             {selectedEnrollGroup.gradeLevel.name} ·{' '}
-                            <strong>{selectedEnrollGroup.name}</strong> (Cupos:{' '}
+                            <strong>{formatAcademicGroupShortLabel(selectedEnrollGroup)}</strong> (Cupos:{' '}
                             {selectedEnrollGroup.enrolledCount}/{selectedEnrollGroup.maxCapacity})
                           </p>
                         )}
@@ -2897,7 +2898,8 @@ export function EnrollmentsManager({
                   <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-blue-950">
                     <strong>Traslado atómico de grupo (doble SELECT ... FOR UPDATE):</strong>{' '}
                     {transferTarget.student.fullName} — Grupo actual:{' '}
-                    <strong>{transferTarget.academicGroup.name}</strong> ({transferTarget.academicYear.yearCode}).
+                    <strong>{formatAcademicGroupLabel(transferTarget.academicGroup)}</strong> (
+                    {transferTarget.academicYear.yearCode}).
                   </div>
 
                   <div className="grid gap-4 sm:grid-cols-2">
@@ -2924,7 +2926,7 @@ export function EnrollmentsManager({
                           )
                           .map((g) => (
                             <option key={g.id} value={g.id}>
-                              {g.name} ({g.gradeLevel.name} · {g.campus.code}) — {g.enrolledCount}/
+                              {formatAcademicGroupLabel(g)} · {g.campus.code} — {g.enrolledCount}/
                               {g.maxCapacity} cupos
                             </option>
                           ))}
@@ -2969,7 +2971,8 @@ export function EnrollmentsManager({
                 <form noValidate onSubmit={submitWithdraw} className="space-y-5">
                   <div className="rounded-xl border border-red-200 bg-red-50/70 px-4 py-3 text-xs text-red-950">
                     <strong>Retiro Oficial SIMPADE:</strong> {withdrawTarget.student.fullName} (
-                    {withdrawTarget.enrollmentCode}) en {withdrawTarget.academicGroup.name}. Al confirmar se
+                    {withdrawTarget.enrollmentCode}) en{' '}
+                    {formatAcademicGroupLabel(withdrawTarget.academicGroup)}. Al confirmar se
                     registrará la causa SIMPADE, se liberará el cupo en el grupo bajo <code>FOR UPDATE</code> y se
                     emitirá alerta SSE.
                   </div>
@@ -3049,7 +3052,8 @@ export function EnrollmentsManager({
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-950">
                     <span>
                       <strong>Perfil Preventivo SIMPADE:</strong> {simpadeTarget.student.fullName} (
-                      {simpadeTarget.enrollmentCode}) · Grupo {simpadeTarget.academicGroup.name}
+                      {simpadeTarget.enrollmentCode}) ·{' '}
+                      {formatAcademicGroupLabel(simpadeTarget.academicGroup)}
                     </span>
                     {simpadeTarget.simpadeProfile && (
                       <span

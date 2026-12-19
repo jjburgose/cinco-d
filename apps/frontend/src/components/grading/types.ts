@@ -89,12 +89,12 @@ export interface SimpleGroup {
   id: string;
   academicYearId: string;
   code: string;
-  name: string;
+  name: string | null;
   homeroomTeacherId?: string | null;
   academicYear: { id: string; yearCode: number; name: string };
   campus: { id: string; code: string; name: string };
-  shift: { id: string; code: string; name: string };
-  gradeLevel: { id: string; code: string; name: string; sortOrder: number };
+  shift: { id: string; code: string; name: string; simatCode?: string | null };
+  gradeLevel: { id: string; code: string; name: string; simatGradeCode?: string | null; sortOrder: number };
 }
 
 export interface SimpleSubject {

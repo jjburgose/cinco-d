@@ -705,7 +705,7 @@ model AcademicGroup {
   shiftId         String  @map("shift_id") @db.Char(36)
   gradeLevelId    String  @map("grade_level_id") @db.Char(36)
   code            String  @db.VarChar(32)
-  name            String  @db.VarChar(80)
+  name            String? @db.VarChar(80)
   homeroomTeacherId String? @map("homeroom_teacher_id") @db.Char(36)
   maxCapacity     Int     @default(40) @map("max_capacity")
   enrolledCount   Int     @default(0) @map("enrolled_count") // Protegido con SELECT ... FOR UPDATE al matricular

@@ -3,6 +3,7 @@ import type { Prisma as TenantPrisma, PrismaClient as TenantPrismaClient } from 
 import { ErrorCode } from '@cincod/shared-types';
 import {
   compareSimatGroups,
+  formatAcademicGroupLabel,
   resolveInstitutionalSettings,
   type AcademicPeriodCreateInput,
   type AcademicPeriodGenerateInput,
@@ -2947,7 +2948,7 @@ export class Grading5dService {
         category: 'GRADING_AUDIT',
         severity: 'WARNING',
         title: `Override ABAC-03 en periodo cerrado (${period.name})`,
-        message: `${actor.email} modificó ${savedGrades.length} calificación(es) bloqueadas en ${access.group.name}. Justificación: "${windowCheck.closedModifyReason}".`,
+        message: `${actor.email} modificó ${savedGrades.length} calificación(es) bloqueadas en ${formatAcademicGroupLabel(access.group)}. Justificación: "${windowCheck.closedModifyReason}".`,
         targetUrl: '/admin?section=GRADING_GRADEBOOK',
         entityType: 'AcademicPeriod',
         entityId: period.id,

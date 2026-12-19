@@ -17,7 +17,11 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { compareSimatGrades, compareSimatGroups } from '@cincod/shared-validation';
+import {
+  compareSimatGrades,
+  compareSimatGroups,
+  formatAcademicGroupLabel,
+} from '@cincod/shared-validation';
 import { DataTable } from '@/components/ui/data-table';
 import {
   FormField,
@@ -694,7 +698,7 @@ export function AcademicCurriculumManager({
 
   function openEditLoad(a: TeacherAssignmentItem) {
     setEditingLoadId(a.id);
-    setEditingLoadLabel(`${a.subject.name} · ${a.academicGroup.name}`);
+    setEditingLoadLabel(`${a.subject.name} · ${formatAcademicGroupLabel(a.academicGroup)}`);
     setLoadForm({
       teacherId: a.teacherId,
       academicGroupId: a.academicGroupId,
@@ -1728,12 +1732,13 @@ export function AcademicCurriculumManager({
                       render: (t) =>
                         t.homeroomGroups && t.homeroomGroups.length > 0 ? (
                           <span className="text-slate-700">
-                            {t.homeroomGroups.map((g) => g.name).join(', ')}
+                            {t.homeroomGroups.map((g) => formatAcademicGroupLabel(g)).join(', ')}
                           </span>
                         ) : (
                           <span className="text-slate-400">—</span>
                         ),
-                      exportValue: (t) => (t.homeroomGroups ?? []).map((g) => g.name).join(', '),
+                      exportValue: (t) =>
+                        (t.homeroomGroups ?? []).map((g) => formatAcademicGroupLabel(g)).join(', '),
                     },
                     {
                       key: 'actions',
@@ -1958,7 +1963,7 @@ export function AcademicCurriculumManager({
                         render: (a) => (
                           <div>
                             <p className="font-semibold text-slate-900">
-                              {a.academicGroup.name} ({a.academicGroup.gradeLevel.name})
+                              {formatAcademicGroupLabel(a.academicGroup)}
                             </p>
                             <p className="text-[11px] text-slate-500">
                               {a.academicGroup.campus.name} · {a.academicGroup.shift.name} ·{' '}
@@ -1967,7 +1972,7 @@ export function AcademicCurriculumManager({
                           </div>
                         ),
                         exportValue: (a) =>
-                          `${a.academicGroup.name} (${a.academicGroup.gradeLevel.name}) - ${a.academicGroup.campus.name}`,
+                          `${formatAcademicGroupLabel(a.academicGroup)} - ${a.academicGroup.campus.name}`,
                       },
                       {
                         key: 'subject',
@@ -2079,7 +2084,7 @@ export function AcademicCurriculumManager({
                               .filter((g) => g.isActive && (!loadYearFilter || g.academicYearId === loadYearFilter))
                               .map((g) => (
                                 <option key={g.id} value={g.id}>
-                                  {g.name} ({g.gradeLevel.name} · {g.campus.code} · {g.academicYear.yearCode})
+                                  {formatAcademicGroupLabel(g)} ({g.campus.code} · {g.academicYear.yearCode})
                                 </option>
                               ))}
                           </SearchableSelect>

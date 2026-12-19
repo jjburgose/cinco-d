@@ -414,7 +414,9 @@ export const academicGroupCreateSchema = z.object({
   shiftId: z.string().uuid('Debe seleccionar una jornada válida'),
   gradeLevelId: z.string().uuid('Debe seleccionar un grado válido'),
   code: upperCodeSchema,
-  name: z.string().trim().min(1, 'El nombre del grupo es obligatorio').max(80),
+  name: z
+    .union([z.string().trim().max(80, 'El nombre del grupo no debe superar 80 caracteres'), z.null()])
+    .optional(),
   homeroomTeacherId: z.string().uuid('Docente director inválido').nullable().optional(),
   maxCapacity: z.coerce
     .number()
@@ -439,7 +441,7 @@ export const academicGroupBulkGenerateSchema = z.object({
     .min(1, 'Indique al menos un código de grupo (ej. A, B, 01)')
     .max(20, 'Máximo 20 códigos de grupo por operación'),
   maxCapacity: z.coerce.number().int().min(1).max(200).default(40),
-  includeCampusInName: z.boolean().optional().default(true),
+  includeCampusInName: z.boolean().optional().default(false),
 });
 export type AcademicGroupBulkGenerateInput = z.infer<typeof academicGroupBulkGenerateSchema>;
 
@@ -1329,6 +1331,62 @@ export function compareSimatGroups(
     numeric: true,
     sensitivity: 'base',
   });
+}
+
+// =============================================================================
+// ETIQUETAS CANÓNICAS DE GRUPOS ACADÉMICOS (NOMBRE OPCIONAL)
+// =============================================================================
+
+export interface AcademicGroupLabelInput {
+  code?: string | null;
+  name?: string | null;
+  gradeLevel?: { name?: string | null; code?: string | null } | null;
+  gradeName?: string | null;
+}
+
+/**
+ * Etiqueta corta de un grupo cuando el grado ya se muestra por separado.
+ * Solo incluye el nombre opcional cuando tiene valor y no duplica el código.
+ */
+export function formatAcademicGroupShortLabel(
+  group: { code?: string | null; name?: string | null } | null | undefined,
+  options?: { prefixIfEmpty?: boolean },
+): string {
+  const code = group?.code?.trim() || '';
+  const name = group?.name?.trim() || '';
+  if (name) {
+    return code && name.toUpperCase() !== code.toUpperCase() ? `${code} — ${name}` : name;
+  }
+  if (!code) return 'Sin grupo';
+  return options?.prefixIfEmpty === false ? code : `Grupo ${code}`;
+}
+
+/**
+ * Etiqueta completa de un grupo cuando el grado no aparece en otra columna.
+ * - Sin nombre opcional: "PRIMERO · A" (o "Grupo A" si no se pasó grado).
+ * - Con nombre opcional: "PRIMERO · A (Bilingüe)".
+ */
+export function formatAcademicGroupLabel(
+  group: AcademicGroupLabelInput | null | undefined,
+): string {
+  const code = group?.code?.trim() || '';
+  const name = group?.name?.trim() || '';
+  const gradeName = group?.gradeLevel?.name?.trim() || group?.gradeName?.trim() || '';
+
+  if (gradeName) {
+    if (name && code && name.toUpperCase() !== code.toUpperCase()) {
+      return `${gradeName} · ${code} (${name})`;
+    }
+    if (code) {
+      return `${gradeName} · ${code}`;
+    }
+    if (name) {
+      return `${gradeName} · ${name}`;
+    }
+    return gradeName;
+  }
+
+  return formatAcademicGroupShortLabel({ code, name });
 }
 
 

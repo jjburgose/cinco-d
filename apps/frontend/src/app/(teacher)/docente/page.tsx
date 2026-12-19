@@ -13,6 +13,7 @@ import {
   LogOut,
   Users,
 } from 'lucide-react';
+import { formatAcademicGroupLabel } from '@cincod/shared-validation';
 import type {
   AcademicGroupItem,
   TeacherAssignmentItem,
@@ -239,7 +240,7 @@ export default function TeacherShellPage() {
                         className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1 font-semibold text-slate-800 ring-1 ring-slate-200"
                       >
                         <span>
-                          {g.name} ({g.gradeLevel.name} · {g.campus.name} · {g.enrolledCount}/
+                          {formatAcademicGroupLabel(g)} ({g.campus.name} · {g.enrolledCount}/
                           {g.maxCapacity} est.)
                         </span>
                         <button
@@ -270,7 +271,7 @@ export default function TeacherShellPage() {
                     render: (a) => (
                       <div>
                         <p className="font-semibold text-slate-900">
-                          {a.academicGroup.name} ({a.academicGroup.gradeLevel.name})
+                          {formatAcademicGroupLabel(a.academicGroup)}
                         </p>
                         <p className="text-[11px] text-slate-500">
                           {a.academicGroup.campus.name} · {a.academicGroup.shift.name} ·{' '}
@@ -279,7 +280,7 @@ export default function TeacherShellPage() {
                       </div>
                     ),
                     exportValue: (a) =>
-                      `${a.academicGroup.name} (${a.academicGroup.gradeLevel.name}) - ${a.academicGroup.campus.name}`,
+                      `${formatAcademicGroupLabel(a.academicGroup)} - ${a.academicGroup.campus.name}`,
                   },
                   {
                     key: 'subject',

@@ -22,6 +22,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { formatAcademicGroupLabel } from '@cincod/shared-validation';
 import { DataTable } from '@/components/ui/data-table';
 import {
   FormField,
@@ -795,7 +796,7 @@ export function GradebookManager({
             {filteredGroups.length === 0 && <option value="">— Sin grupos —</option>}
             {filteredGroups.map((g) => (
               <option key={g.id} value={g.id}>
-                {g.name} ({g.gradeLevel.name} · {g.campus.name})
+                {formatAcademicGroupLabel(g)} · {g.campus.name}
               </option>
             ))}
           </SearchableSelect>
@@ -1230,7 +1231,7 @@ export function GradebookManager({
                 </div>
               ) : (
                 <DataTable
-                  title={`Planilla 5D — ${sheet.group.name} · ${sheet.subject.name} · ${sheet.period.name}`}
+                  title={`Planilla 5D — ${formatAcademicGroupLabel(sheet.group)} · ${sheet.subject.name} · ${sheet.period.name}`}
                   exportFilename={`planilla_5d_${sheet.group.code}_${sheet.subject.code}_p${sheet.period.periodNumber}`}
                   schoolName={schoolName}
                   data={sheet.rows}
@@ -1370,7 +1371,7 @@ export function GradebookManager({
 
           {activitiesView === 'LIST' ? (
             <DataTable
-              title={`Actividades — ${sheet.group.name} · ${sheet.subject.name} · ${sheet.period.name}`}
+              title={`Actividades — ${formatAcademicGroupLabel(sheet.group)} · ${sheet.subject.name} · ${sheet.period.name}`}
               exportFilename={`actividades_5d_${sheet.group.code}_${sheet.subject.code}`}
               schoolName={schoolName}
               data={sheet.activities}
@@ -1790,7 +1791,7 @@ export function GradebookManager({
             </div>
           ) : consolidated ? (
             <DataTable
-              title={`Consolidado Anual — ${consolidated.group.name} (${consolidated.group.academicYear.yearCode})`}
+              title={`Consolidado Anual — ${formatAcademicGroupLabel(consolidated.group)} (${consolidated.group.academicYear.yearCode})`}
               exportFilename={`consolidado_5d_${consolidated.group.code}_${consolidated.group.academicYear.yearCode}`}
               schoolName={schoolName}
               data={consolidated.rows}

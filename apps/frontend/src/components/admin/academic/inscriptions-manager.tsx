@@ -18,6 +18,8 @@ import {
   compareSimatGrades,
   compareSimatGroups,
   compareSimatShifts,
+  formatAcademicGroupLabel,
+  formatAcademicGroupShortLabel,
   type InstitutionalSettings,
 } from '@cincod/shared-validation';
 import type { AdminCampusItem } from '@/components/admin/campuses-manager';
@@ -498,7 +500,7 @@ export function InscriptionsManager({
                     )
                     .map((g) => (
                       <option key={g.id} value={g.id}>
-                        {g.name} ({g.code}) — {g.enrolledCount}/{g.maxCapacity}
+                        {formatAcademicGroupLabel(g)} — {g.enrolledCount}/{g.maxCapacity}
                       </option>
                     ))}
                 </SearchableSelect>
@@ -557,7 +559,7 @@ export function InscriptionsManager({
                 render: (r) => (
                   <div>
                     <p className="font-medium text-slate-900">
-                      {r.academicGroup.gradeLevel.name} · {r.academicGroup.name}
+                      {formatAcademicGroupLabel(r.academicGroup)}
                     </p>
                     <p className="text-[11px] text-slate-500">
                       {r.academicGroup.campus.name} · {r.academicGroup.shift.name}
@@ -565,7 +567,7 @@ export function InscriptionsManager({
                   </div>
                 ),
                 exportValue: (r) =>
-                  `${r.academicGroup.campus.name} / ${r.academicGroup.shift.name} / ${r.academicGroup.gradeLevel.name} / ${r.academicGroup.name}`,
+                  `${r.academicGroup.campus.name} / ${r.academicGroup.shift.name} / ${formatAcademicGroupLabel(r.academicGroup)}`,
               },
               {
                 key: 'guardian',
@@ -790,7 +792,7 @@ export function InscriptionsManager({
                     </option>
                     {wizardMatchingGroups.map((g) => (
                       <option key={g.id} value={g.id}>
-                        {g.name} ({g.code}) — {g.enrolledCount}/{g.maxCapacity} mat. ·{' '}
+                        {formatAcademicGroupShortLabel(g)} — {g.enrolledCount}/{g.maxCapacity} mat. ·{' '}
                         {g.inscribedCount ?? 0} ins.
                       </option>
                     ))}
@@ -816,7 +818,8 @@ export function InscriptionsManager({
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                     <div>
                       <p className="font-bold">
-                        Advertencia: el grupo {selectedWizardGroup.name} alcanzó su cupo máximo (
+                        Advertencia: el grupo {formatAcademicGroupLabel(selectedWizardGroup)}{' '}
+                        alcanzó su cupo máximo (
                         {selectedWizardGroup.enrolledCount}/{selectedWizardGroup.maxCapacity})
                       </p>
                       <p className="mt-0.5 text-amber-800">
@@ -894,10 +897,7 @@ export function InscriptionsManager({
                           <div className="flex items-start justify-between gap-2">
                             <div>
                               <p className="font-bold text-slate-900">
-                                {g.name}{' '}
-                                <span className="font-mono text-[11px] font-normal text-slate-500">
-                                  ({g.code})
-                                </span>
+                                {formatAcademicGroupShortLabel(g)}
                               </p>
                               <p className="text-[11px] text-slate-500">
                                 {g.campus.name} · {g.shift.name}

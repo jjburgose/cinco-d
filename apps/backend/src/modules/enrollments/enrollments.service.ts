@@ -7,6 +7,8 @@ import type {
 import { ErrorCode, type DropoutRiskLevelCode } from '@cincod/shared-types';
 import {
   compareSimatGroups,
+  formatAcademicGroupLabel,
+  formatAcademicGroupShortLabel,
   resolveInstitutionalSettings,
   type ApproveRegistrationOptionsInput,
   type BasicStudentInlineInput,
@@ -40,7 +42,7 @@ interface LockedGroupRow {
   academic_year_id: string;
   campus_id: string;
   code: string;
-  name: string;
+  name: string | null;
   max_capacity: number;
   enrolled_count: number;
   is_active: number | boolean;
@@ -1683,7 +1685,7 @@ export class EnrollmentsService {
       if (isOvercapacity && norm.enforceGroupCapacity) {
         throw new DomainException(
           ErrorCode.GROUP_CAPACITY_EXCEEDED,
-          `El grupo ${group.name} (${group.code}) alcanzó su cupo máximo (${currentEnrolled}/${maxCapacity}).`,
+          `El grupo ${formatAcademicGroupShortLabel(group, { prefixIfEmpty: false })} alcanzó su cupo máximo (${currentEnrolled}/${maxCapacity}).`,
           HttpStatus.CONFLICT,
           [
             {
@@ -1864,7 +1866,7 @@ export class EnrollmentsService {
           category: 'SIMPADE_ALERT',
           severity: result.risk.riskLevel === 'CRITICAL' ? 'CRITICAL' : 'WARNING',
           title: `Alerta SIMPADE (${result.risk.riskLevel}) — ${result.student.firstName} ${result.student.lastName}`,
-          message: `Matrícula ${result.enrollment.enrollmentCode} en ${result.group.name} con puntaje de riesgo ${result.risk.riskScore}/100. Factores: ${result.risk.riskFactors.join(', ')}.`,
+          message: `Matrícula ${result.enrollment.enrollmentCode} en ${formatAcademicGroupShortLabel(result.group)} con puntaje de riesgo ${result.risk.riskScore}/100. Factores: ${result.risk.riskFactors.join(', ')}.`,
           targetUrl: '/admin?section=ACADEMIC_ENROLLMENTS&tab=ENROLLMENTS',
           entityType: 'ENROLLMENT',
           entityId: result.enrollment.id,
@@ -1878,8 +1880,8 @@ export class EnrollmentsService {
         .notifyRoles(['SCHOOL_ADMIN', 'ACADEMIC_COORDINATOR'], {
           category: 'CAPACITY_ALERT',
           severity: 'WARNING',
-          title: `Cupo completo en grupo ${result.group.name}`,
-          message: `El grupo ${result.group.name} (${result.group.code}) alcanzó ${result.group.enrolledCount}/${result.group.maxCapacity} cupos.`,
+          title: `Cupo completo en ${formatAcademicGroupShortLabel(result.group)}`,
+          message: `El grupo ${formatAcademicGroupShortLabel(result.group, { prefixIfEmpty: false })} alcanzó ${result.group.enrolledCount}/${result.group.maxCapacity} cupos.`,
           targetUrl: '/admin?section=ACADEMIC_STRUCTURE&tab=GROUPS',
           entityType: 'ACADEMIC_GROUP',
           entityId: result.group.id,
@@ -2178,7 +2180,7 @@ export class EnrollmentsService {
       if (currentEnrolled >= maxCapacity && norm.enforceGroupCapacity) {
         throw new DomainException(
           ErrorCode.GROUP_CAPACITY_EXCEEDED,
-          `El grupo ${group.name} (${group.code}) alcanzó su cupo máximo (${currentEnrolled}/${maxCapacity}).`,
+          `El grupo ${formatAcademicGroupShortLabel(group, { prefixIfEmpty: false })} alcanzó su cupo máximo (${currentEnrolled}/${maxCapacity}).`,
           HttpStatus.CONFLICT,
           [{ field: 'academicGroupId', message: `Sin cupos disponibles (${currentEnrolled}/${maxCapacity}).` }],
         );
@@ -2359,7 +2361,7 @@ export class EnrollmentsService {
           category: 'SIMPADE_ALERT',
           severity: result.risk.riskLevel === 'CRITICAL' ? 'CRITICAL' : 'WARNING',
           title: `Alerta SIMPADE (${result.risk.riskLevel}) — ${result.student.firstName} ${result.student.lastName}`,
-          message: `Matrícula formalizada ${result.enrollment.enrollmentCode} en ${result.group.name} con puntaje ${result.risk.riskScore}/100.`,
+          message: `Matrícula formalizada ${result.enrollment.enrollmentCode} en ${formatAcademicGroupShortLabel(result.group)} con puntaje ${result.risk.riskScore}/100.`,
           targetUrl: '/admin?section=ACADEMIC_ENROLLMENTS&tab=ENROLLMENTS',
           entityType: 'ENROLLMENT',
           entityId: id,
@@ -2372,8 +2374,8 @@ export class EnrollmentsService {
         .notifyRoles(['SCHOOL_ADMIN', 'ACADEMIC_COORDINATOR'], {
           category: 'CAPACITY_ALERT',
           severity: 'WARNING',
-          title: `Cupo completo en grupo ${result.group.name}`,
-          message: `El grupo ${result.group.name} (${result.group.code}) alcanzó ${result.group.enrolledCount}/${result.group.maxCapacity} cupos.`,
+          title: `Cupo completo en ${formatAcademicGroupShortLabel(result.group)}`,
+          message: `El grupo ${formatAcademicGroupShortLabel(result.group, { prefixIfEmpty: false })} alcanzó ${result.group.enrolledCount}/${result.group.maxCapacity} cupos.`,
           targetUrl: '/admin?section=ACADEMIC_STRUCTURE&tab=GROUPS',
           entityType: 'ACADEMIC_GROUP',
           entityId: result.group.id,
@@ -2637,7 +2639,7 @@ export class EnrollmentsService {
       ) {
         throw new DomainException(
           ErrorCode.GROUP_CAPACITY_EXCEEDED,
-          `El grupo destino ${targetGroup.name} no tiene cupos disponibles (${targetGroup.enrolled_count}/${targetGroup.max_capacity}).`,
+          `El grupo destino ${formatAcademicGroupShortLabel(targetGroup, { prefixIfEmpty: false })} no tiene cupos disponibles (${targetGroup.enrolled_count}/${targetGroup.max_capacity}).`,
           HttpStatus.CONFLICT,
           [{ field: 'targetAcademicGroupId', message: 'El grupo destino alcanzó su cupo máximo.' }],
         );
@@ -2700,7 +2702,10 @@ export class EnrollmentsService {
     const result = await prisma.$transaction(async (tx) => {
       const current = await tx.enrollment.findFirst({
         where: { id, deletedAt: null },
-        include: { student: true, academicGroup: true },
+        include: {
+          student: true,
+          academicGroup: { include: { gradeLevel: { select: { name: true } } } },
+        },
       });
       if (!current) {
         throw new DomainException(ErrorCode.NOT_FOUND, 'Matrícula no encontrada.', HttpStatus.NOT_FOUND);
@@ -2773,7 +2778,7 @@ export class EnrollmentsService {
         category: 'SIMPADE_WITHDRAWAL',
         severity: 'WARNING',
         title: `Retiro SIMPADE registrado — ${result.current.student.firstName} ${result.current.student.lastName}`,
-        message: `Causa ${result.cause.simpadeCode} (${result.cause.name}) en grupo ${result.current.academicGroup.name}.`,
+        message: `Causa ${result.cause.simpadeCode} (${result.cause.name}) en ${formatAcademicGroupLabel(result.current.academicGroup)}.`,
         targetUrl: '/admin?section=ACADEMIC_ENROLLMENTS&tab=ENROLLMENTS',
         entityType: 'ENROLLMENT',
         entityId: id,
@@ -2796,7 +2801,11 @@ export class EnrollmentsService {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const enrollment = await prisma.enrollment.findFirst({
       where: { id: enrollmentId, deletedAt: null },
-      include: { student: true, academicGroup: true, simpadeProfile: true },
+      include: {
+        student: true,
+        academicGroup: { include: { gradeLevel: { select: { name: true } } } },
+        simpadeProfile: true,
+      },
     });
 
     if (!enrollment) {
@@ -2918,7 +2927,7 @@ export class EnrollmentsService {
           category: 'SIMPADE_ALERT',
           severity: risk.riskLevel === 'CRITICAL' ? 'CRITICAL' : 'WARNING',
           title: `Riesgo SIMPADE ${risk.riskLevel} — ${enrollment.student.firstName} ${enrollment.student.lastName}`,
-          message: `Puntaje actualizado a ${risk.riskScore}/100 en ${enrollment.academicGroup.name}. Factores: ${risk.riskFactors.join(', ')}.`,
+          message: `Puntaje actualizado a ${risk.riskScore}/100 en ${formatAcademicGroupLabel(enrollment.academicGroup)}. Factores: ${risk.riskFactors.join(', ')}.`,
           targetUrl: '/admin?section=ACADEMIC_ENROLLMENTS&tab=ENROLLMENTS',
           entityType: 'ENROLLMENT',
           entityId: enrollmentId,

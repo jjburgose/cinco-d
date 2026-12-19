@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode } from '@cincod/shared-types';
-import { compareSimatGroups } from '@cincod/shared-validation';
+import { compareSimatGroups, formatAcademicGroupLabel } from '@cincod/shared-validation';
 import { DomainException } from '../../core/exceptions/domain.exception';
 import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage';
 import { computeSimatCompleteness } from '../enrollments/enrollments.service';
@@ -416,7 +416,7 @@ export class SchoolDashboardService {
       studentName: [e.student.firstName, e.student.middleName, e.student.lastName, e.student.secondLastName]
         .filter(Boolean)
         .join(' '),
-      groupName: e.academicGroup.name,
+      groupName: formatAcademicGroupLabel(e.academicGroup),
       gradeName: e.academicGroup.gradeLevel.name,
       campusName: e.academicGroup.campus.name,
       status: e.status,
@@ -437,7 +437,7 @@ export class SchoolDashboardService {
         id: e.id,
         enrollmentCode: e.enrollmentCode,
         studentName: [e.student.firstName, e.student.lastName].filter(Boolean).join(' '),
-        groupName: e.academicGroup.name,
+        groupName: formatAcademicGroupLabel(e.academicGroup),
         campusName: e.academicGroup.campus.name,
         riskLevel: e.simpadeProfile!.riskLevel,
         riskScore: Number(e.simpadeProfile!.riskScore),
