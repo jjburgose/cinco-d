@@ -30,7 +30,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { InstitutionalSettings } from '@cincod/shared-validation';
+import {
+  compareSimatGrades,
+  compareSimatGroups,
+  compareSimatShifts,
+  type InstitutionalSettings,
+} from '@cincod/shared-validation';
 import { DataTable } from '@/components/ui/data-table';
 import {
   FormField,
@@ -337,7 +342,7 @@ export function EnrollmentsManager({
         apiFetch<WithdrawalCauseItem[]>('/api/enrollments/withdrawal-causes', { token }),
       ]);
       setYears(yList);
-      setGroups(grpList);
+      setGroups([...grpList].sort(compareSimatGroups));
       setStudents(stList);
       setGuardians(gList);
       setEnrollments(enrList);
@@ -1271,28 +1276,36 @@ export function EnrollmentsManager({
   }, [groups]);
 
   const shiftOptions = useMemo(() => {
-    const map = new Map<string, { id: string; code: string; name: string }>();
+    const map = new Map<string, { id: string; code: string; name: string; simatCode?: string | null }>();
     for (const g of groups) {
       if (!map.has(g.shift.id)) map.set(g.shift.id, g.shift);
     }
-    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+    return Array.from(map.values()).sort(compareSimatShifts);
   }, [groups]);
 
   const gradeOptions = useMemo(() => {
-    const map = new Map<string, { id: string; code: string; name: string; sortOrder: number }>();
+    const map = new Map<
+      string,
+      {
+        id: string;
+        code: string;
+        name: string;
+        simatGradeCode?: string | null;
+        sortOrder?: number | null;
+      }
+    >();
     for (const g of groups) {
       if (!map.has(g.gradeLevel.id)) {
         map.set(g.gradeLevel.id, {
           id: g.gradeLevel.id,
           code: g.gradeLevel.code,
           name: g.gradeLevel.name,
-          sortOrder: g.gradeLevel.sortOrder ?? 999,
+          simatGradeCode: g.gradeLevel.simatGradeCode ?? null,
+          sortOrder: g.gradeLevel.sortOrder ?? null,
         });
       }
     }
-    return Array.from(map.values()).sort(
-      (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name),
-    );
+    return Array.from(map.values()).sort(compareSimatGrades);
   }, [groups]);
 
   // Filtrado en cascada de matrículas y KPIs
@@ -1317,14 +1330,16 @@ export function EnrollmentsManager({
   // Grupos filtrados para Paso 1 del Wizard de Matrícula
   const wizardFilteredGroups = useMemo(
     () =>
-      groups.filter(
-        (g) =>
-          g.isActive &&
-          (!enrollForm.academicYearId || g.academicYearId === enrollForm.academicYearId) &&
-          (!wizardCampusId || g.campusId === wizardCampusId) &&
-          (!wizardShiftId || g.shiftId === wizardShiftId) &&
-          (!wizardGradeId || g.gradeLevelId === wizardGradeId),
-      ),
+      groups
+        .filter(
+          (g) =>
+            g.isActive &&
+            (!enrollForm.academicYearId || g.academicYearId === enrollForm.academicYearId) &&
+            (!wizardCampusId || g.campusId === wizardCampusId) &&
+            (!wizardShiftId || g.shiftId === wizardShiftId) &&
+            (!wizardGradeId || g.gradeLevelId === wizardGradeId),
+        )
+        .sort(compareSimatGroups),
     [groups, enrollForm.academicYearId, wizardCampusId, wizardShiftId, wizardGradeId],
   );
 

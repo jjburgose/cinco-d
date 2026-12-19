@@ -12,7 +12,11 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { ErrorCode } from '@cincod/shared-types';
-import { pqrsCreateSchema } from '@cincod/shared-validation';
+import {
+  compareSimatGrades,
+  compareSimatShifts,
+  pqrsCreateSchema,
+} from '@cincod/shared-validation';
 import { DomainException } from '../../core/exceptions/domain.exception';
 import { parseWithZod } from '../../core/pipes/zod-validation.pipe';
 import { StorageService } from '../../core/storage/storage.service';
@@ -221,13 +225,18 @@ export class PublicPortalController {
       }),
       prisma.shift.findMany({
         where: { isActive: true },
-        orderBy: { name: 'asc' },
-        select: { id: true, code: true, name: true, startsTime: true, endsTime: true },
+        select: { id: true, code: true, name: true, simatCode: true, startsTime: true, endsTime: true },
       }),
       prisma.gradeLevel.findMany({
         where: { deletedAt: null, isActive: true },
-        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-        select: { id: true, code: true, name: true, educationLevel: true, sortOrder: true },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          simatGradeCode: true,
+          educationLevel: true,
+          sortOrder: true,
+        },
       }),
       prisma.academicGroup.findMany({
         where: {
@@ -266,8 +275,8 @@ export class PublicPortalController {
       admissionsEnabled: enabledSet.has('admissions'),
       academicYears,
       campuses,
-      shifts,
-      grades,
+      shifts: [...shifts].sort(compareSimatShifts),
+      grades: [...grades].sort(compareSimatGrades),
       offerCombinations: Array.from(comboMap.values()),
     };
   }

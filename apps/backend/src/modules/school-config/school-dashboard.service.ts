@@ -1,5 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode } from '@cincod/shared-types';
+import { compareSimatGroups } from '@cincod/shared-validation';
 import { DomainException } from '../../core/exceptions/domain.exception';
 import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage';
 import { computeSimatCompleteness } from '../enrollments/enrollments.service';
@@ -147,12 +148,13 @@ export class SchoolDashboardService {
             },
             include: {
               campus: { select: { id: true, code: true, name: true } },
-              shift: { select: { id: true, code: true, name: true } },
+              shift: { select: { id: true, code: true, name: true, simatCode: true } },
               gradeLevel: {
                 select: {
                   id: true,
                   code: true,
                   name: true,
+                  simatGradeCode: true,
                   educationLevel: true,
                   sortOrder: true,
                 },
@@ -204,7 +206,7 @@ export class SchoolDashboardService {
         ])
       : [[], [], []];
 
-    const activeGroups = groups.filter((g) => g.isActive);
+    const activeGroups = groups.filter((g) => g.isActive).sort(compareSimatGroups);
 
     // 1. KPIs de Matrícula, Cupo y Retiros (solo MATRICULADO ocupa cupo en aca_grupos)
     const enrolledActive = enrollments.filter((e) => e.status === 'MATRICULADO').length;

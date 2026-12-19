@@ -17,6 +17,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { compareSimatGrades, compareSimatGroups } from '@cincod/shared-validation';
 import { DataTable } from '@/components/ui/data-table';
 import {
   FormField,
@@ -199,8 +200,8 @@ export function AcademicCurriculumManager({
         ]);
 
       setYears(yList);
-      setGrades(gList);
-      setGroups(grpList);
+      setGrades([...gList].sort(compareSimatGrades));
+      setGroups([...grpList].sort(compareSimatGroups));
       setAreas(aList);
       setSubjects(subList);
       setPlans(pList);

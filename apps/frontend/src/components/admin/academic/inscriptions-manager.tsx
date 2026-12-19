@@ -14,7 +14,12 @@ import {
   UserCheck,
   UserPlus,
 } from 'lucide-react';
-import type { InstitutionalSettings } from '@cincod/shared-validation';
+import {
+  compareSimatGrades,
+  compareSimatGroups,
+  compareSimatShifts,
+  type InstitutionalSettings,
+} from '@cincod/shared-validation';
 import type { AdminCampusItem } from '@/components/admin/campuses-manager';
 import { DataTable } from '@/components/ui/data-table';
 import { FormField, fieldInputClass } from '@/components/ui/form-field';
@@ -116,9 +121,9 @@ export function InscriptionsManager({
         apiFetch<EnrollmentItem[]>('/api/admissions/inscriptions', { token }),
       ]);
       setYears(yList);
-      setShifts(sList);
-      setGrades(gList);
-      setGroups(grpList);
+      setShifts([...sList].sort(compareSimatShifts));
+      setGrades([...gList].sort(compareSimatGrades));
+      setGroups([...grpList].sort(compareSimatGroups));
       setGuardians(grdList);
       setInscriptions(insList);
 

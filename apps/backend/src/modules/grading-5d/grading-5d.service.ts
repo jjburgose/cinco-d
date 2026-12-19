@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Prisma as TenantPrisma, PrismaClient as TenantPrismaClient } from '@prisma/client-tenant';
 import { ErrorCode } from '@cincod/shared-types';
 import {
+  compareSimatGroups,
   resolveInstitutionalSettings,
   type AcademicPeriodCreateInput,
   type AcademicPeriodGenerateInput,
@@ -319,8 +320,10 @@ export class Grading5dService {
           include: {
             academicYear: { select: { id: true, yearCode: true, name: true, isCurrent: true } },
             campus: { select: { id: true, code: true, name: true } },
-            shift: { select: { id: true, code: true, name: true } },
-            gradeLevel: { select: { id: true, code: true, name: true, sortOrder: true } },
+            shift: { select: { id: true, code: true, name: true, simatCode: true } },
+            gradeLevel: {
+              select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+            },
             homeroomTeacher: {
               include: {
                 user: { select: { id: true, firstName: true, lastName: true, email: true } },
@@ -357,8 +360,10 @@ export class Grading5dService {
               include: {
                 academicYear: { select: { id: true, yearCode: true, name: true } },
                 campus: { select: { id: true, code: true, name: true } },
-                shift: { select: { id: true, code: true, name: true } },
-                gradeLevel: { select: { id: true, code: true, name: true, sortOrder: true } },
+                shift: { select: { id: true, code: true, name: true, simatCode: true } },
+                gradeLevel: {
+                  select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+                },
               },
             },
             subject: {
@@ -372,6 +377,16 @@ export class Grading5dService {
           ],
         }),
       ]);
+
+      groups.sort(compareSimatGroups);
+      assignments.sort((a, b) => {
+        const groupCmp = compareSimatGroups(a.academicGroup, b.academicGroup);
+        if (groupCmp !== 0) return groupCmp;
+        return a.subject.name.localeCompare(b.subject.name, 'es', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+      });
 
       return {
         mode: isManager ? 'MANAGER' : 'READER',
@@ -428,8 +443,10 @@ export class Grading5dService {
             include: {
               academicYear: { select: { id: true, yearCode: true, name: true, isCurrent: true } },
               campus: { select: { id: true, code: true, name: true } },
-              shift: { select: { id: true, code: true, name: true } },
-              gradeLevel: { select: { id: true, code: true, name: true, sortOrder: true } },
+              shift: { select: { id: true, code: true, name: true, simatCode: true } },
+              gradeLevel: {
+                select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+              },
             },
           },
           subject: {
@@ -452,12 +469,24 @@ export class Grading5dService {
         include: {
           academicYear: { select: { id: true, yearCode: true, name: true, isCurrent: true } },
           campus: { select: { id: true, code: true, name: true } },
-          shift: { select: { id: true, code: true, name: true } },
-          gradeLevel: { select: { id: true, code: true, name: true, sortOrder: true } },
+          shift: { select: { id: true, code: true, name: true, simatCode: true } },
+          gradeLevel: {
+            select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+          },
         },
         orderBy: [{ gradeLevel: { sortOrder: 'asc' } }, { code: 'asc' }],
       }),
     ]);
+
+    assignments.sort((a, b) => {
+      const groupCmp = compareSimatGroups(a.academicGroup, b.academicGroup);
+      if (groupCmp !== 0) return groupCmp;
+      return a.subject.name.localeCompare(b.subject.name, 'es', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+    });
+    homeroomGroups.sort(compareSimatGroups);
 
     const groupMap = new Map<string, (typeof assignments)[number]['academicGroup']>();
     const subjectMap = new Map<string, (typeof assignments)[number]['subject']>();
@@ -481,7 +510,7 @@ export class Grading5dService {
       activeScale,
       years,
       periods,
-      groups: Array.from(groupMap.values()),
+      groups: Array.from(groupMap.values()).sort(compareSimatGroups),
       homeroomGroups,
       subjects: Array.from(subjectMap.values()),
       assignments,

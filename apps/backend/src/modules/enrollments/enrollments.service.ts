@@ -6,6 +6,7 @@ import type {
 } from '@prisma/client-tenant';
 import { ErrorCode, type DropoutRiskLevelCode } from '@cincod/shared-types';
 import {
+  compareSimatGroups,
   resolveInstitutionalSettings,
   type ApproveRegistrationOptionsInput,
   type BasicStudentInlineInput,
@@ -1502,8 +1503,10 @@ export class EnrollmentsService {
         academicGroup: {
           include: {
             campus: { select: { id: true, code: true, name: true } },
-            shift: { select: { id: true, code: true, name: true } },
-            gradeLevel: { select: { id: true, code: true, name: true } },
+            shift: { select: { id: true, code: true, name: true, simatCode: true } },
+            gradeLevel: {
+              select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+            },
           },
         },
         withdrawalCause: true,
@@ -3089,11 +3092,13 @@ export class EnrollmentsService {
     const [years, campuses, shifts, grades, groups, admissionsMod] = await Promise.all([
       prisma.academicYear.findMany({ where: { deletedAt: null }, select: { id: true, yearCode: true, name: true, isCurrent: true, isClosed: true } }),
       prisma.campus.findMany({ where: { deletedAt: null }, select: { id: true, code: true, name: true } }),
-      prisma.shift.findMany({ select: { id: true, code: true, name: true } }),
-      prisma.gradeLevel.findMany({ where: { deletedAt: null }, select: { id: true, code: true, name: true } }),
+      prisma.shift.findMany({ select: { id: true, code: true, name: true, simatCode: true } }),
+      prisma.gradeLevel.findMany({
+        where: { deletedAt: null },
+        select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+      }),
       prisma.academicGroup.findMany({
         where: { deletedAt: null, isActive: true },
-        orderBy: { code: 'asc' },
         select: {
           id: true,
           code: true,
@@ -3113,6 +3118,26 @@ export class EnrollmentsService {
     const campusMap = new Map(campuses.map((c) => [c.id, c]));
     const shiftMap = new Map(shifts.map((s) => [s.id, s]));
     const gradeMap = new Map(grades.map((g) => [g.id, g]));
+    groups.sort((a, b) =>
+      compareSimatGroups(
+        {
+          code: a.code,
+          name: a.name,
+          academicYear: yearMap.get(a.academicYearId) ?? null,
+          campus: campusMap.get(a.campusId) ?? null,
+          shift: shiftMap.get(a.shiftId) ?? null,
+          gradeLevel: gradeMap.get(a.gradeLevelId) ?? null,
+        },
+        {
+          code: b.code,
+          name: b.name,
+          academicYear: yearMap.get(b.academicYearId) ?? null,
+          campus: campusMap.get(b.campusId) ?? null,
+          shift: shiftMap.get(b.shiftId) ?? null,
+          gradeLevel: gradeMap.get(b.gradeLevelId) ?? null,
+        },
+      ),
+    );
     const defaultYear = years.find((y) => y.isCurrent && !y.isClosed) ?? years.find((y) => !y.isClosed) ?? null;
 
     const enriched = [];

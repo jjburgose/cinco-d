@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import type { AttendanceStatus } from '@prisma/client-tenant';
 import { ErrorCode } from '@cincod/shared-types';
 import {
+  compareSimatGroups,
   resolveInstitutionalSettings,
   type AttendanceBatchUpsertInput,
   type AttendanceExcuseUpdateInput,
@@ -85,8 +86,10 @@ export class AttendanceService {
           include: {
             academicYear: { select: { id: true, yearCode: true, name: true } },
             campus: { select: { id: true, code: true, name: true } },
-            shift: { select: { id: true, code: true, name: true } },
-            gradeLevel: { select: { id: true, code: true, name: true, sortOrder: true } },
+            shift: { select: { id: true, code: true, name: true, simatCode: true } },
+            gradeLevel: {
+              select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+            },
           },
           orderBy: [
             { academicYear: { yearCode: 'desc' } },
@@ -116,6 +119,8 @@ export class AttendanceService {
           },
         }),
       ]);
+
+      groups.sort(compareSimatGroups);
 
       return {
         mode: isGlobalWriter ? 'MANAGER' : 'READER',
@@ -161,8 +166,10 @@ export class AttendanceService {
             include: {
               academicYear: { select: { id: true, yearCode: true, name: true } },
               campus: { select: { id: true, code: true, name: true } },
-              shift: { select: { id: true, code: true, name: true } },
-              gradeLevel: { select: { id: true, code: true, name: true, sortOrder: true } },
+              shift: { select: { id: true, code: true, name: true, simatCode: true } },
+              gradeLevel: {
+                select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+              },
             },
           },
           subject: { include: { area: { select: { id: true, code: true, name: true } } } },
@@ -178,11 +185,15 @@ export class AttendanceService {
         include: {
           academicYear: { select: { id: true, yearCode: true, name: true } },
           campus: { select: { id: true, code: true, name: true } },
-          shift: { select: { id: true, code: true, name: true } },
-          gradeLevel: { select: { id: true, code: true, name: true, sortOrder: true } },
+          shift: { select: { id: true, code: true, name: true, simatCode: true } },
+          gradeLevel: {
+            select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+          },
         },
       }),
     ]);
+
+    homeroomGroups.sort(compareSimatGroups);
 
     const groupMap = new Map<string, (typeof homeroomGroups)[number]>();
     const subjectMap = new Map<string, (typeof assignments)[number]['subject']>();
@@ -200,7 +211,7 @@ export class AttendanceService {
       canWriteDaily: homeroomGroups.length > 0,
       years,
       periods,
-      groups: Array.from(groupMap.values()),
+      groups: Array.from(groupMap.values()).sort(compareSimatGroups),
       homeroomGroupIds: homeroomGroups.map((g) => g.id),
       subjects: Array.from(subjectMap.values()),
       assignments: assignments.map((a) => ({

@@ -87,8 +87,16 @@ export interface AcademicGroupItem {
   isActive: boolean;
   academicYear: { id: string; yearCode: number; name: string; isCurrent?: boolean; isClosed?: boolean };
   campus: { id: string; code: string; name: string; isMain?: boolean };
-  shift: { id: string; code: string; name: string };
-  gradeLevel: { id: string; code: string; name: string; educationLevel?: string; educationMode?: string; sortOrder?: number };
+  shift: { id: string; code: string; name: string; simatCode?: string | null };
+  gradeLevel: {
+    id: string;
+    code: string;
+    name: string;
+    simatGradeCode?: string | null;
+    educationLevel?: string;
+    educationMode?: string;
+    sortOrder?: number;
+  };
   homeroomTeacher?: {
     id: string;
     user: { id: string; email: string; firstName: string; lastName: string };
@@ -100,6 +108,7 @@ export interface OfferGradeStat {
   gradeLevelId: string;
   gradeCode: string;
   gradeName: string;
+  simatGradeCode?: string | null;
   sortOrder: number;
   groupsCount: number;
   maxCapacity: number;
@@ -170,7 +179,7 @@ export interface CurriculumPlanItem {
   areaWeightPct: number;
   isRequired: boolean;
   academicYear: { id: string; yearCode: number; name: string };
-  gradeLevel: { id: string; code: string; name: string };
+  gradeLevel: { id: string; code: string; name: string; simatGradeCode?: string | null; sortOrder?: number };
   subject: {
     id: string;
     code: string;
@@ -198,8 +207,8 @@ export interface TeacherAssignmentItem {
     enrolledCount?: number;
     academicYear: { id: string; yearCode: number; name: string };
     campus: { id: string; code: string; name: string };
-    shift: { id: string; code: string; name: string };
-    gradeLevel: { id: string; code: string; name: string };
+    shift: { id: string; code: string; name: string; simatCode?: string | null };
+    gradeLevel: { id: string; code: string; name: string; simatGradeCode?: string | null; sortOrder?: number };
   };
   subject: {
     id: string;
@@ -371,8 +380,8 @@ export interface EnrollmentItem {
     maxCapacity: number;
     enrolledCount: number;
     campus: { id: string; code: string; name: string };
-    shift: { id: string; code: string; name: string };
-    gradeLevel: { id: string; code: string; name: string };
+    shift: { id: string; code: string; name: string; simatCode?: string | null };
+    gradeLevel: { id: string; code: string; name: string; simatGradeCode?: string | null; sortOrder?: number };
   };
   withdrawalCause?: WithdrawalCauseItem | null;
   simpadeProfile?: SimpadeProfileSummary | null;
@@ -394,6 +403,7 @@ export interface PublicOfferData {
     id: string;
     code: string;
     name: string;
+    simatCode?: string | null;
     startsTime: string | null;
     endsTime: string | null;
   }>;
@@ -401,6 +411,7 @@ export interface PublicOfferData {
     id: string;
     code: string;
     name: string;
+    simatGradeCode?: string | null;
     educationLevel: string;
     sortOrder: number;
   }>;

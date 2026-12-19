@@ -1,6 +1,9 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode } from '@cincod/shared-types';
 import {
+  compareSimatGrades,
+  compareSimatGroups,
+  compareSimatShifts,
   resolveInstitutionalSettings,
   type AcademicGroupBulkDeleteInput,
   type AcademicGroupBulkGenerateInput,
@@ -390,14 +393,14 @@ export class AcademicService {
 
   async listShifts() {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    return prisma.shift.findMany({
-      orderBy: [{ isActive: 'desc' }, { code: 'asc' }],
+    const shifts = await prisma.shift.findMany({
       include: {
         _count: {
           select: { groups: { where: { deletedAt: null } } },
         },
       },
     });
+    return shifts.sort(compareSimatShifts);
   }
 
   async createShift(dto: ShiftCreateInput, actor: TenantAccessJwtPayload, meta: RequestAuditMeta) {
@@ -525,9 +528,8 @@ export class AcademicService {
 
   async listGrades() {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    return prisma.gradeLevel.findMany({
+    const grades = await prisma.gradeLevel.findMany({
       where: { deletedAt: null },
-      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
       include: {
         _count: {
           select: {
@@ -537,6 +539,7 @@ export class AcademicService {
         },
       },
     });
+    return grades.sort(compareSimatGrades);
   }
 
   async createGrade(
@@ -738,8 +741,18 @@ export class AcademicService {
       include: {
         academicYear: { select: { id: true, yearCode: true, name: true, isCurrent: true, isClosed: true } },
         campus: { select: { id: true, code: true, name: true, isMain: true } },
-        shift: { select: { id: true, code: true, name: true } },
-        gradeLevel: { select: { id: true, code: true, name: true, educationLevel: true, educationMode: true } },
+        shift: { select: { id: true, code: true, name: true, simatCode: true } },
+        gradeLevel: {
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            simatGradeCode: true,
+            sortOrder: true,
+            educationLevel: true,
+            educationMode: true,
+          },
+        },
         homeroomTeacher: {
           include: {
             user: { select: { id: true, email: true, firstName: true, lastName: true } },
@@ -759,22 +772,24 @@ export class AcademicService {
       },
     });
 
-    return groups.map((g) => {
-      const inscribedCount = g.enrollments.filter((e) => e.status === 'INSCRITO').length;
-      const matriculatedCount = g.enrollments.filter((e) => e.status === 'MATRICULADO').length;
-      const totalEnrollmentsCount = g._count.enrollments;
-      const canDelete = totalEnrollmentsCount === 0 && g._count.attendanceRecords === 0;
-      const { enrollments: _ignoredEnrollments, ...rest } = g;
-      return {
-        ...rest,
-        inscribedCount,
-        matriculatedCount,
-        totalEnrollmentsCount,
-        canDelete,
-        availableSeats: Math.max(0, g.maxCapacity - g.enrolledCount),
-        occupancyPct: g.maxCapacity > 0 ? Math.min(100, Math.round((g.enrolledCount / g.maxCapacity) * 100)) : 0,
-      };
-    });
+    return groups
+      .sort(compareSimatGroups)
+      .map((g) => {
+        const inscribedCount = g.enrollments.filter((e) => e.status === 'INSCRITO').length;
+        const matriculatedCount = g.enrollments.filter((e) => e.status === 'MATRICULADO').length;
+        const totalEnrollmentsCount = g._count.enrollments;
+        const canDelete = totalEnrollmentsCount === 0 && g._count.attendanceRecords === 0;
+        const { enrollments: _ignoredEnrollments, ...rest } = g;
+        return {
+          ...rest,
+          inscribedCount,
+          matriculatedCount,
+          totalEnrollmentsCount,
+          canDelete,
+          availableSeats: Math.max(0, g.maxCapacity - g.enrolledCount),
+          occupancyPct: g.maxCapacity > 0 ? Math.min(100, Math.round((g.enrolledCount / g.maxCapacity) * 100)) : 0,
+        };
+      });
   }
 
   async getOfferStats(
@@ -794,6 +809,8 @@ export class AcademicService {
         gradeLevelId: string;
         gradeCode: string;
         gradeName: string;
+        simatGradeCode: string | null;
+        sortOrder: number;
         educationLevel: string;
         groupsCount: number;
         maxCapacity: number;
@@ -816,6 +833,8 @@ export class AcademicService {
           gradeLevelId: g.gradeLevelId,
           gradeCode: g.gradeLevel.code,
           gradeName: g.gradeLevel.name,
+          simatGradeCode: g.gradeLevel.simatGradeCode ?? null,
+          sortOrder: g.gradeLevel.sortOrder,
           educationLevel: g.gradeLevel.educationLevel,
           groupsCount: 1,
           maxCapacity: g.maxCapacity,
@@ -827,12 +846,29 @@ export class AcademicService {
       }
     }
 
-    const byGrade = Array.from(byGradeMap.values()).map((row) => ({
-      ...row,
-      availableSeats: Math.max(0, row.maxCapacity - row.enrolledCount),
-      occupancyPct:
-        row.maxCapacity > 0 ? Math.min(100, Math.round((row.enrolledCount / row.maxCapacity) * 100)) : 0,
-    }));
+    const byGrade = Array.from(byGradeMap.values())
+      .sort((a, b) =>
+        compareSimatGrades(
+          {
+            simatGradeCode: a.simatGradeCode,
+            sortOrder: a.sortOrder,
+            code: a.gradeCode,
+            name: a.gradeName,
+          },
+          {
+            simatGradeCode: b.simatGradeCode,
+            sortOrder: b.sortOrder,
+            code: b.gradeCode,
+            name: b.gradeName,
+          },
+        ),
+      )
+      .map((row) => ({
+        ...row,
+        availableSeats: Math.max(0, row.maxCapacity - row.enrolledCount),
+        occupancyPct:
+          row.maxCapacity > 0 ? Math.min(100, Math.round((row.enrolledCount / row.maxCapacity) * 100)) : 0,
+      }));
 
     const totals = groups.reduce(
       (acc, g) => {
@@ -1997,19 +2033,30 @@ export class AcademicService {
       ],
       include: {
         academicYear: { select: { id: true, yearCode: true, name: true } },
-        gradeLevel: { select: { id: true, code: true, name: true } },
+        gradeLevel: { select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true } },
         subject: {
           include: {
-            area: { select: { id: true, code: true, name: true, isMandatory: true } },
+            area: { select: { id: true, code: true, name: true, isMandatory: true, sortOrder: true } },
           },
         },
       },
     });
 
-    return plans.map((p) => ({
-      ...p,
-      areaWeightPct: Number(p.areaWeightPct),
-    }));
+    return plans
+      .sort((a, b) => {
+        if (a.academicYear.yearCode !== b.academicYear.yearCode) {
+          return b.academicYear.yearCode - a.academicYear.yearCode;
+        }
+        const gradeCmp = compareSimatGrades(a.gradeLevel, b.gradeLevel);
+        if (gradeCmp !== 0) return gradeCmp;
+        const areaCmp = (a.subject.area.sortOrder ?? 0) - (b.subject.area.sortOrder ?? 0);
+        if (areaCmp !== 0) return areaCmp;
+        return a.subject.name.localeCompare(b.subject.name, 'es', { numeric: true, sensitivity: 'base' });
+      })
+      .map((p) => ({
+        ...p,
+        areaWeightPct: Number(p.areaWeightPct),
+      }));
   }
 
   async createCurriculumPlan(
@@ -2481,7 +2528,7 @@ export class AcademicService {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
 
-    return prisma.teacherAssignment.findMany({
+    const assignments = await prisma.teacherAssignment.findMany({
       where: {
         ...(filters.teacherId ? { teacherId: filters.teacherId } : {}),
         ...(filters.academicGroupId ? { academicGroupId: filters.academicGroupId } : {}),
@@ -2492,12 +2539,6 @@ export class AcademicService {
           ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
         },
       },
-      orderBy: [
-        { academicGroup: { academicYear: { yearCode: 'desc' } } },
-        { academicGroup: { gradeLevel: { sortOrder: 'asc' } } },
-        { academicGroup: { code: 'asc' } },
-        { subject: { name: 'asc' } },
-      ],
       include: {
         teacher: {
           include: {
@@ -2508,8 +2549,8 @@ export class AcademicService {
           include: {
             academicYear: { select: { id: true, yearCode: true, name: true } },
             campus: { select: { id: true, code: true, name: true } },
-            shift: { select: { id: true, code: true, name: true } },
-            gradeLevel: { select: { id: true, code: true, name: true } },
+            shift: { select: { id: true, code: true, name: true, simatCode: true } },
+            gradeLevel: { select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true } },
           },
         },
         subject: {
@@ -2518,6 +2559,12 @@ export class AcademicService {
           },
         },
       },
+    });
+
+    return assignments.sort((a, b) => {
+      const groupCmp = compareSimatGroups(a.academicGroup, b.academicGroup);
+      if (groupCmp !== 0) return groupCmp;
+      return a.subject.name.localeCompare(b.subject.name, 'es', { numeric: true, sensitivity: 'base' });
     });
   }
 
@@ -2737,8 +2784,8 @@ export class AcademicService {
             include: {
               academicYear: { select: { id: true, yearCode: true, name: true, isCurrent: true } },
               campus: { select: { id: true, code: true, name: true } },
-              shift: { select: { id: true, code: true, name: true } },
-              gradeLevel: { select: { id: true, code: true, name: true } },
+              shift: { select: { id: true, code: true, name: true, simatCode: true } },
+              gradeLevel: { select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true } },
             },
           },
           subject: { include: { area: { select: { id: true, code: true, name: true } } } },
@@ -2749,11 +2796,18 @@ export class AcademicService {
         include: {
           academicYear: { select: { id: true, yearCode: true, name: true, isCurrent: true } },
           campus: { select: { id: true, code: true, name: true } },
-          shift: { select: { id: true, code: true, name: true } },
-          gradeLevel: { select: { id: true, code: true, name: true } },
+          shift: { select: { id: true, code: true, name: true, simatCode: true } },
+          gradeLevel: { select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true } },
         },
       }),
     ]);
+
+    assignments.sort((a, b) => {
+      const groupCmp = compareSimatGroups(a.academicGroup, b.academicGroup);
+      if (groupCmp !== 0) return groupCmp;
+      return a.subject.name.localeCompare(b.subject.name, 'es', { numeric: true, sensitivity: 'base' });
+    });
+    homeroomGroups.sort(compareSimatGroups);
 
     return {
       hasProfile: true,

@@ -24,6 +24,11 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import {
+  compareSimatGrades,
+  compareSimatGroups,
+  compareSimatShifts,
+} from '@cincod/shared-validation';
 import type { AdminCampusItem } from '@/components/admin/campuses-manager';
 import { DataTable } from '@/components/ui/data-table';
 import {
@@ -240,9 +245,9 @@ export function AcademicStructureManager({
         apiFetch<TeacherProfileItem[]>('/api/academic/teachers', { token }),
       ]);
       setYears(yList);
-      setShifts(sList);
-      setGrades(gList);
-      setGroups(grpList);
+      setShifts([...sList].sort(compareSimatShifts));
+      setGrades([...gList].sort(compareSimatGrades));
+      setGroups([...grpList].sort(compareSimatGroups));
       setTeachers(tList);
 
       const curYear = yList.find((y) => y.isCurrent) ?? yList[0];
@@ -945,6 +950,7 @@ export function AcademicStructureManager({
             gradeLevelId: g.gradeLevelId,
             gradeCode: g.gradeLevel.code,
             gradeName: g.gradeLevel.name,
+            simatGradeCode: g.gradeLevel.simatGradeCode ?? null,
             sortOrder: g.gradeLevel.sortOrder ?? 999,
             groupsCount: 0,
             maxCapacity: 0,
@@ -964,6 +970,7 @@ export function AcademicStructureManager({
             gradeLevelId: string;
             gradeCode: string;
             gradeName: string;
+            simatGradeCode: string | null;
             sortOrder: number;
             groupsCount: number;
             maxCapacity: number;
@@ -973,7 +980,22 @@ export function AcademicStructureManager({
         >(),
       )
       .values(),
-  ).sort((a, b) => a.sortOrder - b.sortOrder || a.gradeName.localeCompare(b.gradeName));
+  ).sort((a, b) =>
+    compareSimatGrades(
+      {
+        simatGradeCode: a.simatGradeCode,
+        sortOrder: a.sortOrder,
+        code: a.gradeCode,
+        name: a.gradeName,
+      },
+      {
+        simatGradeCode: b.simatGradeCode,
+        sortOrder: b.sortOrder,
+        code: b.gradeCode,
+        name: b.gradeName,
+      },
+    ),
+  );
 
   const parsedBulkCodes = Array.from(
     new Set(

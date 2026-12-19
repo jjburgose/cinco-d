@@ -15,6 +15,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { compareSimatGrades, compareSimatShifts } from '@cincod/shared-validation';
 import type { PublicOfferData } from '@/components/admin/academic/types';
 import { useBrand } from '@/components/branding/brand-provider';
 import {
@@ -177,33 +178,34 @@ export default function PublicRegisterPage() {
 
   const availableShifts = useMemo(() => {
     if (!offer) return [];
-    if (!form.desiredCampusId) return offer.shifts;
-    const validIds = new Set(
-      offer.offerCombinations
-        .filter(
-          (c) =>
-            (!form.desiredAcademicYearId || c.academicYearId === form.desiredAcademicYearId) &&
-            c.campusId === form.desiredCampusId,
-        )
-        .map((c) => c.shiftId),
-    );
-    return offer.shifts.filter((s) => validIds.has(s.id));
+    const base = !form.desiredCampusId
+      ? offer.shifts
+      : offer.shifts.filter((s) =>
+          offer.offerCombinations.some(
+            (c) =>
+              (!form.desiredAcademicYearId || c.academicYearId === form.desiredAcademicYearId) &&
+              c.campusId === form.desiredCampusId &&
+              c.shiftId === s.id,
+          ),
+        );
+    return [...base].sort(compareSimatShifts);
   }, [offer, form.desiredAcademicYearId, form.desiredCampusId]);
 
   const availableGrades = useMemo(() => {
     if (!offer) return [];
-    if (!form.desiredCampusId || !form.desiredShiftId) return offer.grades;
-    const validIds = new Set(
-      offer.offerCombinations
-        .filter(
-          (c) =>
-            (!form.desiredAcademicYearId || c.academicYearId === form.desiredAcademicYearId) &&
-            c.campusId === form.desiredCampusId &&
-            c.shiftId === form.desiredShiftId,
-        )
-        .map((c) => c.gradeLevelId),
-    );
-    return offer.grades.filter((g) => validIds.has(g.id));
+    const base =
+      !form.desiredCampusId || !form.desiredShiftId
+        ? offer.grades
+        : offer.grades.filter((g) =>
+            offer.offerCombinations.some(
+              (c) =>
+                (!form.desiredAcademicYearId || c.academicYearId === form.desiredAcademicYearId) &&
+                c.campusId === form.desiredCampusId &&
+                c.shiftId === form.desiredShiftId &&
+                c.gradeLevelId === g.id,
+            ),
+          );
+    return [...base].sort(compareSimatGrades);
   }, [offer, form.desiredAcademicYearId, form.desiredCampusId, form.desiredShiftId]);
 
   if (isLoading) {

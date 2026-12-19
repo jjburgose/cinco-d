@@ -1195,4 +1195,141 @@ export function resolveInstitutionalSettings(
       };
 }
 
+// =============================================================================
+// ORDENAMIENTO CANÓNICO POR CÓDIGO SIMAT (JORNADAS, GRADOS Y GRUPOS)
+// =============================================================================
+
+export function parseSimatNumericOrder(
+  simatCode?: string | number | null,
+  fallbackOrder?: number | null,
+): number {
+  if (typeof simatCode === 'number' && Number.isFinite(simatCode)) {
+    return simatCode;
+  }
+  if (typeof simatCode === 'string') {
+    const trimmed = simatCode.trim();
+    if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+      return Number(trimmed);
+    }
+    const embedded = trimmed.match(/-?\d+/);
+    if (embedded) {
+      return Number(embedded[0]);
+    }
+  }
+  if (typeof fallbackOrder === 'number' && Number.isFinite(fallbackOrder)) {
+    return fallbackOrder;
+  }
+  return Number.POSITIVE_INFINITY;
+}
+
+export function compareSimatShifts(
+  a: { simatCode?: string | null; code?: string | null; name?: string | null },
+  b: { simatCode?: string | null; code?: string | null; name?: string | null },
+): number {
+  const numA = parseSimatNumericOrder(a.simatCode);
+  const numB = parseSimatNumericOrder(b.simatCode);
+  if (numA !== numB) return numA - numB;
+  const codeCmp = (a.code ?? '').localeCompare(b.code ?? '', 'es', {
+    numeric: true,
+    sensitivity: 'base',
+  });
+  if (codeCmp !== 0) return codeCmp;
+  return (a.name ?? '').localeCompare(b.name ?? '', 'es', {
+    numeric: true,
+    sensitivity: 'base',
+  });
+}
+
+export function compareSimatGrades(
+  a: {
+    simatGradeCode?: string | null;
+    sortOrder?: number | null;
+    code?: string | null;
+    name?: string | null;
+  },
+  b: {
+    simatGradeCode?: string | null;
+    sortOrder?: number | null;
+    code?: string | null;
+    name?: string | null;
+  },
+): number {
+  const numA = parseSimatNumericOrder(a.simatGradeCode, a.sortOrder);
+  const numB = parseSimatNumericOrder(b.simatGradeCode, b.sortOrder);
+  if (numA !== numB) return numA - numB;
+  const sortA = a.sortOrder ?? Number.POSITIVE_INFINITY;
+  const sortB = b.sortOrder ?? Number.POSITIVE_INFINITY;
+  if (sortA !== sortB) return sortA - sortB;
+  const codeCmp = (a.code ?? '').localeCompare(b.code ?? '', 'es', {
+    numeric: true,
+    sensitivity: 'base',
+  });
+  if (codeCmp !== 0) return codeCmp;
+  return (a.name ?? '').localeCompare(b.name ?? '', 'es', {
+    numeric: true,
+    sensitivity: 'base',
+  });
+}
+
+export function compareSimatGroups(
+  a: {
+    code?: string | null;
+    name?: string | null;
+    academicYear?: { yearCode?: number | null } | null;
+    gradeLevel?: {
+      simatGradeCode?: string | null;
+      sortOrder?: number | null;
+      code?: string | null;
+      name?: string | null;
+    } | null;
+    shift?: { simatCode?: string | null; code?: string | null; name?: string | null } | null;
+    campus?: { name?: string | null } | null;
+  },
+  b: {
+    code?: string | null;
+    name?: string | null;
+    academicYear?: { yearCode?: number | null } | null;
+    gradeLevel?: {
+      simatGradeCode?: string | null;
+      sortOrder?: number | null;
+      code?: string | null;
+      name?: string | null;
+    } | null;
+    shift?: { simatCode?: string | null; code?: string | null; name?: string | null } | null;
+    campus?: { name?: string | null } | null;
+  },
+): number {
+  const yearA = a.academicYear?.yearCode ?? 0;
+  const yearB = b.academicYear?.yearCode ?? 0;
+  if (yearA !== yearB) return yearB - yearA;
+
+  if (a.gradeLevel || b.gradeLevel) {
+    const gradeCmp = compareSimatGrades(a.gradeLevel ?? {}, b.gradeLevel ?? {});
+    if (gradeCmp !== 0) return gradeCmp;
+  }
+
+  if (a.shift || b.shift) {
+    const shiftCmp = compareSimatShifts(a.shift ?? {}, b.shift ?? {});
+    if (shiftCmp !== 0) return shiftCmp;
+  }
+
+  const codeCmp = (a.code ?? '').localeCompare(b.code ?? '', 'es', {
+    numeric: true,
+    sensitivity: 'base',
+  });
+  if (codeCmp !== 0) return codeCmp;
+
+  const nameCmp = (a.name ?? '').localeCompare(b.name ?? '', 'es', {
+    numeric: true,
+    sensitivity: 'base',
+  });
+  if (nameCmp !== 0) return nameCmp;
+
+  return (a.campus?.name ?? '').localeCompare(b.campus?.name ?? '', 'es', {
+    numeric: true,
+    sensitivity: 'base',
+  });
+}
+
+
 
