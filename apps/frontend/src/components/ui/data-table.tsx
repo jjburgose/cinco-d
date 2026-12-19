@@ -18,6 +18,7 @@ import { SearchableSelect } from './searchable-select';
 export interface DataTableColumn<T> {
   key: string;
   header: string;
+  headerRender?: (ctx: { paginatedRows: T[]; filteredRows: T[] }) => ReactNode;
   render: (row: T) => ReactNode;
   exportValue?: (row: T) => string | number | boolean | null | undefined;
   searchValue?: (row: T) => string;
@@ -31,6 +32,8 @@ interface DataTableProps<T> {
   data: T[];
   columns: DataTableColumn<T>[];
   getRowKey: (row: T) => string;
+  getRowClassName?: (row: T) => string;
+  topBanner?: ReactNode | ((ctx: { paginatedRows: T[]; filteredRows: T[] }) => ReactNode);
   defaultPageSize?: number;
   pageSizeOptions?: number[];
   searchPlaceholder?: string;
@@ -54,6 +57,8 @@ export function DataTable<T>({
   data,
   columns,
   getRowKey,
+  getRowClassName,
+  topBanner,
   defaultPageSize = 10,
   pageSizeOptions = [5, 10, 20, 50, 100],
   searchPlaceholder = 'Buscar en la tabla...',
@@ -280,6 +285,11 @@ export function DataTable<T>({
         </div>
       </div>
 
+      {/* Banner contextual opcional (ej. acciones masivas sobre filas seleccionadas) */}
+      {typeof topBanner === 'function'
+        ? topBanner({ paginatedRows, filteredRows: filteredData })
+        : topBanner}
+
       {/* Tabla */}
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs">
@@ -293,7 +303,9 @@ export function DataTable<T>({
             <tr>
               {columns.map((col) => (
                 <th key={col.key} className={`px-4 py-3 font-semibold ${col.className ?? ''}`}>
-                  {col.header}
+                  {col.headerRender
+                    ? col.headerRender({ paginatedRows, filteredRows: filteredData })
+                    : col.header}
                 </th>
               ))}
             </tr>
@@ -314,7 +326,9 @@ export function DataTable<T>({
               paginatedRows.map((row) => (
                 <tr
                   key={getRowKey(row)}
-                  className={dark ? 'hover:bg-slate-800/40' : 'hover:bg-slate-50/80'}
+                  className={`${dark ? 'hover:bg-slate-800/40' : 'hover:bg-slate-50/80'} ${
+                    getRowClassName ? getRowClassName(row) : ''
+                  }`}
                 >
                   {columns.map((col) => (
                     <td key={col.key} className={`px-4 py-3 align-middle ${col.className ?? ''}`}>

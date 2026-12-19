@@ -469,7 +469,7 @@ export const academicGroupBulkUpdateSchema = z.object({
 export type AcademicGroupBulkUpdateInput = z.infer<typeof academicGroupBulkUpdateSchema>;
 
 export const academicGroupBulkDeleteSchema = z.object({
-  ids: z.array(z.string().uuid()).min(1, 'Seleccione al menos un grupo para eliminar').max(200),
+  ids: z.array(z.string().uuid()).min(1, 'Seleccione al menos un grupo para eliminar').max(500),
 });
 export type AcademicGroupBulkDeleteInput = z.infer<typeof academicGroupBulkDeleteSchema>;
 

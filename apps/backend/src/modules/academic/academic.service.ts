@@ -780,7 +780,19 @@ export class AcademicService {
         const inscribedCount = g.enrollments.filter((e) => e.status === 'INSCRITO').length;
         const matriculatedCount = g.enrollments.filter((e) => e.status === 'MATRICULADO').length;
         const totalEnrollmentsCount = g._count.enrollments;
-        const canDelete = totalEnrollmentsCount === 0 && g._count.attendanceRecords === 0;
+        const deleteReasons: string[] = [];
+        if (totalEnrollmentsCount > 0) {
+          deleteReasons.push(`${totalEnrollmentsCount} estudiante(s) registrado(s)`);
+        }
+        if (g._count.attendanceRecords > 0) {
+          deleteReasons.push(`${g._count.attendanceRecords} registro(s) de asistencia`);
+        }
+        if (g._count.teacherAssignments > 0) {
+          deleteReasons.push(`${g._count.teacherAssignments} carga(s) docente(s) activa(s)`);
+        }
+        const canDelete = deleteReasons.length === 0;
+        const deleteBlockReason =
+          deleteReasons.length > 0 ? `Protegido: tiene ${deleteReasons.join(', ')}.` : null;
         const { enrollments: _ignoredEnrollments, ...rest } = g;
         return {
           ...rest,
@@ -788,6 +800,7 @@ export class AcademicService {
           matriculatedCount,
           totalEnrollmentsCount,
           canDelete,
+          deleteBlockReason,
           availableSeats: Math.max(0, g.maxCapacity - g.enrolledCount),
           occupancyPct: g.maxCapacity > 0 ? Math.min(100, Math.round((g.enrolledCount / g.maxCapacity) * 100)) : 0,
         };
@@ -1219,35 +1232,51 @@ export class AcademicService {
     }
     await this.abacService.assertCampusAccess(actor.sub, target.campusId);
 
-    const [activeEnrollments, allEnrollments, attendanceCount] = await Promise.all([
-      prisma.enrollment.count({ where: { academicGroupId: id, deletedAt: null } }),
-      prisma.enrollment.count({ where: { academicGroupId: id } }),
-      prisma.attendanceRecord.count({ where: { academicGroupId: id } }),
-    ]);
     const targetLabel = formatAcademicGroupLabel(target);
-    if (activeEnrollments > 0) {
-      throw new DomainException(
-        ErrorCode.CONFLICT,
-        `El grupo ${targetLabel} tiene ${activeEnrollments} estudiante(s) registrado(s). No se puede eliminar mientras existan estudiantes en el grupo.`,
-        HttpStatus.CONFLICT,
-      );
-    }
-    if (attendanceCount > 0) {
-      throw new DomainException(
-        ErrorCode.CONFLICT,
-        `El grupo ${targetLabel} tiene registros históricos de asistencia. Desactívalo en lugar de eliminarlo.`,
-        HttpStatus.CONFLICT,
-      );
-    }
 
-    if (allEnrollments === 0) {
-      await prisma.academicGroup.delete({ where: { id } });
-    } else {
-      await prisma.academicGroup.update({
-        where: { id },
-        data: { deletedAt: new Date(), isActive: false },
-      });
-    }
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM aca_grupos WHERE id = ${id} FOR UPDATE`;
+
+      const [activeEnrollments, allEnrollments, attendanceCount, activeTeacherAssignments, allTeacherAssignments] =
+        await Promise.all([
+          tx.enrollment.count({ where: { academicGroupId: id, deletedAt: null } }),
+          tx.enrollment.count({ where: { academicGroupId: id } }),
+          tx.attendanceRecord.count({ where: { academicGroupId: id } }),
+          tx.teacherAssignment.count({ where: { academicGroupId: id, isActive: true } }),
+          tx.teacherAssignment.count({ where: { academicGroupId: id } }),
+        ]);
+
+      if (activeEnrollments > 0) {
+        throw new DomainException(
+          ErrorCode.CONFLICT,
+          `El grupo ${targetLabel} tiene ${activeEnrollments} estudiante(s) registrado(s). No se puede eliminar mientras existan estudiantes en el grupo.`,
+          HttpStatus.CONFLICT,
+        );
+      }
+      if (attendanceCount > 0) {
+        throw new DomainException(
+          ErrorCode.CONFLICT,
+          `El grupo ${targetLabel} tiene ${attendanceCount} registro(s) históricos de asistencia. Desactívalo en lugar de eliminarlo.`,
+          HttpStatus.CONFLICT,
+        );
+      }
+      if (activeTeacherAssignments > 0) {
+        throw new DomainException(
+          ErrorCode.CONFLICT,
+          `El grupo ${targetLabel} tiene ${activeTeacherAssignments} carga(s) docente(s) activa(s). Retira primero la asignación docente antes de eliminarlo.`,
+          HttpStatus.CONFLICT,
+        );
+      }
+
+      if (allEnrollments === 0 && allTeacherAssignments === 0) {
+        await tx.academicGroup.delete({ where: { id } });
+      } else {
+        await tx.academicGroup.update({
+          where: { id },
+          data: { deletedAt: new Date(), isActive: false },
+        });
+      }
+    });
 
     await this.auditService.logTenant({
       actorId: actor.sub,
@@ -1650,42 +1679,54 @@ export class AcademicService {
         include: { gradeLevel: { select: { name: true } } },
       });
       if (!target || target.deletedAt) {
-        skipped.push({ id, name: id, reason: 'Grupo no encontrado o ya archivado.' });
+        skipped.push({ id, name: id, reason: 'Grupo no encontrado o ya eliminado.' });
         continue;
       }
       await this.abacService.assertCampusAccess(actor.sub, target.campusId);
 
-      const [activeEnrollments, allEnrollments, attendanceCount] = await Promise.all([
-        prisma.enrollment.count({ where: { academicGroupId: id, deletedAt: null } }),
-        prisma.enrollment.count({ where: { academicGroupId: id } }),
-        prisma.attendanceRecord.count({ where: { academicGroupId: id } }),
-      ]);
-
       const targetLabel = formatAcademicGroupLabel(target);
-      if (activeEnrollments > 0) {
-        skipped.push({
-          id,
-          name: targetLabel,
-          reason: `Tiene ${activeEnrollments} estudiante(s) registrado(s).`,
-        });
-        continue;
-      }
-      if (attendanceCount > 0) {
-        skipped.push({
-          id,
-          name: targetLabel,
-          reason: `Tiene ${attendanceCount} registro(s) históricos de asistencia.`,
-        });
-        continue;
-      }
 
-      if (allEnrollments === 0) {
-        await prisma.academicGroup.delete({ where: { id } });
-      } else {
-        await prisma.academicGroup.update({
-          where: { id },
-          data: { deletedAt: new Date(), isActive: false },
-        });
+      const blockReason = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM aca_grupos WHERE id = ${id} FOR UPDATE`;
+
+        const [
+          activeEnrollments,
+          allEnrollments,
+          attendanceCount,
+          activeTeacherAssignments,
+          allTeacherAssignments,
+        ] = await Promise.all([
+          tx.enrollment.count({ where: { academicGroupId: id, deletedAt: null } }),
+          tx.enrollment.count({ where: { academicGroupId: id } }),
+          tx.attendanceRecord.count({ where: { academicGroupId: id } }),
+          tx.teacherAssignment.count({ where: { academicGroupId: id, isActive: true } }),
+          tx.teacherAssignment.count({ where: { academicGroupId: id } }),
+        ]);
+
+        if (activeEnrollments > 0) {
+          return `Tiene ${activeEnrollments} estudiante(s) registrado(s).`;
+        }
+        if (attendanceCount > 0) {
+          return `Tiene ${attendanceCount} registro(s) históricos de asistencia.`;
+        }
+        if (activeTeacherAssignments > 0) {
+          return `Tiene ${activeTeacherAssignments} carga(s) docente(s) activa(s).`;
+        }
+
+        if (allEnrollments === 0 && allTeacherAssignments === 0) {
+          await tx.academicGroup.delete({ where: { id } });
+        } else {
+          await tx.academicGroup.update({
+            where: { id },
+            data: { deletedAt: new Date(), isActive: false },
+          });
+        }
+        return null;
+      });
+
+      if (blockReason) {
+        skipped.push({ id, name: targetLabel, reason: blockReason });
+        continue;
       }
       deletedIds.push(id);
     }
@@ -1702,7 +1743,12 @@ export class AcademicService {
       });
     }
 
-    return { deletedCount: deletedIds.length, deletedIds, skipped };
+    return {
+      deletedCount: deletedIds.length,
+      blockedCount: skipped.length,
+      deletedIds,
+      skipped,
+    };
   }
 
   // ===========================================================================

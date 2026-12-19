@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   Building2,
   Calendar,
@@ -52,6 +53,44 @@ import type {
 import { SearchableSelect } from '@/components/ui/searchable-select';
 
 export type StructureTabKey = 'YEARS' | 'SHIFTS' | 'GRADES' | 'GROUPS';
+
+function IndeterminateCheckbox({
+  checked,
+  indeterminate,
+  disabled,
+  title,
+  ariaLabel,
+  onChange,
+}: {
+  checked: boolean;
+  indeterminate: boolean;
+  disabled?: boolean;
+  title?: string;
+  ariaLabel?: string;
+  onChange: (checked: boolean) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) {
+      ref.current.indeterminate = indeterminate;
+    }
+  }, [indeterminate]);
+
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      checked={checked}
+      disabled={disabled}
+      title={title}
+      aria-label={ariaLabel}
+      onChange={(e) => onChange(e.target.checked)}
+      className={`h-4 w-4 rounded border-slate-300 accent-red-600 ${
+        disabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer'
+      }`}
+    />
+  );
+}
 
 interface AcademicStructureManagerProps {
   token: string;
@@ -152,6 +191,7 @@ export function AcademicStructureManager({
     Record<string, { maxCapacity: number; homeroomTeacherId: string; isActive: boolean }>
   >({});
   const [selectedEmptyGroupIds, setSelectedEmptyGroupIds] = useState<string[]>([]);
+  const [deleteConfirmGroups, setDeleteConfirmGroups] = useState<AcademicGroupItem[] | null>(null);
 
   // Form Generación Masiva de Matriz (Año × Sedes × Jornadas × Grados × Códigos)
   const [bulkGenForm, setBulkGenForm] = useState({
@@ -691,22 +731,85 @@ export function AcademicStructureManager({
     }
   }
 
-  async function handleDeleteGroup(grp: AcademicGroupItem) {
-    const label = formatAcademicGroupLabel(grp);
-    if (grp.canDelete === false) {
+  function requestDeleteGroups(targets: AcademicGroupItem[]) {
+    if (targets.length === 0) return;
+    const allowed = targets.filter((g) => g.canDelete !== false);
+    const blocked = targets.filter((g) => g.canDelete === false);
+
+    if (allowed.length === 0) {
+      const first = blocked[0];
       toast.warning(
-        'Grupo con estudiantes registrados',
-        `No puedes eliminar ${label} porque tiene ${grp.totalEnrollmentsCount ?? grp.enrolledCount} estudiante(s) vinculado(s).`,
+        'Grupo protegido — no se puede eliminar',
+        first?.deleteBlockReason ??
+          `No puedes eliminar ${formatAcademicGroupLabel(first)} porque tiene registros académicos vinculados.`,
       );
       return;
     }
+
+    if (blocked.length > 0) {
+      toast.info(
+        `${blocked.length} grupo(s) protegido(s) omitido(s)`,
+        'Solo los grupos sin estudiantes, asistencia ni carga docente se incluirán en la eliminación.',
+      );
+    }
+
+    setDeleteConfirmGroups(allowed);
+  }
+
+  async function confirmDeleteGroups() {
+    if (!deleteConfirmGroups || deleteConfirmGroups.length === 0) return;
+    setSaving(true);
     try {
-      await apiFetch(`/api/academic/groups/${grp.id}`, { method: 'DELETE', token });
-      toast.success('Grupo eliminado', `${label} fue eliminado correctamente.`);
-      setSelectedEmptyGroupIds((prev) => prev.filter((id) => id !== grp.id));
+      if (deleteConfirmGroups.length === 1) {
+        const grp = deleteConfirmGroups[0];
+        const label = formatAcademicGroupLabel(grp);
+        await apiFetch(`/api/academic/groups/${grp.id}`, { method: 'DELETE', token });
+        toast.success('Grupo eliminado', `${label} fue eliminado correctamente.`);
+        setSelectedEmptyGroupIds((prev) => prev.filter((id) => id !== grp.id));
+      } else {
+        const ids = deleteConfirmGroups.map((g) => g.id);
+        const res = await apiFetch<{
+          deletedCount: number;
+          blockedCount?: number;
+          deletedIds: string[];
+          skipped: Array<{ id: string; name: string; reason: string }>;
+        }>('/api/academic/groups/bulk-delete', {
+          method: 'POST',
+          token,
+          body: { ids },
+        });
+        const skippedList = res.skipped ?? [];
+        if (res.deletedCount > 0 && skippedList.length === 0) {
+          toast.success(
+            'Eliminación masiva completada',
+            `${res.deletedCount} grupo(s) eliminados correctamente.`,
+          );
+        } else if (res.deletedCount > 0 && skippedList.length > 0) {
+          toast.warning(
+            'Eliminación parcial completada',
+            `${res.deletedCount} eliminados · ${skippedList.length} omitidos (${skippedList
+              .slice(0, 2)
+              .map((s) => `${s.name}: ${s.reason}`)
+              .join('; ')}).`,
+          );
+        } else {
+          toast.error(
+            'No se pudieron eliminar los grupos seleccionados',
+            skippedList
+              .slice(0, 3)
+              .map((s) => `${s.name}: ${s.reason}`)
+              .join(' · ') || 'Todos los grupos seleccionados están protegidos.',
+          );
+        }
+        const deletedSet = new Set(res.deletedIds ?? []);
+        setSelectedEmptyGroupIds((prev) => prev.filter((id) => !deletedSet.has(id)));
+      }
+      setDeleteConfirmGroups(null);
       await loadAll();
     } catch (err) {
-      toast.error('No se pudo eliminar el grupo', err instanceof Error ? err.message : '');
+      toast.error('No se pudo completar la eliminación', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -810,29 +913,9 @@ export function AcademicStructureManager({
     }
   }
 
-  async function handleBulkDeleteEmptyGroups() {
-    if (selectedEmptyGroupIds.length === 0) return;
-    setSaving(true);
-    try {
-      const res = await apiFetch<{ deletedCount: number; blockedCount: number }>(
-        '/api/academic/groups/bulk-delete',
-        {
-          method: 'POST',
-          token,
-          body: { ids: selectedEmptyGroupIds },
-        },
-      );
-      toast.success(
-        'Eliminación masiva completada',
-        `${res.deletedCount} grupo(s) vacíos eliminados${res.blockedCount > 0 ? ` · ${res.blockedCount} protegidos con estudiantes` : ''}.`,
-      );
-      setSelectedEmptyGroupIds([]);
-      await loadAll();
-    } catch (err) {
-      toast.error('No se pudieron eliminar los grupos', err instanceof Error ? err.message : '');
-    } finally {
-      setSaving(false);
-    }
+  function handleBulkDeleteEmptyGroups() {
+    if (activeSelectedGroups.length === 0) return;
+    requestDeleteGroups(activeSelectedGroups);
   }
 
   async function submitBulkGenerate(e: FormEvent) {
@@ -941,6 +1024,15 @@ export function AcademicStructureManager({
     if (groupGradeFilter && g.gradeLevelId !== groupGradeFilter) return false;
     return true;
   });
+
+  const deletableFilteredGroups = filteredGroups.filter((g) => g.canDelete !== false);
+  const deletableFilteredIdSet = new Set(deletableFilteredGroups.map((g) => g.id));
+  const activeSelectedGroupIds = selectedEmptyGroupIds.filter((id) =>
+    deletableFilteredIdSet.has(id),
+  );
+  const activeSelectedGroups = filteredGroups.filter((g) =>
+    activeSelectedGroupIds.includes(g.id),
+  );
 
   const totalCap = filteredGroups.reduce((a, g) => a + g.maxCapacity, 0);
   const totalEnr = filteredGroups.reduce((a, g) => a + g.enrolledCount, 0);
@@ -2066,11 +2158,12 @@ export function AcademicStructureManager({
                             <button
                               key={gi.gradeLevelId}
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
                                 setGroupGradeFilter((prev) =>
                                   prev === gi.gradeLevelId ? '' : gi.gradeLevelId,
-                                )
-                              }
+                                );
+                                setSelectedEmptyGroupIds([]);
+                              }}
                               className={`rounded-lg border p-2.5 text-left transition ${
                                 groupGradeFilter === gi.gradeLevelId
                                   ? 'border-blue-500 bg-blue-50/80 ring-1 ring-blue-500'
@@ -2123,11 +2216,11 @@ export function AcademicStructureManager({
                             Edición masiva de cupos, directores de grupo y eliminación segura
                           </p>
                           <p className="text-[11px] text-slate-600">
-                            Solo se pueden eliminar grupos sin estudiantes registrados (candado = protegido).
+                            Solo se pueden eliminar grupos sin estudiantes, asistencia ni carga docente activa (candado = protegido).
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                          {selectedEmptyGroupIds.length > 0 && (
+                          {activeSelectedGroupIds.length > 0 && (
                             <button
                               type="button"
                               disabled={saving}
@@ -2135,7 +2228,9 @@ export function AcademicStructureManager({
                               className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
-                              Eliminar {selectedEmptyGroupIds.length} vacío(s)
+                              {activeSelectedGroupIds.length === 1
+                                ? 'Eliminar 1 seleccionado'
+                                : `Eliminar ${activeSelectedGroupIds.length} seleccionados`}
                             </button>
                           )}
                           <button
@@ -2158,25 +2253,22 @@ export function AcademicStructureManager({
                           <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
                             <tr>
                               <th className="px-3 py-2 text-left">
-                                <input
-                                  type="checkbox"
-                                  title="Seleccionar todos los grupos vacíos eliminables"
+                                <IndeterminateCheckbox
+                                  title="Seleccionar todos los grupos eliminables del filtro actual"
+                                  ariaLabel="Seleccionar todos los grupos eliminables"
+                                  disabled={deletableFilteredGroups.length === 0}
                                   checked={
-                                    filteredGroups.some((g) => g.canDelete !== false) &&
-                                    filteredGroups
-                                      .filter((g) => g.canDelete !== false)
-                                      .every((g) => selectedEmptyGroupIds.includes(g.id))
+                                    deletableFilteredGroups.length > 0 &&
+                                    activeSelectedGroupIds.length === deletableFilteredGroups.length
                                   }
-                                  onChange={(e) => {
-                                    if (e.target.checked) {
-                                      setSelectedEmptyGroupIds(
-                                        filteredGroups
-                                          .filter((g) => g.canDelete !== false)
-                                          .map((g) => g.id),
-                                      );
-                                    } else {
-                                      setSelectedEmptyGroupIds([]);
-                                    }
+                                  indeterminate={
+                                    activeSelectedGroupIds.length > 0 &&
+                                    activeSelectedGroupIds.length < deletableFilteredGroups.length
+                                  }
+                                  onChange={(checked) => {
+                                    setSelectedEmptyGroupIds(
+                                      checked ? deletableFilteredGroups.map((g) => g.id) : [],
+                                    );
                                   }}
                                 />
                               </th>
@@ -2213,7 +2305,10 @@ export function AcademicStructureManager({
                                       />
                                     ) : (
                                       <span
-                                        title={`Protegido: ${g.totalEnrollmentsCount ?? g.enrolledCount} estudiante(s) registrados`}
+                                        title={
+                                          g.deleteBlockReason ??
+                                          `Protegido: ${g.totalEnrollmentsCount ?? g.enrolledCount} estudiante(s) registrados`
+                                        }
                                         className="inline-flex text-slate-400"
                                       >
                                         <Lock className="h-3.5 w-3.5" />
@@ -2311,9 +2406,147 @@ export function AcademicStructureManager({
                       schoolName={schoolName}
                       data={filteredGroups}
                       getRowKey={(g) => g.id}
+                      getRowClassName={(g) =>
+                        activeSelectedGroupIds.includes(g.id)
+                          ? 'bg-red-50/60 hover:bg-red-50/90'
+                          : ''
+                      }
+                      topBanner={({ filteredRows }) => {
+                        if (activeSelectedGroupIds.length === 0) return null;
+                        const deletableInView = filteredRows.filter((g) => g.canDelete !== false);
+                        const protectedInView = filteredRows.length - deletableInView.length;
+                        const selectedInViewCount = deletableInView.filter((g) =>
+                          activeSelectedGroupIds.includes(g.id),
+                        ).length;
+                        return (
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-200 bg-red-50/90 px-4 py-2.5 text-xs">
+                            <div className="flex flex-wrap items-center gap-2 text-red-950">
+                              <span className="inline-flex items-center rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                                {activeSelectedGroupIds.length} seleccionado(s)
+                              </span>
+                              {deletableInView.length > selectedInViewCount && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedEmptyGroupIds(deletableInView.map((g) => g.id))
+                                  }
+                                  className="font-semibold text-red-700 underline decoration-red-400 underline-offset-2 hover:text-red-900"
+                                >
+                                  Seleccionar los {deletableInView.length} eliminables de este filtro
+                                </button>
+                              )}
+                              {protectedInView > 0 && (
+                                <span className="text-[11px] text-slate-600">
+                                  ({protectedInView} protegido(s) con estudiantes, asistencia o carga docente)
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedEmptyGroupIds([])}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                              >
+                                <X className="h-3 w-3" />
+                                Limpiar
+                              </button>
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => requestDeleteGroups(activeSelectedGroups)}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1 text-[11px] font-semibold text-white shadow-sm hover:bg-red-700 disabled:opacity-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                {activeSelectedGroupIds.length === 1
+                                  ? 'Eliminar grupo seleccionado'
+                                  : `Eliminar ${activeSelectedGroupIds.length} seleccionados`}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      }}
                       searchPlaceholder="Buscar por grupo, código, grado, sede o director..."
                       emptyMessage="No hay grupos registrados para el filtro actual."
                       columns={[
+                        {
+                          key: 'select',
+                          header: 'Seleccionar',
+                          excludeFromExport: true,
+                          className: 'w-10 !px-3',
+                          headerRender: ({ paginatedRows }) => {
+                            const pageDeletable = paginatedRows.filter((g) => g.canDelete !== false);
+                            const pageSelected = pageDeletable.filter((g) =>
+                              activeSelectedGroupIds.includes(g.id),
+                            );
+                            const allPageSelected =
+                              pageDeletable.length > 0 &&
+                              pageSelected.length === pageDeletable.length;
+                            const somePageSelected =
+                              pageSelected.length > 0 && pageSelected.length < pageDeletable.length;
+                            return (
+                              <IndeterminateCheckbox
+                                checked={allPageSelected}
+                                indeterminate={somePageSelected}
+                                disabled={pageDeletable.length === 0}
+                                ariaLabel="Seleccionar grupos eliminables de esta página"
+                                title={
+                                  pageDeletable.length === 0
+                                    ? 'No hay grupos eliminables en esta página'
+                                    : allPageSelected
+                                      ? 'Quitar selección de esta página'
+                                      : `Seleccionar ${pageDeletable.length} grupo(s) eliminables de esta página`
+                                }
+                                onChange={(checked) => {
+                                  const pageIds = pageDeletable.map((g) => g.id);
+                                  const pageSet = new Set(pageIds);
+                                  setSelectedEmptyGroupIds((prev) =>
+                                    checked
+                                      ? Array.from(new Set([...prev, ...pageIds]))
+                                      : prev.filter((id) => !pageSet.has(id)),
+                                  );
+                                }}
+                              />
+                            );
+                          },
+                          render: (g) => {
+                            const canDel = g.canDelete !== false;
+                            if (!canDel) {
+                              return (
+                                <span
+                                  title={
+                                    g.deleteBlockReason ??
+                                    `Protegido: tiene ${g.totalEnrollmentsCount ?? g.enrolledCount} estudiante(s) registrados`
+                                  }
+                                  className="inline-flex cursor-not-allowed items-center"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    disabled
+                                    aria-label={`${formatAcademicGroupLabel(g)} protegido`}
+                                    className="h-4 w-4 cursor-not-allowed rounded border-slate-200 opacity-40"
+                                  />
+                                </span>
+                              );
+                            }
+                            const checked = activeSelectedGroupIds.includes(g.id);
+                            return (
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                aria-label={`Seleccionar ${formatAcademicGroupLabel(g)}`}
+                                title="Seleccionar grupo para eliminación individual o masiva"
+                                onChange={(e) =>
+                                  setSelectedEmptyGroupIds((prev) =>
+                                    e.target.checked
+                                      ? Array.from(new Set([...prev, g.id]))
+                                      : prev.filter((id) => id !== g.id),
+                                  )
+                                }
+                                className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-red-600"
+                              />
+                            );
+                          },
+                        },
                         {
                           key: 'group',
                           header: 'Grupo / Año',
@@ -2419,7 +2652,10 @@ export function AcademicStructureManager({
                               </button>
                               {g.canDelete === false ? (
                                 <span
-                                  title={`No eliminable: tiene ${g.totalEnrollmentsCount ?? g.enrolledCount} estudiante(s) registrados`}
+                                  title={
+                                    g.deleteBlockReason ??
+                                    `No eliminable: tiene ${g.totalEnrollmentsCount ?? g.enrolledCount} estudiante(s) registrados`
+                                  }
                                   className="inline-flex cursor-not-allowed items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-400"
                                 >
                                   <Lock className="h-3 w-3" />
@@ -2427,8 +2663,8 @@ export function AcademicStructureManager({
                               ) : (
                                 <button
                                   type="button"
-                                  onClick={() => handleDeleteGroup(g)}
-                                  title="Eliminar grupo vacío (0 estudiantes)"
+                                  onClick={() => requestDeleteGroups([g])}
+                                  title="Eliminar grupo vacío (0 estudiantes, 0 asistencias, 0 cargas docentes)"
                                   className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
                                 >
                                   <Trash2 className="h-3 w-3" />
@@ -3014,6 +3250,85 @@ export function AcademicStructureManager({
             </div>
           )}
         </>
+      )}
+      {deleteConfirmGroups && deleteConfirmGroups.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-100 text-red-700">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {deleteConfirmGroups.length === 1
+                    ? 'Confirmar eliminación de grupo'
+                    : `Confirmar eliminación masiva (${deleteConfirmGroups.length} grupos)`}
+                </h3>
+                <p className="mt-1 text-xs text-slate-600">
+                  Esta acción eliminará los grupos seleccionados de la oferta académica. Se valida en
+                  servidor bajo bloqueo transaccional que cada grupo tenga{' '}
+                  <strong>0 estudiantes, 0 asistencias y 0 cargas docentes activas</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setDeleteConfirmGroups(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                aria-label="Cerrar confirmación"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/70 text-xs">
+              {deleteConfirmGroups.map((g) => (
+                <div key={g.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-slate-900">
+                      {formatAcademicGroupLabel(g)}
+                    </p>
+                    <p className="truncate text-[11px] text-slate-500">
+                      {g.academicYear.yearCode} · {g.campus.name} · {g.shift.name}
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                    0 est. · eliminable
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3.5">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setDeleteConfirmGroups(null)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <X className="h-3.5 w-3.5" />
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={confirmDeleteGroups}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-red-700 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {saving
+                  ? 'Eliminando...'
+                  : deleteConfirmGroups.length === 1
+                    ? 'Sí, eliminar grupo'
+                    : `Sí, eliminar ${deleteConfirmGroups.length} grupos`}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

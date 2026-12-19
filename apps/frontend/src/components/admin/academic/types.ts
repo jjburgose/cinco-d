@@ -87,6 +87,7 @@ export interface AcademicGroupItem {
   matriculatedCount?: number;
   totalEnrollmentsCount?: number;
   canDelete?: boolean;
+  deleteBlockReason?: string | null;
   availableSeats: number;
   occupancyPct: number;
   isActive: boolean;
