@@ -110,11 +110,11 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 
 | Método | Ruta | Descripción |
 | --- | --- | --- |
-| `GET` | `/api/public/offer` | Oferta académica pública no sensible (Años abiertos, Sedes, Jornadas, Grados y combinaciones con grupos activos; cero cupos ni datos personales) |
-| `GET` | `/api/academic/summary`, `/api/academic/campuses`, `/api/academic/offer-stats` | Resumen académico, sedes ABAC-04 e indicadores consolidados de matriculados/inscritos/cupos por grado y por grupo |
-| `CRUD` | `/api/academic/years` (`POST /:id/set-current`), `shifts`, `grades` | Años lectivos con vigencia atómica, jornadas y grados/CLEI compatibles SIMAT |
-| `CRUD` | `/api/academic/groups` (`POST /:id/recalculate-capacity`) | Grupos académicos con control de cupo bajo `SELECT ... FOR UPDATE`; eliminación permitida solo con 0 estudiantes registrados (`409` en caso contrario) |
-| `POST` / `PATCH` | `/api/academic/groups/bulk-generate`, `clone-year`, `bulk-update`, `bulk-delete` | Generación matricial masiva (`Año × Sedes × Jornadas × Grados × Códigos`), clonación desde otro año, edición en lote de cupos (`FOR UPDATE`) y directores, y borrado masivo seguro de grupos vacíos |
+| `GET` | `/api/public/offer` | Oferta académica pública no sensible (Años abiertos, Sedes, Jornadas y Grados ordenados ascendentemente por código SIMAT numérico, y combinaciones con grupos activos; cero cupos ni datos personales) |
+| `GET` | `/api/academic/summary`, `/api/academic/campuses`, `/api/academic/offer-stats` | Resumen académico, sedes ABAC-04 e indicadores consolidados de matriculados/inscritos/cupos por grado y por grupo ordenados por código SIMAT numérico |
+| `CRUD` | `/api/academic/years` (`POST /:id/set-current`), `shifts`, `grades` | Años lectivos con vigencia atómica, jornadas y grados/CLEI compatibles SIMAT (ordenados de menor a mayor por código SIMAT numérico) |
+| `CRUD` | `/api/academic/groups` (`POST /:id/recalculate-capacity`) | Grupos académicos (`name` opcional/nullable; ordenados por grado SIMAT → jornada SIMAT → código) con control de cupo bajo `SELECT ... FOR UPDATE`; expone `canDelete` y `deleteBlockReason`; eliminación individual permitida solo con 0 estudiantes, 0 asistencias y 0 cargas docentes activas (`409` en caso contrario) |
+| `POST` / `PATCH` | `/api/academic/groups/bulk-generate`, `clone-year`, `bulk-update`, `bulk-delete` | Generación matricial masiva (`Año × Sedes × Jornadas × Grados × Códigos`, creando grupos con `name: null`), clonación desde otro año, edición en lote de cupos (`FOR UPDATE`) y directores, y borrado masivo seguro hasta 500 grupos (`{ deletedCount, blockedCount, deletedIds, skipped }`) |
 | `GET` / `POST` / `DELETE` | `/api/admissions/inscriptions` (`/:id`) | Módulo `admissions` (`ABAC-08` `@RequireModule('admissions')`): inscripciones internas en 3 pasos (estado `INSCRITO`, sin descontar cupo final) y anulación |
 | `CRUD` | `/api/academic/areas`, `subjects`, `curriculum-plans` (`POST /clone`) | Áreas fundamentales, asignaturas y malla curricular clonable entre años |
 | `CRUD` | `/api/academic/teachers`, `teacher-candidates`, `teacher-assignments` | Planta docente (`aca_docentes`) y carga académica (`aca_carga_docente`) con alertas SSE |

@@ -36,8 +36,16 @@ Estos estándares rigen **todos los módulos actuales y futuros (Fases 3 a 9)** 
   2. **Paginación** con selector de registros por página (`5`, `10`, `20`, `50`, `100`) y navegación completa.
   3. **Imprimir (`Printer`)**: genera una vista limpia de impresión con encabezado institucional y los registros filtrados.
   4. **Exportar a Excel (`FileSpreadsheet`)**: descarga un libro `.xlsx` real (SheetJS) con columnas legibles y soporte completo de acentos UTF-8.
+  5. **Selección y acciones masivas opcionales**: soporta `headerRender` (ej. checkbox maestro `indeterminate`), `topBanner` (barra contextual de acciones masivas con confirmación modal) y `getRowClassName` para resaltar filas seleccionadas, manteniendo las columnas de selección excluidas de exportación e impresión (`excludeFromExport: true`).
 
 ## 8. Paginación Pública Configurable por Sección
 - En el portal público (`/`, `/memorias`, `/documentos`), cada sección listable lee `configJson.pageSize` desde `web_landing_modulos`, editable por el `SCHOOL_ADMIN` en **Banner y Secciones → Secciones Visibles y Orden**.
+
+## 9. Selectores Buscables Obligatorios (`SearchableSelect`)
+- Todos los desplegables de la plataforma (formularios, filtros, paginadores y registro público) utilizan el componente reutilizable `SearchableSelect` (`src/components/ui/searchable-select.tsx`) con búsqueda interna insensible a acentos, soporte de teclado, detección de tema oscuro y menú en portal flotante (no usar `<select>` nativo).
+
+## 10. Ordenamiento Canónico SIMAT y Etiquetas de Grupos
+- Las **jornadas, grados y grupos** se muestran siempre en orden ascendente numérico por código SIMAT (`compareSimatShifts`, `compareSimatGrades`, `compareSimatGroups` de `@cincod/shared-validation`).
+- Dado que `aca_grupos.name` es opcional (`null` por defecto), todas las etiquetas de grupo en tablas, selectores, modales y notificaciones deben renderizarse con `formatAcademicGroupLabel` o `formatAcademicGroupShortLabel`, incluyendo el nombre del grupo únicamente cuando tenga valor.
 
 

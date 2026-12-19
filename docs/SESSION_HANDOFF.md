@@ -1,8 +1,8 @@
 # SESSION HANDOFF — CINCO D (5D)
 
-> **Última actualización:** 2026-12-19  
+> **Última actualización:** 2026-12-19 (cierre de sesión)  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git:** Commits locales en `main` con **Fases 1–5 + Consola SuperAdmin SaaS + Módulo `admissions`, Oferta Masiva por Año, Acudiente Principal Único, Registro Público Reconciliable y Visor Preliminar Ficha de Matrícula** (futuros `git push` solo con autorización explícita del usuario).
+> **Estado Git:** Commits locales en `main` listos para revisión/sincronización (`origin/main` sin push hasta autorización explícita del usuario) cubriendo **Fases 1–5 + Consola SuperAdmin SaaS + Módulo `admissions`, Oferta Masiva por Año, Configuración Global Institucional, `SearchableSelect`, Ordenamiento SIMAT Ascendente, Nombre de Grupo Opcional y Eliminación Individual/Masiva por Checkboxes**.
 
 ---
 
@@ -81,15 +81,38 @@
 - **Configuración Global de la Institución (`GET/PATCH /api/admin/institutional-settings`):** panel dedicado en `/admin` (`Configuración → Configuración Global`) administrando 15 variables operativas persistidas en `cfg_institucion.normative_rules_json`, incluyendo `enforceGroupCapacity` (`false` por defecto: advertencia visual no bloqueante en sobrecupo), `requirePrimaryGuardianOnEnrollment`, `allowDirectEnrollmentWithoutInscription`, `requireGroupOnInscription`, `defaultGroupCapacity`, `allowGuardianContactAutoUpdateOnApproval`, `simatInteroperability`, `simpadeInteroperability`, `autoSyncAttendanceToGradebook`, `attendanceAlertThreshold`, `attendanceHighRiskAbsences`, `attendanceMinRatePct`, `closedPeriodJustificationMinLength`, `enrollmentCodePrefix` e `inscriptionCodePrefix`.
 - **Búsqueda interna en todos los selects (`SearchableSelect`):** componente reutilizable con búsqueda insensible a tildes, navegación por teclado, soporte modo oscuro y portal flotante aplicado a los **131 selects en 18 archivos** del frontend (`0` `<select>` nativos restantes).
 - **UX refinada en Inscripciones y Matrículas:** retiradas las tarjetas de estadísticas superiores, separado el selector de **Grupo** en su propio `SearchableSelect`, y listado clicable de todos los grupos y cupos en la parte inferior al elegir el grado (sincronizado con el selector y mostrando advertencia no bloqueante cuando el cupo está lleno).
-- **Verificación:** `pnpm -r run typecheck` (0 errores), `nest build` (0 errores), suites E2E reales 9/9 + 5/5 aprobadas contra MariaDB 11 (`db_cincod` + `db_cincod_demo`) y smoke check HTTP 200 en `/registro` y `/admin`.
+- **Ordenamiento canónico ascendente por código SIMAT en toda la plataforma (`3a3917c`):**
+  - Helpers compartidos `parseSimatNumericOrder`, `compareSimatShifts`, `compareSimatGrades` y `compareSimatGroups` en `packages/shared-validation/src/index.ts`, manejando códigos negativos (`-2 < -1 < 00 < 01 < ... < 11 < 21..26`) y jornadas (`1 UNICA → 2 MAÑANA → 3 TARDE → 4 NOCTURNA → 5 FIN DE SEMANA`).
+  - Aplicado en todos los endpoints del backend (`academic.service.ts`, `public-portal.controller.ts`, `grading-5d.service.ts`, `attendance.service.ts`, `enrollments.service.ts`, `school-dashboard.service.ts`) — incluyendo `shift.simatCode` y `gradeLevel.simatGradeCode` — y en todos los selects, tablas e indicadores del frontend.
+- **Nombre de grupo opcional y formateo condicional (`39dfe19`):**
+  - `AcademicGroup.name` pasó a `String? @db.VarChar(80)` en `apps/backend/prisma/tenant/schema.prisma`, opcional/nullable en Zod (`academicGroupCreateSchema` / `academicGroupUpdateSchema`) y en el formulario de **Grupos y Cupos**.
+  - Ejecutado `ALTER TABLE aca_grupos MODIFY COLUMN name VARCHAR(80) NULL` y `UPDATE aca_grupos SET name = NULL` en `db_cincod_demo` (72/72 grupos limpiados) y regenerado `@prisma/client-tenant`.
+  - Helpers `formatAcademicGroupShortLabel` y `formatAcademicGroupLabel` aplicados en todo el backend (mensajes, alertas, dashboard) y frontend (tablas, selects, tarjetas, planillas 5D, asistencia, docente y ficha de matrícula) mostrando el nombre del grupo **solo cuando tiene valor**.
+- **Selección por checkboxes y eliminación individual/masiva validada en Grupos y Cupos (`6e229d4` y `062efd4`):**
+  - `DataTable` extendido con `headerRender`, `topBanner` y `getRowClassName`.
+  - Columna de checkboxes en el listado principal de **Grupos y Cupos** (checkbox maestro `indeterminate` por página + enlace para seleccionar todos los eliminables del filtro actual + barra contextual roja + modal de confirmación para eliminación individual y masiva).
+  - Validaciones transaccionales bajo `SELECT ... FOR UPDATE` y `ABAC-04` bloqueando eliminación si existen **estudiantes registrados**, **registros de asistencia** o **cargas docentes activas**, exponiendo `canDelete` y `deleteBlockReason` por grupo y ampliando `POST /api/academic/groups/bulk-delete` hasta `500` grupos por lote (`{ deletedCount, blockedCount, deletedIds, skipped }`).
+  - Eliminado el bloque redundante *Consolidado de Matriculados e Inscritos por Grado* en **Grupos y Cupos** (`062efd4`).
+- **Commits locales de la sesión (pendientes de push a `origin/main` cuando el usuario autorice):**
+  - `44dfd4e` — Backend oferta masiva, módulo `admissions` (`ABAC-08`), acudiente principal único y reconciliación pública.
+  - `ce10f68` — Frontend planificador masivo, asistentes 3 pasos de Inscripciones/Matrículas, visor Ficha PDF y `/registro`.
+  - `bb1c145` — `SearchableSelect` global, panel Configuración Global (15 variables) y UX de grupos/cupos.
+  - `3a3917c` — Ordenamiento numérico SIMAT ascendente en jornadas, grados y grupos en toda la plataforma.
+  - `39dfe19` — `aca_grupos.name` opcional/nullable, limpieza en BD local y etiquetas condicionales.
+  - `6e229d4` — Checkboxes de selección, modal de confirmación y validaciones transaccionales de borrado individual/masivo.
+  - `062efd4` — Retiro del panel redundante de indicadores por grado en Grupos y Cupos.
+- **Verificación:** `pnpm -r run typecheck` (0 errores), `nest build` (0 errores), suites E2E en vivo contra MariaDB 11 (`db_cincod` + `db_cincod_demo`) aprobadas para admisiones (9/9), configuración global (5/5), ordenamiento SIMAT (8/8), nombre de grupo opcional (8/8) y eliminación individual/masiva con bloqueos `409` (6/6).
 
 ---
 
 ## 3. Estado de Base de Datos y Multi-Tenancy
 
 - **BD Maestra:** `db_cincod` (MariaDB 11 en `localhost:3306`).
-- **BD por Colegio:** `db_cincod_{slug}` (demo: `db_cincod_demo`), **prefijo funcional de 3 letras + `_`** en todas las tablas.
-- **Migraciones pendientes:** **Ninguna** (`eva_*` y `asi_asistencias` ya estaban presentes en `schema.prisma`; permisos RBAC sincronizados en `db_cincod_demo`).
+- **BD por Colegio:** `db_cincod_{slug}` (demo local: `db_cincod_demo` con datos de prueba migrados de `avacol_santajuliana`), **prefijo funcional de 3 letras + `_`** en todas las tablas.
+- **Cambios de esquema aplicados en local (`db_cincod_demo`):**
+  - `ALTER TABLE aca_grupos MODIFY COLUMN name VARCHAR(80) NULL;`
+  - `UPDATE aca_grupos SET name = NULL;` (0 grupos con nombre heredado; `@prisma/client-tenant` regenerado).
+- **Nota para próximo despliegue en producción (`185.240.88.10` / `santajuliana.nexuscloud.com.co`):** cuando se autorice `git push` y despliegue a producción, aplicar `prisma db push --schema=prisma/tenant/schema.prisma` (o `ALTER TABLE aca_grupos MODIFY COLUMN name VARCHAR(80) NULL; UPDATE aca_grupos SET name = NULL;`) y regenerar `@prisma/client-tenant` en el servidor.
 
 ---
 
