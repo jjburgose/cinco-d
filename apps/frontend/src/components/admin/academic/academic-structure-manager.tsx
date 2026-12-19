@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
-  BarChart3,
   Building2,
   Calendar,
   CheckCircle2,
@@ -183,7 +182,6 @@ export function AcademicStructureManager({
   const [groupCampusFilter, setGroupCampusFilter] = useState('');
   const [groupShiftFilter, setGroupShiftFilter] = useState('');
   const [groupGradeFilter, setGroupGradeFilter] = useState('');
-  const [showGradeIndicators, setShowGradeIndicators] = useState(true);
 
   // Modo edición masiva en tabla (cupos, directores y borrado seguro en lote)
   const [bulkEditMode, setBulkEditMode] = useState(false);
@@ -1038,62 +1036,6 @@ export function AcademicStructureManager({
   const totalEnr = filteredGroups.reduce((a, g) => a + g.enrolledCount, 0);
   const totalInscribed = filteredGroups.reduce((a, g) => a + (g.inscribedCount ?? 0), 0);
   const totalAvail = Math.max(0, totalCap - totalEnr);
-
-  // Indicadores agrupados por Grado (con conteo de grupos, matriculados, inscritos y disponibles)
-  const gradeIndicators = Array.from(
-    filteredGroups
-      .reduce(
-        (acc, g) => {
-          const prev = acc.get(g.gradeLevelId) ?? {
-            gradeLevelId: g.gradeLevelId,
-            gradeCode: g.gradeLevel.code,
-            gradeName: g.gradeLevel.name,
-            simatGradeCode: g.gradeLevel.simatGradeCode ?? null,
-            sortOrder: g.gradeLevel.sortOrder ?? 999,
-            groupsCount: 0,
-            maxCapacity: 0,
-            enrolledCount: 0,
-            inscribedCount: 0,
-          };
-          prev.groupsCount += 1;
-          prev.maxCapacity += g.maxCapacity;
-          prev.enrolledCount += g.enrolledCount;
-          prev.inscribedCount += g.inscribedCount ?? 0;
-          acc.set(g.gradeLevelId, prev);
-          return acc;
-        },
-        new Map<
-          string,
-          {
-            gradeLevelId: string;
-            gradeCode: string;
-            gradeName: string;
-            simatGradeCode: string | null;
-            sortOrder: number;
-            groupsCount: number;
-            maxCapacity: number;
-            enrolledCount: number;
-            inscribedCount: number;
-          }
-        >(),
-      )
-      .values(),
-  ).sort((a, b) =>
-    compareSimatGrades(
-      {
-        simatGradeCode: a.simatGradeCode,
-        sortOrder: a.sortOrder,
-        code: a.gradeCode,
-        name: a.gradeName,
-      },
-      {
-        simatGradeCode: b.simatGradeCode,
-        sortOrder: b.sortOrder,
-        code: b.gradeCode,
-        name: b.gradeName,
-      },
-    ),
-  );
 
   const parsedBulkCodes = Array.from(
     new Set(
@@ -2111,102 +2053,23 @@ export function AcademicStructureManager({
                     </FormField>
                   </div>
 
-                  {/* Barra de herramientas: Indicadores por grado + Edición masiva */}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  {/* Barra de herramientas: Edición masiva */}
+                  <div className="flex flex-wrap items-center justify-end gap-2">
                     <button
                       type="button"
-                      onClick={() => setShowGradeIndicators((v) => !v)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      onClick={toggleBulkEditMode}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                        bulkEditMode
+                          ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
                     >
-                      <BarChart3 className="h-3.5 w-3.5 text-blue-600" />
-                      {showGradeIndicators ? 'Ocultar indicadores por grado' : 'Ver indicadores por grado'} (
-                      {gradeIndicators.length})
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      {bulkEditMode
+                        ? 'Salir de Edición Masiva'
+                        : 'Edición Masiva (Cupos, Directores y Borrado)'}
                     </button>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={toggleBulkEditMode}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-                          bulkEditMode
-                            ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
-                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        <SlidersHorizontal className="h-3.5 w-3.5" />
-                        {bulkEditMode
-                          ? 'Salir de Edición Masiva'
-                          : 'Edición Masiva (Cupos, Directores y Borrado)'}
-                      </button>
-                    </div>
                   </div>
-
-                  {/* Indicadores por Grado */}
-                  {showGradeIndicators && gradeIndicators.length > 0 && (
-                    <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
-                      <p className="mb-2.5 text-xs font-bold uppercase tracking-wide text-slate-600">
-                        Consolidado de Matriculados e Inscritos por Grado
-                      </p>
-                      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                        {gradeIndicators.map((gi) => {
-                          const avail = Math.max(0, gi.maxCapacity - gi.enrolledCount);
-                          const pct =
-                            gi.maxCapacity > 0
-                              ? Math.round((gi.enrolledCount / gi.maxCapacity) * 100)
-                              : 0;
-                          return (
-                            <button
-                              key={gi.gradeLevelId}
-                              type="button"
-                              onClick={() => {
-                                setGroupGradeFilter((prev) =>
-                                  prev === gi.gradeLevelId ? '' : gi.gradeLevelId,
-                                );
-                                setSelectedEmptyGroupIds([]);
-                              }}
-                              className={`rounded-lg border p-2.5 text-left transition ${
-                                groupGradeFilter === gi.gradeLevelId
-                                  ? 'border-blue-500 bg-blue-50/80 ring-1 ring-blue-500'
-                                  : 'border-slate-200 bg-white hover:border-slate-300'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="truncate text-xs font-bold text-slate-900">
-                                  {gi.gradeName}
-                                </span>
-                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                                  {gi.groupsCount} grp.
-                                </span>
-                              </div>
-                              <div className="mt-1.5 flex items-center justify-between text-[11px]">
-                                <span className="font-semibold text-blue-800">
-                                  {gi.enrolledCount}/{gi.maxCapacity} mat.
-                                </span>
-                                <span className="text-emerald-700">{avail} disp.</span>
-                              </div>
-                              {gi.inscribedCount > 0 && (
-                                <p className="mt-0.5 text-[10px] font-medium text-indigo-700">
-                                  +{gi.inscribedCount} inscrito(s) por formalizar
-                                </p>
-                              )}
-                              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                                <div
-                                  className={`h-full rounded-full ${
-                                    pct >= 100
-                                      ? 'bg-red-600'
-                                      : pct >= 85
-                                        ? 'bg-amber-500'
-                                        : 'bg-emerald-600'
-                                  }`}
-                                  style={{ width: `${Math.min(100, pct)}%` }}
-                                />
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
 
                   {bulkEditMode ? (
                     <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/30 p-4">
