@@ -30,6 +30,7 @@ import {
 import { DataTable } from '@/components/ui/data-table';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 interface DashboardYearRef {
   id: string;
@@ -352,7 +353,7 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
               <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 Año Lectivo
               </label>
-              <select
+              <SearchableSelect
                 value={selectedYearId}
                 onChange={(e) => setSelectedYearId(e.target.value)}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-blue-600 focus:outline-none"
@@ -366,14 +367,14 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
                     </option>
                   ))
                 )}
-              </select>
+              </SearchableSelect>
             </div>
 
             <div>
               <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 Sede Educativa
               </label>
-              <select
+              <SearchableSelect
                 value={selectedCampusId}
                 onChange={(e) => setSelectedCampusId(e.target.value)}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-blue-600 focus:outline-none"
@@ -384,7 +385,7 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
                     {c.name} ({c.code}) {c.isMain ? '★' : ''}
                   </option>
                 ))}
-              </select>
+              </SearchableSelect>
             </div>
 
             <button

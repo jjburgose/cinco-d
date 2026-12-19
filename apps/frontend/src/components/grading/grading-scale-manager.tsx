@@ -33,6 +33,7 @@ import type {
   PerformanceLevelItem,
   RoundingModeType,
 } from './types';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 interface GradingScaleManagerProps {
   token: string;
@@ -461,7 +462,7 @@ export function GradingScaleManager({ token, schoolName }: GradingScaleManagerPr
 
         <div className="flex flex-wrap items-center gap-2">
           {scales.length > 0 && (
-            <select
+            <SearchableSelect
               value={isCreatingScale ? '__NEW__' : selectedScale?.id ?? ''}
               onChange={(e) => {
                 if (e.target.value === '__NEW__') {
@@ -478,7 +479,7 @@ export function GradingScaleManager({ token, schoolName }: GradingScaleManagerPr
                 </option>
               ))}
               <option value="__NEW__">+ Crear nueva escala 5D...</option>
-            </select>
+            </SearchableSelect>
           )}
           {selectedScale && !selectedScale.isActive && !isCreatingScale && (
             <button
@@ -587,7 +588,7 @@ export function GradingScaleManager({ token, schoolName }: GradingScaleManagerPr
             </FormField>
 
             <FormField label="Modelo de Evaluación 5D" className="sm:col-span-2">
-              <select
+              <SearchableSelect
                 value={scaleForm.evaluationModel}
                 onChange={(e) =>
                   setScaleForm({
@@ -602,11 +603,11 @@ export function GradingScaleManager({ token, schoolName }: GradingScaleManagerPr
                     {MODEL_LABELS[k]}
                   </option>
                 ))}
-              </select>
+              </SearchableSelect>
             </FormField>
 
             <FormField label="Modo de Redondeo">
-              <select
+              <SearchableSelect
                 value={scaleForm.roundingMode}
                 onChange={(e) =>
                   setScaleForm({ ...scaleForm, roundingMode: e.target.value as RoundingModeType })
@@ -618,11 +619,11 @@ export function GradingScaleManager({ token, schoolName }: GradingScaleManagerPr
                     {ROUNDING_LABELS[k]}
                   </option>
                 ))}
-              </select>
+              </SearchableSelect>
             </FormField>
 
             <FormField label="Cifras Decimales (0 a 2)" error={scaleErrors.decimalPlaces}>
-              <select
+              <SearchableSelect
                 value={scaleForm.decimalPlaces}
                 onChange={(e) => setScaleForm({ ...scaleForm, decimalPlaces: e.target.value })}
                 className={fieldInputClass(Boolean(scaleErrors.decimalPlaces))}
@@ -630,7 +631,7 @@ export function GradingScaleManager({ token, schoolName }: GradingScaleManagerPr
                 <option value="0">0 decimales (Enteros, ej. 85)</option>
                 <option value="1">1 decimal (ej. 4.5)</option>
                 <option value="2">2 decimales (ej. 4.55)</option>
-              </select>
+              </SearchableSelect>
             </FormField>
 
             <FormField label="Cantidad de Periodos por Año" error={scaleErrors.periodsCount}>

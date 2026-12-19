@@ -65,6 +65,7 @@ import { FormTabs } from '@/components/ui/form-tabs';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore, type SuperAdminSessionUser } from '@/stores/auth.store';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 type SuperAdminSection =
   | 'OVERVIEW'
@@ -881,7 +882,7 @@ export default function SuperAdminConsolePage() {
           {provTab === 'NORMATIVE' && (
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField label="Preset Normativo Inicial" icon={Scale} dark>
-                <select
+                <SearchableSelect
                   value={newTenant.normativePreset}
                   onChange={(e) => setNewTenant({ ...newTenant, normativePreset: e.target.value })}
                   className={fieldInputClass(false, true)}
@@ -889,11 +890,11 @@ export default function SuperAdminConsolePage() {
                   <option value="COLOMBIA_MEN">Colombia MEN (Decreto 1290 / SIMAT / SIMPADE)</option>
                   <option value="GENERIC_LATAM">Genérico Latinoamérica (Flexible)</option>
                   <option value="CUSTOM">Personalizado (Sin preset)</option>
-                </select>
+                </SearchableSelect>
               </FormField>
 
               <FormField label="Calendario Académico" icon={Calendar} dark>
-                <select
+                <SearchableSelect
                   value={newTenant.calendarType}
                   onChange={(e) => setNewTenant({ ...newTenant, calendarType: e.target.value })}
                   className={fieldInputClass(false, true)}
@@ -901,7 +902,7 @@ export default function SuperAdminConsolePage() {
                   <option value="CALENDAR_A">Calendario A</option>
                   <option value="CALENDAR_B">Calendario B</option>
                   <option value="CUSTOM">Personalizado</option>
-                </select>
+                </SearchableSelect>
               </FormField>
             </div>
           )}
@@ -910,7 +911,7 @@ export default function SuperAdminConsolePage() {
             <div className="space-y-5">
               <div className="grid gap-4 sm:grid-cols-3">
                 <FormField label="Plan Comercial" icon={CreditCard} dark>
-                  <select
+                  <SearchableSelect
                     value={newTenant.subscriptionPlan}
                     onChange={(e) =>
                       handlePlanChangeInProvision(e.target.value as SubscriptionPlanCode)
@@ -922,7 +923,7 @@ export default function SuperAdminConsolePage() {
                         {PLAN_LABELS[p]}
                       </option>
                     ))}
-                  </select>
+                  </SearchableSelect>
                 </FormField>
 
                 <FormField
@@ -1175,7 +1176,7 @@ export default function SuperAdminConsolePage() {
                 </FormField>
 
                 <FormField label="Plan Mínimo Requerido" icon={CreditCard} dark>
-                  <select
+                  <SearchableSelect
                     value={editingModule.minPlan}
                     onChange={(e) =>
                       setEditingModule({
@@ -1190,7 +1191,7 @@ export default function SuperAdminConsolePage() {
                         {PLAN_LABELS[p]}
                       </option>
                     ))}
-                  </select>
+                  </SearchableSelect>
                 </FormField>
 
                 <FormField label="Categoría" dark>
@@ -1613,7 +1614,7 @@ export default function SuperAdminConsolePage() {
                 </FormField>
 
                 <FormField label="Rol de Plataforma" icon={ShieldCheck} dark>
-                  <select
+                  <SearchableSelect
                     value={newAdmin.role}
                     onChange={(e) =>
                       setNewAdmin({
@@ -1626,7 +1627,7 @@ export default function SuperAdminConsolePage() {
                     <option value="PLATFORM_OPERATOR">PLATFORM_OPERATOR (Gestión de colegios)</option>
                     <option value="SUPPORT_AUDITOR">SUPPORT_AUDITOR (Solo lectura y auditoría)</option>
                     <option value="ROOT_SUPER_ADMIN">ROOT_SUPER_ADMIN (Control total)</option>
-                  </select>
+                  </SearchableSelect>
                 </FormField>
 
                 <FormField

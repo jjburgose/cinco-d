@@ -38,6 +38,7 @@ import type {
   TeacherCandidateItem,
   TeacherProfileItem,
 } from './types';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 export type CurriculumTabKey = 'AREAS' | 'SUBJECTS' | 'CURRICULUM' | 'TEACHERS' | 'ASSIGNMENTS';
 
@@ -1049,7 +1050,7 @@ export function AcademicCurriculumManager({
                 <div className="space-y-4">
                   <div className="flex flex-wrap gap-3">
                     <FormField label="Filtrar por Área">
-                      <select
+                      <SearchableSelect
                         value={subjectAreaFilter}
                         onChange={(e) => setSubjectAreaFilter(e.target.value)}
                         className={fieldInputClass(false)}
@@ -1060,7 +1061,7 @@ export function AcademicCurriculumManager({
                             {a.code} — {a.name}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                   </div>
 
@@ -1143,7 +1144,7 @@ export function AcademicCurriculumManager({
                 <form noValidate onSubmit={submitSubject} className="space-y-5">
                   <div className="grid gap-4 sm:grid-cols-2">
                     <FormField label="Área Académica" required error={subjectErrors.areaId}>
-                      <select
+                      <SearchableSelect
                         value={subjectForm.areaId}
                         onChange={(e) => {
                           setSubjectForm({ ...subjectForm, areaId: e.target.value });
@@ -1157,7 +1158,7 @@ export function AcademicCurriculumManager({
                             {a.name} ({a.code})
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
 
                     <FormField label="Código de Asignatura" required icon={Hash} error={subjectErrors.code}>
@@ -1289,7 +1290,7 @@ export function AcademicCurriculumManager({
                 <div className="space-y-4">
                   <div className="flex flex-wrap gap-3">
                     <FormField label="Año Lectivo">
-                      <select
+                      <SearchableSelect
                         value={planYearFilter}
                         onChange={(e) => setPlanYearFilter(e.target.value)}
                         className={fieldInputClass(false)}
@@ -1300,10 +1301,10 @@ export function AcademicCurriculumManager({
                             {y.yearCode} — {y.name}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                     <FormField label="Grado / CLEI">
-                      <select
+                      <SearchableSelect
                         value={planGradeFilter}
                         onChange={(e) => setPlanGradeFilter(e.target.value)}
                         className={fieldInputClass(false)}
@@ -1314,7 +1315,7 @@ export function AcademicCurriculumManager({
                             {g.name} ({g.code})
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                   </div>
 
@@ -1429,7 +1430,7 @@ export function AcademicCurriculumManager({
                     {!editingPlanId && (
                       <>
                         <FormField label="Año Lectivo" required error={planErrors.academicYearId}>
-                          <select
+                          <SearchableSelect
                             value={planForm.academicYearId}
                             onChange={(e) => {
                               setPlanForm({ ...planForm, academicYearId: e.target.value });
@@ -1443,11 +1444,11 @@ export function AcademicCurriculumManager({
                                 {y.yearCode} — {y.name}
                               </option>
                             ))}
-                          </select>
+                          </SearchableSelect>
                         </FormField>
 
                         <FormField label="Grado / CLEI" required error={planErrors.gradeLevelId}>
-                          <select
+                          <SearchableSelect
                             value={planForm.gradeLevelId}
                             onChange={(e) => {
                               setPlanForm({ ...planForm, gradeLevelId: e.target.value });
@@ -1461,7 +1462,7 @@ export function AcademicCurriculumManager({
                                 {g.name}
                               </option>
                             ))}
-                          </select>
+                          </SearchableSelect>
                         </FormField>
 
                         <FormField
@@ -1470,7 +1471,7 @@ export function AcademicCurriculumManager({
                           error={planErrors.subjectId}
                           className="sm:col-span-2"
                         >
-                          <select
+                          <SearchableSelect
                             value={planForm.subjectId}
                             onChange={(e) => {
                               setPlanForm({ ...planForm, subjectId: e.target.value });
@@ -1484,7 +1485,7 @@ export function AcademicCurriculumManager({
                                 {s.name} ({s.area.code})
                               </option>
                             ))}
-                          </select>
+                          </SearchableSelect>
                         </FormField>
                       </>
                     )}
@@ -1572,7 +1573,7 @@ export function AcademicCurriculumManager({
 
                   <div className="grid gap-4 sm:grid-cols-3">
                     <FormField label="Año Lectivo Origen" required error={cloneErrors.sourceAcademicYearId}>
-                      <select
+                      <SearchableSelect
                         value={cloneForm.sourceAcademicYearId}
                         onChange={(e) => {
                           setCloneForm({ ...cloneForm, sourceAcademicYearId: e.target.value });
@@ -1586,11 +1587,11 @@ export function AcademicCurriculumManager({
                             {y.yearCode} — {y.name}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
 
                     <FormField label="Año Lectivo Destino" required error={cloneErrors.targetAcademicYearId}>
-                      <select
+                      <SearchableSelect
                         value={cloneForm.targetAcademicYearId}
                         onChange={(e) => {
                           setCloneForm({ ...cloneForm, targetAcademicYearId: e.target.value });
@@ -1604,11 +1605,11 @@ export function AcademicCurriculumManager({
                             {y.yearCode} — {y.name}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
 
                     <FormField label="Grado Específico (opcional)">
-                      <select
+                      <SearchableSelect
                         value={cloneForm.gradeLevelId}
                         onChange={(e) => setCloneForm({ ...cloneForm, gradeLevelId: e.target.value })}
                         className={fieldInputClass(false)}
@@ -1619,7 +1620,7 @@ export function AcademicCurriculumManager({
                             {g.name}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                   </div>
 
@@ -1773,7 +1774,7 @@ export function AcademicCurriculumManager({
                         hint="Si aún no tiene el rol TEACHER, se asignará automáticamente."
                         className="sm:col-span-2"
                       >
-                        <select
+                        <SearchableSelect
                           value={teacherForm.userId}
                           onChange={(e) => {
                             setTeacherForm({ ...teacherForm, userId: e.target.value });
@@ -1788,7 +1789,7 @@ export function AcademicCurriculumManager({
                               {u.roles.map((r) => r.name).join(', ')}
                             </option>
                           ))}
-                        </select>
+                        </SearchableSelect>
                       </FormField>
                     )}
 
@@ -1900,7 +1901,7 @@ export function AcademicCurriculumManager({
                 <div className="space-y-4">
                   <div className="flex flex-wrap gap-3">
                     <FormField label="Año Lectivo">
-                      <select
+                      <SearchableSelect
                         value={loadYearFilter}
                         onChange={(e) => setLoadYearFilter(e.target.value)}
                         className={fieldInputClass(false)}
@@ -1911,10 +1912,10 @@ export function AcademicCurriculumManager({
                             {y.yearCode} — {y.name}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                     <FormField label="Docente">
-                      <select
+                      <SearchableSelect
                         value={loadTeacherFilter}
                         onChange={(e) => setLoadTeacherFilter(e.target.value)}
                         className={fieldInputClass(false)}
@@ -1925,7 +1926,7 @@ export function AcademicCurriculumManager({
                             {t.user.firstName} {t.user.lastName}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                   </div>
 
@@ -2023,7 +2024,7 @@ export function AcademicCurriculumManager({
 
                   <div className="grid gap-4 sm:grid-cols-2">
                     <FormField label="Docente" required icon={UserCheck} error={loadErrors.teacherId}>
-                      <select
+                      <SearchableSelect
                         value={loadForm.teacherId}
                         onChange={(e) => {
                           setLoadForm({ ...loadForm, teacherId: e.target.value });
@@ -2039,7 +2040,7 @@ export function AcademicCurriculumManager({
                               {t.user.firstName} {t.user.lastName} ({t.user.email})
                             </option>
                           ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
 
                     <FormField
@@ -2064,7 +2065,7 @@ export function AcademicCurriculumManager({
                     {!editingLoadId && (
                       <>
                         <FormField label="Grupo Académico" required error={loadErrors.academicGroupId}>
-                          <select
+                          <SearchableSelect
                             value={loadForm.academicGroupId}
                             onChange={(e) => {
                               handleLoadGroupOrSubjectChange(e.target.value, loadForm.subjectId);
@@ -2080,11 +2081,11 @@ export function AcademicCurriculumManager({
                                   {g.name} ({g.gradeLevel.name} · {g.campus.code} · {g.academicYear.yearCode})
                                 </option>
                               ))}
-                          </select>
+                          </SearchableSelect>
                         </FormField>
 
                         <FormField label="Asignatura" required error={loadErrors.subjectId}>
-                          <select
+                          <SearchableSelect
                             value={loadForm.subjectId}
                             onChange={(e) => {
                               handleLoadGroupOrSubjectChange(loadForm.academicGroupId, e.target.value);
@@ -2100,7 +2101,7 @@ export function AcademicCurriculumManager({
                                   {s.name} ({s.area.code})
                                 </option>
                               ))}
-                          </select>
+                          </SearchableSelect>
                         </FormField>
                       </>
                     )}

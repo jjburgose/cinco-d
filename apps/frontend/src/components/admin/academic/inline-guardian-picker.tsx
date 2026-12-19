@@ -14,6 +14,7 @@ import { FormField, fieldInputClass } from '@/components/ui/form-field';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
 import type { GuardianItem, StudentGuardianLinkItem } from './types';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 const DOC_TYPES = ['CC', 'CE', 'PPT', 'TI', 'PASAPORTE', 'OTHER'] as const;
 const RELATIONSHIPS = [
@@ -453,7 +454,7 @@ export function InlineGuardianPicker({
                   />
                 </FormField>
                 <FormField label="Parentesco con el estudiante" required>
-                  <select
+                  <SearchableSelect
                     value={draft.relationship}
                     onChange={(e) =>
                       onChange({
@@ -468,7 +469,7 @@ export function InlineGuardianPicker({
                         {rel}
                       </option>
                     ))}
-                  </select>
+                  </SearchableSelect>
                 </FormField>
               </div>
 
@@ -511,7 +512,7 @@ export function InlineGuardianPicker({
         <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <FormField label="Tipo de Documento" required>
-              <select
+              <SearchableSelect
                 value={draft.documentType}
                 onChange={(e) =>
                   onChange({
@@ -526,7 +527,7 @@ export function InlineGuardianPicker({
                     {dt}
                   </option>
                 ))}
-              </select>
+              </SearchableSelect>
             </FormField>
 
             <FormField label="Número de Documento" required>
@@ -539,7 +540,7 @@ export function InlineGuardianPicker({
             </FormField>
 
             <FormField label="Parentesco" required>
-              <select
+              <SearchableSelect
                 value={draft.relationship}
                 onChange={(e) =>
                   onChange({
@@ -554,7 +555,7 @@ export function InlineGuardianPicker({
                     {rel}
                   </option>
                 ))}
-              </select>
+              </SearchableSelect>
             </FormField>
 
             <FormField label="Nombres" required>

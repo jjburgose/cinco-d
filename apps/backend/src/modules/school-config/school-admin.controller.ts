@@ -23,7 +23,9 @@ import {
   approveRegistrationOptionsSchema,
   campusCreateSchema,
   campusUpdateSchema,
+  institutionalSettingsUpdateSchema,
   normalizedEmailSchema,
+  resolveInstitutionalSettings,
   schoolConfigUpdateSchema,
   strongPasswordSchema,
 } from '@cincod/shared-validation';
@@ -113,11 +115,17 @@ export class SchoolAdminController {
       secretaryName: string | null;
       rectorUser?: { id: string; email: string; firstName: string; lastName: string; phone: string | null; status: string } | null;
       secretaryUser?: { id: string; email: string; firstName: string; lastName: string; phone: string | null; status: string } | null;
+      normativePresetCode?: string | null;
+      normativeRulesJson?: unknown;
     },
   >(cfg: T | null) {
     if (!cfg) return null;
     return {
       ...cfg,
+      institutionalSettings: resolveInstitutionalSettings(
+        cfg.normativeRulesJson,
+        cfg.normativePresetCode,
+      ),
       rectorName: cfg.rectorUser
         ? `${cfg.rectorUser.firstName} ${cfg.rectorUser.lastName}`.trim()
         : cfg.rectorName,
@@ -253,6 +261,85 @@ export class SchoolAdminController {
     });
 
     return this.enrichSchoolConfig(updated);
+  }
+
+  @Get('institutional-settings')
+  @RequirePermissions('school_config:read')
+  @ApiOperation({
+    summary:
+      'Obtiene las variables operativas globales administradas por la institución (cupos, acudientes, asistencia, SIMPADE, códigos)',
+  })
+  async getInstitutionalSettings() {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const cfg = await prisma.schoolConfig.findFirst({
+      select: { normativePresetCode: true, normativeRulesJson: true },
+    });
+    return resolveInstitutionalSettings(cfg?.normativeRulesJson, cfg?.normativePresetCode);
+  }
+
+  @Patch('institutional-settings')
+  @RequirePermissions('school_config:update')
+  @ApiOperation({
+    summary: 'Actualiza las variables operativas globales administradas por la institución',
+  })
+  async updateInstitutionalSettings(
+    @Body() body: unknown,
+    @CurrentUser() user: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(institutionalSettingsUpdateSchema, body);
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const current = await prisma.schoolConfig.findFirst({
+      select: { id: true, normativePresetCode: true, normativeRulesJson: true },
+    });
+    if (!current) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'Configuración del colegio no inicializada.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const prevResolved = resolveInstitutionalSettings(
+      current.normativeRulesJson,
+      current.normativePresetCode,
+    );
+    const existingObj =
+      current.normativeRulesJson &&
+      typeof current.normativeRulesJson === 'object' &&
+      !Array.isArray(current.normativeRulesJson)
+        ? (current.normativeRulesJson as Record<string, unknown>)
+        : {};
+    const mergedRaw = {
+      ...existingObj,
+      ...prevResolved,
+      ...dto,
+    };
+    const nextResolved = resolveInstitutionalSettings(mergedRaw, current.normativePresetCode);
+
+    await prisma.schoolConfig.update({
+      where: { id: current.id },
+      data: {
+        normativeRulesJson: {
+          ...existingObj,
+          ...nextResolved,
+        } as TenantPrisma.InputJsonValue,
+      },
+    });
+
+    await this.auditService.logTenant({
+      actorId: user.sub,
+      actorEmail: user.email,
+      action: 'INSTITUTIONAL_SETTINGS_UPDATED',
+      entityType: 'SCHOOL_CONFIG',
+      entityId: current.id,
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+      before: prevResolved,
+      after: nextResolved,
+    });
+
+    return nextResolved;
   }
 
   // ---------------------------------------------------------------------------

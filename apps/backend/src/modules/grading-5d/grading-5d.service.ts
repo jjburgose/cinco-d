@@ -1,24 +1,25 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Prisma as TenantPrisma, PrismaClient as TenantPrismaClient } from '@prisma/client-tenant';
 import { ErrorCode } from '@cincod/shared-types';
-import type {
-  AcademicPeriodCreateInput,
-  AcademicPeriodGenerateInput,
-  AcademicPeriodStatusChangeInput,
-  AcademicPeriodUpdateInput,
-  AchievementIndicatorCreateInput,
-  AchievementIndicatorUpdateInput,
-  ActivityScoresBatchInput,
-  EvaluationComponentCreateInput,
-  EvaluationComponentUpdateInput,
-  GradeActivityCreateInput,
-  GradeActivityUpdateInput,
-  GradingScaleCreateInput,
-  GradingScaleUpdateInput,
-  PerformanceLevelCreateInput,
-  PerformanceLevelUpdateInput,
-  PeriodGradesBatchInput,
-  YearEndRecoveryUpsertInput,
+import {
+  resolveInstitutionalSettings,
+  type AcademicPeriodCreateInput,
+  type AcademicPeriodGenerateInput,
+  type AcademicPeriodStatusChangeInput,
+  type AcademicPeriodUpdateInput,
+  type AchievementIndicatorCreateInput,
+  type AchievementIndicatorUpdateInput,
+  type ActivityScoresBatchInput,
+  type EvaluationComponentCreateInput,
+  type EvaluationComponentUpdateInput,
+  type GradeActivityCreateInput,
+  type GradeActivityUpdateInput,
+  type GradingScaleCreateInput,
+  type GradingScaleUpdateInput,
+  type PerformanceLevelCreateInput,
+  type PerformanceLevelUpdateInput,
+  type PeriodGradesBatchInput,
+  type YearEndRecoveryUpsertInput,
 } from '@cincod/shared-validation';
 import { AuditService } from '../../core/audit/audit.service';
 import { DomainException } from '../../core/exceptions/domain.exception';
@@ -54,6 +55,15 @@ export class Grading5dService {
     private readonly notificationsService: NotificationsService,
     private readonly abacService: AbacService,
   ) {}
+
+  private async getClosedJustificationMinLength(): Promise<number> {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const cfg = await prisma.schoolConfig.findFirst({
+      select: { normativePresetCode: true, normativeRulesJson: true },
+    });
+    return resolveInstitutionalSettings(cfg?.normativeRulesJson, cfg?.normativePresetCode)
+      .closedPeriodJustificationMinLength;
+  }
 
   // ===========================================================================
   // HELPERS DE SERIALIZACIÓN Y ESCALA ACTIVA
@@ -1941,8 +1951,10 @@ export class Grading5dService {
       );
     }
 
+    const minReasonLength = await this.getClosedJustificationMinLength();
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(actor, period, {
       closedModifyReason: dto.closedModifyReason,
+      minReasonLength,
     });
 
     if (dto.evaluationComponentId) {
@@ -2019,10 +2031,11 @@ export class Grading5dService {
     }
 
     await this.abacService.assertTeacherAssignmentAccess(actor, existing.teacherAssignmentId, 'write');
+    const minReasonLength = await this.getClosedJustificationMinLength();
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(
       actor,
       existing.academicPeriod,
-      { closedModifyReason: dto.closedModifyReason },
+      { closedModifyReason: dto.closedModifyReason, minReasonLength },
     );
 
     const updated = await prisma.gradeActivity.update({
@@ -2085,10 +2098,11 @@ export class Grading5dService {
     }
 
     await this.abacService.assertTeacherAssignmentAccess(actor, existing.teacherAssignmentId, 'write');
+    const minReasonLength = await this.getClosedJustificationMinLength();
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(
       actor,
       existing.academicPeriod,
-      { closedModifyReason },
+      { closedModifyReason, minReasonLength },
     );
 
     await prisma.gradeActivity.update({
@@ -2446,12 +2460,14 @@ export class Grading5dService {
     });
     const hasLockedGrade = existingGrades.some((g) => g.isLocked);
 
+    const minReasonLength = await this.getClosedJustificationMinLength();
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(
       actor,
       activity.academicPeriod,
       {
         hasLockedGrade,
         closedModifyReason: dto.closedModifyReason,
+        minReasonLength,
       },
     );
 
@@ -2604,9 +2620,11 @@ export class Grading5dService {
     const hasLockedGrade = existingGrades.some((g) => g.isLocked);
 
     // Evaluar ABAC-03 y ABAC-02
+    const minReasonLength = await this.getClosedJustificationMinLength();
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(actor, period, {
       hasLockedGrade,
       closedModifyReason: dto.closedModifyReason,
+      minReasonLength,
     });
 
     // Validar matrículas del grupo

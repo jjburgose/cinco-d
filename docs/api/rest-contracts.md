@@ -95,6 +95,7 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | --- | --- | --- |
 | `GET` | `/api/admin/dashboard` | Panel ejecutivo consolidado (matrícula, retiros SIMPADE, sedes, docentes, salud SIMAT y resumen por sede con ABAC-04) |
 | `GET` / `PATCH` | `/api/admin/school-config` | Identidad White-Label, variables CSS `--brand-*`, DANE/NIT/ICFES opcionales y reglas normativas |
+| `GET` / `PATCH` | `/api/admin/institutional-settings` | Panel de Configuración Global de la institución (15 variables operativas: cupo como advertencia o bloqueo estricto, acudiente/grupo obligatorio, matrícula directa, prefijos de código, umbrales de asistencia/SIMPADE y longitud de justificación ABAC-03) |
 | `GET` / `PATCH` | `/api/admin/access-config` | Habilita/deshabilita registro público, roles permitidos, modo de aprobación y políticas OTP |
 | `GET` / `PATCH` | `/api/admin/modules` | Activa/desactiva feature flags en `cfg_modulos` (respetando entitlements de `db_cincod`) |
 | `GET` / `PATCH` | `/api/admin/landing/modules` | Activa, ordena (`sort_order`) y edita configuración de las secciones de la página inicial |

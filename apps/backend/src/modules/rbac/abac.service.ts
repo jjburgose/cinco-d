@@ -436,6 +436,7 @@ export class AbacService {
     options?: {
       hasLockedGrade?: boolean;
       closedModifyReason?: string | null;
+      minReasonLength?: number;
       now?: Date;
     },
   ): GradeWindowCheckResult {
@@ -452,16 +453,17 @@ export class AbacService {
         );
       }
 
+      const minLen = options?.minReasonLength ?? 15;
       const reason = (options?.closedModifyReason ?? '').trim();
-      if (reason.length < 15) {
+      if (reason.length < minLen) {
         throw new DomainException(
           ErrorCode.GRADE_PERIOD_CLOSED,
-          'Para modificar calificaciones en un periodo cerrado o bloqueado debes ingresar una justificación de al menos 15 caracteres (ABAC-03).',
+          `Para modificar calificaciones en un periodo cerrado o bloqueado debes ingresar una justificación de al menos ${minLen} caracteres (ABAC-03).`,
           HttpStatus.LOCKED,
           [
             {
               field: 'closedModifyReason',
-              message: 'La justificación obligatoria debe tener al menos 15 caracteres.',
+              message: `La justificación obligatoria debe tener al menos ${minLen} caracteres.`,
             },
           ],
         );

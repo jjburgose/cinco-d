@@ -31,6 +31,7 @@ import type {
   AcademicPeriodStatusType,
   SimpleAcademicYear,
 } from './types';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 interface GradingPeriodsManagerProps {
   token: string;
@@ -330,7 +331,7 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <SearchableSelect
             value={selectedYearId}
             onChange={(e) => setSelectedYearId(e.target.value)}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
@@ -340,7 +341,7 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
                 {y.name} ({y.yearCode}) {y.isCurrent ? '★ Vigente' : ''}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
 
           {yearPeriods.length === 0 && selectedYearId && (
             <button
@@ -622,7 +623,7 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
             </FormField>
 
             <FormField label="Estado Operativo">
-              <select
+              <SearchableSelect
                 value={form.status}
                 onChange={(e) =>
                   setForm({ ...form, status: e.target.value as AcademicPeriodStatusType })
@@ -632,7 +633,7 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
                 <option value="UPCOMING">UPCOMING — Próximo</option>
                 <option value="OPEN">OPEN — Abierto (según ventana ABAC-02)</option>
                 <option value="CLOSED">CLOSED — Cerrado e Inmutable (ABAC-03)</option>
-              </select>
+              </SearchableSelect>
             </FormField>
           </div>
 

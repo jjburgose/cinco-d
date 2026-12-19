@@ -44,6 +44,7 @@ import {
   type TenantHealthInfo,
   type TenantItem,
 } from './types';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 interface TenantManagePanelProps {
   token: string;
@@ -580,7 +581,7 @@ export function TenantManagePanel({
               </FormField>
 
               <FormField label="Plan de Suscripción" icon={CreditCard} dark>
-                <select
+                <SearchableSelect
                   disabled={!canOperate}
                   value={subForm.subscriptionPlan}
                   onChange={(e) =>
@@ -593,7 +594,7 @@ export function TenantManagePanel({
                       {PLAN_LABELS[p]}
                     </option>
                   ))}
-                </select>
+                </SearchableSelect>
               </FormField>
 
               <FormField label="Dominio Personalizado (opcional)" icon={Globe} dark>

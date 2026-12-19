@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  BarChart3,
   CheckCircle2,
   ClipboardList,
   FileCheck2,
@@ -15,6 +14,7 @@ import {
   UserCheck,
   UserPlus,
 } from 'lucide-react';
+import type { InstitutionalSettings } from '@cincod/shared-validation';
 import type { AdminCampusItem } from '@/components/admin/campuses-manager';
 import { DataTable } from '@/components/ui/data-table';
 import { FormField, fieldInputClass } from '@/components/ui/form-field';
@@ -37,6 +37,7 @@ import type {
   ShiftItem,
   StudentItem,
 } from './types';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 const DOC_TYPES = ['RC', 'TI', 'CC', 'CE', 'PPT', 'NES', 'PASAPORTE', 'OTHER'] as const;
 
@@ -44,6 +45,7 @@ interface InscriptionsManagerProps {
   token: string;
   schoolName?: string;
   campuses: AdminCampusItem[];
+  institutionalSettings?: InstitutionalSettings;
   onFormalizeInscription: (inscription: EnrollmentItem) => void;
 }
 
@@ -51,6 +53,7 @@ export function InscriptionsManager({
   token,
   schoolName,
   campuses,
+  institutionalSettings,
   onFormalizeInscription,
 }: InscriptionsManagerProps) {
   const toast = useToast();
@@ -72,7 +75,6 @@ export function InscriptionsManager({
   const [gradeFilter, setGradeFilter] = useState('');
   const [groupFilter, setGroupFilter] = useState('');
   const [onlyMissingGuardian, setOnlyMissingGuardian] = useState(false);
-  const [showGradeKpis, setShowGradeKpis] = useState(true);
 
   // Asistente 3 pasos (Paso 1: Oferta → Paso 2: Datos básicos estudiante → Paso 3: Acudiente opcional)
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -257,6 +259,13 @@ export function InscriptionsManager({
       );
       return;
     }
+    if (institutionalSettings?.requireGroupOnInscription && !offerForm.academicGroupId) {
+      toast.warning(
+        'Grupo obligatorio según Configuración Global',
+        'Selecciona un grupo académico antes de continuar al siguiente paso.',
+      );
+      return;
+    }
     setStep(2);
   }
 
@@ -333,7 +342,7 @@ export function InscriptionsManager({
     }
   }
 
-  // Filtrado de bandeja e indicadores por grado/grupo
+  // Filtrado de bandeja
   const filteredInscriptions = inscriptions.filter((ins) => {
     if (yearFilter && ins.academicYearId !== yearFilter) return false;
     if (campusFilter && ins.academicGroup.campus.id !== campusFilter) return false;
@@ -344,53 +353,13 @@ export function InscriptionsManager({
     return true;
   });
 
-  const filteredGroupsForKpis = groups.filter((g) => {
-    if (!g.isActive) return false;
-    if (yearFilter && g.academicYearId !== yearFilter) return false;
-    if (campusFilter && g.campusId !== campusFilter) return false;
-    if (shiftFilter && g.shiftId !== shiftFilter) return false;
-    if (gradeFilter && g.gradeLevelId !== gradeFilter) return false;
-    if (groupFilter && g.id !== groupFilter) return false;
-    return true;
-  });
-
-  const gradeStats = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        gradeLevelId: string;
-        gradeName: string;
-        sortOrder: number;
-        groupsCount: number;
-        maxCapacity: number;
-        enrolledCount: number;
-        inscribedCount: number;
-      }
-    >();
-    for (const g of filteredGroupsForKpis) {
-      const cur = map.get(g.gradeLevelId) ?? {
-        gradeLevelId: g.gradeLevelId,
-        gradeName: g.gradeLevel.name,
-        sortOrder: g.gradeLevel.sortOrder ?? 999,
-        groupsCount: 0,
-        maxCapacity: 0,
-        enrolledCount: 0,
-        inscribedCount: 0,
-      };
-      cur.groupsCount += 1;
-      cur.maxCapacity += g.maxCapacity;
-      cur.enrolledCount += g.enrolledCount;
-      cur.inscribedCount += g.inscribedCount ?? 0;
-      map.set(g.gradeLevelId, cur);
-    }
-    return Array.from(map.values()).sort(
-      (a, b) => a.sortOrder - b.sortOrder || a.gradeName.localeCompare(b.gradeName),
-    );
-  }, [filteredGroupsForKpis]);
-
   const missingGuardianTotal = filteredInscriptions.filter((i) => i.missingGuardianWarning).length;
-  const totalSeatsAvail = filteredGroupsForKpis.reduce((a, g) => a + g.availableSeats, 0);
-  const totalMatriculatedScope = filteredGroupsForKpis.reduce((a, g) => a + g.enrolledCount, 0);
+  const selectedWizardGroup = useMemo(
+    () => groups.find((g) => g.id === offerForm.academicGroupId) ?? null,
+    [groups, offerForm.academicGroupId],
+  );
+  const enforceCapacity = Boolean(institutionalSettings?.enforceGroupCapacity);
+  const requireGroupOnInscription = Boolean(institutionalSettings?.requireGroupOnInscription);
 
   return (
     <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -429,177 +398,117 @@ export function InscriptionsManager({
           <div className="h-8 w-8 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
         </div>
       ) : view === 'LIST' ? (
-        <div className="space-y-5">
-          {/* KPIs */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3">
-              <p className="text-[11px] font-semibold uppercase text-indigo-700">
-                Inscritos por Formalizar
-              </p>
-              <p className="mt-1 text-xl font-bold text-indigo-950">{filteredInscriptions.length}</p>
-            </div>
-            <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3">
-              <p className="text-[11px] font-semibold uppercase text-blue-700">
-                Matriculados en Oferta
-              </p>
-              <p className="mt-1 text-xl font-bold text-blue-950">{totalMatriculatedScope}</p>
-            </div>
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
-              <p className="text-[11px] font-semibold uppercase text-emerald-700">
-                Cupos Disponibles
-              </p>
-              <p className="mt-1 text-xl font-bold text-emerald-950">{totalSeatsAvail}</p>
-            </div>
-            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
-              <p className="text-[11px] font-semibold uppercase text-amber-800">
-                Inscritos sin Acudiente
-              </p>
-              <p className="mt-1 text-xl font-bold text-amber-950">{missingGuardianTotal}</p>
-            </div>
-          </div>
-
-          {/* Filtros en cascada: Año → Sede → Jornada → Grado → Grupo */}
-          <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2 lg:grid-cols-5">
-            <FormField label="Año Lectivo">
-              <select
-                value={yearFilter}
-                onChange={(e) => {
-                  setYearFilter(e.target.value);
-                  setGroupFilter('');
-                }}
-                className={fieldInputClass(false)}
-              >
-                <option value="">Todos</option>
-                {years.map((y) => (
-                  <option key={y.id} value={y.id}>
-                    {y.yearCode} — {y.name}
-                  </option>
-                ))}
-              </select>
-            </FormField>
-
-            <FormField label="Sede">
-              <select
-                value={campusFilter}
-                onChange={(e) => {
-                  setCampusFilter(e.target.value);
-                  setGroupFilter('');
-                }}
-                className={fieldInputClass(false)}
-              >
-                <option value="">Todas</option>
-                {campuses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </FormField>
-
-            <FormField label="Jornada">
-              <select
-                value={shiftFilter}
-                onChange={(e) => {
-                  setShiftFilter(e.target.value);
-                  setGroupFilter('');
-                }}
-                className={fieldInputClass(false)}
-              >
-                <option value="">Todas</option>
-                {shifts.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </FormField>
-
-            <FormField label="Grado">
-              <select
-                value={gradeFilter}
-                onChange={(e) => {
-                  setGradeFilter(e.target.value);
-                  setGroupFilter('');
-                }}
-                className={fieldInputClass(false)}
-              >
-                <option value="">Todos</option>
-                {grades.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-            </FormField>
-
-            <FormField label="Grupo">
-              <select
-                value={groupFilter}
-                onChange={(e) => setGroupFilter(e.target.value)}
-                className={fieldInputClass(false)}
-              >
-                <option value="">Todos</option>
-                {groups
-                  .filter(
-                    (g) =>
-                      (!yearFilter || g.academicYearId === yearFilter) &&
-                      (!campusFilter || g.campusId === campusFilter) &&
-                      (!shiftFilter || g.shiftId === shiftFilter) &&
-                      (!gradeFilter || g.gradeLevelId === gradeFilter),
-                  )
-                  .map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name} ({g.enrolledCount}/{g.maxCapacity})
+        <div className="space-y-4">
+          {/* Filtros en cascada: Año → Sede → Jornada → Grado | Grupo separado */}
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <FormField label="Año Lectivo">
+                <SearchableSelect
+                  value={yearFilter}
+                  onChange={(e) => {
+                    setYearFilter(e.target.value);
+                    setGroupFilter('');
+                  }}
+                  className={fieldInputClass(false)}
+                >
+                  <option value="">Todos los años</option>
+                  {years.map((y) => (
+                    <option key={y.id} value={y.id}>
+                      {y.yearCode} — {y.name}
                     </option>
                   ))}
-              </select>
-            </FormField>
-          </div>
+                </SearchableSelect>
+              </FormField>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setShowGradeKpis((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <BarChart3 className="h-3.5 w-3.5 text-blue-600" />
-              {showGradeKpis ? 'Ocultar indicadores por grado' : 'Mostrar indicadores por grado'} (
-              {gradeStats.length})
-            </button>
-
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-1.5 text-xs font-semibold text-amber-900">
-              <input
-                type="checkbox"
-                checked={onlyMissingGuardian}
-                onChange={(e) => setOnlyMissingGuardian(e.target.checked)}
-              />
-              Solo sin acudiente ({missingGuardianTotal})
-            </label>
-          </div>
-
-          {showGradeKpis && gradeStats.length > 0 && (
-            <div className="grid gap-2.5 rounded-xl border border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-2 lg:grid-cols-4">
-              {gradeStats.map((gs) => (
-                <div
-                  key={gs.gradeLevelId}
-                  className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs"
+              <FormField label="Sede">
+                <SearchableSelect
+                  value={campusFilter}
+                  onChange={(e) => {
+                    setCampusFilter(e.target.value);
+                    setGroupFilter('');
+                  }}
+                  className={fieldInputClass(false)}
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-900">{gs.gradeName}</span>
-                    <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
-                      {gs.inscribedCount} ins.
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-600">
-                    Matriculados: <strong>{gs.enrolledCount}/{gs.maxCapacity}</strong> ·{' '}
-                    <span className="text-emerald-700">
-                      {Math.max(0, gs.maxCapacity - gs.enrolledCount)} disp.
-                    </span>
-                  </p>
-                </div>
-              ))}
+                  <option value="">Todas las sedes</option>
+                  {campuses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </SearchableSelect>
+              </FormField>
+
+              <FormField label="Jornada">
+                <SearchableSelect
+                  value={shiftFilter}
+                  onChange={(e) => {
+                    setShiftFilter(e.target.value);
+                    setGroupFilter('');
+                  }}
+                  className={fieldInputClass(false)}
+                >
+                  <option value="">Todas las jornadas</option>
+                  {shifts.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </SearchableSelect>
+              </FormField>
+
+              <FormField label="Grado">
+                <SearchableSelect
+                  value={gradeFilter}
+                  onChange={(e) => {
+                    setGradeFilter(e.target.value);
+                    setGroupFilter('');
+                  }}
+                  className={fieldInputClass(false)}
+                >
+                  <option value="">Todos los grados</option>
+                  {grades.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </SearchableSelect>
+              </FormField>
             </div>
-          )}
+
+            <div className="flex flex-wrap items-end justify-between gap-3 border-t border-slate-200/80 pt-3">
+              <FormField label="Grupo Académico" className="min-w-[240px] flex-1 sm:max-w-sm">
+                <SearchableSelect
+                  value={groupFilter}
+                  onChange={(e) => setGroupFilter(e.target.value)}
+                  className={fieldInputClass(false)}
+                >
+                  <option value="">Todos los grupos</option>
+                  {groups
+                    .filter(
+                      (g) =>
+                        (!yearFilter || g.academicYearId === yearFilter) &&
+                        (!campusFilter || g.campusId === campusFilter) &&
+                        (!shiftFilter || g.shiftId === shiftFilter) &&
+                        (!gradeFilter || g.gradeLevelId === gradeFilter),
+                    )
+                    .map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name} ({g.code}) — {g.enrolledCount}/{g.maxCapacity}
+                      </option>
+                    ))}
+                </SearchableSelect>
+              </FormField>
+
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs font-semibold text-amber-900">
+                <input
+                  type="checkbox"
+                  checked={onlyMissingGuardian}
+                  onChange={(e) => setOnlyMissingGuardian(e.target.checked)}
+                />
+                Solo sin acudiente ({missingGuardianTotal})
+              </label>
+            </div>
+          </div>
 
           <DataTable
             title="Aspirantes Inscritos Pendientes de Matrícula"
@@ -747,10 +656,11 @@ export function InscriptionsManager({
 
           {/* PASO 1: OFERTA ACADÉMICA */}
           {step === 1 && (
-            <div className="space-y-4 rounded-xl border border-slate-200 p-5">
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="space-y-5 rounded-xl border border-slate-200 p-5">
+              {/* Fila 1: Año Lectivo, Sede, Jornada y Grado */}
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <FormField label="Año Lectivo" required>
-                  <select
+                  <SearchableSelect
                     value={offerForm.academicYearId}
                     onChange={(e) =>
                       setOfferForm({
@@ -769,11 +679,11 @@ export function InscriptionsManager({
                           {y.yearCode} — {y.name} {y.isCurrent ? '(Vigente)' : ''}
                         </option>
                       ))}
-                  </select>
+                  </SearchableSelect>
                 </FormField>
 
                 <FormField label="Sede Educativa" required>
-                  <select
+                  <SearchableSelect
                     value={offerForm.campusId}
                     onChange={(e) =>
                       setOfferForm({ ...offerForm, campusId: e.target.value, academicGroupId: '' })
@@ -788,11 +698,11 @@ export function InscriptionsManager({
                           {c.name} ({c.code})
                         </option>
                       ))}
-                  </select>
+                  </SearchableSelect>
                 </FormField>
 
                 <FormField label="Jornada" required>
-                  <select
+                  <SearchableSelect
                     value={offerForm.shiftId}
                     onChange={(e) =>
                       setOfferForm({ ...offerForm, shiftId: e.target.value, academicGroupId: '' })
@@ -807,11 +717,11 @@ export function InscriptionsManager({
                           {s.name} ({s.code})
                         </option>
                       ))}
-                  </select>
+                  </SearchableSelect>
                 </FormField>
 
                 <FormField label="Grado / CLEI" required>
-                  <select
+                  <SearchableSelect
                     value={offerForm.gradeLevelId}
                     onChange={(e) =>
                       setOfferForm({
@@ -830,28 +740,56 @@ export function InscriptionsManager({
                           {g.name} ({g.code})
                         </option>
                       ))}
-                  </select>
+                  </SearchableSelect>
                 </FormField>
+              </div>
 
+              {/* Fila 2: Select separado de Grupo + Institución de procedencia */}
+              <div className="grid gap-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4 sm:grid-cols-2">
                 <FormField
-                  label="Grupo Sugerido (opcional en inscripción)"
-                  hint="Si lo dejas automático, se asigna el primer grupo activo del grado y podrás cambiarlo al matricular."
+                  label={
+                    requireGroupOnInscription
+                      ? 'Grupo Académico (obligatorio)'
+                      : 'Grupo Académico (opcional — también puedes elegirlo abajo)'
+                  }
+                  required={requireGroupOnInscription}
+                  hint={
+                    requireGroupOnInscription
+                      ? 'La Configuración Global exige elegir un grupo desde la inscripción.'
+                      : 'Puedes seleccionar un grupo aquí, hacer clic en una tarjeta abajo o dejarlo automático.'
+                  }
                 >
-                  <select
+                  <SearchableSelect
                     value={offerForm.academicGroupId}
-                    onChange={(e) =>
-                      setOfferForm({ ...offerForm, academicGroupId: e.target.value })
-                    }
+                    onChange={(e) => {
+                      const gid = e.target.value;
+                      const grp = groups.find((g) => g.id === gid);
+                      setOfferForm((prev) => ({
+                        ...prev,
+                        academicGroupId: gid,
+                        ...(grp
+                          ? {
+                              campusId: grp.campusId,
+                              shiftId: grp.shiftId,
+                              gradeLevelId: grp.gradeLevelId,
+                            }
+                          : {}),
+                      }));
+                    }}
                     className={fieldInputClass(false)}
                   >
-                    <option value="">Automático (definir al formalizar matrícula)</option>
+                    <option value="">
+                      {requireGroupOnInscription
+                        ? 'Selecciona un grupo...'
+                        : 'Automático (definir al formalizar matrícula)'}
+                    </option>
                     {wizardMatchingGroups.map((g) => (
                       <option key={g.id} value={g.id}>
                         {g.name} ({g.code}) — {g.enrolledCount}/{g.maxCapacity} mat. ·{' '}
                         {g.inscribedCount ?? 0} ins.
                       </option>
                     ))}
-                  </select>
+                  </SearchableSelect>
                 </FormField>
 
                 <FormField label="Institución de Procedencia (opcional)">
@@ -866,35 +804,140 @@ export function InscriptionsManager({
                 </FormField>
               </div>
 
-              {/* Indicadores de los grupos disponibles para la selección */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
-                <p className="font-bold text-slate-800">
-                  Disponibilidad de grupos para la selección ({wizardMatchingGroups.length})
-                </p>
-                {wizardMatchingGroups.length === 0 ? (
-                  <p className="mt-1 text-amber-800">
+              {/* Advertencia no bloqueante si el grupo seleccionado tiene cupo lleno */}
+              {selectedWizardGroup &&
+                selectedWizardGroup.enrolledCount >= selectedWizardGroup.maxCapacity && (
+                  <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                    <div>
+                      <p className="font-bold">
+                        Advertencia: el grupo {selectedWizardGroup.name} alcanzó su cupo máximo (
+                        {selectedWizardGroup.enrolledCount}/{selectedWizardGroup.maxCapacity})
+                      </p>
+                      <p className="mt-0.5 text-amber-800">
+                        {enforceCapacity
+                          ? 'La inscripción puede registrarse, pero Configuración Global tiene activo el bloqueo estricto de cupos al formalizar matrícula.'
+                          : 'El cupo es informativo según Configuración Global: puedes continuar con la inscripción y matricular en sobrecupo si lo autoriza la institución.'}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+              {/* Parte inferior: Grupos y cupos para el grado seleccionado (clicables para seleccionar) */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold text-slate-900">
+                    Grupos y cupos disponibles
+                    {offerForm.gradeLevelId
+                      ? ` — ${grades.find((g) => g.id === offerForm.gradeLevelId)?.name ?? ''} (${wizardMatchingGroups.length})`
+                      : ''}
+                  </p>
+                  {offerForm.academicGroupId && !requireGroupOnInscription && (
+                    <button
+                      type="button"
+                      onClick={() => setOfferForm((p) => ({ ...p, academicGroupId: '' }))}
+                      className="text-[11px] font-semibold text-blue-700 hover:underline"
+                    >
+                      Limpiar selección de grupo
+                    </button>
+                  )}
+                </div>
+
+                {!offerForm.gradeLevelId ? (
+                  <p className="mt-2 text-slate-500">
+                    Selecciona un <strong>Grado</strong> arriba para listar todos sus grupos y
+                    cupos disponibles. Haz clic en cualquier grupo para seleccionarlo.
+                  </p>
+                ) : wizardMatchingGroups.length === 0 ? (
+                  <p className="mt-2 text-amber-800">
                     No hay grupos activos configurados para esta combinación. Configúralos primero en{' '}
                     <strong>Configuración → Grupos y Cupos</strong>.
                   </p>
                 ) : (
-                  <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                    {wizardMatchingGroups.map((g) => (
-                      <div
-                        key={g.id}
-                        className="rounded-lg border border-slate-200 bg-white p-2.5"
-                      >
-                        <p className="font-bold text-slate-900">
-                          {g.name} ({g.code})
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-slate-600">
-                          Matriculados: <strong>{g.enrolledCount}/{g.maxCapacity}</strong> ·{' '}
-                          <span className="text-emerald-700">{g.availableSeats} disp.</span>
-                        </p>
-                        <p className="text-[10px] font-medium text-indigo-700">
-                          Inscritos actuales: {g.inscribedCount ?? 0}
-                        </p>
-                      </div>
-                    ))}
+                  <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {wizardMatchingGroups.map((g) => {
+                      const isSelected = offerForm.academicGroupId === g.id;
+                      const isFull = g.enrolledCount >= g.maxCapacity;
+                      const pct =
+                        g.maxCapacity > 0
+                          ? Math.min(100, Math.round((g.enrolledCount / g.maxCapacity) * 100))
+                          : 0;
+                      return (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() =>
+                            setOfferForm((prev) => ({
+                              ...prev,
+                              campusId: g.campusId,
+                              shiftId: g.shiftId,
+                              gradeLevelId: g.gradeLevelId,
+                              academicGroupId:
+                                prev.academicGroupId === g.id && !requireGroupOnInscription
+                                  ? ''
+                                  : g.id,
+                            }))
+                          }
+                          className={`rounded-xl border p-3 text-left transition ${
+                            isSelected
+                              ? 'border-blue-600 bg-blue-50/90 ring-2 ring-blue-500/40'
+                              : isFull
+                                ? 'border-amber-300 bg-amber-50/40 hover:border-amber-400'
+                                : 'border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/60'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="font-bold text-slate-900">
+                                {g.name}{' '}
+                                <span className="font-mono text-[11px] font-normal text-slate-500">
+                                  ({g.code})
+                                </span>
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                {g.campus.name} · {g.shift.name}
+                              </p>
+                            </div>
+                            {isSelected ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                <CheckCircle2 className="h-3 w-3" />
+                                Elegido
+                              </span>
+                            ) : isFull ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                <AlertTriangle className="h-3 w-3" />
+                                Cupo lleno
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                {g.availableSeats} disp.
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="mt-2 flex items-center justify-between text-[11px]">
+                            <span className="font-semibold text-slate-800">
+                              Matriculados: {g.enrolledCount}/{g.maxCapacity}
+                            </span>
+                            <span className="font-medium text-indigo-700">
+                              Inscritos: {g.inscribedCount ?? 0}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                            <div
+                              className={`h-full rounded-full ${
+                                isFull
+                                  ? 'bg-amber-500'
+                                  : pct >= 85
+                                    ? 'bg-amber-400'
+                                    : 'bg-emerald-600'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -930,7 +973,7 @@ export function InscriptionsManager({
                 </p>
                 <div className="mt-2.5 grid gap-3 sm:grid-cols-4">
                   <FormField label="Tipo de Documento" required>
-                    <select
+                    <SearchableSelect
                       value={studentForm.documentType}
                       onChange={(e) => {
                         setMatchedStudent(null);
@@ -946,7 +989,7 @@ export function InscriptionsManager({
                           {dt}
                         </option>
                       ))}
-                    </select>
+                    </SearchableSelect>
                   </FormField>
 
                   <FormField label="Número de Documento" required className="sm:col-span-2">
@@ -1039,7 +1082,7 @@ export function InscriptionsManager({
                     />
                   </FormField>
                   <FormField label="Sexo Biológico">
-                    <select
+                    <SearchableSelect
                       value={studentForm.biologicalSex}
                       onChange={(e) =>
                         setStudentForm({
@@ -1053,7 +1096,7 @@ export function InscriptionsManager({
                       <option value="F">Femenino (F)</option>
                       <option value="M">Masculino (M)</option>
                       <option value="INTERSEX">Intersexual</option>
-                    </select>
+                    </SearchableSelect>
                   </FormField>
                   <FormField label="Dirección de Residencia (opcional)" className="sm:col-span-2">
                     <input
@@ -1066,7 +1109,7 @@ export function InscriptionsManager({
                     />
                   </FormField>
                   <FormField label="Zona de Residencia">
-                    <select
+                    <SearchableSelect
                       value={studentForm.residenceZone}
                       onChange={(e) =>
                         setStudentForm({
@@ -1078,7 +1121,7 @@ export function InscriptionsManager({
                     >
                       <option value="URBANA">URBANA</option>
                       <option value="RURAL">RURAL</option>
-                    </select>
+                    </SearchableSelect>
                   </FormField>
                 </div>
               )}

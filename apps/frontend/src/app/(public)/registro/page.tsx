@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/form-field';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 const ROLE_NAMES: Record<string, { label: string; desc: string }> = {
   ASPIRANT: {
@@ -463,7 +464,7 @@ export default function PublicRegisterPage() {
 
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 <FormField label="Tipo de Documento" required>
-                  <select
+                  <SearchableSelect
                     value={form.documentType}
                     onChange={(e) => setForm({ ...form, documentType: e.target.value })}
                     className={fieldInputClass(false)}
@@ -473,7 +474,7 @@ export default function PublicRegisterPage() {
                         {dt}
                       </option>
                     ))}
-                  </select>
+                  </SearchableSelect>
                 </FormField>
 
                 <FormField
@@ -550,7 +551,7 @@ export default function PublicRegisterPage() {
                       />
                     </FormField>
                     <FormField label="Sexo Biológico">
-                      <select
+                      <SearchableSelect
                         value={form.biologicalSex}
                         onChange={(e) =>
                           setForm({
@@ -564,7 +565,7 @@ export default function PublicRegisterPage() {
                         <option value="F">Femenino (F)</option>
                         <option value="M">Masculino (M)</option>
                         <option value="INTERSEX">Intersexual</option>
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                   </>
                 )}
@@ -610,7 +611,7 @@ export default function PublicRegisterPage() {
 
                 {!isGuardianRole && (
                   <FormField label="Zona">
-                    <select
+                    <SearchableSelect
                       value={form.residenceZone}
                       onChange={(e) =>
                         setForm({ ...form, residenceZone: e.target.value as 'URBANA' | 'RURAL' })
@@ -619,7 +620,7 @@ export default function PublicRegisterPage() {
                     >
                       <option value="URBANA">URBANA</option>
                       <option value="RURAL">RURAL</option>
-                    </select>
+                    </SearchableSelect>
                   </FormField>
                 )}
               </div>
@@ -649,7 +650,7 @@ export default function PublicRegisterPage() {
                 {includeGuardian && (
                   <div className="grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-3">
                     <FormField label="Tipo Documento">
-                      <select
+                      <SearchableSelect
                         value={guardianForm.documentType}
                         onChange={(e) =>
                           setGuardianForm({ ...guardianForm, documentType: e.target.value })
@@ -661,7 +662,7 @@ export default function PublicRegisterPage() {
                             {dt}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                     <FormField
                       label="Documento del Acudiente"
@@ -677,7 +678,7 @@ export default function PublicRegisterPage() {
                       />
                     </FormField>
                     <FormField label="Parentesco">
-                      <select
+                      <SearchableSelect
                         value={guardianForm.relationship}
                         onChange={(e) =>
                           setGuardianForm({ ...guardianForm, relationship: e.target.value })
@@ -689,7 +690,7 @@ export default function PublicRegisterPage() {
                             {rel}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                     <FormField label="Nombres" required error={errors.guardianName}>
                       <input
@@ -779,7 +780,7 @@ export default function PublicRegisterPage() {
                 {includeStudent && (
                   <div className="grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-3">
                     <FormField label="Tipo Documento">
-                      <select
+                      <SearchableSelect
                         value={studentForm.documentType}
                         onChange={(e) =>
                           setStudentForm({ ...studentForm, documentType: e.target.value })
@@ -791,7 +792,7 @@ export default function PublicRegisterPage() {
                             {dt}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                     <FormField
                       label="Documento del Estudiante"
@@ -807,7 +808,7 @@ export default function PublicRegisterPage() {
                       />
                     </FormField>
                     <FormField label="Tu Parentesco">
-                      <select
+                      <SearchableSelect
                         value={studentForm.relationship}
                         onChange={(e) =>
                           setStudentForm({ ...studentForm, relationship: e.target.value })
@@ -819,7 +820,7 @@ export default function PublicRegisterPage() {
                             {rel}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                     <FormField label="Primer Nombre" required error={errors.studentName}>
                       <input
@@ -872,7 +873,7 @@ export default function PublicRegisterPage() {
                       />
                     </FormField>
                     <FormField label="Sexo Biológico">
-                      <select
+                      <SearchableSelect
                         value={studentForm.biologicalSex}
                         onChange={(e) =>
                           setStudentForm({
@@ -886,7 +887,7 @@ export default function PublicRegisterPage() {
                         <option value="F">Femenino (F)</option>
                         <option value="M">Masculino (M)</option>
                         <option value="INTERSEX">Intersexual</option>
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                     <label className="flex items-center gap-2 text-xs font-semibold text-amber-900 sm:col-span-2 lg:col-span-3">
                       <input
@@ -918,7 +919,7 @@ export default function PublicRegisterPage() {
                   </p>
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <FormField label="Año Lectivo">
-                      <select
+                      <SearchableSelect
                         value={form.desiredAcademicYearId}
                         onChange={(e) =>
                           setForm({
@@ -937,11 +938,11 @@ export default function PublicRegisterPage() {
                             {y.yearCode} — {y.name}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
 
                     <FormField label="Sede Educativa">
-                      <select
+                      <SearchableSelect
                         value={form.desiredCampusId}
                         onChange={(e) =>
                           setForm({
@@ -959,11 +960,11 @@ export default function PublicRegisterPage() {
                             {c.name}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
 
                     <FormField label="Jornada">
-                      <select
+                      <SearchableSelect
                         value={form.desiredShiftId}
                         onChange={(e) =>
                           setForm({
@@ -980,11 +981,11 @@ export default function PublicRegisterPage() {
                             {s.name}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
 
                     <FormField label="Grado / CLEI">
-                      <select
+                      <SearchableSelect
                         value={form.desiredGradeLevelId}
                         onChange={(e) =>
                           setForm({ ...form, desiredGradeLevelId: e.target.value })
@@ -997,7 +998,7 @@ export default function PublicRegisterPage() {
                             {g.name}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                   </div>
                 </div>

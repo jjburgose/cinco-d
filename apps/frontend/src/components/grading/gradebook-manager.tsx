@@ -40,6 +40,7 @@ import type {
   GradingWorkspaceResponse,
   PerformanceLevelItem,
 } from './types';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 export type GradebookTabKey = 'SHEET' | 'ACTIVITIES' | 'INDICATORS' | 'CONSOLIDATED';
 
@@ -772,7 +773,7 @@ export function GradebookManager({
       {/* Filtros de contexto */}
       <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-4">
         <FormField label="Año Lectivo">
-          <select
+          <SearchableSelect
             value={selectedYearId}
             onChange={(e) => setSelectedYearId(e.target.value)}
             className={fieldInputClass(false)}
@@ -782,11 +783,11 @@ export function GradebookManager({
                 {y.name} ({y.yearCode}) {y.isCurrent ? '★' : ''}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </FormField>
 
         <FormField label="Grupo Académico">
-          <select
+          <SearchableSelect
             value={selectedGroupId}
             onChange={(e) => setSelectedGroupId(e.target.value)}
             className={fieldInputClass(false)}
@@ -797,11 +798,11 @@ export function GradebookManager({
                 {g.name} ({g.gradeLevel.name} · {g.campus.name})
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </FormField>
 
         <FormField label="Asignatura">
-          <select
+          <SearchableSelect
             value={selectedSubjectId}
             onChange={(e) => setSelectedSubjectId(e.target.value)}
             className={fieldInputClass(false)}
@@ -812,11 +813,11 @@ export function GradebookManager({
                 {s.name} ({s.area.name})
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </FormField>
 
         <FormField label="Periodo Académico">
-          <select
+          <SearchableSelect
             value={selectedPeriodId}
             onChange={(e) => setSelectedPeriodId(e.target.value)}
             className={fieldInputClass(false)}
@@ -827,7 +828,7 @@ export function GradebookManager({
                 #{p.periodNumber} · {p.name} ({p.weightPct}%) [{p.status}]
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </FormField>
       </div>
 
@@ -1467,7 +1468,7 @@ export function GradebookManager({
                 </FormField>
 
                 <FormField label="Componente 5D" error={activityErrors.evaluationComponentId}>
-                  <select
+                  <SearchableSelect
                     value={activityForm.evaluationComponentId}
                     onChange={(e) =>
                       setActivityForm({ ...activityForm, evaluationComponentId: e.target.value })
@@ -1480,7 +1481,7 @@ export function GradebookManager({
                         {c.name} ({c.weightPct}%)
                       </option>
                     ))}
-                  </select>
+                  </SearchableSelect>
                 </FormField>
 
                 <FormField label="Peso dentro del Componente (%)" required error={activityErrors.weightPct}>

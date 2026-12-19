@@ -59,7 +59,9 @@ import {
   XCircle,
 } from 'lucide-react';
 import { CampusesManager, type AdminCampusItem } from '@/components/admin/campuses-manager';
+import { InstitutionalSettingsManager } from '@/components/admin/institutional-settings-manager';
 import { SchoolExecutiveDashboard } from '@/components/admin/school-executive-dashboard';
+import type { InstitutionalSettings } from '@cincod/shared-validation';
 import {
   AcademicCurriculumManager,
   type CurriculumTabKey,
@@ -104,6 +106,7 @@ import { FormTabs } from '@/components/ui/form-tabs';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore, type TenantSessionUser } from '@/stores/auth.store';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 interface SchoolConfigModel {
   officialName: string;
@@ -148,6 +151,7 @@ interface SchoolConfigModel {
   secretarySignatureId?: string | null;
   secretarySignatureUrl?: string | null;
   socialLinksJson?: Record<string, unknown> | null;
+  institutionalSettings?: InstitutionalSettings;
 }
 
 interface AccessConfigModel {
@@ -249,6 +253,7 @@ interface InstitutionalDocItem {
 type AdminSection =
   | 'DASHBOARD'
   | 'INSTITUTION'
+  | 'GLOBAL_SETTINGS'
   | 'CAMPUSES'
   | 'ACADEMIC_YEARS'
   | 'ACADEMIC_SHIFTS'
@@ -440,6 +445,7 @@ export default function SchoolAdminDashboardPage() {
           [
             'DASHBOARD',
             'INSTITUTION',
+            'GLOBAL_SETTINGS',
             'CAMPUSES',
             'ACADEMIC_YEARS',
             'ACADEMIC_SHIFTS',
@@ -996,7 +1002,8 @@ export default function SchoolAdminDashboardPage() {
   function openRegistrationReview(reg: RegistrationItem) {
     setReviewingRegistration(reg);
     setApprovalOptions({
-      updateExistingGuardianContact: true,
+      updateExistingGuardianContact:
+        schoolConfig?.institutionalSettings?.allowGuardianContactAutoUpdateOnApproval ?? true,
       createInscription: Boolean(reg.reconciliation?.admissionsEnabled),
       academicGroupId: reg.reconciliation?.matchingGroups?.[0]?.id ?? '',
     });
@@ -1099,6 +1106,7 @@ export default function SchoolAdminDashboardPage() {
       defaultOpen: false,
       items: [
         { id: 'INSTITUTION', label: 'Datos de la Institución', icon: Landmark },
+        { id: 'GLOBAL_SETTINGS', label: 'Configuración Global', icon: SlidersHorizontal },
         {
           id: 'CAMPUSES',
           label: 'Sedes Educativas',
@@ -1396,7 +1404,7 @@ export default function SchoolAdminDashboardPage() {
               </FormField>
 
               <FormField label="Calendario Académico">
-                <select
+                <SearchableSelect
                   value={schoolConfig.calendarType}
                   onChange={(e) => setSchoolConfig({ ...schoolConfig, calendarType: e.target.value })}
                   className={fieldInputClass(false)}
@@ -1404,7 +1412,7 @@ export default function SchoolAdminDashboardPage() {
                   <option value="CALENDAR_A">Calendario A</option>
                   <option value="CALENDAR_B">Calendario B</option>
                   <option value="CUSTOM">Personalizado</option>
-                </select>
+                </SearchableSelect>
               </FormField>
 
               <FormField label="Moneda / Zona Horaria">
@@ -1461,7 +1469,7 @@ export default function SchoolAdminDashboardPage() {
                     label="Usuario vinculado como Rector(a)"
                     hint="Solo muestra usuarios activos registrados en la institución."
                   >
-                    <select
+                    <SearchableSelect
                       value={schoolConfig.rectorUserId ?? ''}
                       onChange={(e) => {
                         const selectedId = e.target.value || null;
@@ -1481,7 +1489,7 @@ export default function SchoolAdminDashboardPage() {
                           {u.roles.map((r) => r.name).join(', ')}
                         </option>
                       ))}
-                    </select>
+                    </SearchableSelect>
                   </FormField>
 
                   <div className="rounded-lg border border-dashed border-slate-300 bg-white p-3">
@@ -1522,7 +1530,7 @@ export default function SchoolAdminDashboardPage() {
                     label="Usuario vinculado como Secretario(a) Académico(a)"
                     hint="Aparece en equipo directivo y firmas de certificados académicos."
                   >
-                    <select
+                    <SearchableSelect
                       value={schoolConfig.secretaryUserId ?? ''}
                       onChange={(e) => {
                         const selectedId = e.target.value || null;
@@ -1542,7 +1550,7 @@ export default function SchoolAdminDashboardPage() {
                           {u.roles.map((r) => r.name).join(', ')}
                         </option>
                       ))}
-                    </select>
+                    </SearchableSelect>
                   </FormField>
 
                   <div className="rounded-lg border border-dashed border-slate-300 bg-white p-3">
@@ -2215,7 +2223,7 @@ export default function SchoolAdminDashboardPage() {
                 <form noValidate onSubmit={createLandingPost} className="space-y-5">
                   <div className="grid gap-4 sm:grid-cols-2">
                     <FormField label="Tipo de publicación">
-                      <select
+                      <SearchableSelect
                         value={newPost.postType}
                         onChange={(e) => setNewPost({ ...newPost, postType: e.target.value })}
                         className={fieldInputClass(false)}
@@ -2223,7 +2231,7 @@ export default function SchoolAdminDashboardPage() {
                         <option value="NEWS">Noticia</option>
                         <option value="EVENT">Evento</option>
                         <option value="ANNOUNCEMENT">Comunicado</option>
-                      </select>
+                      </SearchableSelect>
                     </FormField>
 
                     <FormField label="Título" required error={postErrors.title}>
@@ -2585,7 +2593,7 @@ export default function SchoolAdminDashboardPage() {
                 <form noValidate onSubmit={createInstitutionalDoc} className="space-y-5">
                   <div className="grid gap-4 sm:grid-cols-3">
                     <FormField label="Categoría">
-                      <select
+                      <SearchableSelect
                         value={newDoc.category}
                         onChange={(e) => setNewDoc({ ...newDoc, category: e.target.value })}
                         className={fieldInputClass(false)}
@@ -2595,7 +2603,7 @@ export default function SchoolAdminDashboardPage() {
                         <option value="SIEE">SIEE (Decreto 1290)</option>
                         <option value="RESOLUCION">Resolución</option>
                         <option value="OTRO">Otro Documento</option>
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                     <FormField label="Año de vigencia">
                       <input
@@ -2818,7 +2826,7 @@ export default function SchoolAdminDashboardPage() {
               </div>
 
               <FormField label="Modo de aprobación">
-                <select
+                <SearchableSelect
                   value={accessConfig.approvalMode}
                   onChange={(e) =>
                     setAccessConfig({
@@ -2830,7 +2838,7 @@ export default function SchoolAdminDashboardPage() {
                 >
                   <option value="MANUAL_REVIEW">Revisión Manual Administrativa (PENDING_APPROVAL)</option>
                   <option value="EMAIL_OTP_AUTO">Activación Automática por Código OTP al Correo</option>
-                </select>
+                </SearchableSelect>
               </FormField>
             </div>
           )}
@@ -3040,7 +3048,7 @@ export default function SchoolAdminDashboardPage() {
                 </FormField>
 
                 <FormField label="Rol institucional" required icon={Shield}>
-                  <select
+                  <SearchableSelect
                     value={newUser.roleCode}
                     onChange={(e) => setNewUser({ ...newUser, roleCode: e.target.value })}
                     className={fieldInputClass(false)}
@@ -3054,7 +3062,7 @@ export default function SchoolAdminDashboardPage() {
                     <option value="COUNSELOR">Orientación / Psicología (PIAR)</option>
                     <option value="STUDENT">Estudiante</option>
                     <option value="GUARDIAN">Acudiente</option>
-                  </select>
+                  </SearchableSelect>
                 </FormField>
 
                 <FormField label="Nombres" required error={userErrors.firstName}>
@@ -3090,7 +3098,7 @@ export default function SchoolAdminDashboardPage() {
 
                 {editingUserId ? (
                   <FormField label="Estado de la Cuenta">
-                    <select
+                    <SearchableSelect
                       value={newUser.status}
                       onChange={(e) =>
                         setNewUser({
@@ -3104,7 +3112,7 @@ export default function SchoolAdminDashboardPage() {
                       <option value="PENDING_APPROVAL">PENDIENTE APROBACIÓN</option>
                       <option value="SUSPENDED">SUSPENDIDO</option>
                       <option value="INACTIVE">INACTIVO</option>
-                    </select>
+                    </SearchableSelect>
                   </FormField>
                 ) : (
                   <FormField
@@ -3454,7 +3462,7 @@ export default function SchoolAdminDashboardPage() {
                             {approvalOptions.createInscription &&
                               reviewingRegistration.reconciliation.matchingGroups.length > 0 && (
                                 <FormField label="Grupo inicial para la inscripción">
-                                  <select
+                                  <SearchableSelect
                                     value={approvalOptions.academicGroupId}
                                     onChange={(e) =>
                                       setApprovalOptions((p) => ({
@@ -3469,7 +3477,7 @@ export default function SchoolAdminDashboardPage() {
                                         {g.name} ({g.code}) — {g.enrolledCount}/{g.maxCapacity} mat.
                                       </option>
                                     ))}
-                                  </select>
+                                  </SearchableSelect>
                                 </FormField>
                               )}
                           </div>
@@ -3511,6 +3519,17 @@ export default function SchoolAdminDashboardPage() {
         </div>
       )}
 
+      {/* CONFIGURACIÓN GLOBAL OPERATIVA DE LA INSTITUCIÓN */}
+      {section === 'GLOBAL_SETTINGS' && tenantToken && (
+        <InstitutionalSettingsManager
+          token={tenantToken}
+          initialSettings={schoolConfig?.institutionalSettings}
+          onUpdated={(next) =>
+            setSchoolConfig((prev) => (prev ? { ...prev, institutionalSettings: next } : prev))
+          }
+        />
+      )}
+
       {/* CONFIGURACIÓN BASE: AÑOS LECTIVOS, JORNADAS, GRADOS/CLEI Y GRUPOS (VISTA DIRECTA SIN DOBLE PESTAÑA) */}
       {activeStructureTab && tenantToken && (
         <AcademicStructureManager
@@ -3519,6 +3538,7 @@ export default function SchoolAdminDashboardPage() {
           campuses={campuses}
           initialTab={activeStructureTab}
           singleView
+          defaultGroupCapacity={schoolConfig?.institutionalSettings?.defaultGroupCapacity}
         />
       )}
 
@@ -3538,6 +3558,7 @@ export default function SchoolAdminDashboardPage() {
           token={tenantToken}
           schoolName={schoolConfig?.officialName}
           campuses={campuses}
+          institutionalSettings={schoolConfig?.institutionalSettings}
           onFormalizeInscription={(ins) => {
             setPendingFormalizeEnrollment(ins);
             setSection('ENROLLMENT_MATRICULAS');
@@ -3551,6 +3572,7 @@ export default function SchoolAdminDashboardPage() {
           schoolName={schoolConfig?.officialName}
           initialTab={activeEnrollmentTab}
           singleView
+          institutionalSettings={schoolConfig?.institutionalSettings}
           initialFormalizeEnrollment={
             activeEnrollmentTab === 'ENROLLMENTS' ? pendingFormalizeEnrollment : null
           }

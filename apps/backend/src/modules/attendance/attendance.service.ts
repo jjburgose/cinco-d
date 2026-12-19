@@ -1,9 +1,10 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { AttendanceStatus } from '@prisma/client-tenant';
 import { ErrorCode } from '@cincod/shared-types';
-import type {
-  AttendanceBatchUpsertInput,
-  AttendanceExcuseUpdateInput,
+import {
+  resolveInstitutionalSettings,
+  type AttendanceBatchUpsertInput,
+  type AttendanceExcuseUpdateInput,
 } from '@cincod/shared-validation';
 import { AuditService } from '../../core/audit/audit.service';
 import { DomainException } from '../../core/exceptions/domain.exception';
@@ -458,6 +459,14 @@ export class AttendanceService {
       }
     }
 
+    const schoolCfg = await prisma.schoolConfig.findFirst({
+      select: { normativePresetCode: true, normativeRulesJson: true },
+    });
+    const instSettings = resolveInstitutionalSettings(
+      schoolCfg?.normativeRulesJson,
+      schoolCfg?.normativePresetCode,
+    );
+
     const highAbsenceAlerts: Array<{ studentName: string; totalAbsences: number }> = [];
 
     const savedCount = await prisma.$transaction(async (tx) => {
@@ -502,53 +511,59 @@ export class AttendanceService {
         }
         count += 1;
 
-        // Sincronizar absencesCount en eva_calificaciones_periodo
-        if (subjectId) {
-          const totalAbs = await tx.attendanceRecord.count({
-            where: {
-              enrollmentId: item.enrollmentId,
-              academicGroupId: dto.academicGroupId,
-              academicPeriodId: dto.academicPeriodId,
-              status: 'ABSENT',
-              OR: [{ subjectId }, { subjectId: null }],
-            },
-          });
-          await tx.periodSubjectGrade.updateMany({
-            where: {
-              enrollmentId: item.enrollmentId,
-              subjectId,
-              academicPeriodId: dto.academicPeriodId,
-            },
-            data: { absencesCount: totalAbs },
-          });
-        } else {
-          // Asistencia diaria: actualizar todas las notas del periodo de ese estudiante
-          const existingPeriodGrades = await tx.periodSubjectGrade.findMany({
-            where: {
-              enrollmentId: item.enrollmentId,
-              academicPeriodId: dto.academicPeriodId,
-            },
-            select: { id: true, subjectId: true },
-          });
-          for (const pg of existingPeriodGrades) {
+        // Sincronizar absencesCount en eva_calificaciones_periodo (si está activo en Configuración Global)
+        if (instSettings.autoSyncAttendanceToGradebook) {
+          if (subjectId) {
             const totalAbs = await tx.attendanceRecord.count({
               where: {
                 enrollmentId: item.enrollmentId,
                 academicGroupId: dto.academicGroupId,
                 academicPeriodId: dto.academicPeriodId,
                 status: 'ABSENT',
-                OR: [{ subjectId: pg.subjectId }, { subjectId: null }],
+                OR: [{ subjectId }, { subjectId: null }],
               },
             });
-            await tx.periodSubjectGrade.update({
-              where: { id: pg.id },
+            await tx.periodSubjectGrade.updateMany({
+              where: {
+                enrollmentId: item.enrollmentId,
+                subjectId,
+                academicPeriodId: dto.academicPeriodId,
+              },
               data: { absencesCount: totalAbs },
             });
+          } else {
+            // Asistencia diaria: actualizar todas las notas del periodo de ese estudiante
+            const existingPeriodGrades = await tx.periodSubjectGrade.findMany({
+              where: {
+                enrollmentId: item.enrollmentId,
+                academicPeriodId: dto.academicPeriodId,
+              },
+              select: { id: true, subjectId: true },
+            });
+            for (const pg of existingPeriodGrades) {
+              const totalAbs = await tx.attendanceRecord.count({
+                where: {
+                  enrollmentId: item.enrollmentId,
+                  academicGroupId: dto.academicGroupId,
+                  academicPeriodId: dto.academicPeriodId,
+                  status: 'ABSENT',
+                  OR: [{ subjectId: pg.subjectId }, { subjectId: null }],
+                },
+              });
+              await tx.periodSubjectGrade.update({
+                where: { id: pg.id },
+                data: { absencesCount: totalAbs },
+              });
+            }
           }
         }
 
-        // Verificar umbral de alerta temprana por ausentismo (SIMPADE)
-        if (item.status === 'ABSENT' && existing?.status !== 'ABSENT') {
+        // Verificar umbral de alerta temprana por ausentismo (SIMPADE / Configuración Global)
+        if (
+          instSettings.simpadeInteroperability &&
+          item.status === 'ABSENT' &&
+          existing?.status !== 'ABSENT'
+        ) {
           const periodAbsences = await tx.attendanceRecord.count({
             where: {
               enrollmentId: item.enrollmentId,
@@ -556,7 +571,7 @@ export class AttendanceService {
               status: 'ABSENT',
             },
           });
-          if (periodAbsences >= 3) {
+          if (periodAbsences >= instSettings.attendanceAlertThreshold) {
             const enr = enrollmentMap.get(item.enrollmentId);
             if (enr) {
               highAbsenceAlerts.push({
@@ -605,7 +620,7 @@ export class AttendanceService {
           category: 'ATTENDANCE_ALERT',
           severity: 'WARNING',
           title: `Alerta de ausentismo en ${access.group.name}`,
-          message: `${highAbsenceAlerts.length} estudiante(s) superan 3 inasistencias en ${period.name}: ${names}.`,
+          message: `${highAbsenceAlerts.length} estudiante(s) alcanzan ${instSettings.attendanceAlertThreshold}+ inasistencias en ${period.name}: ${names}.`,
           targetUrl: '/admin?section=ATTENDANCE_CONTROL',
           entityType: 'AcademicGroup',
           entityId: dto.academicGroupId,
@@ -887,15 +902,26 @@ export class AttendanceService {
       map.set(g.enrollmentId, cur);
     }
 
+    const summaryCfg = await prisma.schoolConfig.findFirst({
+      select: { normativePresetCode: true, normativeRulesJson: true },
+    });
+    const summarySettings = resolveInstitutionalSettings(
+      summaryCfg?.normativeRulesJson,
+      summaryCfg?.normativePresetCode,
+    );
+    const criticalRatePct = Math.max(50, summarySettings.attendanceMinRatePct - 10);
+
     const students = enrollments.map((enr) => {
       const s = map.get(enr.id) ?? { PRESENT: 0, ABSENT: 0, LATE: 0, EXCUSED: 0 };
       const total = s.PRESENT + s.ABSENT + s.LATE + s.EXCUSED;
       const attended = s.PRESENT + s.LATE + s.EXCUSED;
       const attendanceRatePct = total > 0 ? Number(((attended / total) * 100).toFixed(1)) : 100;
       const alertLevel: 'NORMAL' | 'WATCH' | 'CRITICAL' =
-        s.ABSENT >= 5 || (total >= 3 && attendanceRatePct < 75)
+        s.ABSENT >= summarySettings.attendanceHighRiskAbsences ||
+        (total >= 3 && attendanceRatePct < criticalRatePct)
           ? 'CRITICAL'
-          : s.ABSENT >= 3 || (total >= 3 && attendanceRatePct < 85)
+          : s.ABSENT >= summarySettings.attendanceAlertThreshold ||
+              (total >= 3 && attendanceRatePct < summarySettings.attendanceMinRatePct)
             ? 'WATCH'
             : 'NORMAL';
 

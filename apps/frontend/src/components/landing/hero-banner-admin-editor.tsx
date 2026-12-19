@@ -19,6 +19,7 @@ import { FormField, fieldInputClass, type FieldErrors } from '@/components/ui/fo
 import { FormTabs } from '@/components/ui/form-tabs';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 interface HeroBannerAdminEditorProps {
   token: string;
@@ -313,7 +314,7 @@ export function HeroBannerAdminEditor({
           </FormField>
 
           <FormField label="Altura del banner">
-            <select
+            <SearchableSelect
               value={bannerHeight}
               onChange={(e) => setBannerHeight(e.target.value as 'compact' | 'medium' | 'tall')}
               className={fieldInputClass(false)}
@@ -321,7 +322,7 @@ export function HeroBannerAdminEditor({
               <option value="compact">Compacto (280–320 px)</option>
               <option value="medium">Mediano (320–380 px)</option>
               <option value="tall">Amplio (380–440 px)</option>
-            </select>
+            </SearchableSelect>
           </FormField>
 
           <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs font-medium text-slate-700">

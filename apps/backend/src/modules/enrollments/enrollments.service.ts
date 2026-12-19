@@ -5,24 +5,25 @@ import type {
   PublicRegistrationRequest,
 } from '@prisma/client-tenant';
 import { ErrorCode, type DropoutRiskLevelCode } from '@cincod/shared-types';
-import type {
-  ApproveRegistrationOptionsInput,
-  BasicStudentInlineInput,
-  EnrollmentCreateInput,
-  EnrollmentFormalizeInput,
-  EnrollmentTransferInput,
-  EnrollmentUpdateInput,
-  EnrollmentWithdrawInput,
-  GuardianCreateInput,
-  GuardianUpdateInput,
-  InscriptionCreateInput,
-  SimpadeProfileUpsertInput,
-  StudentCreateInput,
-  StudentGuardianInlineUpsertInput,
-  StudentGuardianLinkInput,
-  StudentUpdateInput,
-  WithdrawalCauseCreateInput,
-  WithdrawalCauseUpdateInput,
+import {
+  resolveInstitutionalSettings,
+  type ApproveRegistrationOptionsInput,
+  type BasicStudentInlineInput,
+  type EnrollmentCreateInput,
+  type EnrollmentFormalizeInput,
+  type EnrollmentTransferInput,
+  type EnrollmentUpdateInput,
+  type EnrollmentWithdrawInput,
+  type GuardianCreateInput,
+  type GuardianUpdateInput,
+  type InscriptionCreateInput,
+  type SimpadeProfileUpsertInput,
+  type StudentCreateInput,
+  type StudentGuardianInlineUpsertInput,
+  type StudentGuardianLinkInput,
+  type StudentUpdateInput,
+  type WithdrawalCauseCreateInput,
+  type WithdrawalCauseUpdateInput,
 } from '@cincod/shared-validation';
 import { AuditService } from '../../core/audit/audit.service';
 import { EnvelopeCryptoService } from '../../core/crypto/envelope-crypto.service';
@@ -260,17 +261,13 @@ export class EnrollmentsService {
     const cfg = await prisma.schoolConfig.findFirst({
       select: { normativePresetCode: true, normativeRulesJson: true },
     });
-    const rules = (cfg?.normativeRulesJson ?? {}) as Record<string, unknown>;
+    const settings = resolveInstitutionalSettings(
+      cfg?.normativeRulesJson,
+      cfg?.normativePresetCode,
+    );
     return {
       presetCode: cfg?.normativePresetCode ?? 'COLOMBIA_MEN',
-      simatInteroperability:
-        rules.simatInteroperability !== undefined
-          ? Boolean(rules.simatInteroperability)
-          : cfg?.normativePresetCode === 'COLOMBIA_MEN',
-      simpadeInteroperability:
-        rules.simpadeInteroperability !== undefined
-          ? Boolean(rules.simpadeInteroperability)
-          : cfg?.normativePresetCode === 'COLOMBIA_MEN',
+      ...settings,
     };
   }
 
@@ -1660,12 +1657,27 @@ export class EnrollmentsService {
         );
       }
 
-      // 5. Validar cupo máximo estrictamente bajo el bloqueo FOR UPDATE (solo MATRICULADO ocupa cupo)
+      // 5. Validar cupo máximo (si enforceGroupCapacity = true bloquea; por defecto advierte sin bloquear)
       const occupiesSeat = SEAT_OCCUPYING_STATUSES.has(dto.status);
       const currentEnrolled = Number(group.enrolled_count);
       const maxCapacity = Number(group.max_capacity);
+      const isOvercapacity = occupiesSeat && currentEnrolled >= maxCapacity;
 
-      if (occupiesSeat && currentEnrolled >= maxCapacity) {
+      if (!norm.allowDirectEnrollmentWithoutInscription && dto.status === 'MATRICULADO') {
+        const admMod = await tx.tenantModule.findUnique({
+          where: { moduleCode: 'admissions' },
+          select: { isEnabled: true },
+        });
+        if (admMod?.isEnabled) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            'La institución requiere registrar primero la inscripción del estudiante antes de formalizar matrícula (Configuración Global).',
+            HttpStatus.BAD_REQUEST,
+          );
+        }
+      }
+
+      if (isOvercapacity && norm.enforceGroupCapacity) {
         throw new DomainException(
           ErrorCode.GROUP_CAPACITY_EXCEEDED,
           `El grupo ${group.name} (${group.code}) alcanzó su cupo máximo (${currentEnrolled}/${maxCapacity}).`,
@@ -1684,10 +1696,27 @@ export class EnrollmentsService {
         await this.applyInlineGuardianInTx(tx, student.id, dto.guardian);
       }
 
+      if (norm.requirePrimaryGuardianOnEnrollment && dto.status === 'MATRICULADO') {
+        const hasPrimary = await tx.studentGuardian.findFirst({
+          where: { studentId: student.id, isPrimaryGuardian: true },
+          select: { id: true },
+        });
+        if (!hasPrimary) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            'La configuración institucional exige asignar un acudiente principal para formalizar la matrícula.',
+            HttpStatus.BAD_REQUEST,
+            [{ field: 'guardian', message: 'Asigna un acudiente principal.' }],
+          );
+        }
+      }
+
       // 6. Crear matrícula y perfil SIMPADE inicial (con cifrado AES-256-GCM en factores sensibles)
+      const codePrefix =
+        dto.status === 'INSCRITO' ? norm.inscriptionCodePrefix : norm.enrollmentCodePrefix;
       const enrollmentCode =
         dto.enrollmentCode?.trim() ||
-        `${dto.status === 'INSCRITO' ? 'INS' : 'MAT'}-${year.yearCode}-${Math.floor(100000 + Math.random() * 900000)}`;
+        `${codePrefix}-${year.yearCode}-${Math.floor(100000 + Math.random() * 900000)}`;
 
       const createdEnrollment = await tx.enrollment.create({
         data: {
@@ -1787,6 +1816,7 @@ export class EnrollmentsService {
         simpadeProfile,
         risk,
         student,
+        overcapacityWarning: nextEnrolledCount > maxCapacity,
         guardianSummary: summarizeGuardians(studentGuardians),
         group: {
           id: group.id,
@@ -1857,6 +1887,7 @@ export class EnrollmentsService {
     return {
       ...result.enrollment,
       ...result.guardianSummary,
+      overcapacityWarning: result.overcapacityWarning,
       student: {
         ...result.student,
         fullName: [
@@ -1896,7 +1927,17 @@ export class EnrollmentsService {
     meta: RequestAuditMeta,
   ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const norm = await this.getNormativeFlags();
     await this.abacService.assertCampusAccess(actor.sub, dto.campusId);
+
+    if (norm.requireGroupOnInscription && !dto.academicGroupId) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'La configuración institucional exige seleccionar un grupo al registrar la inscripción.',
+        HttpStatus.BAD_REQUEST,
+        [{ field: 'academicGroupId', message: 'Selecciona un grupo académico.' }],
+      );
+    }
 
     const result = await prisma.$transaction(async (tx) => {
       const year = await tx.academicYear.findFirst({
@@ -1988,7 +2029,7 @@ export class EnrollmentsService {
         await this.applyInlineGuardianInTx(tx, student.id, dto.guardian);
       }
 
-      const enrollmentCode = `INS-${year.yearCode}-${Math.floor(100000 + Math.random() * 900000)}`;
+      const enrollmentCode = `${norm.inscriptionCodePrefix}-${year.yearCode}-${Math.floor(100000 + Math.random() * 900000)}`;
       const inscription = await tx.enrollment.create({
         data: {
           enrollmentCode,
@@ -2011,6 +2052,7 @@ export class EnrollmentsService {
         student,
         group,
         year,
+        overcapacityWarning: group.enrolledCount >= group.maxCapacity,
         guardianSummary: summarizeGuardians(guardians),
       };
     });
@@ -2047,6 +2089,7 @@ export class EnrollmentsService {
     return {
       ...result.inscription,
       ...result.guardianSummary,
+      overcapacityWarning: result.overcapacityWarning,
       student: {
         ...result.student,
         fullName: [
@@ -2129,7 +2172,7 @@ export class EnrollmentsService {
 
       const currentEnrolled = Number(group.enrolled_count);
       const maxCapacity = Number(group.max_capacity);
-      if (currentEnrolled >= maxCapacity) {
+      if (currentEnrolled >= maxCapacity && norm.enforceGroupCapacity) {
         throw new DomainException(
           ErrorCode.GROUP_CAPACITY_EXCEEDED,
           `El grupo ${group.name} (${group.code}) alcanzó su cupo máximo (${currentEnrolled}/${maxCapacity}).`,
@@ -2140,6 +2183,21 @@ export class EnrollmentsService {
 
       if (dto.guardian) {
         await this.applyInlineGuardianInTx(tx, current.studentId, dto.guardian);
+      }
+
+      if (norm.requirePrimaryGuardianOnEnrollment) {
+        const hasPrimary = await tx.studentGuardian.findFirst({
+          where: { studentId: current.studentId, isPrimaryGuardian: true },
+          select: { id: true },
+        });
+        if (!hasPrimary) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            'La configuración institucional exige asignar un acudiente principal antes de formalizar la matrícula.',
+            HttpStatus.BAD_REQUEST,
+            [{ field: 'guardian', message: 'Asigna un acudiente principal.' }],
+          );
+        }
       }
 
       const nextIsRepeating = dto.isRepeating ?? current.isRepeating;
@@ -2260,6 +2318,7 @@ export class EnrollmentsService {
         simpadeProfile,
         risk,
         student: current.student,
+        overcapacityWarning: currentEnrolled + 1 > maxCapacity,
         guardianSummary: summarizeGuardians(guardians),
         group: {
           id: group.id,
@@ -2322,6 +2381,7 @@ export class EnrollmentsService {
     return {
       ...result.enrollment,
       ...result.guardianSummary,
+      overcapacityWarning: result.overcapacityWarning,
       groupCapacity: result.group,
       simpadeProfile: {
         id: result.simpadeProfile.id,
@@ -2392,6 +2452,7 @@ export class EnrollmentsService {
     }
 
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const norm = await this.getNormativeFlags();
 
     const updated = await prisma.$transaction(async (tx) => {
       const current = await tx.enrollment.findFirst({
@@ -2421,7 +2482,11 @@ export class EnrollmentsService {
           throw new DomainException(ErrorCode.NOT_FOUND, 'Grupo no encontrado.', HttpStatus.NOT_FOUND);
         }
 
-        if (willOccupy && Number(grp.enrolled_count) >= Number(grp.max_capacity)) {
+        if (
+          willOccupy &&
+          norm.enforceGroupCapacity &&
+          Number(grp.enrolled_count) >= Number(grp.max_capacity)
+        ) {
           throw new DomainException(
             ErrorCode.GROUP_CAPACITY_EXCEEDED,
             `No se puede reactivar la matrícula porque el grupo ${grp.name} no tiene cupos (${grp.enrolled_count}/${grp.max_capacity}).`,
@@ -2505,6 +2570,7 @@ export class EnrollmentsService {
     meta: RequestAuditMeta,
   ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const norm = await this.getNormativeFlags();
 
     const result = await prisma.$transaction(async (tx) => {
       const enrollment = await tx.enrollment.findFirst({
@@ -2562,7 +2628,10 @@ export class EnrollmentsService {
       await this.abacService.assertCampusAccess(actor.sub, sourceGroup.campus_id);
       await this.abacService.assertCampusAccess(actor.sub, targetGroup.campus_id);
 
-      if (Number(targetGroup.enrolled_count) >= Number(targetGroup.max_capacity)) {
+      if (
+        norm.enforceGroupCapacity &&
+        Number(targetGroup.enrolled_count) >= Number(targetGroup.max_capacity)
+      ) {
         throw new DomainException(
           ErrorCode.GROUP_CAPACITY_EXCEEDED,
           `El grupo destino ${targetGroup.name} no tiene cupos disponibles (${targetGroup.enrolled_count}/${targetGroup.max_capacity}).`,
@@ -2623,6 +2692,7 @@ export class EnrollmentsService {
     meta: RequestAuditMeta,
   ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const norm = await this.getNormativeFlags();
 
     const result = await prisma.$transaction(async (tx) => {
       const current = await tx.enrollment.findFirst({

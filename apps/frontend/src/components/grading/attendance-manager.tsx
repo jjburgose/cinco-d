@@ -30,6 +30,7 @@ import type {
   AttendanceSummaryResponse,
   AttendanceWorkspaceResponse,
 } from './types';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 interface AttendanceManagerProps {
   token: string;
@@ -394,7 +395,7 @@ export function AttendanceManager({
       {/* Filtros de contexto */}
       <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-5">
         <FormField label="Año Lectivo">
-          <select
+          <SearchableSelect
             value={selectedYearId}
             onChange={(e) => setSelectedYearId(e.target.value)}
             className={fieldInputClass(false)}
@@ -404,11 +405,11 @@ export function AttendanceManager({
                 {y.name} ({y.yearCode})
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </FormField>
 
         <FormField label="Grupo">
-          <select
+          <SearchableSelect
             value={selectedGroupId}
             onChange={(e) => setSelectedGroupId(e.target.value)}
             className={fieldInputClass(false)}
@@ -418,11 +419,11 @@ export function AttendanceManager({
                 {g.name} ({g.gradeLevel.name})
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </FormField>
 
         <FormField label="Periodo">
-          <select
+          <SearchableSelect
             value={selectedPeriodId}
             onChange={(e) => setSelectedPeriodId(e.target.value)}
             className={fieldInputClass(false)}
@@ -433,11 +434,11 @@ export function AttendanceManager({
                 #{p.periodNumber} · {p.name}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </FormField>
 
         <FormField label="Alcance (Diaria / Clase)">
-          <select
+          <SearchableSelect
             value={selectedSubjectId}
             onChange={(e) => setSelectedSubjectId(e.target.value)}
             className={fieldInputClass(false)}
@@ -448,7 +449,7 @@ export function AttendanceManager({
                 Clase: {s.name}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </FormField>
 
         <FormField label="Fecha">
@@ -648,7 +649,7 @@ export function AttendanceManager({
       {activeTab === 'HISTORY' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-3">
-            <select
+            <SearchableSelect
               value={historyStatusFilter}
               onChange={(e) => setHistoryStatusFilter(e.target.value)}
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
@@ -658,7 +659,7 @@ export function AttendanceManager({
               <option value="ABSENT">Ausentes</option>
               <option value="LATE">Retardos</option>
               <option value="EXCUSED">Excusados</option>
-            </select>
+            </SearchableSelect>
           </div>
 
           {editingRecord && (
@@ -682,7 +683,7 @@ export function AttendanceManager({
               </div>
               <div className="grid gap-3 sm:grid-cols-3">
                 <FormField label="Nuevo Estado">
-                  <select
+                  <SearchableSelect
                     value={editStatus}
                     onChange={(e) => setEditStatus(e.target.value as AttendanceStatusType)}
                     className={fieldInputClass(false)}
@@ -691,7 +692,7 @@ export function AttendanceManager({
                     <option value="ABSENT">Ausente</option>
                     <option value="LATE">Retardo</option>
                     <option value="EXCUSED">Excusado</option>
-                  </select>
+                  </SearchableSelect>
                 </FormField>
                 <FormField label="Justificación / Excusa" className="sm:col-span-2">
                   <input

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useToast } from '@/components/ui/toast-provider';
+import { SearchableSelect } from './searchable-select';
 
 export interface DataTableColumn<T> {
   key: string;
@@ -342,7 +343,7 @@ export function DataTable<T>({
           </span>
           <label className="inline-flex items-center gap-1.5">
             <span>Filas:</span>
-            <select
+            <SearchableSelect
               value={pageSize}
               onChange={(e) => {
                 setPageSize(Number(e.target.value));
@@ -359,7 +360,7 @@ export function DataTable<T>({
                   {opt}
                 </option>
               ))}
-            </select>
+            </SearchableSelect>
           </label>
         </div>
 

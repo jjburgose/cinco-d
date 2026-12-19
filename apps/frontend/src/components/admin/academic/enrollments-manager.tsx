@@ -6,7 +6,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowRightLeft,
-  BarChart3,
   Briefcase,
   CheckCircle2,
   Contact,
@@ -31,6 +30,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import type { InstitutionalSettings } from '@cincod/shared-validation';
 import { DataTable } from '@/components/ui/data-table';
 import {
   FormField,
@@ -57,6 +57,7 @@ import type {
   StudentItem,
   WithdrawalCauseItem,
 } from './types';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 export type EnrollmentsTabKey = 'ENROLLMENTS' | 'STUDENTS' | 'GUARDIANS' | 'CAUSES';
 
@@ -65,6 +66,7 @@ interface EnrollmentsManagerProps {
   schoolName?: string;
   initialTab?: EnrollmentsTabKey;
   singleView?: boolean;
+  institutionalSettings?: InstitutionalSettings;
   initialFormalizeEnrollment?: EnrollmentItem | null;
   onClearFormalizeEnrollment?: () => void;
 }
@@ -170,6 +172,7 @@ export function EnrollmentsManager({
   schoolName,
   initialTab = 'ENROLLMENTS',
   singleView = false,
+  institutionalSettings,
   initialFormalizeEnrollment = null,
   onClearFormalizeEnrollment,
 }: EnrollmentsManagerProps) {
@@ -201,7 +204,6 @@ export function EnrollmentsManager({
   const [statusFilter, setStatusFilter] = useState('');
   const [riskFilter, setRiskFilter] = useState('');
   const [onlyMissingGuardian, setOnlyMissingGuardian] = useState(false);
-  const [showGradeIndicators, setShowGradeIndicators] = useState(true);
 
   // Visor preliminar PDF de Ficha de Matrícula (Fase 6 placeholder)
   const [sheetPreviewEnrollment, setSheetPreviewEnrollment] = useState<EnrollmentItem | null>(null);
@@ -1306,57 +1308,11 @@ export function EnrollmentsManager({
     return true;
   });
 
-  const activeEnrolledCount = filteredEnrollments.filter((e) => e.status === 'MATRICULADO').length;
-  const inscritoCount = filteredEnrollments.filter((e) => e.status === 'INSCRITO').length;
   const missingGuardianCount = filteredEnrollments.filter((e) => e.missingGuardianWarning).length;
-  const withdrawnCount = filteredEnrollments.filter((e) => e.status === 'RETIRADO').length;
-  const highRiskCount = filteredEnrollments.filter(
-    (e) => e.simpadeProfile?.riskLevel === 'HIGH' || e.simpadeProfile?.riskLevel === 'CRITICAL',
-  ).length;
-
-  // Indicadores de matriculados / cupos por grado para el alcance filtrado
-  const gradeIndicators = useMemo(() => {
-    const scoped = groups.filter(
-      (g) =>
-        g.isActive &&
-        (!yearFilter || g.academicYearId === yearFilter) &&
-        (!campusFilter || g.campusId === campusFilter) &&
-        (!shiftFilter || g.shiftId === shiftFilter) &&
-        (!gradeFilter || g.gradeLevelId === gradeFilter) &&
-        (!groupFilter || g.id === groupFilter),
-    );
-    const map = new Map<
-      string,
-      {
-        gradeLevelId: string;
-        gradeName: string;
-        sortOrder: number;
-        groupsCount: number;
-        maxCapacity: number;
-        enrolledCount: number;
-        inscribedCount: number;
-      }
-    >();
-    for (const g of scoped) {
-      const prev = map.get(g.gradeLevelId) ?? {
-        gradeLevelId: g.gradeLevelId,
-        gradeName: g.gradeLevel.name,
-        sortOrder: g.gradeLevel.sortOrder ?? 999,
-        groupsCount: 0,
-        maxCapacity: 0,
-        enrolledCount: 0,
-        inscribedCount: 0,
-      };
-      prev.groupsCount += 1;
-      prev.maxCapacity += g.maxCapacity;
-      prev.enrolledCount += g.enrolledCount;
-      prev.inscribedCount += g.inscribedCount ?? 0;
-      map.set(g.gradeLevelId, prev);
-    }
-    return Array.from(map.values()).sort(
-      (a, b) => a.sortOrder - b.sortOrder || a.gradeName.localeCompare(b.gradeName),
-    );
-  }, [groups, yearFilter, campusFilter, shiftFilter, gradeFilter, groupFilter]);
+  const enforceCapacity = Boolean(institutionalSettings?.enforceGroupCapacity);
+  const requirePrimaryGuardian = Boolean(
+    institutionalSettings?.requirePrimaryGuardianOnEnrollment,
+  );
 
   // Grupos filtrados para Paso 1 del Wizard de Matrícula
   const wizardFilteredGroups = useMemo(
@@ -1534,233 +1490,140 @@ export function EnrollmentsManager({
                     </div>
                   )}
 
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
-                      <p className="text-[11px] font-semibold uppercase text-emerald-700">Matriculados</p>
-                      <p className="mt-1 text-xl font-bold text-emerald-900">{activeEnrolledCount}</p>
-                    </div>
-                    <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3">
-                      <p className="text-[11px] font-semibold uppercase text-blue-700">Inscritos</p>
-                      <p className="mt-1 text-xl font-bold text-blue-900">{inscritoCount}</p>
-                    </div>
-                    <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-3">
-                      <p className="text-[11px] font-semibold uppercase text-amber-800">Sin Acudiente</p>
-                      <p className="mt-1 text-xl font-bold text-amber-950">{missingGuardianCount}</p>
-                    </div>
-                    <div className="rounded-xl border border-red-200 bg-red-50/70 p-3">
-                      <p className="text-[11px] font-semibold uppercase text-red-700">Retirados</p>
-                      <p className="mt-1 text-xl font-bold text-red-900">{withdrawnCount}</p>
-                    </div>
-                    <div className="rounded-xl border border-orange-200 bg-orange-50/70 p-3">
-                      <p className="text-[11px] font-semibold uppercase text-orange-800">Riesgo SIMPADE</p>
-                      <p className="mt-1 text-xl font-bold text-orange-950">{highRiskCount}</p>
-                    </div>
-                  </div>
-
-                  {/* Filtros en cascada: Año → Sede → Jornada → Grado → Grupo + Estado / Riesgo */}
-                  <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
-                    <FormField label="Año Lectivo">
-                      <select
-                        value={yearFilter}
-                        onChange={(e) => {
-                          setYearFilter(e.target.value);
-                          setGroupFilter('');
-                        }}
-                        className={fieldInputClass(false)}
-                      >
-                        <option value="">Todos</option>
-                        {years.map((y) => (
-                          <option key={y.id} value={y.id}>
-                            {y.yearCode} — {y.name}
-                          </option>
-                        ))}
-                      </select>
-                    </FormField>
-                    <FormField label="Sede">
-                      <select
-                        value={campusFilter}
-                        onChange={(e) => {
-                          setCampusFilter(e.target.value);
-                          setGroupFilter('');
-                        }}
-                        className={fieldInputClass(false)}
-                      >
-                        <option value="">Todas las sedes</option>
-                        {campusOptions.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} ({c.code})
-                          </option>
-                        ))}
-                      </select>
-                    </FormField>
-                    <FormField label="Jornada">
-                      <select
-                        value={shiftFilter}
-                        onChange={(e) => {
-                          setShiftFilter(e.target.value);
-                          setGroupFilter('');
-                        }}
-                        className={fieldInputClass(false)}
-                      >
-                        <option value="">Todas las jornadas</option>
-                        {shiftOptions.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name}
-                          </option>
-                        ))}
-                      </select>
-                    </FormField>
-                    <FormField label="Grado / CLEI">
-                      <select
-                        value={gradeFilter}
-                        onChange={(e) => {
-                          setGradeFilter(e.target.value);
-                          setGroupFilter('');
-                        }}
-                        className={fieldInputClass(false)}
-                      >
-                        <option value="">Todos los grados</option>
-                        {gradeOptions.map((g) => (
-                          <option key={g.id} value={g.id}>
-                            {g.name}
-                          </option>
-                        ))}
-                      </select>
-                    </FormField>
-                    <FormField label="Grupo">
-                      <select
-                        value={groupFilter}
-                        onChange={(e) => setGroupFilter(e.target.value)}
-                        className={fieldInputClass(false)}
-                      >
-                        <option value="">Todos los grupos</option>
-                        {groups
-                          .filter(
-                            (g) =>
-                              (!yearFilter || g.academicYearId === yearFilter) &&
-                              (!campusFilter || g.campusId === campusFilter) &&
-                              (!shiftFilter || g.shiftId === shiftFilter) &&
-                              (!gradeFilter || g.gradeLevelId === gradeFilter),
-                          )
-                          .map((g) => (
-                            <option key={g.id} value={g.id}>
-                              {g.name} ({g.enrolledCount}/{g.maxCapacity})
+                  {/* Filtros en cascada: Año → Sede → Jornada → Grado | Grupo separado + Estado / Riesgo */}
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <FormField label="Año Lectivo">
+                        <SearchableSelect
+                          value={yearFilter}
+                          onChange={(e) => {
+                            setYearFilter(e.target.value);
+                            setGroupFilter('');
+                          }}
+                          className={fieldInputClass(false)}
+                        >
+                          <option value="">Todos los años</option>
+                          {years.map((y) => (
+                            <option key={y.id} value={y.id}>
+                              {y.yearCode} — {y.name}
                             </option>
                           ))}
-                      </select>
-                    </FormField>
-                    <FormField label="Estado">
-                      <select
-                        value={statusFilter}
-                        onChange={(e) => setStatusFilter(e.target.value)}
-                        className={fieldInputClass(false)}
-                      >
-                        <option value="">Todos</option>
-                        <option value="MATRICULADO">Matriculado</option>
-                        <option value="INSCRITO">Inscrito</option>
-                        <option value="RETIRADO">Retirado</option>
-                        <option value="PROMOVIDO">Promovido</option>
-                        <option value="GRADUADO">Graduado</option>
-                      </select>
-                    </FormField>
-                    <FormField label="Riesgo SIMPADE">
-                      <select
-                        value={riskFilter}
-                        onChange={(e) => setRiskFilter(e.target.value)}
-                        className={fieldInputClass(false)}
-                      >
-                        <option value="">Todos</option>
-                        <option value="LOW">Bajo</option>
-                        <option value="MEDIUM">Medio</option>
-                        <option value="HIGH">Alto</option>
-                        <option value="CRITICAL">Crítico</option>
-                      </select>
-                    </FormField>
-                    <div className="flex items-end">
-                      <label className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
-                        <input
-                          type="checkbox"
-                          checked={onlyMissingGuardian}
-                          onChange={(e) => setOnlyMissingGuardian(e.target.checked)}
-                        />
-                        Solo sin acudiente ({missingGuardianCount})
-                      </label>
+                        </SearchableSelect>
+                      </FormField>
+                      <FormField label="Sede">
+                        <SearchableSelect
+                          value={campusFilter}
+                          onChange={(e) => {
+                            setCampusFilter(e.target.value);
+                            setGroupFilter('');
+                          }}
+                          className={fieldInputClass(false)}
+                        >
+                          <option value="">Todas las sedes</option>
+                          {campusOptions.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.code})
+                            </option>
+                          ))}
+                        </SearchableSelect>
+                      </FormField>
+                      <FormField label="Jornada">
+                        <SearchableSelect
+                          value={shiftFilter}
+                          onChange={(e) => {
+                            setShiftFilter(e.target.value);
+                            setGroupFilter('');
+                          }}
+                          className={fieldInputClass(false)}
+                        >
+                          <option value="">Todas las jornadas</option>
+                          {shiftOptions.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </SearchableSelect>
+                      </FormField>
+                      <FormField label="Grado / CLEI">
+                        <SearchableSelect
+                          value={gradeFilter}
+                          onChange={(e) => {
+                            setGradeFilter(e.target.value);
+                            setGroupFilter('');
+                          }}
+                          className={fieldInputClass(false)}
+                        >
+                          <option value="">Todos los grados</option>
+                          {gradeOptions.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.name}
+                            </option>
+                          ))}
+                        </SearchableSelect>
+                      </FormField>
                     </div>
-                  </div>
 
-                  {/* Indicadores de matriculados y cupos por grado */}
-                  <div className="space-y-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowGradeIndicators((v) => !v)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <BarChart3 className="h-3.5 w-3.5 text-blue-600" />
-                      {showGradeIndicators
-                        ? 'Ocultar indicadores por grado y cupos'
-                        : 'Mostrar indicadores por grado y cupos'}{' '}
-                      ({gradeIndicators.length})
-                    </button>
-
-                    {showGradeIndicators && gradeIndicators.length > 0 && (
-                      <div className="grid gap-2.5 rounded-xl border border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-2 lg:grid-cols-4">
-                        {gradeIndicators.map((gi) => {
-                          const avail = Math.max(0, gi.maxCapacity - gi.enrolledCount);
-                          const pct =
-                            gi.maxCapacity > 0
-                              ? Math.round((gi.enrolledCount / gi.maxCapacity) * 100)
-                              : 0;
-                          return (
-                            <button
-                              key={gi.gradeLevelId}
-                              type="button"
-                              onClick={() =>
-                                setGradeFilter((prev) =>
-                                  prev === gi.gradeLevelId ? '' : gi.gradeLevelId,
-                                )
-                              }
-                              className={`rounded-lg border p-2.5 text-left text-xs transition ${
-                                gradeFilter === gi.gradeLevelId
-                                  ? 'border-blue-500 bg-blue-50 ring-1 ring-blue-500'
-                                  : 'border-slate-200 bg-white hover:border-slate-300'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="truncate font-bold text-slate-900">
-                                  {gi.gradeName}
-                                </span>
-                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                                  {gi.groupsCount} grp.
-                                </span>
-                              </div>
-                              <div className="mt-1 flex items-center justify-between text-[11px]">
-                                <span className="font-semibold text-blue-800">
-                                  {gi.enrolledCount}/{gi.maxCapacity} mat.
-                                </span>
-                                <span className="text-emerald-700">{avail} disp.</span>
-                              </div>
-                              {gi.inscribedCount > 0 && (
-                                <p className="text-[10px] font-medium text-indigo-700">
-                                  +{gi.inscribedCount} inscrito(s)
-                                </p>
-                              )}
-                              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                                <div
-                                  className={`h-full rounded-full ${
-                                    pct >= 100
-                                      ? 'bg-red-600'
-                                      : pct >= 85
-                                        ? 'bg-amber-500'
-                                        : 'bg-emerald-600'
-                                  }`}
-                                  style={{ width: `${Math.min(100, pct)}%` }}
-                                />
-                              </div>
-                            </button>
-                          );
-                        })}
+                    <div className="grid gap-3 border-t border-slate-200/80 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <FormField label="Grupo Académico">
+                        <SearchableSelect
+                          value={groupFilter}
+                          onChange={(e) => setGroupFilter(e.target.value)}
+                          className={fieldInputClass(false)}
+                        >
+                          <option value="">Todos los grupos</option>
+                          {groups
+                            .filter(
+                              (g) =>
+                                (!yearFilter || g.academicYearId === yearFilter) &&
+                                (!campusFilter || g.campusId === campusFilter) &&
+                                (!shiftFilter || g.shiftId === shiftFilter) &&
+                                (!gradeFilter || g.gradeLevelId === gradeFilter),
+                            )
+                            .map((g) => (
+                              <option key={g.id} value={g.id}>
+                                {g.name} ({g.code}) — {g.enrolledCount}/{g.maxCapacity}
+                              </option>
+                            ))}
+                        </SearchableSelect>
+                      </FormField>
+                      <FormField label="Estado">
+                        <SearchableSelect
+                          value={statusFilter}
+                          onChange={(e) => setStatusFilter(e.target.value)}
+                          className={fieldInputClass(false)}
+                        >
+                          <option value="">Todos</option>
+                          <option value="MATRICULADO">Matriculado</option>
+                          <option value="INSCRITO">Inscrito</option>
+                          <option value="RETIRADO">Retirado</option>
+                          <option value="PROMOVIDO">Promovido</option>
+                          <option value="GRADUADO">Graduado</option>
+                        </SearchableSelect>
+                      </FormField>
+                      <FormField label="Riesgo SIMPADE">
+                        <SearchableSelect
+                          value={riskFilter}
+                          onChange={(e) => setRiskFilter(e.target.value)}
+                          className={fieldInputClass(false)}
+                        >
+                          <option value="">Todos</option>
+                          <option value="LOW">Bajo</option>
+                          <option value="MEDIUM">Medio</option>
+                          <option value="HIGH">Alto</option>
+                          <option value="CRITICAL">Crítico</option>
+                        </SearchableSelect>
+                      </FormField>
+                      <div className="flex items-end">
+                        <label className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                          <input
+                            type="checkbox"
+                            checked={onlyMissingGuardian}
+                            onChange={(e) => setOnlyMissingGuardian(e.target.checked)}
+                          />
+                          Solo sin acudiente ({missingGuardianCount})
+                        </label>
                       </div>
-                    )}
+                    </div>
                   </div>
 
                   <DataTable
@@ -1987,7 +1850,7 @@ export function EnrollmentsManager({
                   <div className="grid gap-4 sm:grid-cols-2">
                     {editingEnrollment.status !== 'RETIRADO' && (
                       <FormField label="Estado de la Matrícula" className="sm:col-span-2">
-                        <select
+                        <SearchableSelect
                           value={enrollForm.status}
                           onChange={(e) =>
                             setEnrollForm({
@@ -2001,7 +1864,7 @@ export function EnrollmentsManager({
                           <option value="MATRICULADO">MATRICULADO</option>
                           <option value="PROMOVIDO">PROMOVIDO</option>
                           <option value="GRADUADO">GRADUADO</option>
-                        </select>
+                        </SearchableSelect>
                       </FormField>
                     )}
 
@@ -2177,12 +2040,13 @@ export function EnrollmentsManager({
                     ))}
                   </div>
 
-                  {/* PASO 1: UBICACIÓN EN CASCADA + INDICADORES DE CUPO */}
+                  {/* PASO 1: UBICACIÓN EN CASCADA + SELECT DE GRUPO SEPARADO + LISTADO DE GRUPOS Y CUPOS ABAJO */}
                   {enrollStep === 1 && (
-                    <div className="space-y-4 rounded-xl border border-slate-200 p-5">
-                      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="space-y-5 rounded-xl border border-slate-200 p-5">
+                      {/* Fila 1: Año Lectivo, Sede, Jornada y Grado */}
+                      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                         <FormField label="Año Lectivo" required error={enrollErrors.academicYearId}>
-                          <select
+                          <SearchableSelect
                             value={enrollForm.academicYearId}
                             disabled={Boolean(formalizingEnrollment)}
                             onChange={(e) => {
@@ -2203,11 +2067,11 @@ export function EnrollmentsManager({
                                   {y.yearCode} — {y.name} {y.isCurrent ? '(Vigente)' : ''}
                                 </option>
                               ))}
-                          </select>
+                          </SearchableSelect>
                         </FormField>
 
                         <FormField label="Sede Educativa">
-                          <select
+                          <SearchableSelect
                             value={wizardCampusId}
                             onChange={(e) => {
                               setWizardCampusId(e.target.value);
@@ -2221,11 +2085,11 @@ export function EnrollmentsManager({
                                 {c.name} ({c.code})
                               </option>
                             ))}
-                          </select>
+                          </SearchableSelect>
                         </FormField>
 
                         <FormField label="Jornada">
-                          <select
+                          <SearchableSelect
                             value={wizardShiftId}
                             onChange={(e) => {
                               setWizardShiftId(e.target.value);
@@ -2239,11 +2103,11 @@ export function EnrollmentsManager({
                                 {s.name}
                               </option>
                             ))}
-                          </select>
+                          </SearchableSelect>
                         </FormField>
 
                         <FormField label="Grado / CLEI">
-                          <select
+                          <SearchableSelect
                             value={wizardGradeId}
                             onChange={(e) => {
                               setWizardGradeId(e.target.value);
@@ -2251,97 +2115,174 @@ export function EnrollmentsManager({
                             }}
                             className={fieldInputClass(false)}
                           >
-                            <option value="">Todos los grados</option>
+                            <option value="">Selecciona un grado...</option>
                             {gradeOptions.map((g) => (
                               <option key={g.id} value={g.id}>
                                 {g.name}
                               </option>
                             ))}
-                          </select>
+                          </SearchableSelect>
                         </FormField>
+                      </div>
 
+                      {/* Fila 2: Select separado de Grupo Definitivo */}
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
                         <FormField
-                          label="Grupo Definitivo (obligatorio)"
+                          label="Grupo Académico Definitivo (obligatorio)"
                           required
                           error={enrollErrors.academicGroupId}
-                          className="sm:col-span-2"
+                          hint="Puedes buscar y elegir el grupo aquí o hacer clic directamente sobre cualquier grupo en el listado inferior."
                         >
-                          <select
+                          <SearchableSelect
                             value={enrollForm.academicGroupId}
                             onChange={(e) => {
-                              setEnrollForm({ ...enrollForm, academicGroupId: e.target.value });
+                              const gid = e.target.value;
+                              const grp = groups.find((g) => g.id === gid);
+                              setEnrollForm({ ...enrollForm, academicGroupId: gid });
+                              if (grp) {
+                                setWizardCampusId(grp.campusId);
+                                setWizardShiftId(grp.shiftId);
+                                setWizardGradeId(grp.gradeLevelId);
+                              }
                               setEnrollErrors((p) => ({ ...p, academicGroupId: '' }));
                             }}
                             className={fieldInputClass(Boolean(enrollErrors.academicGroupId))}
                           >
-                            <option value="">Selecciona grupo con cupo disponible...</option>
+                            <option value="">Selecciona un grupo...</option>
                             {wizardFilteredGroups.map((g) => (
                               <option key={g.id} value={g.id}>
-                                {g.name} ({g.gradeLevel.name} · {g.campus.code} · {g.shift.name}) —{' '}
-                                {g.enrolledCount}/{g.maxCapacity} mat. ({g.availableSeats} disp.)
+                                {g.name} ({g.code}) · {g.gradeLevel.name} · {g.campus.code} ·{' '}
+                                {g.shift.name} — {g.enrolledCount}/{g.maxCapacity} mat.
                               </option>
                             ))}
-                          </select>
+                          </SearchableSelect>
                         </FormField>
                       </div>
 
-                      {/* Tarjetas de cupo de grupos coincidentes */}
-                      {wizardFilteredGroups.length > 0 && (
-                        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                          <p className="mb-2 text-xs font-bold text-slate-800">
-                            Cupos en vivo por Grupo ({wizardFilteredGroups.length}) — haz clic para elegir
+                      {/* Advertencia (no bloqueante por defecto) cuando el grupo seleccionado alcanzó su cupo */}
+                      {selectedEnrollGroup &&
+                        selectedEnrollGroup.enrolledCount >= selectedEnrollGroup.maxCapacity && (
+                          <div
+                            className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-xs ${
+                              enforceCapacity
+                                ? 'border-red-300 bg-red-50 text-red-950'
+                                : 'border-amber-300 bg-amber-50 text-amber-950'
+                            }`}
+                          >
+                            <AlertTriangle
+                              className={`mt-0.5 h-4 w-4 shrink-0 ${
+                                enforceCapacity ? 'text-red-600' : 'text-amber-600'
+                              }`}
+                            />
+                            <div>
+                              <p className="font-bold">
+                                Advertencia: el grupo {selectedEnrollGroup.name} alcanzó su cupo
+                                máximo ({selectedEnrollGroup.enrolledCount}/
+                                {selectedEnrollGroup.maxCapacity})
+                              </p>
+                              <p className="mt-0.5">
+                                {enforceCapacity
+                                  ? 'La Configuración Global tiene activo el bloqueo estricto de cupos; selecciona otro grupo o amplía el cupo en Grupos y Cupos.'
+                                  : 'El cupo es informativo según Configuración Global: puedes continuar y matricular en sobrecupo.'}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
+                      {/* Parte inferior: Listado de todos los grupos y cupos para la selección (clicables) */}
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs">
+                        <p className="font-bold text-slate-900">
+                          Grupos y cupos disponibles
+                          {wizardGradeId
+                            ? ` — ${gradeOptions.find((g) => g.id === wizardGradeId)?.name ?? ''} (${wizardFilteredGroups.length})`
+                            : ` (${wizardFilteredGroups.length})`}
+                        </p>
+                        {wizardFilteredGroups.length === 0 ? (
+                          <p className="mt-2 text-amber-800">
+                            No hay grupos activos configurados para los filtros seleccionados.
                           </p>
-                          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                            {wizardFilteredGroups.slice(0, 9).map((g) => {
+                        ) : (
+                          <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                            {wizardFilteredGroups.map((g) => {
                               const isSelected = enrollForm.academicGroupId === g.id;
-                              const full = g.availableSeats <= 0;
+                              const full = g.enrolledCount >= g.maxCapacity;
+                              const pct =
+                                g.maxCapacity > 0
+                                  ? Math.min(100, Math.round((g.enrolledCount / g.maxCapacity) * 100))
+                                  : 0;
                               return (
                                 <button
                                   key={g.id}
                                   type="button"
                                   onClick={() => {
                                     setEnrollForm({ ...enrollForm, academicGroupId: g.id });
+                                    setWizardCampusId(g.campusId);
+                                    setWizardShiftId(g.shiftId);
+                                    setWizardGradeId(g.gradeLevelId);
                                     setEnrollErrors((p) => ({ ...p, academicGroupId: '' }));
                                   }}
-                                  className={`rounded-lg border p-2.5 text-left text-xs transition ${
+                                  className={`rounded-xl border p-3 text-left transition ${
                                     isSelected
-                                      ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-600'
+                                      ? 'border-blue-600 bg-blue-50/90 ring-2 ring-blue-500/40'
                                       : full
-                                        ? 'border-red-200 bg-red-50/50'
-                                        : 'border-slate-200 bg-white hover:border-slate-300'
+                                        ? 'border-amber-300 bg-amber-50/40 hover:border-amber-400'
+                                        : 'border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/60'
                                   }`}
                                 >
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span className="font-bold text-slate-900">
-                                      {g.name} ({g.code})
-                                    </span>
-                                    <span
-                                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                                        full
-                                          ? 'bg-red-100 text-red-800'
-                                          : 'bg-emerald-100 text-emerald-800'
-                                      }`}
-                                    >
-                                      {full ? 'LLENO' : `${g.availableSeats} disp.`}
-                                    </span>
-                                  </div>
-                                  <p className="mt-0.5 text-[11px] text-slate-600">
-                                    {g.gradeLevel.name} · {g.campus.name} · {g.shift.name}
-                                  </p>
-                                  <p className="mt-1 text-[11px] font-semibold text-slate-800">
-                                    {g.enrolledCount}/{g.maxCapacity} matriculados
-                                    {(g.inscribedCount ?? 0) > 0 && (
-                                      <span className="ml-1.5 font-normal text-indigo-700">
-                                        (+{g.inscribedCount} ins.)
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div>
+                                      <p className="font-bold text-slate-900">
+                                        {g.name}{' '}
+                                        <span className="font-mono text-[11px] font-normal text-slate-500">
+                                          ({g.code})
+                                        </span>
+                                      </p>
+                                      <p className="text-[11px] text-slate-500">
+                                        {g.gradeLevel.name} · {g.campus.name} · {g.shift.name}
+                                      </p>
+                                    </div>
+                                    {isSelected ? (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                        <CheckCircle2 className="h-3 w-3" />
+                                        Elegido
+                                      </span>
+                                    ) : full ? (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                        <AlertTriangle className="h-3 w-3" />
+                                        Cupo lleno
+                                      </span>
+                                    ) : (
+                                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                        {g.availableSeats} disp.
                                       </span>
                                     )}
-                                  </p>
+                                  </div>
+                                  <div className="mt-2 flex items-center justify-between text-[11px]">
+                                    <span className="font-semibold text-slate-800">
+                                      Matriculados: {g.enrolledCount}/{g.maxCapacity}
+                                    </span>
+                                    <span className="font-medium text-indigo-700">
+                                      Inscritos: {g.inscribedCount ?? 0}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                                    <div
+                                      className={`h-full rounded-full ${
+                                        full
+                                          ? 'bg-amber-500'
+                                          : pct >= 85
+                                            ? 'bg-amber-400'
+                                            : 'bg-emerald-600'
+                                      }`}
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
                                 </button>
                               );
                             })}
                           </div>
-                        </div>
-                      )}
+                        )}
+                      </div>
 
                       <div className="flex justify-between gap-2 pt-2">
                         <button
@@ -2437,7 +2378,7 @@ export function EnrollmentsManager({
                               required
                               error={enrollErrors.studentId}
                             >
-                              <select
+                              <SearchableSelect
                                 value={enrollForm.studentId}
                                 onChange={(e) => {
                                   setEnrollForm({ ...enrollForm, studentId: e.target.value });
@@ -2452,12 +2393,12 @@ export function EnrollmentsManager({
                                     {s.studentCode})
                                   </option>
                                 ))}
-                              </select>
+                              </SearchableSelect>
                             </FormField>
                           ) : (
                             <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4 sm:grid-cols-2 lg:grid-cols-3">
                               <FormField label="Tipo Documento" required>
-                                <select
+                                <SearchableSelect
                                   value={inlineStudentForm.documentType}
                                   onChange={(e) =>
                                     setInlineStudentForm({
@@ -2472,7 +2413,7 @@ export function EnrollmentsManager({
                                       {dt}
                                     </option>
                                   ))}
-                                </select>
+                                </SearchableSelect>
                               </FormField>
                               <FormField
                                 label="Número Documento"
@@ -2564,7 +2505,7 @@ export function EnrollmentsManager({
                                 />
                               </FormField>
                               <FormField label="Sexo Biológico">
-                                <select
+                                <SearchableSelect
                                   value={inlineStudentForm.biologicalSex}
                                   onChange={(e) =>
                                     setInlineStudentForm({
@@ -2578,7 +2519,7 @@ export function EnrollmentsManager({
                                   <option value="F">Femenino (F)</option>
                                   <option value="M">Masculino (M)</option>
                                   <option value="INTERSEX">Intersexual</option>
-                                </select>
+                                </SearchableSelect>
                               </FormField>
                               <FormField label="Dirección de Residencia">
                                 <input
@@ -2697,7 +2638,7 @@ export function EnrollmentsManager({
                         {showWizardSimpade && (
                           <div className="mt-3 grid gap-3 rounded-xl border border-amber-200 bg-amber-50/40 p-3.5 sm:grid-cols-3">
                             <FormField label="Tipo de Vivienda">
-                              <select
+                              <SearchableSelect
                                 value={enrollForm.housingType}
                                 onChange={(e) =>
                                   setEnrollForm({ ...enrollForm, housingType: e.target.value })
@@ -2709,10 +2650,10 @@ export function EnrollmentsManager({
                                 <option value="ARRIENDO">Arriendo</option>
                                 <option value="FAMILIAR">Familiar</option>
                                 <option value="OTRA">Otra</option>
-                              </select>
+                              </SearchableSelect>
                             </FormField>
                             <FormField label="¿Internet en casa?">
-                              <select
+                              <SearchableSelect
                                 value={enrollForm.hasInternet}
                                 onChange={(e) =>
                                   setEnrollForm({
@@ -2725,10 +2666,10 @@ export function EnrollmentsManager({
                                 <option value="">Sin dato</option>
                                 <option value="true">Sí</option>
                                 <option value="false">No</option>
-                              </select>
+                              </SearchableSelect>
                             </FormField>
                             <FormField label="¿Computador / Tableta?">
-                              <select
+                              <SearchableSelect
                                 value={enrollForm.hasComputerOrTablet}
                                 onChange={(e) =>
                                   setEnrollForm({
@@ -2741,7 +2682,7 @@ export function EnrollmentsManager({
                                 <option value="">Sin dato</option>
                                 <option value="true">Sí</option>
                                 <option value="false">No</option>
-                              </select>
+                              </SearchableSelect>
                             </FormField>
                             <FormField label="Desplazamiento (min)">
                               <input
@@ -2874,23 +2815,35 @@ export function EnrollmentsManager({
                         existingStudentId={selectedStudentForWizard?.id}
                         existingStudentGuardians={selectedStudentForWizard?.guardians ?? []}
                         onStudentGuardiansChanged={loadAll}
-                        allowSkip
+                        allowSkip={!requirePrimaryGuardian || Boolean(selectedStudentForWizard?.guardians?.some((g) => g.isPrimaryGuardian))}
                         skipLabel="Puedes matricular sin acudiente, pero quedará marcada la alerta hasta asignarlo."
                       />
 
-                      {/* Aviso NO bloqueante cuando falta acudiente principal */}
+                      {/* Aviso cuando falta acudiente principal (no bloqueante por defecto; configurable en Configuración Global) */}
                       {!(selectedStudentForWizard?.guardians?.some((g) => g.isPrimaryGuardian)) &&
                         enrollGuardianDraft.mode === 'NONE' && (
-                          <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
-                            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                          <div
+                            className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-xs ${
+                              requirePrimaryGuardian
+                                ? 'border-red-300 bg-red-50 text-red-950'
+                                : 'border-amber-300 bg-amber-50 text-amber-950'
+                            }`}
+                          >
+                            <AlertTriangle
+                              className={`mt-0.5 h-4 w-4 shrink-0 ${
+                                requirePrimaryGuardian ? 'text-red-600' : 'text-amber-600'
+                              }`}
+                            />
                             <div>
                               <p className="font-bold">
-                                Falta asignar un acudiente principal (no bloquea la matrícula)
+                                {requirePrimaryGuardian
+                                  ? 'Acudiente principal obligatorio (Configuración Global)'
+                                  : 'Falta asignar un acudiente principal (no bloquea la matrícula)'}
                               </p>
-                              <p className="mt-0.5 text-amber-800">
-                                Puedes confirmar la matrícula ahora mismo, pero el registro aparecerá
-                                señalado con la alerta <strong>&ldquo;Falta acudiente&rdquo;</strong>{' '}
-                                en el directorio y sin nombre de acudiente en la Ficha de Matrícula.
+                              <p className="mt-0.5">
+                                {requirePrimaryGuardian
+                                  ? 'Selecciona un acudiente existente o registra uno nuevo arriba antes de confirmar la matrícula.'
+                                  : 'Puedes confirmar la matrícula ahora mismo, pero el registro aparecerá señalado con la alerta "Falta acudiente" en el directorio y pendiente en la Ficha de Matrícula.'}
                               </p>
                             </div>
                           </div>
@@ -2938,7 +2891,7 @@ export function EnrollmentsManager({
                       required
                       error={transferErrors.targetAcademicGroupId}
                     >
-                      <select
+                      <SearchableSelect
                         value={transferGroupId}
                         onChange={(e) => {
                           setTransferGroupId(e.target.value);
@@ -2960,7 +2913,7 @@ export function EnrollmentsManager({
                               {g.maxCapacity} cupos
                             </option>
                           ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
 
                     <FormField label="Motivo del Traslado (auditoría)">
@@ -3013,7 +2966,7 @@ export function EnrollmentsManager({
                       error={withdrawErrors.withdrawalCauseId}
                       className="sm:col-span-2"
                     >
-                      <select
+                      <SearchableSelect
                         value={withdrawCauseId}
                         onChange={(e) => {
                           setWithdrawCauseId(e.target.value);
@@ -3029,7 +2982,7 @@ export function EnrollmentsManager({
                               [{c.simpadeCode}] {c.category} — {c.name}
                             </option>
                           ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
 
                     <FormField label="Fecha de Retiro">
@@ -3098,7 +3051,7 @@ export function EnrollmentsManager({
                   <form onSubmit={submitSimpade} className="space-y-5">
                     <div className="grid gap-4 sm:grid-cols-3">
                       <FormField label="Tipo de Vivienda">
-                        <select
+                        <SearchableSelect
                           value={simpadeForm.housingType}
                           onChange={(e) =>
                             setSimpadeForm({ ...simpadeForm, housingType: e.target.value })
@@ -3110,10 +3063,10 @@ export function EnrollmentsManager({
                           <option value="ARRIENDO">Arriendo</option>
                           <option value="FAMILIAR">Familiar</option>
                           <option value="OTRA">Otra</option>
-                        </select>
+                        </SearchableSelect>
                       </FormField>
                       <FormField label="Internet en casa">
-                        <select
+                        <SearchableSelect
                           value={simpadeForm.hasInternet}
                           onChange={(e) =>
                             setSimpadeForm({
@@ -3126,10 +3079,10 @@ export function EnrollmentsManager({
                           <option value="">Sin dato</option>
                           <option value="true">Sí</option>
                           <option value="false">No</option>
-                        </select>
+                        </SearchableSelect>
                       </FormField>
                       <FormField label="Computador / Tableta">
-                        <select
+                        <SearchableSelect
                           value={simpadeForm.hasComputerOrTablet}
                           onChange={(e) =>
                             setSimpadeForm({
@@ -3142,7 +3095,7 @@ export function EnrollmentsManager({
                           <option value="">Sin dato</option>
                           <option value="true">Sí</option>
                           <option value="false">No</option>
-                        </select>
+                        </SearchableSelect>
                       </FormField>
                       <FormField label="Desplazamiento (min)">
                         <input
@@ -3455,7 +3408,7 @@ export function EnrollmentsManager({
                       {studentFormTab === 'ID' && (
                         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                           <FormField label="Tipo Documento" required>
-                            <select
+                            <SearchableSelect
                               value={studentForm.documentType}
                               onChange={(e) =>
                                 setStudentForm({ ...studentForm, documentType: e.target.value })
@@ -3467,7 +3420,7 @@ export function EnrollmentsManager({
                                   {dt}
                                 </option>
                               ))}
-                            </select>
+                            </SearchableSelect>
                           </FormField>
                           <FormField
                             label="Número de Documento"
@@ -3497,7 +3450,7 @@ export function EnrollmentsManager({
                             />
                           </FormField>
                           <FormField label="Sexo Biológico">
-                            <select
+                            <SearchableSelect
                               value={studentForm.biologicalSex}
                               onChange={(e) =>
                                 setStudentForm({ ...studentForm, biologicalSex: e.target.value })
@@ -3508,7 +3461,7 @@ export function EnrollmentsManager({
                               <option value="F">Femenino (F)</option>
                               <option value="INTERSEX">Intersexual</option>
                               <option value="UNSPECIFIED">Sin especificar</option>
-                            </select>
+                            </SearchableSelect>
                           </FormField>
                           <FormField label="Primer Nombre" required error={studentErrors.firstName}>
                             <input
@@ -3634,7 +3587,7 @@ export function EnrollmentsManager({
                             />
                           </FormField>
                           <FormField label="Zona">
-                            <select
+                            <SearchableSelect
                               value={studentForm.residenceZone}
                               onChange={(e) =>
                                 setStudentForm({ ...studentForm, residenceZone: e.target.value })
@@ -3643,10 +3596,10 @@ export function EnrollmentsManager({
                             >
                               <option value="URBANA">Urbana</option>
                               <option value="RURAL">Rural</option>
-                            </select>
+                            </SearchableSelect>
                           </FormField>
                           <FormField label="Estrato (0–6)">
-                            <select
+                            <SearchableSelect
                               value={studentForm.stratum}
                               onChange={(e) =>
                                 setStudentForm({ ...studentForm, stratum: e.target.value })
@@ -3659,7 +3612,7 @@ export function EnrollmentsManager({
                                   Estrato {n}
                                 </option>
                               ))}
-                            </select>
+                            </SearchableSelect>
                           </FormField>
                           <FormField label="Grupo SISBÉN IV">
                             <input
@@ -3682,7 +3635,7 @@ export function EnrollmentsManager({
                             />
                           </FormField>
                           <FormField label="Grupo Sanguíneo y RH">
-                            <select
+                            <SearchableSelect
                               value={studentForm.bloodType}
                               onChange={(e) =>
                                 setStudentForm({ ...studentForm, bloodType: e.target.value })
@@ -3694,7 +3647,7 @@ export function EnrollmentsManager({
                                   {bt || 'Sin dato'}
                                 </option>
                               ))}
-                            </select>
+                            </SearchableSelect>
                           </FormField>
                         </div>
                       )}
@@ -3812,7 +3765,7 @@ export function EnrollmentsManager({
                           className="grid gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-3"
                         >
                           <FormField label="Acudiente del Directorio" required>
-                            <select
+                            <SearchableSelect
                               value={linkGuardianId}
                               onChange={(e) => {
                                 const id = e.target.value;
@@ -3830,10 +3783,10 @@ export function EnrollmentsManager({
                                   {g.firstName} {g.lastName} ({g.documentType} {g.documentNumber})
                                 </option>
                               ))}
-                            </select>
+                            </SearchableSelect>
                           </FormField>
                           <FormField label="Parentesco">
-                            <select
+                            <SearchableSelect
                               value={linkRelationship}
                               onChange={(e) => setLinkRelationship(e.target.value)}
                               className={fieldInputClass(false)}
@@ -3843,7 +3796,7 @@ export function EnrollmentsManager({
                                   {rel}
                                 </option>
                               ))}
-                            </select>
+                            </SearchableSelect>
                           </FormField>
                           <div className="flex items-end">
                             <button
@@ -4144,7 +4097,7 @@ export function EnrollmentsManager({
                   {guardianSubTab === 'IDENTITY' && (
                     <div className="grid gap-4 sm:grid-cols-2">
                       <FormField label="Tipo Documento" required>
-                        <select
+                        <SearchableSelect
                           value={guardianForm.documentType}
                           onChange={(e) =>
                             setGuardianForm({ ...guardianForm, documentType: e.target.value })
@@ -4156,7 +4109,7 @@ export function EnrollmentsManager({
                               {dt}
                             </option>
                           ))}
-                        </select>
+                        </SearchableSelect>
                       </FormField>
                       <FormField
                         label="Número Documento"

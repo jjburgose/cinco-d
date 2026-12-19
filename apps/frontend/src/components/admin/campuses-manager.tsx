@@ -27,6 +27,7 @@ import {
 import { FormTabs } from '@/components/ui/form-tabs';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 export interface CampusUserRef {
   id: string;
@@ -544,7 +545,7 @@ export function CampusesManager({
               </FormField>
 
               <FormField label="Zona">
-                <select
+                <SearchableSelect
                   value={form.zoneType}
                   onChange={(e) =>
                     setForm({ ...form, zoneType: e.target.value as 'URBANA' | 'RURAL' })
@@ -553,7 +554,7 @@ export function CampusesManager({
                 >
                   <option value="URBANA">Urbana</option>
                   <option value="RURAL">Rural</option>
-                </select>
+                </SearchableSelect>
               </FormField>
 
               <label className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 text-xs">
@@ -665,7 +666,7 @@ export function CampusesManager({
                 hint="Opcional. Se selecciona del directorio de usuarios activos de la institución."
                 className="sm:col-span-2"
               >
-                <select
+                <SearchableSelect
                   value={form.coordinatorUserId}
                   onChange={(e) => setForm({ ...form, coordinatorUserId: e.target.value })}
                   className={fieldInputClass(false)}
@@ -677,7 +678,7 @@ export function CampusesManager({
                       {u.roles.map((r) => r.name).join(', ')}
                     </option>
                   ))}
-                </select>
+                </SearchableSelect>
               </FormField>
             </div>
           )}

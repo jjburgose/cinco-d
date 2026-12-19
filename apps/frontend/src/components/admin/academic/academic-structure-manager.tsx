@@ -42,6 +42,7 @@ import type {
   ShiftItem,
   TeacherProfileItem,
 } from './types';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 export type StructureTabKey = 'YEARS' | 'SHIFTS' | 'GRADES' | 'GROUPS';
 
@@ -51,6 +52,7 @@ interface AcademicStructureManagerProps {
   campuses: AdminCampusItem[];
   initialTab?: StructureTabKey;
   singleView?: boolean;
+  defaultGroupCapacity?: number;
 }
 
 const STRUCTURE_VIEW_META: Record<StructureTabKey, { title: string; subtitle: string }> = {
@@ -109,6 +111,7 @@ export function AcademicStructureManager({
   campuses,
   initialTab = 'YEARS',
   singleView = false,
+  defaultGroupCapacity = 35,
 }: AcademicStructureManagerProps) {
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<StructureTabKey>(initialTab);
@@ -580,7 +583,7 @@ export function AcademicStructureManager({
       code: '',
       name: '',
       homeroomTeacherId: '',
-      maxCapacity: 35,
+      maxCapacity: defaultGroupCapacity,
       isActive: true,
     });
     setGroupErrors({});
@@ -710,7 +713,7 @@ export function AcademicStructureManager({
         ? [groupGradeFilter]
         : grades.filter((g) => g.isActive).map((g) => g.id),
       groupCodesText: 'A',
-      maxCapacity: 35,
+      maxCapacity: defaultGroupCapacity,
       includeCampusInName: true,
     });
     setGroupView('BULK_GENERATE');
@@ -1708,7 +1711,7 @@ export function AcademicStructureManager({
                       </FormField>
 
                       <FormField label="Nivel Educativo">
-                        <select
+                        <SearchableSelect
                           value={gradeForm.educationLevel}
                           onChange={(e) => setGradeForm({ ...gradeForm, educationLevel: e.target.value })}
                           className={fieldInputClass(false)}
@@ -1718,7 +1721,7 @@ export function AcademicStructureManager({
                               {v}
                             </option>
                           ))}
-                        </select>
+                        </SearchableSelect>
                       </FormField>
 
                       <FormField label="Orden de Visualización">
@@ -1759,7 +1762,7 @@ export function AcademicStructureManager({
                       </FormField>
 
                       <FormField label="Modalidad Educativa (SIMAT)">
-                        <select
+                        <SearchableSelect
                           value={gradeForm.educationMode}
                           onChange={(e) =>
                             setGradeForm({
@@ -1774,11 +1777,11 @@ export function AcademicStructureManager({
                               {v}
                             </option>
                           ))}
-                        </select>
+                        </SearchableSelect>
                       </FormField>
 
                       <FormField label="Carácter Educación Media">
-                        <select
+                        <SearchableSelect
                           value={gradeForm.mediaCharacter}
                           onChange={(e) =>
                             setGradeForm({
@@ -1793,7 +1796,7 @@ export function AcademicStructureManager({
                               {v}
                             </option>
                           ))}
-                        </select>
+                        </SearchableSelect>
                       </FormField>
 
                       <FormField label="Especialidad (Media Técnica)">
@@ -1915,7 +1918,7 @@ export function AcademicStructureManager({
                   {/* Filtros en cascada: Año → Sede → Jornada → Grado */}
                   <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
                     <FormField label="Año Lectivo">
-                      <select
+                      <SearchableSelect
                         value={groupYearFilter}
                         onChange={(e) => {
                           setGroupYearFilter(e.target.value);
@@ -1930,10 +1933,10 @@ export function AcademicStructureManager({
                             {y.yearCode} — {y.name} {y.isCurrent ? '(Vigente)' : ''}
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                     <FormField label="Sede Educativa">
-                      <select
+                      <SearchableSelect
                         value={groupCampusFilter}
                         onChange={(e) => {
                           setGroupCampusFilter(e.target.value);
@@ -1948,10 +1951,10 @@ export function AcademicStructureManager({
                             {c.name} ({c.code})
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                     <FormField label="Jornada">
-                      <select
+                      <SearchableSelect
                         value={groupShiftFilter}
                         onChange={(e) => {
                           setGroupShiftFilter(e.target.value);
@@ -1966,10 +1969,10 @@ export function AcademicStructureManager({
                             {s.name} ({s.code})
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                     <FormField label="Grado / CLEI">
-                      <select
+                      <SearchableSelect
                         value={groupGradeFilter}
                         onChange={(e) => {
                           setGroupGradeFilter(e.target.value);
@@ -1984,7 +1987,7 @@ export function AcademicStructureManager({
                             {g.name} ({g.code})
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                   </div>
 
@@ -2229,7 +2232,7 @@ export function AcademicStructureManager({
                                     />
                                   </td>
                                   <td className="px-3 py-2">
-                                    <select
+                                    <SearchableSelect
                                       value={draft.homeroomTeacherId}
                                       onChange={(e) =>
                                         setBulkEdits((prev) => ({
@@ -2250,7 +2253,7 @@ export function AcademicStructureManager({
                                             {t.user.firstName} {t.user.lastName}
                                           </option>
                                         ))}
-                                    </select>
+                                    </SearchableSelect>
                                   </td>
                                   <td className="px-3 py-2 text-center">
                                     <input
@@ -2426,7 +2429,7 @@ export function AcademicStructureManager({
 
                   <div className="grid gap-4 sm:grid-cols-3">
                     <FormField label="Año Lectivo Destino" required>
-                      <select
+                      <SearchableSelect
                         value={bulkGenForm.academicYearId}
                         onChange={(e) =>
                           setBulkGenForm({ ...bulkGenForm, academicYearId: e.target.value })
@@ -2441,7 +2444,7 @@ export function AcademicStructureManager({
                               {y.yearCode} — {y.name} {y.isCurrent ? '(Vigente)' : ''}
                             </option>
                           ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
 
                     <FormField
@@ -2663,7 +2666,7 @@ export function AcademicStructureManager({
 
                   <div className="grid gap-4 sm:grid-cols-2">
                     <FormField label="Año Lectivo Origen" required>
-                      <select
+                      <SearchableSelect
                         value={cloneForm.sourceAcademicYearId}
                         onChange={(e) =>
                           setCloneForm({ ...cloneForm, sourceAcademicYearId: e.target.value })
@@ -2676,11 +2679,11 @@ export function AcademicStructureManager({
                             {y.yearCode} — {y.name} ({y._count?.groups ?? 0} grupos)
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
 
                     <FormField label="Año Lectivo Destino" required>
-                      <select
+                      <SearchableSelect
                         value={cloneForm.targetAcademicYearId}
                         onChange={(e) =>
                           setCloneForm({ ...cloneForm, targetAcademicYearId: e.target.value })
@@ -2695,7 +2698,7 @@ export function AcademicStructureManager({
                               {y.yearCode} — {y.name} ({y._count?.groups ?? 0} grupos)
                             </option>
                           ))}
-                      </select>
+                      </SearchableSelect>
                     </FormField>
                   </div>
 
@@ -2798,7 +2801,7 @@ export function AcademicStructureManager({
                   {groupSubTab === 'BASE' && (
                     <div className="grid gap-4 sm:grid-cols-2">
                       <FormField label="Año Lectivo" required error={groupErrors.academicYearId}>
-                        <select
+                        <SearchableSelect
                           value={groupForm.academicYearId}
                           onChange={(e) => {
                             setGroupForm({ ...groupForm, academicYearId: e.target.value });
@@ -2812,11 +2815,11 @@ export function AcademicStructureManager({
                               {y.yearCode} — {y.name}
                             </option>
                           ))}
-                        </select>
+                        </SearchableSelect>
                       </FormField>
 
                       <FormField label="Sede Educativa" required error={groupErrors.campusId}>
-                        <select
+                        <SearchableSelect
                           value={groupForm.campusId}
                           onChange={(e) => {
                             setGroupForm({ ...groupForm, campusId: e.target.value });
@@ -2830,11 +2833,11 @@ export function AcademicStructureManager({
                               {c.name} ({c.code}) {c.isMain ? '★ Principal' : ''}
                             </option>
                           ))}
-                        </select>
+                        </SearchableSelect>
                       </FormField>
 
                       <FormField label="Jornada" required error={groupErrors.shiftId}>
-                        <select
+                        <SearchableSelect
                           value={groupForm.shiftId}
                           onChange={(e) => {
                             setGroupForm({ ...groupForm, shiftId: e.target.value });
@@ -2848,11 +2851,11 @@ export function AcademicStructureManager({
                               {s.name} ({s.code})
                             </option>
                           ))}
-                        </select>
+                        </SearchableSelect>
                       </FormField>
 
                       <FormField label="Grado / CLEI" required error={groupErrors.gradeLevelId}>
-                        <select
+                        <SearchableSelect
                           value={groupForm.gradeLevelId}
                           onChange={(e) => {
                             setGroupForm({ ...groupForm, gradeLevelId: e.target.value });
@@ -2866,7 +2869,7 @@ export function AcademicStructureManager({
                               {g.name} ({g.code})
                             </option>
                           ))}
-                        </select>
+                        </SearchableSelect>
                       </FormField>
 
                       <FormField label="Código de Grupo" required icon={Hash} error={groupErrors.code}>
@@ -2917,7 +2920,7 @@ export function AcademicStructureManager({
                       </FormField>
 
                       <FormField label="Director(a) de Grupo (opcional)" icon={UserCheck}>
-                        <select
+                        <SearchableSelect
                           value={groupForm.homeroomTeacherId}
                           onChange={(e) =>
                             setGroupForm({ ...groupForm, homeroomTeacherId: e.target.value })
@@ -2932,7 +2935,7 @@ export function AcademicStructureManager({
                                 {t.user.firstName} {t.user.lastName} ({t.user.email})
                               </option>
                             ))}
-                        </select>
+                        </SearchableSelect>
                       </FormField>
 
                       <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:col-span-2">

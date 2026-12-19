@@ -1,29 +1,30 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode } from '@cincod/shared-types';
-import type {
-  AcademicGroupBulkDeleteInput,
-  AcademicGroupBulkGenerateInput,
-  AcademicGroupBulkUpdateInput,
-  AcademicGroupCloneYearInput,
-  AcademicGroupCreateInput,
-  AcademicGroupUpdateInput,
-  AcademicYearCreateInput,
-  AcademicYearUpdateInput,
-  AreaCreateInput,
-  AreaUpdateInput,
-  CurriculumPlanCloneInput,
-  CurriculumPlanCreateInput,
-  CurriculumPlanUpdateInput,
-  GradeLevelCreateInput,
-  GradeLevelUpdateInput,
-  ShiftCreateInput,
-  ShiftUpdateInput,
-  SubjectCreateInput,
-  SubjectUpdateInput,
-  TeacherAssignmentCreateInput,
-  TeacherAssignmentUpdateInput,
-  TeacherProfileCreateInput,
-  TeacherProfileUpdateInput,
+import {
+  resolveInstitutionalSettings,
+  type AcademicGroupBulkDeleteInput,
+  type AcademicGroupBulkGenerateInput,
+  type AcademicGroupBulkUpdateInput,
+  type AcademicGroupCloneYearInput,
+  type AcademicGroupCreateInput,
+  type AcademicGroupUpdateInput,
+  type AcademicYearCreateInput,
+  type AcademicYearUpdateInput,
+  type AreaCreateInput,
+  type AreaUpdateInput,
+  type CurriculumPlanCloneInput,
+  type CurriculumPlanCreateInput,
+  type CurriculumPlanUpdateInput,
+  type GradeLevelCreateInput,
+  type GradeLevelUpdateInput,
+  type ShiftCreateInput,
+  type ShiftUpdateInput,
+  type SubjectCreateInput,
+  type SubjectUpdateInput,
+  type TeacherAssignmentCreateInput,
+  type TeacherAssignmentUpdateInput,
+  type TeacherProfileCreateInput,
+  type TeacherProfileUpdateInput,
 } from '@cincod/shared-validation';
 import { AuditService } from '../../core/audit/audit.service';
 import { DomainException } from '../../core/exceptions/domain.exception';
@@ -1042,6 +1043,14 @@ export class AcademicService {
       }
     }
 
+    const cfg = await prisma.schoolConfig.findFirst({
+      select: { normativePresetCode: true, normativeRulesJson: true },
+    });
+    const instSettings = resolveInstitutionalSettings(
+      cfg?.normativeRulesJson,
+      cfg?.normativePresetCode,
+    );
+
     const updated = await prisma.$transaction(async (tx) => {
       // Bloqueo pesimista sobre la fila del grupo para validar cambios de cupo máximo de forma atómica
       const lockedRows = await tx.$queryRaw<
@@ -1053,7 +1062,11 @@ export class AcademicService {
         throw new DomainException(ErrorCode.NOT_FOUND, 'Grupo académico no encontrado.', HttpStatus.NOT_FOUND);
       }
 
-      if (dto.maxCapacity !== undefined && dto.maxCapacity < Number(locked.enrolled_count)) {
+      if (
+        instSettings.enforceGroupCapacity &&
+        dto.maxCapacity !== undefined &&
+        dto.maxCapacity < Number(locked.enrolled_count)
+      ) {
         throw new DomainException(
           ErrorCode.GROUP_CAPACITY_EXCEEDED,
           `No puedes reducir el cupo máximo a ${dto.maxCapacity} porque actualmente hay ${locked.enrolled_count} estudiante(s) matriculados o inscritos.`,
@@ -1515,6 +1528,14 @@ export class AcademicService {
       }
     }
 
+    const cfgBulk = await prisma.schoolConfig.findFirst({
+      select: { normativePresetCode: true, normativeRulesJson: true },
+    });
+    const instSettingsBulk = resolveInstitutionalSettings(
+      cfgBulk?.normativeRulesJson,
+      cfgBulk?.normativePresetCode,
+    );
+
     const updatedCount = await prisma.$transaction(async (tx) => {
       let count = 0;
       for (const item of sortedItems) {
@@ -1535,7 +1556,11 @@ export class AcademicService {
 
         await this.abacService.assertCampusAccess(actor.sub, locked.campus_id);
 
-        if (item.maxCapacity !== undefined && item.maxCapacity < Number(locked.enrolled_count)) {
+        if (
+          instSettingsBulk.enforceGroupCapacity &&
+          item.maxCapacity !== undefined &&
+          item.maxCapacity < Number(locked.enrolled_count)
+        ) {
           throw new DomainException(
             ErrorCode.GROUP_CAPACITY_EXCEEDED,
             `No puedes reducir el cupo de ${locked.name} a ${item.maxCapacity} porque tiene ${locked.enrolled_count} estudiante(s) matriculado(s).`,

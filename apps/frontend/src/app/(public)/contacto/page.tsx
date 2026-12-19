@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/form-field';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 export default function ContactPqrsPage() {
   const toast = useToast();
@@ -185,7 +186,7 @@ export default function ContactPqrsPage() {
           </h2>
           <div className="grid gap-3 sm:grid-cols-2">
             <FormField label="Tipo de solicitud">
-              <select
+              <SearchableSelect
                 value={pqrsForm.pqrsType}
                 onChange={(e) => setPqrsForm({ ...pqrsForm, pqrsType: e.target.value })}
                 className={fieldInputClass(false)}
@@ -195,7 +196,7 @@ export default function ContactPqrsPage() {
                 <option value="COMPLAINT">Queja</option>
                 <option value="CLAIM">Reclamo</option>
                 <option value="SUGGESTION">Sugerencia</option>
-              </select>
+              </SearchableSelect>
             </FormField>
             <FormField label="Nombre completo" required icon={User} error={errors.senderName}>
               <input

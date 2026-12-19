@@ -180,7 +180,7 @@ export const schoolConfigUpdateSchema = z.object({
   approvalResolution: z.string().trim().max(255).nullable().optional(),
   icfesCode: z.string().trim().max(32).nullable().optional(),
   normativePresetCode: z.string().trim().max(64).optional(),
-  normativeRulesJson: z.record(z.union([z.boolean(), z.string()])).optional(),
+  normativeRulesJson: z.record(z.union([z.boolean(), z.string(), z.number()])).optional(),
   calendarType: z.enum(['CALENDAR_A', 'CALENDAR_B', 'CUSTOM']).optional(),
   currencyCode: z.string().trim().length(3).toUpperCase().optional(),
   timezone: z.string().trim().max(64).optional(),
@@ -1118,4 +1118,81 @@ export const attendanceExcuseUpdateSchema = z.object({
   excuseFileId: z.string().uuid().nullable().optional(),
 });
 export type AttendanceExcuseUpdateInput = z.infer<typeof attendanceExcuseUpdateSchema>;
+
+// =============================================================================
+// CONFIGURACIÓN GLOBAL OPERATIVA DE LA INSTITUCIÓN (cfg_institucion.normative_rules_json)
+// =============================================================================
+
+export const institutionalSettingsSchema = z.object({
+  // 1. Inscripciones, Matrículas y Cupos
+  enforceGroupCapacity: z.boolean().default(false),
+  requirePrimaryGuardianOnEnrollment: z.boolean().default(false),
+  allowDirectEnrollmentWithoutInscription: z.boolean().default(true),
+  requireGroupOnInscription: z.boolean().default(false),
+  defaultGroupCapacity: z.coerce.number().int().min(1).max(200).default(35),
+  allowGuardianContactAutoUpdateOnApproval: z.boolean().default(true),
+
+  // 2. Asistencia, SIMAT y Prevención de Deserción SIMPADE
+  simatInteroperability: z.boolean().default(true),
+  simpadeInteroperability: z.boolean().default(true),
+  attendanceAlertThreshold: z.coerce.number().int().min(1).max(30).default(3),
+  attendanceHighRiskAbsences: z.coerce.number().int().min(2).max(50).default(5),
+  attendanceMinRatePct: z.coerce.number().int().min(50).max(100).default(85),
+
+  // 3. Evaluación 5D, Auditoría ABAC y Prefijos de Códigos
+  closedPeriodJustificationMinLength: z.coerce.number().int().min(5).max(100).default(15),
+  autoSyncAttendanceToGradebook: z.boolean().default(true),
+  enrollmentCodePrefix: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .min(2, 'Mínimo 2 caracteres')
+    .max(10, 'Máximo 10 caracteres')
+    .regex(/^[A-Z0-9_-]+$/, 'Solo letras mayúsculas, números o guion')
+    .default('MAT'),
+  inscriptionCodePrefix: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .min(2, 'Mínimo 2 caracteres')
+    .max(10, 'Máximo 10 caracteres')
+    .regex(/^[A-Z0-9_-]+$/, 'Solo letras mayúsculas, números o guion')
+    .default('INS'),
+});
+
+export type InstitutionalSettings = z.infer<typeof institutionalSettingsSchema>;
+
+export const institutionalSettingsUpdateSchema = institutionalSettingsSchema.partial();
+export type InstitutionalSettingsUpdateInput = z.infer<typeof institutionalSettingsUpdateSchema>;
+
+export const DEFAULT_INSTITUTIONAL_SETTINGS: InstitutionalSettings =
+  institutionalSettingsSchema.parse({});
+
+export function resolveInstitutionalSettings(
+  rawRules: unknown,
+  normativePresetCode?: string | null,
+): InstitutionalSettings {
+  const rules =
+    rawRules && typeof rawRules === 'object' && !Array.isArray(rawRules)
+      ? (rawRules as Record<string, unknown>)
+      : {};
+  const isColombia = !normativePresetCode || normativePresetCode === 'COLOMBIA_MEN';
+  const parsed = institutionalSettingsSchema.safeParse({
+    ...rules,
+    simatInteroperability:
+      rules.simatInteroperability !== undefined ? Boolean(rules.simatInteroperability) : isColombia,
+    simpadeInteroperability:
+      rules.simpadeInteroperability !== undefined
+        ? Boolean(rules.simpadeInteroperability)
+        : isColombia,
+  });
+  return parsed.success
+    ? parsed.data
+    : {
+        ...DEFAULT_INSTITUTIONAL_SETTINGS,
+        simatInteroperability: isColombia,
+        simpadeInteroperability: isColombia,
+      };
+}
+
 
