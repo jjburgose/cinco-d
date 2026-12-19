@@ -2,11 +2,14 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
+  BarChart3,
   Building2,
   Calendar,
   CheckCircle2,
   Clock,
+  Copy,
   GraduationCap,
+  Grid2x2Plus,
   Hash,
   Layers,
   Lock,
@@ -14,6 +17,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  SlidersHorizontal,
   Star,
   Trash2,
   UserCheck,
@@ -122,12 +126,41 @@ export function AcademicStructureManager({
   const [shiftView, setShiftView] = useState<'LIST' | 'FORM'>('LIST');
   const [gradeView, setGradeView] = useState<'LIST' | 'FORM'>('LIST');
   const [gradeSubTab, setGradeSubTab] = useState<'GENERAL' | 'SIMAT'>('GENERAL');
-  const [groupView, setGroupView] = useState<'LIST' | 'FORM'>('LIST');
+  const [groupView, setGroupView] = useState<'LIST' | 'FORM' | 'BULK_GENERATE' | 'CLONE'>('LIST');
   const [groupSubTab, setGroupSubTab] = useState<'BASE' | 'CAPACITY'>('BASE');
 
-  // Filtros de grupos
+  // Filtros en cascada de grupos (Año → Sede → Jornada → Grado)
   const [groupYearFilter, setGroupYearFilter] = useState('');
   const [groupCampusFilter, setGroupCampusFilter] = useState('');
+  const [groupShiftFilter, setGroupShiftFilter] = useState('');
+  const [groupGradeFilter, setGroupGradeFilter] = useState('');
+  const [showGradeIndicators, setShowGradeIndicators] = useState(true);
+
+  // Modo edición masiva en tabla (cupos, directores y borrado seguro en lote)
+  const [bulkEditMode, setBulkEditMode] = useState(false);
+  const [bulkEdits, setBulkEdits] = useState<
+    Record<string, { maxCapacity: number; homeroomTeacherId: string; isActive: boolean }>
+  >({});
+  const [selectedEmptyGroupIds, setSelectedEmptyGroupIds] = useState<string[]>([]);
+
+  // Form Generación Masiva de Matriz (Año × Sedes × Jornadas × Grados × Códigos)
+  const [bulkGenForm, setBulkGenForm] = useState({
+    academicYearId: '',
+    campusIds: [] as string[],
+    shiftIds: [] as string[],
+    gradeLevelIds: [] as string[],
+    groupCodesText: 'A, B',
+    maxCapacity: 35,
+    includeCampusInName: true,
+  });
+
+  // Form Clonación entre Años Lectivos
+  const [cloneForm, setCloneForm] = useState({
+    sourceAcademicYearId: '',
+    targetAcademicYearId: '',
+    campusIds: [] as string[],
+    copyHomeroomTeachers: false,
+  });
 
   // Form Año Lectivo
   const [editingYearId, setEditingYearId] = useState<string | null>(null);
@@ -646,24 +679,325 @@ export function AcademicStructureManager({
   }
 
   async function handleDeleteGroup(grp: AcademicGroupItem) {
+    if (grp.canDelete === false) {
+      toast.warning(
+        'Grupo con estudiantes registrados',
+        `No puedes eliminar ${grp.name} porque tiene ${grp.totalEnrollmentsCount ?? grp.enrolledCount} estudiante(s) vinculado(s).`,
+      );
+      return;
+    }
     try {
       await apiFetch(`/api/academic/groups/${grp.id}`, { method: 'DELETE', token });
-      toast.success('Grupo archivado', `${grp.name} fue retirado.`);
+      toast.success('Grupo eliminado', `${grp.name} fue eliminado correctamente.`);
+      setSelectedEmptyGroupIds((prev) => prev.filter((id) => id !== grp.id));
       await loadAll();
     } catch (err) {
       toast.error('No se pudo eliminar el grupo', err instanceof Error ? err.message : '');
     }
   }
 
+  function openBulkGenerateTab() {
+    const curYear = years.find((y) => y.isCurrent && !y.isClosed) ?? years.find((y) => !y.isClosed) ?? years[0];
+    setBulkGenForm({
+      academicYearId: groupYearFilter || curYear?.id || '',
+      campusIds: groupCampusFilter
+        ? [groupCampusFilter]
+        : campuses.filter((c) => c.isActive).map((c) => c.id),
+      shiftIds: groupShiftFilter
+        ? [groupShiftFilter]
+        : shifts.filter((s) => s.isActive).slice(0, 1).map((s) => s.id),
+      gradeLevelIds: groupGradeFilter
+        ? [groupGradeFilter]
+        : grades.filter((g) => g.isActive).map((g) => g.id),
+      groupCodesText: 'A',
+      maxCapacity: 35,
+      includeCampusInName: true,
+    });
+    setGroupView('BULK_GENERATE');
+  }
+
+  function openCloneTab() {
+    const sorted = [...years].sort((a, b) => b.yearCode - a.yearCode);
+    const target = sorted.find((y) => !y.isClosed) ?? sorted[0];
+    const source = sorted.find((y) => y.id !== target?.id) ?? sorted[0];
+    setCloneForm({
+      sourceAcademicYearId: source?.id ?? '',
+      targetAcademicYearId: target?.id ?? '',
+      campusIds: [],
+      copyHomeroomTeachers: false,
+    });
+    setGroupView('CLONE');
+  }
+
+  function toggleBulkEditMode() {
+    if (bulkEditMode) {
+      setBulkEditMode(false);
+      setBulkEdits({});
+      setSelectedEmptyGroupIds([]);
+      return;
+    }
+    const init: Record<string, { maxCapacity: number; homeroomTeacherId: string; isActive: boolean }> = {};
+    for (const g of filteredGroups) {
+      init[g.id] = {
+        maxCapacity: g.maxCapacity,
+        homeroomTeacherId: g.homeroomTeacherId ?? '',
+        isActive: g.isActive,
+      };
+    }
+    setBulkEdits(init);
+    setSelectedEmptyGroupIds([]);
+    setBulkEditMode(true);
+  }
+
+  async function handleSaveBulkUpdates() {
+    const items = filteredGroups
+      .filter((g) => {
+        const draft = bulkEdits[g.id];
+        if (!draft) return false;
+        return (
+          draft.maxCapacity !== g.maxCapacity ||
+          (draft.homeroomTeacherId || null) !== (g.homeroomTeacherId || null) ||
+          draft.isActive !== g.isActive
+        );
+      })
+      .map((g) => {
+        const draft = bulkEdits[g.id]!;
+        return {
+          id: g.id,
+          maxCapacity: Number(draft.maxCapacity),
+          homeroomTeacherId: draft.homeroomTeacherId || null,
+          isActive: draft.isActive,
+        };
+      });
+
+    if (items.length === 0) {
+      toast.info('Sin cambios pendientes', 'Modifica algún cupo, director o estado antes de guardar.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await apiFetch<{ updatedCount: number }>('/api/academic/groups/bulk-update', {
+        method: 'PATCH',
+        token,
+        body: { items },
+      });
+      toast.success(
+        'Lote actualizado (FOR UPDATE)',
+        `${res.updatedCount} grupo(s) actualizados con validación atómica de cupos.`,
+      );
+      setBulkEditMode(false);
+      setBulkEdits({});
+      await loadAll();
+    } catch (err) {
+      toast.error('Error guardando lote', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleBulkDeleteEmptyGroups() {
+    if (selectedEmptyGroupIds.length === 0) return;
+    setSaving(true);
+    try {
+      const res = await apiFetch<{ deletedCount: number; blockedCount: number }>(
+        '/api/academic/groups/bulk-delete',
+        {
+          method: 'POST',
+          token,
+          body: { ids: selectedEmptyGroupIds },
+        },
+      );
+      toast.success(
+        'Eliminación masiva completada',
+        `${res.deletedCount} grupo(s) vacíos eliminados${res.blockedCount > 0 ? ` · ${res.blockedCount} protegidos con estudiantes` : ''}.`,
+      );
+      setSelectedEmptyGroupIds([]);
+      await loadAll();
+    } catch (err) {
+      toast.error('No se pudieron eliminar los grupos', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function submitBulkGenerate(e: FormEvent) {
+    e.preventDefault();
+    const codes = Array.from(
+      new Set(
+        bulkGenForm.groupCodesText
+          .split(/[,;\s]+/)
+          .map((c) => c.trim().toUpperCase())
+          .filter(Boolean),
+      ),
+    );
+    if (
+      !bulkGenForm.academicYearId ||
+      bulkGenForm.campusIds.length === 0 ||
+      bulkGenForm.shiftIds.length === 0 ||
+      bulkGenForm.gradeLevelIds.length === 0 ||
+      codes.length === 0
+    ) {
+      toast.warning(
+        'Completa la matriz de oferta',
+        'Selecciona Año, al menos una Sede, una Jornada, un Grado y uno o más códigos de grupo.',
+      );
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await apiFetch<{
+        createdCount: number;
+        reactivatedCount: number;
+        skippedCount: number;
+        totalRequested: number;
+      }>('/api/academic/groups/bulk-generate', {
+        method: 'POST',
+        token,
+        body: {
+          academicYearId: bulkGenForm.academicYearId,
+          campusIds: bulkGenForm.campusIds,
+          shiftIds: bulkGenForm.shiftIds,
+          gradeLevelIds: bulkGenForm.gradeLevelIds,
+          groupCodes: codes,
+          maxCapacity: Number(bulkGenForm.maxCapacity),
+          includeCampusInName: bulkGenForm.includeCampusInName,
+        },
+      });
+      toast.success(
+        'Oferta académica generada',
+        `${res.createdCount} creados, ${res.reactivatedCount} reactivados, ${res.skippedCount} omitidos por ya existir.`,
+      );
+      setGroupYearFilter(bulkGenForm.academicYearId);
+      setGroupView('LIST');
+      await loadAll();
+    } catch (err) {
+      toast.error('Error generando grupos masivos', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function submitCloneYear(e: FormEvent) {
+    e.preventDefault();
+    if (!cloneForm.sourceAcademicYearId || !cloneForm.targetAcademicYearId) {
+      toast.warning('Selecciona los años', 'Indica el año origen y el año destino.');
+      return;
+    }
+    if (cloneForm.sourceAcademicYearId === cloneForm.targetAcademicYearId) {
+      toast.warning('Años repetidos', 'El año destino debe ser diferente al año origen.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await apiFetch<{
+        createdCount: number;
+        reactivatedCount: number;
+        skippedCount: number;
+      }>('/api/academic/groups/clone-year', {
+        method: 'POST',
+        token,
+        body: {
+          sourceAcademicYearId: cloneForm.sourceAcademicYearId,
+          targetAcademicYearId: cloneForm.targetAcademicYearId,
+          ...(cloneForm.campusIds.length > 0 ? { campusIds: cloneForm.campusIds } : {}),
+          copyHomeroomTeachers: cloneForm.copyHomeroomTeachers,
+        },
+      });
+      toast.success(
+        'Oferta clonada exitosamente',
+        `${res.createdCount} creados, ${res.reactivatedCount} reactivados, ${res.skippedCount} omitidos.`,
+      );
+      setGroupYearFilter(cloneForm.targetAcademicYearId);
+      setGroupView('LIST');
+      await loadAll();
+    } catch (err) {
+      toast.error('Error clonando oferta', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const filteredGroups = groups.filter((g) => {
     if (groupYearFilter && g.academicYearId !== groupYearFilter) return false;
     if (groupCampusFilter && g.campusId !== groupCampusFilter) return false;
+    if (groupShiftFilter && g.shiftId !== groupShiftFilter) return false;
+    if (groupGradeFilter && g.gradeLevelId !== groupGradeFilter) return false;
     return true;
   });
 
   const totalCap = filteredGroups.reduce((a, g) => a + g.maxCapacity, 0);
   const totalEnr = filteredGroups.reduce((a, g) => a + g.enrolledCount, 0);
+  const totalInscribed = filteredGroups.reduce((a, g) => a + (g.inscribedCount ?? 0), 0);
   const totalAvail = Math.max(0, totalCap - totalEnr);
+
+  // Indicadores agrupados por Grado (con conteo de grupos, matriculados, inscritos y disponibles)
+  const gradeIndicators = Array.from(
+    filteredGroups
+      .reduce(
+        (acc, g) => {
+          const prev = acc.get(g.gradeLevelId) ?? {
+            gradeLevelId: g.gradeLevelId,
+            gradeCode: g.gradeLevel.code,
+            gradeName: g.gradeLevel.name,
+            sortOrder: g.gradeLevel.sortOrder ?? 999,
+            groupsCount: 0,
+            maxCapacity: 0,
+            enrolledCount: 0,
+            inscribedCount: 0,
+          };
+          prev.groupsCount += 1;
+          prev.maxCapacity += g.maxCapacity;
+          prev.enrolledCount += g.enrolledCount;
+          prev.inscribedCount += g.inscribedCount ?? 0;
+          acc.set(g.gradeLevelId, prev);
+          return acc;
+        },
+        new Map<
+          string,
+          {
+            gradeLevelId: string;
+            gradeCode: string;
+            gradeName: string;
+            sortOrder: number;
+            groupsCount: number;
+            maxCapacity: number;
+            enrolledCount: number;
+            inscribedCount: number;
+          }
+        >(),
+      )
+      .values(),
+  ).sort((a, b) => a.sortOrder - b.sortOrder || a.gradeName.localeCompare(b.gradeName));
+
+  const parsedBulkCodes = Array.from(
+    new Set(
+      bulkGenForm.groupCodesText
+        .split(/[,;\s]+/)
+        .map((c) => c.trim().toUpperCase())
+        .filter(Boolean),
+    ),
+  );
+  const estimatedBulkCombinations =
+    bulkGenForm.campusIds.length *
+    bulkGenForm.shiftIds.length *
+    bulkGenForm.gradeLevelIds.length *
+    parsedBulkCodes.length;
+
+  const pendingBulkChangesCount = bulkEditMode
+    ? filteredGroups.filter((g) => {
+        const draft = bulkEdits[g.id];
+        if (!draft) return false;
+        return (
+          draft.maxCapacity !== g.maxCapacity ||
+          (draft.homeroomTeacherId || null) !== (g.homeroomTeacherId || null) ||
+          draft.isActive !== g.isActive
+        );
+      }).length
+    : 0;
+
   const currentYear = years.find((y) => y.isCurrent);
 
   const activeMeta = STRUCTURE_VIEW_META[activeTab];
@@ -1509,35 +1843,53 @@ export function AcademicStructureManager({
             </div>
           )}
 
-          {/* TAB 4: GRUPOS ACADÉMICOS Y CUPOS */}
+          {/* TAB 4: GRUPOS ACADÉMICOS, OFERTA MASIVA Y CUPOS */}
           {activeTab === 'GROUPS' && (
             <div className="space-y-5">
               <FormTabs
                 activeTab={groupView}
                 onChange={(id) => {
-                  const next = id as 'LIST' | 'FORM';
+                  const next = id as 'LIST' | 'FORM' | 'BULK_GENERATE' | 'CLONE';
+                  setBulkEditMode(false);
+                  setSelectedEmptyGroupIds([]);
                   if (next === 'FORM') {
                     if (!editingGroupId) openNewGroup();
                     else setGroupView('FORM');
+                  } else if (next === 'BULK_GENERATE') {
+                    setEditingGroupId(null);
+                    openBulkGenerateTab();
+                  } else if (next === 'CLONE') {
+                    setEditingGroupId(null);
+                    openCloneTab();
                   } else {
                     setEditingGroupId(null);
                     setGroupView('LIST');
                   }
                 }}
                 tabs={[
-                  { id: 'LIST', label: 'Directorio de Grupos y Cupos', icon: Users, badgeCount: filteredGroups.length },
+                  { id: 'LIST', label: 'Directorio y Edición Masiva', icon: Users, badgeCount: filteredGroups.length },
                   {
                     id: 'FORM',
-                    label: editingGroupId ? `Editando: ${groupForm.code || 'Grupo'}` : 'Registrar Nuevo Grupo',
+                    label: editingGroupId ? `Editando: ${groupForm.code || 'Grupo'}` : 'Crear Grupo Individual',
                     icon: editingGroupId ? Pencil : Plus,
                     hasError: Object.values(groupErrors).some(Boolean),
+                  },
+                  {
+                    id: 'BULK_GENERATE',
+                    label: 'Generar Matriz Masiva',
+                    icon: Grid2x2Plus,
+                  },
+                  {
+                    id: 'CLONE',
+                    label: 'Clonar desde Otro Año',
+                    icon: Copy,
                   },
                 ]}
               />
 
               {groupView === 'LIST' && (
                 <div className="space-y-5">
-                  <div className="grid gap-3 sm:grid-cols-4">
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                     <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                       <p className="text-[11px] font-semibold uppercase text-slate-500">Grupos Filtrados</p>
                       <p className="mt-1 text-xl font-bold text-slate-900">{filteredGroups.length}</p>
@@ -1550,17 +1902,26 @@ export function AcademicStructureManager({
                       <p className="text-[11px] font-semibold uppercase text-blue-700">Matriculados</p>
                       <p className="mt-1 text-xl font-bold text-blue-900">{totalEnr}</p>
                     </div>
+                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3">
+                      <p className="text-[11px] font-semibold uppercase text-indigo-700">Inscritos (Pend.)</p>
+                      <p className="mt-1 text-xl font-bold text-indigo-900">{totalInscribed}</p>
+                    </div>
                     <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
                       <p className="text-[11px] font-semibold uppercase text-emerald-700">Cupos Disponibles</p>
                       <p className="mt-1 text-xl font-bold text-emerald-900">{totalAvail}</p>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-3">
-                    <FormField label="Filtrar por Año Lectivo">
+                  {/* Filtros en cascada: Año → Sede → Jornada → Grado */}
+                  <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
+                    <FormField label="Año Lectivo">
                       <select
                         value={groupYearFilter}
-                        onChange={(e) => setGroupYearFilter(e.target.value)}
+                        onChange={(e) => {
+                          setGroupYearFilter(e.target.value);
+                          setBulkEditMode(false);
+                          setSelectedEmptyGroupIds([]);
+                        }}
                         className={fieldInputClass(false)}
                       >
                         <option value="">Todos los años</option>
@@ -1571,10 +1932,14 @@ export function AcademicStructureManager({
                         ))}
                       </select>
                     </FormField>
-                    <FormField label="Filtrar por Sede">
+                    <FormField label="Sede Educativa">
                       <select
                         value={groupCampusFilter}
-                        onChange={(e) => setGroupCampusFilter(e.target.value)}
+                        onChange={(e) => {
+                          setGroupCampusFilter(e.target.value);
+                          setBulkEditMode(false);
+                          setSelectedEmptyGroupIds([]);
+                        }}
                         className={fieldInputClass(false)}
                       >
                         <option value="">Todas las sedes</option>
@@ -1585,126 +1950,821 @@ export function AcademicStructureManager({
                         ))}
                       </select>
                     </FormField>
+                    <FormField label="Jornada">
+                      <select
+                        value={groupShiftFilter}
+                        onChange={(e) => {
+                          setGroupShiftFilter(e.target.value);
+                          setBulkEditMode(false);
+                          setSelectedEmptyGroupIds([]);
+                        }}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todas las jornadas</option>
+                        {shifts.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} ({s.code})
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                    <FormField label="Grado / CLEI">
+                      <select
+                        value={groupGradeFilter}
+                        onChange={(e) => {
+                          setGroupGradeFilter(e.target.value);
+                          setBulkEditMode(false);
+                          setSelectedEmptyGroupIds([]);
+                        }}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todos los grados</option>
+                        {grades.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.name} ({g.code})
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
                   </div>
 
-                  <DataTable
-                    title="Grupos Académicos y Control de Cupos"
-                    exportFilename="grupos_academicos"
-                    schoolName={schoolName}
-                    data={filteredGroups}
-                    getRowKey={(g) => g.id}
-                    searchPlaceholder="Buscar por grupo, código, grado, sede o director..."
-                    emptyMessage="No hay grupos registrados para el filtro actual."
-                    columns={[
-                      {
-                        key: 'group',
-                        header: 'Grupo / Año',
-                        render: (g) => (
-                          <div>
-                            <p className="font-semibold text-slate-900">
-                              {g.name} <span className="font-mono text-slate-500">({g.code})</span>
-                            </p>
-                            <p className="text-[11px] text-slate-500">
-                              {g.academicYear.yearCode} · {g.gradeLevel.name}
-                            </p>
-                          </div>
-                        ),
-                        exportValue: (g) => `${g.name} (${g.code}) - ${g.gradeLevel.name} [${g.academicYear.yearCode}]`,
-                      },
-                      {
-                        key: 'campus',
-                        header: 'Sede y Jornada',
-                        render: (g) => (
-                          <div>
-                            <p className="font-medium text-slate-800">{g.campus.name}</p>
-                            <p className="text-[11px] text-slate-500">{g.shift.name}</p>
-                          </div>
-                        ),
-                        exportValue: (g) => `${g.campus.name} - ${g.shift.name}`,
-                      },
-                      {
-                        key: 'homeroom',
-                        header: 'Director de Grupo',
-                        render: (g) =>
-                          g.homeroomTeacher ? (
+                  {/* Barra de herramientas: Indicadores por grado + Edición masiva */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowGradeIndicators((v) => !v)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <BarChart3 className="h-3.5 w-3.5 text-blue-600" />
+                      {showGradeIndicators ? 'Ocultar indicadores por grado' : 'Ver indicadores por grado'} (
+                      {gradeIndicators.length})
+                    </button>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={toggleBulkEditMode}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                          bulkEditMode
+                            ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                        {bulkEditMode
+                          ? 'Salir de Edición Masiva'
+                          : 'Edición Masiva (Cupos, Directores y Borrado)'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Indicadores por Grado */}
+                  {showGradeIndicators && gradeIndicators.length > 0 && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
+                      <p className="mb-2.5 text-xs font-bold uppercase tracking-wide text-slate-600">
+                        Consolidado de Matriculados e Inscritos por Grado
+                      </p>
+                      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                        {gradeIndicators.map((gi) => {
+                          const avail = Math.max(0, gi.maxCapacity - gi.enrolledCount);
+                          const pct =
+                            gi.maxCapacity > 0
+                              ? Math.round((gi.enrolledCount / gi.maxCapacity) * 100)
+                              : 0;
+                          return (
+                            <button
+                              key={gi.gradeLevelId}
+                              type="button"
+                              onClick={() =>
+                                setGroupGradeFilter((prev) =>
+                                  prev === gi.gradeLevelId ? '' : gi.gradeLevelId,
+                                )
+                              }
+                              className={`rounded-lg border p-2.5 text-left transition ${
+                                groupGradeFilter === gi.gradeLevelId
+                                  ? 'border-blue-500 bg-blue-50/80 ring-1 ring-blue-500'
+                                  : 'border-slate-200 bg-white hover:border-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="truncate text-xs font-bold text-slate-900">
+                                  {gi.gradeName}
+                                </span>
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                  {gi.groupsCount} grp.
+                                </span>
+                              </div>
+                              <div className="mt-1.5 flex items-center justify-between text-[11px]">
+                                <span className="font-semibold text-blue-800">
+                                  {gi.enrolledCount}/{gi.maxCapacity} mat.
+                                </span>
+                                <span className="text-emerald-700">{avail} disp.</span>
+                              </div>
+                              {gi.inscribedCount > 0 && (
+                                <p className="mt-0.5 text-[10px] font-medium text-indigo-700">
+                                  +{gi.inscribedCount} inscrito(s) por formalizar
+                                </p>
+                              )}
+                              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    pct >= 100
+                                      ? 'bg-red-600'
+                                      : pct >= 85
+                                        ? 'bg-amber-500'
+                                        : 'bg-emerald-600'
+                                  }`}
+                                  style={{ width: `${Math.min(100, pct)}%` }}
+                                />
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {bulkEditMode ? (
+                    <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/30 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-bold text-slate-900">
+                            Edición masiva de cupos, directores de grupo y eliminación segura
+                          </p>
+                          <p className="text-[11px] text-slate-600">
+                            Solo se pueden eliminar grupos sin estudiantes registrados (candado = protegido).
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {selectedEmptyGroupIds.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={handleBulkDeleteEmptyGroups}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Eliminar {selectedEmptyGroupIds.length} vacío(s)
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={saving || pendingBulkChangesCount === 0}
+                            onClick={handleSaveBulkUpdates}
+                            className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm disabled:opacity-50"
+                            style={{ backgroundColor: 'var(--brand-primary)' }}
+                          >
+                            <Save className="h-3.5 w-3.5" />
+                            {saving
+                              ? 'Guardando...'
+                              : `Guardar cambios en lote (${pendingBulkChangesCount})`}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                        <table className="min-w-full divide-y divide-slate-200 text-xs">
+                          <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+                            <tr>
+                              <th className="px-3 py-2 text-left">
+                                <input
+                                  type="checkbox"
+                                  title="Seleccionar todos los grupos vacíos eliminables"
+                                  checked={
+                                    filteredGroups.some((g) => g.canDelete !== false) &&
+                                    filteredGroups
+                                      .filter((g) => g.canDelete !== false)
+                                      .every((g) => selectedEmptyGroupIds.includes(g.id))
+                                  }
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setSelectedEmptyGroupIds(
+                                        filteredGroups
+                                          .filter((g) => g.canDelete !== false)
+                                          .map((g) => g.id),
+                                      );
+                                    } else {
+                                      setSelectedEmptyGroupIds([]);
+                                    }
+                                  }}
+                                />
+                              </th>
+                              <th className="px-3 py-2 text-left">Grupo / Grado</th>
+                              <th className="px-3 py-2 text-left">Sede / Jornada</th>
+                              <th className="px-3 py-2 text-left">Mat. / Insc.</th>
+                              <th className="px-3 py-2 text-left">Cupo Máx.</th>
+                              <th className="px-3 py-2 text-left">Director de Grupo</th>
+                              <th className="px-3 py-2 text-center">Activo</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {filteredGroups.map((g) => {
+                              const draft = bulkEdits[g.id] ?? {
+                                maxCapacity: g.maxCapacity,
+                                homeroomTeacherId: g.homeroomTeacherId ?? '',
+                                isActive: g.isActive,
+                              };
+                              const canDel = g.canDelete !== false;
+                              return (
+                                <tr key={g.id} className="hover:bg-slate-50/80">
+                                  <td className="px-3 py-2">
+                                    {canDel ? (
+                                      <input
+                                        type="checkbox"
+                                        checked={selectedEmptyGroupIds.includes(g.id)}
+                                        onChange={(e) =>
+                                          setSelectedEmptyGroupIds((prev) =>
+                                            e.target.checked
+                                              ? [...prev, g.id]
+                                              : prev.filter((id) => id !== g.id),
+                                          )
+                                        }
+                                      />
+                                    ) : (
+                                      <span
+                                        title={`Protegido: ${g.totalEnrollmentsCount ?? g.enrolledCount} estudiante(s) registrados`}
+                                        className="inline-flex text-slate-400"
+                                      >
+                                        <Lock className="h-3.5 w-3.5" />
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2">
+                                    <p className="font-semibold text-slate-900">
+                                      {g.name}{' '}
+                                      <span className="font-mono text-slate-500">({g.code})</span>
+                                    </p>
+                                    <p className="text-[11px] text-slate-500">{g.gradeLevel.name}</p>
+                                  </td>
+                                  <td className="px-3 py-2">
+                                    <p className="text-slate-800">{g.campus.name}</p>
+                                    <p className="text-[11px] text-slate-500">{g.shift.name}</p>
+                                  </td>
+                                  <td className="px-3 py-2 whitespace-nowrap">
+                                    <span className="font-semibold text-blue-800">
+                                      {g.enrolledCount} mat.
+                                    </span>
+                                    {(g.inscribedCount ?? 0) > 0 && (
+                                      <span className="ml-1.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                        +{g.inscribedCount} ins.
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2">
+                                    <input
+                                      type="number"
+                                      min={Math.max(1, g.enrolledCount)}
+                                      max={200}
+                                      value={draft.maxCapacity}
+                                      onChange={(e) =>
+                                        setBulkEdits((prev) => ({
+                                          ...prev,
+                                          [g.id]: {
+                                            ...draft,
+                                            maxCapacity: Number(e.target.value),
+                                          },
+                                        }))
+                                      }
+                                      className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-900"
+                                    />
+                                  </td>
+                                  <td className="px-3 py-2">
+                                    <select
+                                      value={draft.homeroomTeacherId}
+                                      onChange={(e) =>
+                                        setBulkEdits((prev) => ({
+                                          ...prev,
+                                          [g.id]: {
+                                            ...draft,
+                                            homeroomTeacherId: e.target.value,
+                                          },
+                                        }))
+                                      }
+                                      className="w-52 rounded-lg border border-slate-300 px-2 py-1 text-xs text-slate-900"
+                                    >
+                                      <option value="">— Sin asignar —</option>
+                                      {teachers
+                                        .filter((t) => t.isActive)
+                                        .map((t) => (
+                                          <option key={t.id} value={t.id}>
+                                            {t.user.firstName} {t.user.lastName}
+                                          </option>
+                                        ))}
+                                    </select>
+                                  </td>
+                                  <td className="px-3 py-2 text-center">
+                                    <input
+                                      type="checkbox"
+                                      checked={draft.isActive}
+                                      onChange={(e) =>
+                                        setBulkEdits((prev) => ({
+                                          ...prev,
+                                          [g.id]: {
+                                            ...draft,
+                                            isActive: e.target.checked,
+                                          },
+                                        }))
+                                      }
+                                    />
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ) : (
+                    <DataTable
+                      title="Grupos Académicos y Control de Cupos"
+                      exportFilename="grupos_academicos"
+                      schoolName={schoolName}
+                      data={filteredGroups}
+                      getRowKey={(g) => g.id}
+                      searchPlaceholder="Buscar por grupo, código, grado, sede o director..."
+                      emptyMessage="No hay grupos registrados para el filtro actual."
+                      columns={[
+                        {
+                          key: 'group',
+                          header: 'Grupo / Año',
+                          render: (g) => (
                             <div>
-                              <p className="font-medium text-slate-900">
-                                {g.homeroomTeacher.user.firstName} {g.homeroomTeacher.user.lastName}
+                              <p className="font-semibold text-slate-900">
+                                {g.name} <span className="font-mono text-slate-500">({g.code})</span>
                               </p>
-                              <p className="font-mono text-[11px] text-slate-500">
-                                {g.homeroomTeacher.user.email}
+                              <p className="text-[11px] text-slate-500">
+                                {g.academicYear.yearCode} · {g.gradeLevel.name}
                               </p>
                             </div>
-                          ) : (
-                            <span className="text-slate-400">Sin asignar</span>
                           ),
-                        exportValue: (g) =>
-                          g.homeroomTeacher
-                            ? `${g.homeroomTeacher.user.firstName} ${g.homeroomTeacher.user.lastName}`
-                            : 'Sin asignar',
-                      },
-                      {
-                        key: 'capacity',
-                        header: 'Cupos (FOR UPDATE)',
-                        render: (g) => (
-                          <div className="min-w-[140px]">
-                            <div className="flex items-center justify-between text-[11px] font-semibold">
-                              <span className={g.availableSeats === 0 ? 'text-red-700' : 'text-slate-800'}>
-                                {g.enrolledCount} / {g.maxCapacity}
-                              </span>
-                              <span className="text-slate-500">{g.availableSeats} disp.</span>
+                          exportValue: (g) =>
+                            `${g.name} (${g.code}) - ${g.gradeLevel.name} [${g.academicYear.yearCode}]`,
+                        },
+                        {
+                          key: 'campus',
+                          header: 'Sede y Jornada',
+                          render: (g) => (
+                            <div>
+                              <p className="font-medium text-slate-800">{g.campus.name}</p>
+                              <p className="text-[11px] text-slate-500">{g.shift.name}</p>
                             </div>
-                            <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                              <div
-                                className={`h-full rounded-full transition-all ${
-                                  g.occupancyPct >= 100
-                                    ? 'bg-red-600'
-                                    : g.occupancyPct >= 85
-                                      ? 'bg-amber-500'
-                                      : 'bg-emerald-600'
-                                }`}
-                                style={{ width: `${Math.min(100, g.occupancyPct)}%` }}
-                              />
+                          ),
+                          exportValue: (g) => `${g.campus.name} - ${g.shift.name}`,
+                        },
+                        {
+                          key: 'homeroom',
+                          header: 'Director de Grupo',
+                          render: (g) =>
+                            g.homeroomTeacher ? (
+                              <div>
+                                <p className="font-medium text-slate-900">
+                                  {g.homeroomTeacher.user.firstName} {g.homeroomTeacher.user.lastName}
+                                </p>
+                                <p className="font-mono text-[11px] text-slate-500">
+                                  {g.homeroomTeacher.user.email}
+                                </p>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">Sin asignar</span>
+                            ),
+                          exportValue: (g) =>
+                            g.homeroomTeacher
+                              ? `${g.homeroomTeacher.user.firstName} ${g.homeroomTeacher.user.lastName}`
+                              : 'Sin asignar',
+                        },
+                        {
+                          key: 'capacity',
+                          header: 'Matriculados / Cupo',
+                          render: (g) => (
+                            <div className="min-w-[155px]">
+                              <div className="flex items-center justify-between text-[11px] font-semibold">
+                                <span className={g.availableSeats === 0 ? 'text-red-700' : 'text-slate-800'}>
+                                  {g.enrolledCount} / {g.maxCapacity}
+                                </span>
+                                <span className="text-slate-500">{g.availableSeats} disp.</span>
+                              </div>
+                              {(g.inscribedCount ?? 0) > 0 && (
+                                <p className="text-[10px] font-medium text-indigo-700">
+                                  +{g.inscribedCount} inscrito(s) pendientes
+                                </p>
+                              )}
+                              <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                                <div
+                                  className={`h-full rounded-full transition-all ${
+                                    g.occupancyPct >= 100
+                                      ? 'bg-red-600'
+                                      : g.occupancyPct >= 85
+                                        ? 'bg-amber-500'
+                                        : 'bg-emerald-600'
+                                  }`}
+                                  style={{ width: `${Math.min(100, g.occupancyPct)}%` }}
+                                />
+                              </div>
                             </div>
-                          </div>
-                        ),
-                        exportValue: (g) => `${g.enrolledCount}/${g.maxCapacity} (${g.availableSeats} disponibles)`,
-                      },
-                      {
-                        key: 'actions',
-                        header: 'Acciones',
-                        excludeFromExport: true,
-                        render: (g) => (
-                          <div className="flex flex-wrap gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleRecalculateCapacity(g)}
-                              title="Recalcular cupos desde est_matriculas bajo FOR UPDATE"
-                              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
-                            >
-                              <RefreshCw className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openEditGroup(g)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                            >
-                              <Pencil className="h-3 w-3" />
-                              Editar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteGroup(g)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          </div>
-                        ),
-                      },
-                    ]}
-                  />
+                          ),
+                          exportValue: (g) =>
+                            `${g.enrolledCount}/${g.maxCapacity} (${g.availableSeats} disponibles, ${g.inscribedCount ?? 0} inscritos)`,
+                        },
+                        {
+                          key: 'actions',
+                          header: 'Acciones',
+                          excludeFromExport: true,
+                          render: (g) => (
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleRecalculateCapacity(g)}
+                                title="Recalcular cupos desde est_matriculas bajo FOR UPDATE"
+                                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100"
+                              >
+                                <RefreshCw className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditGroup(g)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                Editar
+                              </button>
+                              {g.canDelete === false ? (
+                                <span
+                                  title={`No eliminable: tiene ${g.totalEnrollmentsCount ?? g.enrolledCount} estudiante(s) registrados`}
+                                  className="inline-flex cursor-not-allowed items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-400"
+                                >
+                                  <Lock className="h-3 w-3" />
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteGroup(g)}
+                                  title="Eliminar grupo vacío (0 estudiantes)"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
+                          ),
+                        },
+                      ]}
+                    />
+                  )}
                 </div>
+              )}
+
+              {groupView === 'BULK_GENERATE' && (
+                <form onSubmit={submitBulkGenerate} className="space-y-5">
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4 text-xs text-blue-950">
+                    <p className="font-bold">Generador Masivo de Oferta por Año Lectivo</p>
+                    <p className="mt-1 text-blue-800">
+                      Selecciona las sedes, jornadas, grados y sufijos de grupo que operarán en el año.
+                      El sistema creará cada combinación que no exista y omitirá duplicados sin afectar
+                      estudiantes previos.
+                    </p>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <FormField label="Año Lectivo Destino" required>
+                      <select
+                        value={bulkGenForm.academicYearId}
+                        onChange={(e) =>
+                          setBulkGenForm({ ...bulkGenForm, academicYearId: e.target.value })
+                        }
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Selecciona año abierto...</option>
+                        {years
+                          .filter((y) => !y.isClosed)
+                          .map((y) => (
+                            <option key={y.id} value={y.id}>
+                              {y.yearCode} — {y.name} {y.isCurrent ? '(Vigente)' : ''}
+                            </option>
+                          ))}
+                      </select>
+                    </FormField>
+
+                    <FormField
+                      label="Códigos de Grupo (separados por coma)"
+                      required
+                      hint="Ejemplo: A, B o 01, 02, 03"
+                    >
+                      <input
+                        value={bulkGenForm.groupCodesText}
+                        onChange={(e) =>
+                          setBulkGenForm({ ...bulkGenForm, groupCodesText: e.target.value.toUpperCase() })
+                        }
+                        placeholder="A, B"
+                        className={fieldInputClass(false)}
+                      />
+                    </FormField>
+
+                    <FormField label="Cupo Máximo Inicial por Grupo" required>
+                      <input
+                        type="number"
+                        min={1}
+                        max={200}
+                        value={bulkGenForm.maxCapacity}
+                        onChange={(e) =>
+                          setBulkGenForm({ ...bulkGenForm, maxCapacity: Number(e.target.value) })
+                        }
+                        className={fieldInputClass(false)}
+                      />
+                    </FormField>
+                  </div>
+
+                  <div className="grid gap-4 lg:grid-cols-3">
+                    {/* Multi-select Sedes */}
+                    <div className="rounded-xl border border-slate-200 p-3.5">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-xs font-bold text-slate-900">
+                          Sedes ({bulkGenForm.campusIds.length}/{campuses.filter((c) => c.isActive).length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const activeIds = campuses.filter((c) => c.isActive).map((c) => c.id);
+                            setBulkGenForm({
+                              ...bulkGenForm,
+                              campusIds:
+                                bulkGenForm.campusIds.length === activeIds.length ? [] : activeIds,
+                            });
+                          }}
+                          className="text-[11px] font-semibold text-blue-700 hover:underline"
+                        >
+                          {bulkGenForm.campusIds.length === campuses.filter((c) => c.isActive).length
+                            ? 'Ninguna'
+                            : 'Todas'}
+                        </button>
+                      </div>
+                      <div className="max-h-52 space-y-1.5 overflow-y-auto text-xs">
+                        {campuses
+                          .filter((c) => c.isActive)
+                          .map((c) => (
+                            <label key={c.id} className="flex items-center gap-2 rounded p-1 hover:bg-slate-50">
+                              <input
+                                type="checkbox"
+                                checked={bulkGenForm.campusIds.includes(c.id)}
+                                onChange={(e) =>
+                                  setBulkGenForm((prev) => ({
+                                    ...prev,
+                                    campusIds: e.target.checked
+                                      ? [...prev.campusIds, c.id]
+                                      : prev.campusIds.filter((id) => id !== c.id),
+                                  }))
+                                }
+                              />
+                              <span className="truncate font-medium text-slate-800">
+                                {c.name} <span className="text-slate-400">({c.code})</span>
+                              </span>
+                            </label>
+                          ))}
+                      </div>
+                    </div>
+
+                    {/* Multi-select Jornadas */}
+                    <div className="rounded-xl border border-slate-200 p-3.5">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-xs font-bold text-slate-900">
+                          Jornadas ({bulkGenForm.shiftIds.length}/{shifts.filter((s) => s.isActive).length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const activeIds = shifts.filter((s) => s.isActive).map((s) => s.id);
+                            setBulkGenForm({
+                              ...bulkGenForm,
+                              shiftIds:
+                                bulkGenForm.shiftIds.length === activeIds.length ? [] : activeIds,
+                            });
+                          }}
+                          className="text-[11px] font-semibold text-blue-700 hover:underline"
+                        >
+                          {bulkGenForm.shiftIds.length === shifts.filter((s) => s.isActive).length
+                            ? 'Ninguna'
+                            : 'Todas'}
+                        </button>
+                      </div>
+                      <div className="max-h-52 space-y-1.5 overflow-y-auto text-xs">
+                        {shifts
+                          .filter((s) => s.isActive)
+                          .map((s) => (
+                            <label key={s.id} className="flex items-center gap-2 rounded p-1 hover:bg-slate-50">
+                              <input
+                                type="checkbox"
+                                checked={bulkGenForm.shiftIds.includes(s.id)}
+                                onChange={(e) =>
+                                  setBulkGenForm((prev) => ({
+                                    ...prev,
+                                    shiftIds: e.target.checked
+                                      ? [...prev.shiftIds, s.id]
+                                      : prev.shiftIds.filter((id) => id !== s.id),
+                                  }))
+                                }
+                              />
+                              <span className="truncate font-medium text-slate-800">
+                                {s.name} <span className="text-slate-400">({s.code})</span>
+                              </span>
+                            </label>
+                          ))}
+                      </div>
+                    </div>
+
+                    {/* Multi-select Grados */}
+                    <div className="rounded-xl border border-slate-200 p-3.5">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-xs font-bold text-slate-900">
+                          Grados ({bulkGenForm.gradeLevelIds.length}/{grades.filter((g) => g.isActive).length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const activeIds = grades.filter((g) => g.isActive).map((g) => g.id);
+                            setBulkGenForm({
+                              ...bulkGenForm,
+                              gradeLevelIds:
+                                bulkGenForm.gradeLevelIds.length === activeIds.length ? [] : activeIds,
+                            });
+                          }}
+                          className="text-[11px] font-semibold text-blue-700 hover:underline"
+                        >
+                          {bulkGenForm.gradeLevelIds.length === grades.filter((g) => g.isActive).length
+                            ? 'Ninguno'
+                            : 'Todos'}
+                        </button>
+                      </div>
+                      <div className="max-h-52 space-y-1.5 overflow-y-auto text-xs">
+                        {grades
+                          .filter((g) => g.isActive)
+                          .map((g) => (
+                            <label key={g.id} className="flex items-center gap-2 rounded p-1 hover:bg-slate-50">
+                              <input
+                                type="checkbox"
+                                checked={bulkGenForm.gradeLevelIds.includes(g.id)}
+                                onChange={(e) =>
+                                  setBulkGenForm((prev) => ({
+                                    ...prev,
+                                    gradeLevelIds: e.target.checked
+                                      ? [...prev.gradeLevelIds, g.id]
+                                      : prev.gradeLevelIds.filter((id) => id !== g.id),
+                                  }))
+                                }
+                              />
+                              <span className="truncate font-medium text-slate-800">
+                                {g.name} <span className="text-slate-400">({g.code})</span>
+                              </span>
+                            </label>
+                          ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
+                    <div>
+                      <p className="font-bold text-slate-900">
+                        Combinaciones a evaluar: {estimatedBulkCombinations} grupo(s)
+                      </p>
+                      <p className="text-slate-600">
+                        {bulkGenForm.campusIds.length} sede(s) × {bulkGenForm.shiftIds.length} jornada(s) ×{' '}
+                        {bulkGenForm.gradeLevelIds.length} grado(s) × {parsedBulkCodes.length} código(s)
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setGroupView('LIST')}
+                        className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={saving || estimatedBulkCombinations === 0}
+                        className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm disabled:opacity-50"
+                        style={{ backgroundColor: 'var(--brand-primary)' }}
+                      >
+                        <Grid2x2Plus className="h-4 w-4" />
+                        {saving ? 'Generando...' : 'Generar Oferta Masiva'}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
+
+              {groupView === 'CLONE' && (
+                <form onSubmit={submitCloneYear} className="space-y-5">
+                  <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 text-xs text-indigo-950">
+                    <p className="font-bold">Clonar Oferta de Grupos desde Otro Año Lectivo</p>
+                    <p className="mt-1 text-indigo-800">
+                      Replica automáticamente Sedes, Jornadas, Grados, Códigos y Cupos máximos de un año
+                      anterior hacia el nuevo año lectivo (con 0 estudiantes matriculados inicialmente).
+                    </p>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <FormField label="Año Lectivo Origen" required>
+                      <select
+                        value={cloneForm.sourceAcademicYearId}
+                        onChange={(e) =>
+                          setCloneForm({ ...cloneForm, sourceAcademicYearId: e.target.value })
+                        }
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Selecciona año origen...</option>
+                        {years.map((y) => (
+                          <option key={y.id} value={y.id}>
+                            {y.yearCode} — {y.name} ({y._count?.groups ?? 0} grupos)
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+
+                    <FormField label="Año Lectivo Destino" required>
+                      <select
+                        value={cloneForm.targetAcademicYearId}
+                        onChange={(e) =>
+                          setCloneForm({ ...cloneForm, targetAcademicYearId: e.target.value })
+                        }
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Selecciona año destino...</option>
+                        {years
+                          .filter((y) => !y.isClosed)
+                          .map((y) => (
+                            <option key={y.id} value={y.id}>
+                              {y.yearCode} — {y.name} ({y._count?.groups ?? 0} grupos)
+                            </option>
+                          ))}
+                      </select>
+                    </FormField>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 p-3.5">
+                    <p className="mb-2 text-xs font-bold text-slate-900">
+                      Filtrar sedes a clonar (opcional — vacío clona todas las sedes)
+                    </p>
+                    <div className="flex flex-wrap gap-3 text-xs">
+                      {campuses.map((c) => (
+                        <label
+                          key={c.id}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={cloneForm.campusIds.includes(c.id)}
+                            onChange={(e) =>
+                              setCloneForm((prev) => ({
+                                ...prev,
+                                campusIds: e.target.checked
+                                  ? [...prev.campusIds, c.id]
+                                  : prev.campusIds.filter((id) => id !== c.id),
+                              }))
+                            }
+                          />
+                          <span>{c.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={cloneForm.copyHomeroomTeachers}
+                      onChange={(e) =>
+                        setCloneForm({ ...cloneForm, copyHomeroomTeachers: e.target.checked })
+                      }
+                      className="mt-0.5 h-4 w-4"
+                    />
+                    <span>
+                      <strong className="block text-slate-900">
+                        Copiar directores de grupo asignados
+                      </strong>
+                      <span className="mt-0.5 block text-slate-600">
+                        Mantiene el mismo docente director en los grupos clonados (si continúa activo).
+                      </span>
+                    </span>
+                  </label>
+
+                  <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => setGroupView('LIST')}
+                      className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      <Copy className="h-4 w-4" />
+                      {saving ? 'Clonando...' : 'Clonar Oferta de Grupos'}
+                    </button>
+                  </div>
+                </form>
               )}
 
               {groupView === 'FORM' && (

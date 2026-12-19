@@ -1,8 +1,8 @@
 # SESSION HANDOFF — CINCO D (5D)
 
-> **Última actualización:** 2026-12-16  
+> **Última actualización:** 2026-12-19  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git:** `main` sincronizada con `origin/main` tras el cierre de **Fases 1–5 + Consola SuperAdmin SaaS** (futuros `git push` solo se ejecutan cuando el usuario lo indique explícitamente).
+> **Estado Git:** Commits locales en `main` con **Fases 1–5 + Consola SuperAdmin SaaS + Módulo `admissions`, Oferta Masiva por Año, Acudiente Principal Único, Registro Público Reconciliable y Visor Preliminar Ficha de Matrícula** (futuros `git push` solo con autorización explícita del usuario).
 
 ---
 
@@ -68,6 +68,17 @@
 - `scripts/migrate-all-tenants.ts --version=phase5-rbac-sync`: `SUCCESS (1/1)` sobre `db_cincod_demo`.
 - Suite E2E real contra MariaDB 11 (`db_cincod` + `db_cincod_demo`) ejecutada y aprobada (**9/9**):
   - Auth OTP `SCHOOL_ADMIN` y `TEACHER`, validación anti-solapamiento `409` y tope 100% componentes `400`, generación automática de periodos, `ABAC-01` (`403 FORBIDDEN_TEACHER_LOAD` en notas y asistencia diaria), `ABAC-02` (`423 PERIOD_ENTRY_WINDOW_CLOSED` en `UPCOMING` y ventana vencida), motor ponderado 5D + nivelación de periodo + logros, cierre de periodo + `ABAC-03` (`423 GRADE_PERIOD_CLOSED` para docente y motivo corto, `200 OK` auditado en `aud_eventos` con motivo ≥ 15 chars), consolidado anual con promoción por áreas + nivelación fin de año, asistencia con sincronización `absencesCount`, alerta SIMPADE, excusas y `ABAC-08` (`403 MODULE_DISABLED`).
+
+---
+
+## 2.5 Actualización Transversal: Inscripciones (`admissions`), Matrícula Directa, Oferta Masiva y Visor Ficha PDF
+
+- **Módulo `admissions` gobernado por SuperAdmin (`ABAC-08`):** `AdmissionsController` (`/api/admissions/inscriptions`) protegido con `@RequireModule('admissions')`. Matrículas, Estudiantes y Acudientes son core: los colegios sin `admissions` matriculan directamente sin inscripción previa y el menú **Inscripciones** se oculta automáticamente.
+- **Oferta Masiva por Año Lectivo (`Año → Sede → Jornada → Grado → Grupo`):** `POST /api/academic/groups/bulk-generate`, `POST /api/academic/groups/clone-year`, `PATCH /api/academic/groups/bulk-update` (`FOR UPDATE`), `POST /api/academic/groups/bulk-delete` y `GET /api/academic/offer-stats`. Eliminación permitida solo con 0 estudiantes registrados (`409` y candado en UI en caso contrario).
+- **Regla estricta de único acudiente principal + actualización rápida de contacto/residencia:** primer acudiente auto-principal, `PATCH /api/students/:id/guardians/:guardianId/primary`, rechazo al desmarcar único principal (`400`), auto-promoción al desvincular principal y `updateContact` inline al vincular/reconciliar.
+- **Flujos paso a paso en `/admin`:** Asistente de 3 pasos para **Inscripciones** (`INSCRITO`, sin descontar cupo final) y asistente de 3 pasos para **Matrículas** (directa o formalización `INSCRITO → MATRICULADO` bajo `FOR UPDATE`, alerta no bloqueante si falta acudiente principal + filtro `Solo sin acudiente`), con botón **"Imprimir Ficha de Matrícula (PDF)"** y visor preliminar modal listo para conectar al motor PDF de la Fase 6.
+- **Registro Público (`/registro`) y Reconciliación Ley 1581:** `GET /api/public/offer` (solo oferta estructural no sensible), captura de datos básicos según perfil (`ASPIRANT`/`STUDENT` con acudiente opcional o `GUARDIAN` con estudiante a cargo) y vista previa de reconciliación con diff de dirección/teléfono/correo en `/admin` antes de aprobar sin duplicados.
+- **Verificación:** `pnpm -r run typecheck` (0 errores), `nest build` (0 errores), suite E2E real 9/9 aprobada contra MariaDB 11 (`db_cincod` + `db_cincod_demo`) y smoke check HTTP 200 en `/registro` y `/admin`.
 
 ---
 

@@ -100,23 +100,26 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | `GET` / `PATCH` | `/api/admin/landing/modules` | Activa, ordena (`sort_order`) y edita configuración de las secciones de la página inicial |
 | `CRUD` | `/api/admin/landing/posts`, `memories`, `documents`, `pqrs` | Gestión de contenidos públicos y respuesta de PQRS |
 | `GET` / `POST` / `PATCH` | `/api/admin/users` | Creación y gestión de usuarios internos y roles RBAC |
-| `GET` / `POST` | `/api/admin/registrations` | Bandeja de solicitudes pendientes (`approve` / `reject`) en modo `MANUAL_REVIEW` |
+| `GET` / `POST` | `/api/admin/registrations` (`/:id/approve`, `/:id/reject`) | Bandeja de solicitudes pendientes con vista previa de reconciliación (estudiante/acudiente existente y diff de contacto/residencia Ley 1581) y aprobación transaccional |
 | `GET` | `/api/admin/audit` | Consulta de `aud_eventos` y `aud_datos_sensibles` |
 
 ---
 
-## 6. Estructura Académica y Matrículas (`/api/academic`, `/api/students`, `/api/guardians`, `/api/enrollments`)
+## 6. Estructura Académica, Oferta Masiva, Inscripciones y Matrículas (`/api/academic`, `/api/admissions`, `/api/students`, `/api/guardians`, `/api/enrollments`)
 
 | Método | Ruta | Descripción |
 | --- | --- | --- |
-| `GET` | `/api/academic/summary`, `/api/academic/campuses` | Resumen académico de ocupación y sedes activas filtradas por alcance ABAC-04 |
+| `GET` | `/api/public/offer` | Oferta académica pública no sensible (Años abiertos, Sedes, Jornadas, Grados y combinaciones con grupos activos; cero cupos ni datos personales) |
+| `GET` | `/api/academic/summary`, `/api/academic/campuses`, `/api/academic/offer-stats` | Resumen académico, sedes ABAC-04 e indicadores consolidados de matriculados/inscritos/cupos por grado y por grupo |
 | `CRUD` | `/api/academic/years` (`POST /:id/set-current`), `shifts`, `grades` | Años lectivos con vigencia atómica, jornadas y grados/CLEI compatibles SIMAT |
-| `CRUD` | `/api/academic/groups` (`POST /:id/recalculate-capacity`) | Grupos académicos con validación de cupo máximo bajo `SELECT ... FOR UPDATE` |
+| `CRUD` | `/api/academic/groups` (`POST /:id/recalculate-capacity`) | Grupos académicos con control de cupo bajo `SELECT ... FOR UPDATE`; eliminación permitida solo con 0 estudiantes registrados (`409` en caso contrario) |
+| `POST` / `PATCH` | `/api/academic/groups/bulk-generate`, `clone-year`, `bulk-update`, `bulk-delete` | Generación matricial masiva (`Año × Sedes × Jornadas × Grados × Códigos`), clonación desde otro año, edición en lote de cupos (`FOR UPDATE`) y directores, y borrado masivo seguro de grupos vacíos |
+| `GET` / `POST` / `DELETE` | `/api/admissions/inscriptions` (`/:id`) | Módulo `admissions` (`ABAC-08` `@RequireModule('admissions')`): inscripciones internas en 3 pasos (estado `INSCRITO`, sin descontar cupo final) y anulación |
 | `CRUD` | `/api/academic/areas`, `subjects`, `curriculum-plans` (`POST /clone`) | Áreas fundamentales, asignaturas y malla curricular clonable entre años |
 | `CRUD` | `/api/academic/teachers`, `teacher-candidates`, `teacher-assignments` | Planta docente (`aca_docentes`) y carga académica (`aca_carga_docente`) con alertas SSE |
 | `GET` | `/api/academic/my-load` | Carga académica y direcciones de grupo del docente autenticado (`ABAC-01`) |
-| `CRUD` | `/api/students` (`POST/DELETE /:id/guardians`), `/api/guardians` | Ficha integral SIMAT/Decreto 1421 con completitud adaptativa y acudientes |
-| `GET` / `POST` / `PATCH` | `/api/enrollments` | Matrícula escolar validando cupo con `SELECT ... FOR UPDATE` sobre `aca_grupos.enrolled_count` |
+| `CRUD` | `/api/students` (`GET /lookup`, `POST/DELETE /:id/guardians`, `PATCH /:id/guardians/:guardianId/primary`), `/api/guardians` | Ficha integral SIMAT/Decreto 1421, búsqueda por documento, actualización inline de contacto/residencia y regla estricta de único acudiente principal (con auto-promoción al desvincular) |
+| `GET` / `POST` / `PATCH` | `/api/enrollments` (`POST /:id/formalize`) | Matrícula directa (sin requerir inscripción previa) o formalización `INSCRITO → MATRICULADO` con `SELECT ... FOR UPDATE`, filtro `missingGuardian=true` y alerta no bloqueante si falta acudiente principal |
 | `PATCH` | `/api/enrollments/:id/transfer` | Traslado atómico entre grupos del mismo año con doble `SELECT ... FOR UPDATE` ordenado (sin deadlocks) |
 | `PATCH` | `/api/enrollments/:id/withdraw` | Retiro oficial (`RETIRADO`) tipificado con `est_causas_retiro_simpade` y liberación atómica de cupo |
 | `PUT` / `POST` | `/api/enrollments/:id/simpade`, `/api/enrollments/:id/simpade/sensitive` | Perfil SIMPADE con cálculo automático de riesgo y cifrado/descifrado AES-256-GCM auditado (`aud_datos_sensibles`) |

@@ -78,18 +78,67 @@ export interface AcademicGroupItem {
   homeroomTeacherId: string | null;
   maxCapacity: number;
   enrolledCount: number;
+  inscribedCount?: number;
+  matriculatedCount?: number;
+  totalEnrollmentsCount?: number;
+  canDelete?: boolean;
   availableSeats: number;
   occupancyPct: number;
   isActive: boolean;
   academicYear: { id: string; yearCode: number; name: string; isCurrent?: boolean; isClosed?: boolean };
   campus: { id: string; code: string; name: string; isMain?: boolean };
   shift: { id: string; code: string; name: string };
-  gradeLevel: { id: string; code: string; name: string; educationLevel?: string; educationMode?: string };
+  gradeLevel: { id: string; code: string; name: string; educationLevel?: string; educationMode?: string; sortOrder?: number };
   homeroomTeacher?: {
     id: string;
     user: { id: string; email: string; firstName: string; lastName: string };
   } | null;
-  _count?: { teacherAssignments: number };
+  _count?: { teacherAssignments: number; enrollments?: number };
+}
+
+export interface OfferGradeStat {
+  gradeLevelId: string;
+  gradeCode: string;
+  gradeName: string;
+  sortOrder: number;
+  groupsCount: number;
+  maxCapacity: number;
+  enrolledCount: number;
+  inscribedCount: number;
+  availableSeats: number;
+  occupancyPct: number;
+}
+
+export interface OfferGroupStat {
+  id: string;
+  code: string;
+  name: string;
+  academicYearId: string;
+  campusId: string;
+  campusName: string;
+  shiftId: string;
+  shiftName: string;
+  gradeLevelId: string;
+  gradeName: string;
+  maxCapacity: number;
+  enrolledCount: number;
+  inscribedCount: number;
+  availableSeats: number;
+  occupancyPct: number;
+  homeroomTeacherName: string | null;
+}
+
+export interface OfferStatsData {
+  totals: {
+    groupsCount: number;
+    maxCapacity: number;
+    enrolledCount: number;
+    inscribedCount: number;
+    availableSeats: number;
+    occupancyPct: number;
+  };
+  byGrade: OfferGradeStat[];
+  byGroup: OfferGroupStat[];
 }
 
 export interface AreaItem {
@@ -279,6 +328,19 @@ export interface SimpadeProfileSummary {
   updatedAt?: string;
 }
 
+export interface PrimaryGuardianSummary {
+  id: string;
+  documentType: string | null;
+  documentNumber: string | null;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  relationship: string;
+}
+
 export interface EnrollmentItem {
   id: string;
   enrollmentCode: string;
@@ -296,6 +358,10 @@ export interface EnrollmentItem {
   receivesPae: boolean;
   usesSchoolTransport: boolean;
   previousInstitution: string | null;
+  guardiansCount?: number;
+  hasPrimaryGuardian?: boolean;
+  missingGuardianWarning?: boolean;
+  primaryGuardian?: PrimaryGuardianSummary | null;
   student: StudentItem;
   academicYear: { id: string; yearCode: number; name: string; isCurrent: boolean; isClosed: boolean };
   academicGroup: {
@@ -310,6 +376,101 @@ export interface EnrollmentItem {
   };
   withdrawalCause?: WithdrawalCauseItem | null;
   simpadeProfile?: SimpadeProfileSummary | null;
+}
+
+export interface PublicOfferData {
+  available: boolean;
+  admissionsEnabled: boolean;
+  academicYears: Array<{ id: string; yearCode: number; name: string; isCurrent: boolean }>;
+  campuses: Array<{
+    id: string;
+    code: string;
+    name: string;
+    isMain: boolean;
+    address: string | null;
+    cityName: string | null;
+  }>;
+  shifts: Array<{
+    id: string;
+    code: string;
+    name: string;
+    startsTime: string | null;
+    endsTime: string | null;
+  }>;
+  grades: Array<{
+    id: string;
+    code: string;
+    name: string;
+    educationLevel: string;
+    sortOrder: number;
+  }>;
+  offerCombinations: Array<{
+    academicYearId: string;
+    campusId: string;
+    shiftId: string;
+    gradeLevelId: string;
+  }>;
+}
+
+export interface RegistrationReconciliationData {
+  admissionsEnabled: boolean;
+  studentCandidate: {
+    documentType: string;
+    documentNumber: string;
+    firstName: string;
+    middleName: string | null;
+    lastName: string;
+    secondLastName: string | null;
+    birthDate: string | null;
+    biologicalSex: string;
+    residenceAddress: string | null;
+    residenceZone: string | null;
+  } | null;
+  guardianCandidate: {
+    documentType: string;
+    documentNumber: string;
+    firstName: string;
+    lastName: string;
+    phone: string | null;
+    email: string | null;
+    address: string | null;
+    relationship: string;
+    isPrimaryGuardian: boolean;
+  } | null;
+  existingStudent: {
+    id: string;
+    studentCode: string;
+    fullName: string;
+    documentType: string;
+    documentNumber: string;
+    guardiansCount: number;
+  } | null;
+  existingGuardian: {
+    id: string;
+    fullName: string;
+    documentType: string;
+    documentNumber: string;
+    currentContact: { address: string | null; phone: string | null; email: string | null };
+    submittedContact: { address: string | null; phone: string | null; email: string | null };
+    hasContactChanges: boolean;
+  } | null;
+  desiredOffer: {
+    academicYearId: string | null;
+    academicYearName: string | null;
+    campusId: string | null;
+    campusName: string | null;
+    shiftId: string | null;
+    shiftName: string | null;
+    gradeLevelId: string | null;
+    gradeLevelName: string | null;
+  };
+  matchingGroups: Array<{
+    id: string;
+    code: string;
+    name: string;
+    maxCapacity: number;
+    enrolledCount: number;
+  }>;
 }
 
 export interface AcademicSummaryData {

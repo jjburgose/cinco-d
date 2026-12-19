@@ -72,6 +72,11 @@ import {
   EnrollmentsManager,
   type EnrollmentsTabKey,
 } from '@/components/admin/academic/enrollments-manager';
+import { InscriptionsManager } from '@/components/admin/academic/inscriptions-manager';
+import type {
+  EnrollmentItem,
+  RegistrationReconciliationData,
+} from '@/components/admin/academic/types';
 import { AttendanceManager } from '@/components/grading/attendance-manager';
 import { GradebookManager } from '@/components/grading/gradebook-manager';
 import { GradingPeriodsManager } from '@/components/grading/grading-periods-manager';
@@ -193,9 +198,13 @@ interface RegistrationItem {
   email: string;
   firstName: string;
   lastName: string;
+  phone?: string | null;
+  documentType?: string | null;
+  documentNumber?: string | null;
   requestedRoleCode: string;
   status: string;
   createdAt: string;
+  reconciliation?: RegistrationReconciliationData;
 }
 
 interface PostItem {
@@ -245,6 +254,7 @@ type AdminSection =
   | 'ACADEMIC_SHIFTS'
   | 'ACADEMIC_GRADES'
   | 'ACADEMIC_GROUPS'
+  | 'ENROLLMENT_INSCRIPTIONS'
   | 'ENROLLMENT_STUDENTS'
   | 'ENROLLMENT_GUARDIANS'
   | 'ENROLLMENT_MATRICULAS'
@@ -308,6 +318,15 @@ export default function SchoolAdminDashboardPage() {
   const [pqrsList, setPqrsList] = useState<PqrsItem[]>([]);
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [registrations, setRegistrations] = useState<RegistrationItem[]>([]);
+  const [pendingFormalizeEnrollment, setPendingFormalizeEnrollment] =
+    useState<EnrollmentItem | null>(null);
+  const [reviewingRegistration, setReviewingRegistration] = useState<RegistrationItem | null>(null);
+  const [approvalOptions, setApprovalOptions] = useState({
+    updateExistingGuardianContact: true,
+    createInscription: true,
+    academicGroupId: '',
+  });
+  const [approvingRegistration, setApprovingRegistration] = useState(false);
 
   const [newUser, setNewUser] = useState({
     email: '',
@@ -426,6 +445,7 @@ export default function SchoolAdminDashboardPage() {
             'ACADEMIC_SHIFTS',
             'ACADEMIC_GRADES',
             'ACADEMIC_GROUPS',
+            'ENROLLMENT_INSCRIPTIONS',
             'ENROLLMENT_STUDENTS',
             'ENROLLMENT_GUARDIANS',
             'ENROLLMENT_MATRICULAS',
@@ -973,21 +993,65 @@ export default function SchoolAdminDashboardPage() {
     }
   }
 
-  async function handleRegistrationAction(id: string, action: 'approve' | 'reject') {
+  function openRegistrationReview(reg: RegistrationItem) {
+    setReviewingRegistration(reg);
+    setApprovalOptions({
+      updateExistingGuardianContact: true,
+      createInscription: Boolean(reg.reconciliation?.admissionsEnabled),
+      academicGroupId: reg.reconciliation?.matchingGroups?.[0]?.id ?? '',
+    });
+  }
+
+  async function handleRegistrationAction(
+    id: string,
+    action: 'approve' | 'reject',
+    customOptions?: {
+      updateExistingGuardianContact?: boolean;
+      createInscription?: boolean;
+      academicGroupId?: string | null;
+    },
+  ) {
     if (!tenantToken) return;
+    setApprovingRegistration(true);
     try {
-      await apiFetch(`/api/admin/registrations/${id}/${action}`, {
+      const res = await apiFetch<{
+        status: string;
+        reconciliation?: {
+          studentCreated?: boolean;
+          guardianCreated?: boolean;
+          guardianContactUpdated?: boolean;
+          enrollmentCode?: string | null;
+        };
+      }>(`/api/admin/registrations/${id}/${action}`, {
         method: 'POST',
         token: tenantToken,
-        body: action === 'reject' ? { reason: 'Rechazada por administración' } : {},
+        body:
+          action === 'reject'
+            ? { reason: 'Rechazada por administración' }
+            : {
+                updateExistingGuardianContact:
+                  customOptions?.updateExistingGuardianContact ?? true,
+                createInscription: customOptions?.createInscription ?? true,
+                ...(customOptions?.academicGroupId
+                  ? { academicGroupId: customOptions.academicGroupId }
+                  : {}),
+              },
       });
       await loadAll(tenantToken);
-      toast.success(
-        action === 'approve' ? 'Solicitud aprobada' : 'Solicitud rechazada',
-        action === 'approve' ? 'La cuenta del usuario fue activada.' : 'El acceso fue denegado.',
-      );
+      setReviewingRegistration(null);
+      if (action === 'approve') {
+        const rec = res.reconciliation;
+        const notes: string[] = ['Cuenta activada'];
+        if (rec?.enrollmentCode) notes.push(`Inscripción ${rec.enrollmentCode} creada`);
+        if (rec?.guardianContactUpdated) notes.push('Contacto de acudiente actualizado');
+        toast.success('Solicitud aprobada y reconciliada', notes.join(' · '));
+      } else {
+        toast.success('Solicitud rechazada', 'El acceso fue denegado.');
+      }
     } catch (err) {
       toast.error('Error procesando solicitud', err instanceof Error ? err.message : '');
+    } finally {
+      setApprovingRegistration(false);
     }
   }
 
@@ -1010,6 +1074,9 @@ export default function SchoolAdminDashboardPage() {
   const openPqrsCount = pqrsList.filter((p) => p.status === 'OPEN').length;
   const activeUsers = users.filter((u) => u.status === 'ACTIVE');
   const mainCampus = campuses.find((c) => c.isMain) ?? campuses[0] ?? null;
+  const admissionsEnabled = Boolean(
+    modules.find((m) => m.moduleCode === 'admissions')?.isEnabled,
+  );
 
   const sidebarGroups: SidebarAccordionGroup[] = [
     {
@@ -1050,9 +1117,12 @@ export default function SchoolAdminDashboardPage() {
       icon: UserPlus,
       defaultOpen: true,
       items: [
+        ...(admissionsEnabled
+          ? [{ id: 'ENROLLMENT_INSCRIPTIONS', label: 'Inscripciones', icon: ClipboardCheck }]
+          : []),
+        { id: 'ENROLLMENT_MATRICULAS', label: 'Matrículas y Novedades', icon: FileCheck2 },
         { id: 'ENROLLMENT_STUDENTS', label: 'Estudiantes', icon: Contact },
         { id: 'ENROLLMENT_GUARDIANS', label: 'Acudientes', icon: Users },
-        { id: 'ENROLLMENT_MATRICULAS', label: 'Matrículas y Novedades', icon: FileCheck2 },
         { id: 'ENROLLMENT_CAUSES', label: 'Causales de Retiro', icon: AlertTriangle },
       ],
     },
@@ -3081,71 +3151,362 @@ export default function SchoolAdminDashboardPage() {
           )}
 
           {usersTab === 'REQUESTS' && (
-            <DataTable
-              title="Solicitudes de Registro Público"
-              exportFilename="solicitudes_registro"
-              schoolName={schoolConfig?.officialName}
-              data={registrations}
-              getRowKey={(r) => r.id}
-              defaultPageSize={10}
-              searchPlaceholder="Buscar por nombre, correo, rol o estado..."
-              emptyMessage="No hay solicitudes de registro público."
-              columns={[
-                {
-                  key: 'applicant',
-                  header: 'Solicitante',
-                  render: (r) => (
-                    <div>
-                      <p className="font-semibold text-slate-900">
-                        {r.firstName} {r.lastName}
-                      </p>
-                      <p className="font-mono text-slate-500">{r.email}</p>
-                    </div>
-                  ),
-                  exportValue: (r) => `${r.firstName} ${r.lastName} (${r.email})`,
-                },
-                {
-                  key: 'role',
-                  header: 'Perfil Solicitado',
-                  render: (r) => r.requestedRoleCode,
-                  exportValue: (r) => r.requestedRoleCode,
-                },
-                {
-                  key: 'status',
-                  header: 'Estado',
-                  render: (r) => <span className="font-semibold">{r.status}</span>,
-                  exportValue: (r) => r.status,
-                },
-                {
-                  key: 'actions',
-                  header: 'Acciones',
-                  excludeFromExport: true,
-                  render: (r) =>
-                    r.status === 'PENDING' ? (
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleRegistrationAction(r.id, 'approve')}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 font-semibold text-white hover:bg-emerald-500"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Aprobar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRegistrationAction(r.id, 'reject')}
-                          className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1 font-semibold text-white hover:bg-red-500"
-                        >
-                          <XCircle className="h-3.5 w-3.5" />
-                          Rechazar
-                        </button>
+            <div className="space-y-4">
+              <DataTable
+                title="Solicitudes de Registro Público (Reconciliación Ley 1581)"
+                exportFilename="solicitudes_registro"
+                schoolName={schoolConfig?.officialName}
+                data={registrations}
+                getRowKey={(r) => r.id}
+                defaultPageSize={10}
+                searchPlaceholder="Buscar por nombre, documento, correo, rol o estado..."
+                emptyMessage="No hay solicitudes de registro público."
+                columns={[
+                  {
+                    key: 'applicant',
+                    header: 'Solicitante / Documento',
+                    render: (r) => (
+                      <div>
+                        <p className="font-semibold text-slate-900">
+                          {r.firstName} {r.lastName}
+                        </p>
+                        <p className="font-mono text-[11px] text-slate-500">
+                          {r.email}
+                          {r.documentNumber ? ` · ${r.documentType || 'DOC'} ${r.documentNumber}` : ''}
+                        </p>
                       </div>
-                    ) : (
-                      <span className="text-slate-400">Procesada</span>
                     ),
-                },
-              ]}
-            />
+                    exportValue: (r) =>
+                      `${r.firstName} ${r.lastName} (${r.documentType || ''} ${r.documentNumber || ''} - ${r.email})`,
+                  },
+                  {
+                    key: 'role',
+                    header: 'Perfil / Oferta Solicitada',
+                    render: (r) => {
+                      const offer = r.reconciliation?.desiredOffer;
+                      return (
+                        <div>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-800">
+                            {r.requestedRoleCode}
+                          </span>
+                          {offer?.gradeLevelName && (
+                            <p className="mt-0.5 text-[11px] text-slate-500">
+                              {offer.gradeLevelName} · {offer.campusName || 'Sede'} ·{' '}
+                              {offer.shiftName || 'Jornada'}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    },
+                    exportValue: (r) => r.requestedRoleCode,
+                  },
+                  {
+                    key: 'reconciliation',
+                    header: 'Coincidencias / Reconciliación',
+                    render: (r) => {
+                      const rec = r.reconciliation;
+                      if (!rec) return <span className="text-slate-400">—</span>;
+                      return (
+                        <div className="flex flex-wrap gap-1">
+                          {rec.existingStudent && (
+                            <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-semibold text-blue-800">
+                              Estudiante existente
+                            </span>
+                          )}
+                          {rec.existingGuardian && (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                rec.existingGuardian.hasContactChanges
+                                  ? 'bg-amber-100 text-amber-900'
+                                  : 'bg-emerald-100 text-emerald-800'
+                              }`}
+                            >
+                              {rec.existingGuardian.hasContactChanges
+                                ? 'Acudiente existente (cambios contacto)'
+                                : 'Acudiente existente'}
+                            </span>
+                          )}
+                          {!rec.existingStudent && !rec.existingGuardian && (
+                            <span className="text-[11px] text-slate-500">Registro nuevo</span>
+                          )}
+                        </div>
+                      );
+                    },
+                    exportValue: (r) =>
+                      r.reconciliation?.existingGuardian
+                        ? 'Acudiente existente'
+                        : r.reconciliation?.existingStudent
+                          ? 'Estudiante existente'
+                          : 'Registro nuevo',
+                  },
+                  {
+                    key: 'status',
+                    header: 'Estado',
+                    render: (r) => <span className="font-semibold">{r.status}</span>,
+                    exportValue: (r) => r.status,
+                  },
+                  {
+                    key: 'actions',
+                    header: 'Acciones',
+                    excludeFromExport: true,
+                    render: (r) =>
+                      r.status === 'PENDING' ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openRegistrationReview(r)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-500"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Revisar y Aprobar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRegistrationAction(r.id, 'reject')}
+                            className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-500"
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                            Rechazar
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-slate-400">Procesada</span>
+                      ),
+                  },
+                ]}
+              />
+
+              {/* Modal de revisión y reconciliación previa a aprobación */}
+              {reviewingRegistration && (
+                <div
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+                  role="dialog"
+                  aria-modal="true"
+                >
+                  <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+                    <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                      <div>
+                        <h3 className="text-base font-bold text-slate-900">
+                          Revisión y Reconciliación de Solicitud
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          {reviewingRegistration.firstName} {reviewingRegistration.lastName} ·{' '}
+                          {reviewingRegistration.email} ({reviewingRegistration.requestedRoleCode})
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setReviewingRegistration(null)}
+                        className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <div className="mt-4 space-y-4 text-xs">
+                      {/* Datos de Estudiante */}
+                      {reviewingRegistration.reconciliation?.studentCandidate && (
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                          <div className="flex items-center justify-between">
+                            <p className="font-bold text-slate-900">Datos del Estudiante</p>
+                            {reviewingRegistration.reconciliation.existingStudent ? (
+                              <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-800">
+                                Ya existe ({reviewingRegistration.reconciliation.existingStudent.studentCode}) — se reutilizará
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                Se creará ficha básica nueva
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-slate-700">
+                            <strong>
+                              {reviewingRegistration.reconciliation.studentCandidate.firstName}{' '}
+                              {reviewingRegistration.reconciliation.studentCandidate.lastName}
+                            </strong>{' '}
+                            · {reviewingRegistration.reconciliation.studentCandidate.documentType}{' '}
+                            {reviewingRegistration.reconciliation.studentCandidate.documentNumber}
+                            {reviewingRegistration.reconciliation.studentCandidate.birthDate
+                              ? ` · Nac: ${reviewingRegistration.reconciliation.studentCandidate.birthDate}`
+                              : ''}
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Datos de Acudiente + Diff de residencia/contacto */}
+                      {reviewingRegistration.reconciliation?.guardianCandidate && (
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                          <div className="flex items-center justify-between">
+                            <p className="font-bold text-slate-900">Datos del Acudiente</p>
+                            {reviewingRegistration.reconciliation.existingGuardian ? (
+                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                Acudiente ya existe — sin duplicados
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                Nuevo acudiente
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-slate-700">
+                            <strong>
+                              {reviewingRegistration.reconciliation.guardianCandidate.firstName}{' '}
+                              {reviewingRegistration.reconciliation.guardianCandidate.lastName}
+                            </strong>{' '}
+                            · {reviewingRegistration.reconciliation.guardianCandidate.documentType}{' '}
+                            {reviewingRegistration.reconciliation.guardianCandidate.documentNumber} (
+                            {reviewingRegistration.reconciliation.guardianCandidate.relationship})
+                          </p>
+
+                          {reviewingRegistration.reconciliation.existingGuardian && (
+                            <div className="mt-2.5 space-y-2 rounded-lg border border-amber-200 bg-amber-50/70 p-2.5">
+                              <p className="font-semibold text-amber-950">
+                                Comparación de contacto y residencia:
+                              </p>
+                              <div className="grid gap-2 sm:grid-cols-2">
+                                <div>
+                                  <span className="block text-[10px] font-bold uppercase text-slate-500">
+                                    Actual en BD
+                                  </span>
+                                  <p>
+                                    Dir:{' '}
+                                    {reviewingRegistration.reconciliation.existingGuardian
+                                      .currentContact.address || '—'}
+                                  </p>
+                                  <p>
+                                    Tel:{' '}
+                                    {reviewingRegistration.reconciliation.existingGuardian
+                                      .currentContact.phone || '—'}
+                                  </p>
+                                  <p>
+                                    Email:{' '}
+                                    {reviewingRegistration.reconciliation.existingGuardian
+                                      .currentContact.email || '—'}
+                                  </p>
+                                </div>
+                                <div>
+                                  <span className="block text-[10px] font-bold uppercase text-amber-700">
+                                    Enviado en solicitud
+                                  </span>
+                                  <p>
+                                    Dir:{' '}
+                                    {reviewingRegistration.reconciliation.existingGuardian
+                                      .submittedContact.address || '—'}
+                                  </p>
+                                  <p>
+                                    Tel:{' '}
+                                    {reviewingRegistration.reconciliation.existingGuardian
+                                      .submittedContact.phone || '—'}
+                                  </p>
+                                  <p>
+                                    Email:{' '}
+                                    {reviewingRegistration.reconciliation.existingGuardian
+                                      .submittedContact.email || '—'}
+                                  </p>
+                                </div>
+                              </div>
+                              <label className="mt-1 inline-flex items-center gap-2 font-semibold text-amber-950">
+                                <input
+                                  type="checkbox"
+                                  checked={approvalOptions.updateExistingGuardianContact}
+                                  onChange={(e) =>
+                                    setApprovalOptions((p) => ({
+                                      ...p,
+                                      updateExistingGuardianContact: e.target.checked,
+                                    }))
+                                  }
+                                />
+                                Actualizar dirección, teléfono y correo del acudiente existente
+                              </label>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Oferta deseada e inscripción */}
+                      {reviewingRegistration.reconciliation?.admissionsEnabled &&
+                        reviewingRegistration.reconciliation?.studentCandidate && (
+                          <div className="space-y-2.5 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3.5">
+                            <label className="inline-flex items-center gap-2 font-bold text-indigo-950">
+                              <input
+                                type="checkbox"
+                                checked={approvalOptions.createInscription}
+                                onChange={(e) =>
+                                  setApprovalOptions((p) => ({
+                                    ...p,
+                                    createInscription: e.target.checked,
+                                  }))
+                                }
+                              />
+                              Crear inscripción (estado INSCRITO) al aprobar
+                            </label>
+                            {reviewingRegistration.reconciliation.desiredOffer.gradeLevelName && (
+                              <p className="text-indigo-900">
+                                Oferta solicitada:{' '}
+                                <strong>
+                                  {reviewingRegistration.reconciliation.desiredOffer.academicYearName}{' '}
+                                  · {reviewingRegistration.reconciliation.desiredOffer.campusName} ·{' '}
+                                  {reviewingRegistration.reconciliation.desiredOffer.shiftName} ·{' '}
+                                  {reviewingRegistration.reconciliation.desiredOffer.gradeLevelName}
+                                </strong>
+                              </p>
+                            )}
+                            {approvalOptions.createInscription &&
+                              reviewingRegistration.reconciliation.matchingGroups.length > 0 && (
+                                <FormField label="Grupo inicial para la inscripción">
+                                  <select
+                                    value={approvalOptions.academicGroupId}
+                                    onChange={(e) =>
+                                      setApprovalOptions((p) => ({
+                                        ...p,
+                                        academicGroupId: e.target.value,
+                                      }))
+                                    }
+                                    className={fieldInputClass(false)}
+                                  >
+                                    {reviewingRegistration.reconciliation.matchingGroups.map((g) => (
+                                      <option key={g.id} value={g.id}>
+                                        {g.name} ({g.code}) — {g.enrolledCount}/{g.maxCapacity} mat.
+                                      </option>
+                                    ))}
+                                  </select>
+                                </FormField>
+                              )}
+                          </div>
+                        )}
+                    </div>
+
+                    <div className="mt-5 flex justify-end gap-2 border-t border-slate-100 pt-4">
+                      <button
+                        type="button"
+                        onClick={() => setReviewingRegistration(null)}
+                        className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={approvingRegistration}
+                        onClick={() =>
+                          handleRegistrationAction(reviewingRegistration.id, 'approve', {
+                            updateExistingGuardianContact:
+                              approvalOptions.updateExistingGuardianContact,
+                            createInscription: approvalOptions.createInscription,
+                            academicGroupId: approvalOptions.academicGroupId || null,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        {approvingRegistration
+                          ? 'Aprobando...'
+                          : 'Confirmar Aprobación y Reconciliar'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -3171,13 +3532,29 @@ export default function SchoolAdminDashboardPage() {
         />
       )}
 
-      {/* INSCRIPCIÓN Y MATRÍCULA: ESTUDIANTES, ACUDIENTES, MATRÍCULAS Y CAUSALES SIMPADE (VISTA DIRECTA) */}
+      {/* INSCRIPCIÓN Y MATRÍCULA: INSCRIPCIONES (MÓDULO admissions), MATRÍCULAS, ESTUDIANTES, ACUDIENTES Y CAUSALES */}
+      {section === 'ENROLLMENT_INSCRIPTIONS' && admissionsEnabled && tenantToken && (
+        <InscriptionsManager
+          token={tenantToken}
+          schoolName={schoolConfig?.officialName}
+          campuses={campuses}
+          onFormalizeInscription={(ins) => {
+            setPendingFormalizeEnrollment(ins);
+            setSection('ENROLLMENT_MATRICULAS');
+          }}
+        />
+      )}
+
       {activeEnrollmentTab && tenantToken && (
         <EnrollmentsManager
           token={tenantToken}
           schoolName={schoolConfig?.officialName}
           initialTab={activeEnrollmentTab}
           singleView
+          initialFormalizeEnrollment={
+            activeEnrollmentTab === 'ENROLLMENTS' ? pendingFormalizeEnrollment : null
+          }
+          onClearFormalizeEnrollment={() => setPendingFormalizeEnrollment(null)}
         />
       )}
 

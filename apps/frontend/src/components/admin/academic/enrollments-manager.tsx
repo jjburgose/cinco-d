@@ -1,9 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   ArrowRightLeft,
+  BarChart3,
   Briefcase,
   CheckCircle2,
   Contact,
@@ -16,7 +19,9 @@ import {
   Lock,
   Pencil,
   Plus,
+  Printer,
   Save,
+  Search,
   ShieldAlert,
   Star,
   Trash2,
@@ -36,6 +41,14 @@ import {
 import { FormTabs } from '@/components/ui/form-tabs';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+import { EnrollmentSheetPreviewModal } from './enrollment-sheet-preview-modal';
+import {
+  EMPTY_INLINE_GUARDIAN_DRAFT,
+  InlineGuardianPicker,
+  toInlineGuardianPayload,
+  validateInlineGuardianDraft,
+  type InlineGuardianDraft,
+} from './inline-guardian-picker';
 import type {
   AcademicGroupItem,
   AcademicYearItem,
@@ -52,6 +65,8 @@ interface EnrollmentsManagerProps {
   schoolName?: string;
   initialTab?: EnrollmentsTabKey;
   singleView?: boolean;
+  initialFormalizeEnrollment?: EnrollmentItem | null;
+  onClearFormalizeEnrollment?: () => void;
 }
 
 const ENROLLMENTS_VIEW_META: Record<EnrollmentsTabKey, { title: string; subtitle: string }> = {
@@ -155,6 +170,8 @@ export function EnrollmentsManager({
   schoolName,
   initialTab = 'ENROLLMENTS',
   singleView = false,
+  initialFormalizeEnrollment = null,
+  onClearFormalizeEnrollment,
 }: EnrollmentsManagerProps) {
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<EnrollmentsTabKey>(initialTab);
@@ -175,11 +192,44 @@ export function EnrollmentsManager({
   const [guardianSubTab, setGuardianSubTab] = useState<'IDENTITY' | 'SIMPADE'>('IDENTITY');
   const [causeView, setCauseView] = useState<'LIST' | 'FORM'>('LIST');
 
-  // Filtros matrículas
+  // Filtros en cascada matrículas (Año → Sede → Jornada → Grado → Grupo + alertas)
   const [yearFilter, setYearFilter] = useState('');
+  const [campusFilter, setCampusFilter] = useState('');
+  const [shiftFilter, setShiftFilter] = useState('');
+  const [gradeFilter, setGradeFilter] = useState('');
   const [groupFilter, setGroupFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [riskFilter, setRiskFilter] = useState('');
+  const [onlyMissingGuardian, setOnlyMissingGuardian] = useState(false);
+  const [showGradeIndicators, setShowGradeIndicators] = useState(true);
+
+  // Visor preliminar PDF de Ficha de Matrícula (Fase 6 placeholder)
+  const [sheetPreviewEnrollment, setSheetPreviewEnrollment] = useState<EnrollmentItem | null>(null);
+  const [recentlyEnrolledId, setRecentlyEnrolledId] = useState<string | null>(null);
+
+  // Asistente 3 pasos para Matrícula Directa o Formalización de Inscrito (INSCRITO → MATRICULADO)
+  const [formalizingEnrollment, setFormalizingEnrollment] = useState<EnrollmentItem | null>(null);
+  const [enrollStep, setEnrollStep] = useState<1 | 2 | 3>(1);
+  const [wizardCampusId, setWizardCampusId] = useState('');
+  const [wizardShiftId, setWizardShiftId] = useState('');
+  const [wizardGradeId, setWizardGradeId] = useState('');
+  const [studentInputMode, setStudentInputMode] = useState<'EXISTING' | 'NEW'>('EXISTING');
+  const [inlineStudentForm, setInlineStudentForm] = useState({
+    documentType: 'TI' as (typeof DOC_TYPES)[number],
+    documentNumber: '',
+    firstName: '',
+    middleName: '',
+    lastName: '',
+    secondLastName: '',
+    birthDate: '',
+    biologicalSex: 'UNSPECIFIED' as 'M' | 'F' | 'INTERSEX' | 'UNSPECIFIED',
+    residenceAddress: '',
+    residenceZone: 'URBANA' as 'URBANA' | 'RURAL',
+  });
+  const [enrollGuardianDraft, setEnrollGuardianDraft] = useState<InlineGuardianDraft>(
+    EMPTY_INLINE_GUARDIAN_DRAFT,
+  );
+  const [showWizardSimpade, setShowWizardSimpade] = useState(false);
 
   // Form Matrícula (Crear / Editar)
   const [editingEnrollment, setEditingEnrollment] = useState<EnrollmentItem | null>(null);
@@ -239,12 +289,15 @@ export function EnrollmentsManager({
   const [studentForm, setStudentForm] = useState(EMPTY_STUDENT_FORM);
   const [studentErrors, setStudentErrors] = useState<FieldErrors>({});
 
-  // Vincular acudiente en ficha de estudiante
+  // Vincular acudiente en ficha de estudiante (con actualización rápida de contacto/residencia)
   const [linkGuardianId, setLinkGuardianId] = useState('');
   const [linkRelationship, setLinkRelationship] = useState('MADRE');
   const [linkIsPrimary, setLinkIsPrimary] = useState(true);
   const [linkIsPayer, setLinkIsPayer] = useState(true);
   const [linkCanPickUp, setLinkCanPickUp] = useState(true);
+  const [linkUpdateAddress, setLinkUpdateAddress] = useState('');
+  const [linkUpdatePhone, setLinkUpdatePhone] = useState('');
+  const [linkUpdateEmail, setLinkUpdateEmail] = useState('');
 
   // Form Acudiente
   const [editingGuardianId, setEditingGuardianId] = useState<string | null>(null);
@@ -320,14 +373,36 @@ export function EnrollmentsManager({
   // ---------------------------------------------------------------------------
 
   function openNewEnrollment() {
-    const curYear = years.find((y) => y.isCurrent) ?? years[0];
+    const curYear = years.find((y) => y.isCurrent && !y.isClosed) ?? years.find((y) => !y.isClosed) ?? years[0];
     const targetYearId = yearFilter || curYear?.id || '';
     const yearGroups = groups.filter((g) => g.isActive && (!targetYearId || g.academicYearId === targetYearId));
+    const firstGrp = yearGroups[0];
     setEditingEnrollment(null);
+    setFormalizingEnrollment(null);
+    onClearFormalizeEnrollment?.();
+    setWizardCampusId(campusFilter || firstGrp?.campusId || '');
+    setWizardShiftId(shiftFilter || firstGrp?.shiftId || '');
+    setWizardGradeId(gradeFilter || firstGrp?.gradeLevelId || '');
+    setStudentInputMode('EXISTING');
+    setInlineStudentForm({
+      documentType: 'TI',
+      documentNumber: '',
+      firstName: '',
+      middleName: '',
+      lastName: '',
+      secondLastName: '',
+      birthDate: '',
+      biologicalSex: 'UNSPECIFIED',
+      residenceAddress: '',
+      residenceZone: 'URBANA',
+    });
+    setEnrollGuardianDraft(EMPTY_INLINE_GUARDIAN_DRAFT);
+    setShowWizardSimpade(false);
+    setEnrollStep(1);
     setEnrollForm({
       studentId: '',
       academicYearId: targetYearId,
-      academicGroupId: yearGroups[0]?.id || '',
+      academicGroupId: firstGrp?.id || '',
       enrollmentCode: '',
       status: 'MATRICULADO',
       simatExternalId: '',
@@ -349,6 +424,69 @@ export function EnrollmentsManager({
     setEnrollView('FORM');
     scrollTopSmooth();
   }
+
+  const openFormalizeEnrollment = useCallback(
+    (ins: EnrollmentItem) => {
+      setActiveTab('ENROLLMENTS');
+      setEditingEnrollment(null);
+      setFormalizingEnrollment(ins);
+      setWizardCampusId(ins.academicGroup.campus.id);
+      setWizardShiftId(ins.academicGroup.shift.id);
+      setWizardGradeId(ins.academicGroup.gradeLevel.id);
+      setStudentInputMode('EXISTING');
+      setEnrollGuardianDraft(EMPTY_INLINE_GUARDIAN_DRAFT);
+      setShowWizardSimpade(false);
+      setEnrollStep(1);
+      setEnrollForm({
+        studentId: ins.studentId,
+        academicYearId: ins.academicYearId,
+        academicGroupId: ins.academicGroupId,
+        enrollmentCode: ins.enrollmentCode,
+        status: 'MATRICULADO',
+        simatExternalId: ins.simatExternalId ?? '',
+        isRepeating: ins.isRepeating,
+        isOverAge: ins.isOverAge,
+        receivesPae: ins.receivesPae,
+        usesSchoolTransport: ins.usesSchoolTransport,
+        previousInstitution: ins.previousInstitution ?? '',
+        housingType: ins.simpadeProfile?.housingType ?? '',
+        hasInternet:
+          ins.simpadeProfile?.hasInternet === true
+            ? 'true'
+            : ins.simpadeProfile?.hasInternet === false
+              ? 'false'
+              : '',
+        hasComputerOrTablet:
+          ins.simpadeProfile?.hasComputerOrTablet === true
+            ? 'true'
+            : ins.simpadeProfile?.hasComputerOrTablet === false
+              ? 'false'
+              : '',
+        commuteMinutes:
+          ins.simpadeProfile?.commuteMinutes !== null &&
+          ins.simpadeProfile?.commuteMinutes !== undefined
+            ? String(ins.simpadeProfile.commuteMinutes)
+            : '',
+        householdSize:
+          ins.simpadeProfile?.householdSize !== null &&
+          ins.simpadeProfile?.householdSize !== undefined
+            ? String(ins.simpadeProfile.householdSize)
+            : '',
+        priorAbsencesCount: ins.simpadeProfile?.priorAbsencesCount ?? 0,
+        sensitiveNotes: '',
+      });
+      setEnrollErrors({});
+      setEnrollView('FORM');
+      scrollTopSmooth();
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (initialFormalizeEnrollment && !loading) {
+      openFormalizeEnrollment(initialFormalizeEnrollment);
+    }
+  }, [initialFormalizeEnrollment, loading, openFormalizeEnrollment]);
 
   function openEditEnrollment(e: EnrollmentItem) {
     setEditingEnrollment(e);
@@ -430,54 +568,145 @@ export function EnrollmentsManager({
       return;
     }
 
+    const guardianErr = validateInlineGuardianDraft(enrollGuardianDraft);
+    if (guardianErr) {
+      toast.warning('Revisa los datos del acudiente', guardianErr);
+      return;
+    }
+
+    const guardianPayload = toInlineGuardianPayload(enrollGuardianDraft);
+    const simpadePayload = {
+      housingType: enrollForm.housingType.trim() || null,
+      hasInternet: enrollForm.hasInternet === '' ? null : enrollForm.hasInternet === 'true',
+      hasComputerOrTablet:
+        enrollForm.hasComputerOrTablet === '' ? null : enrollForm.hasComputerOrTablet === 'true',
+      commuteMinutes: enrollForm.commuteMinutes ? Number(enrollForm.commuteMinutes) : null,
+      householdSize: enrollForm.householdSize ? Number(enrollForm.householdSize) : null,
+      priorAbsencesCount: Number(enrollForm.priorAbsencesCount) || 0,
+      sensitiveNotes: enrollForm.sensitiveNotes.trim() || null,
+    };
+
+    // Caso A: Formalización de una inscripción existente (INSCRITO → MATRICULADO)
+    if (formalizingEnrollment) {
+      if (!enrollForm.academicGroupId) {
+        setEnrollStep(1);
+        toast.warning('Grupo obligatorio', 'Selecciona el grupo definitivo para formalizar.');
+        return;
+      }
+      setEnrollErrors({});
+      setSaving(true);
+      try {
+        const formalized = await apiFetch<{
+          id: string;
+          enrollmentCode: string;
+          missingGuardianWarning?: boolean;
+          simpadeProfile?: { riskLevel: string };
+        }>(`/api/enrollments/${formalizingEnrollment.id}/formalize`, {
+          method: 'POST',
+          token,
+          body: {
+            academicGroupId: enrollForm.academicGroupId,
+            simatExternalId: enrollForm.simatExternalId.trim() || null,
+            isRepeating: enrollForm.isRepeating,
+            isOverAge: enrollForm.isOverAge,
+            receivesPae: enrollForm.receivesPae,
+            usesSchoolTransport: enrollForm.usesSchoolTransport,
+            previousInstitution: enrollForm.previousInstitution.trim() || null,
+            simpadeProfile: simpadePayload,
+            guardian: guardianPayload,
+          },
+        });
+        toast.success(
+          'Matrícula formalizada (FOR UPDATE)',
+          formalized.missingGuardianWarning
+            ? `${formalized.enrollmentCode} activa · Aviso: falta asignar acudiente principal.`
+            : `${formalized.enrollmentCode} activa · Riesgo SIMPADE: ${formalized.simpadeProfile?.riskLevel ?? 'LOW'}`,
+        );
+        setRecentlyEnrolledId(formalized.id);
+        setFormalizingEnrollment(null);
+        onClearFormalizeEnrollment?.();
+        await loadAll();
+        setEnrollView('LIST');
+      } catch (err) {
+        setEnrollErrors(extractFieldErrors(err));
+        toast.error('No se pudo formalizar la matrícula', err instanceof Error ? err.message : '');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    // Caso B: Matrícula directa (sin requerir inscripción previa, con estudiante existente o inline)
     const errs: FieldErrors = {};
-    if (!enrollForm.studentId) errs.studentId = 'Selecciona un estudiante.';
     if (!enrollForm.academicYearId) errs.academicYearId = 'Selecciona un año lectivo.';
     if (!enrollForm.academicGroupId) errs.academicGroupId = 'Selecciona un grupo con cupo disponible.';
+    if (studentInputMode === 'EXISTING' && !enrollForm.studentId) {
+      errs.studentId = 'Selecciona un estudiante.';
+    }
+    if (studentInputMode === 'NEW') {
+      if (inlineStudentForm.documentNumber.trim().length < 4) {
+        errs.documentNumber = 'Documento mínimo 4 caracteres.';
+      }
+      if (inlineStudentForm.firstName.trim().length < 2) errs.firstName = 'Primer nombre obligatorio.';
+      if (inlineStudentForm.lastName.trim().length < 2) errs.lastName = 'Primer apellido obligatorio.';
+      if (!inlineStudentForm.birthDate) errs.birthDate = 'Fecha de nacimiento obligatoria.';
+    }
     if (Object.keys(errs).length > 0) {
       setEnrollErrors(errs);
-      setEnrollFormTab('CORE');
+      setEnrollStep(errs.academicYearId || errs.academicGroupId ? 1 : 2);
       toast.warning('Revisa los campos marcados', 'Corrige los errores antes de matricular.');
       return;
     }
 
     const payload = {
-      studentId: enrollForm.studentId,
+      ...(studentInputMode === 'EXISTING'
+        ? { studentId: enrollForm.studentId }
+        : {
+            student: {
+              documentType: inlineStudentForm.documentType,
+              documentNumber: inlineStudentForm.documentNumber.trim(),
+              firstName: inlineStudentForm.firstName.trim(),
+              middleName: inlineStudentForm.middleName.trim() || null,
+              lastName: inlineStudentForm.lastName.trim(),
+              secondLastName: inlineStudentForm.secondLastName.trim() || null,
+              birthDate: inlineStudentForm.birthDate,
+              biologicalSex: inlineStudentForm.biologicalSex,
+              residenceAddress: inlineStudentForm.residenceAddress.trim() || null,
+              residenceZone: inlineStudentForm.residenceZone || null,
+            },
+          }),
+      guardian: guardianPayload,
       academicYearId: enrollForm.academicYearId,
       academicGroupId: enrollForm.academicGroupId,
       ...(enrollForm.enrollmentCode.trim()
         ? { enrollmentCode: enrollForm.enrollmentCode.trim().toUpperCase() }
         : {}),
-      status: enrollForm.status === 'INSCRITO' ? 'INSCRITO' : 'MATRICULADO',
+      status: 'MATRICULADO' as const,
       simatExternalId: enrollForm.simatExternalId.trim() || null,
       isRepeating: enrollForm.isRepeating,
       isOverAge: enrollForm.isOverAge,
       receivesPae: enrollForm.receivesPae,
       usesSchoolTransport: enrollForm.usesSchoolTransport,
       previousInstitution: enrollForm.previousInstitution.trim() || null,
-      simpadeProfile: {
-        housingType: enrollForm.housingType.trim() || null,
-        hasInternet: enrollForm.hasInternet === '' ? null : enrollForm.hasInternet === 'true',
-        hasComputerOrTablet:
-          enrollForm.hasComputerOrTablet === '' ? null : enrollForm.hasComputerOrTablet === 'true',
-        commuteMinutes: enrollForm.commuteMinutes ? Number(enrollForm.commuteMinutes) : null,
-        householdSize: enrollForm.householdSize ? Number(enrollForm.householdSize) : null,
-        priorAbsencesCount: Number(enrollForm.priorAbsencesCount) || 0,
-        sensitiveNotes: enrollForm.sensitiveNotes.trim() || null,
-      },
+      simpadeProfile: simpadePayload,
     };
 
     setEnrollErrors({});
     setSaving(true);
     try {
-      const created = await apiFetch<{ enrollmentCode: string; simpadeProfile?: { riskLevel: string } }>(
-        '/api/enrollments',
-        { method: 'POST', token, body: payload },
-      );
+      const created = await apiFetch<{
+        id: string;
+        enrollmentCode: string;
+        missingGuardianWarning?: boolean;
+        simpadeProfile?: { riskLevel: string };
+      }>('/api/enrollments', { method: 'POST', token, body: payload });
       toast.success(
         'Matrícula registrada (FOR UPDATE)',
-        `Código ${created.enrollmentCode} · Riesgo SIMPADE: ${created.simpadeProfile?.riskLevel ?? 'LOW'}`,
+        created.missingGuardianWarning
+          ? `Código ${created.enrollmentCode} · Aviso: falta asignar acudiente principal.`
+          : `Código ${created.enrollmentCode} · Riesgo SIMPADE: ${created.simpadeProfile?.riskLevel ?? 'LOW'}`,
       );
+      setRecentlyEnrolledId(created.id);
       await loadAll();
       setEnrollView('LIST');
     } catch (err) {
@@ -795,24 +1024,57 @@ export function EnrollmentsManager({
           isPrimaryGuardian: linkIsPrimary,
           isFinancialPayer: linkIsPayer,
           canPickUp: linkCanPickUp,
+          updateContact: {
+            address: linkUpdateAddress.trim() || null,
+            phone: linkUpdatePhone.trim() || null,
+            email: linkUpdateEmail.trim() ? linkUpdateEmail.trim().toLowerCase() : null,
+          },
         },
       });
-      toast.success('Acudiente vinculado', 'Relación familiar registrada en la ficha del estudiante.');
+      toast.success(
+        'Acudiente vinculado',
+        'Relación familiar y datos de residencia/contacto actualizados.',
+      );
       setLinkGuardianId('');
+      setLinkUpdateAddress('');
+      setLinkUpdatePhone('');
+      setLinkUpdateEmail('');
       await loadAll();
     } catch (err) {
       toast.error('Error vinculando acudiente', err instanceof Error ? err.message : '');
     }
   }
 
+  async function handleSetPrimaryGuardian(guardianId: string) {
+    if (!editingStudent) return;
+    try {
+      await apiFetch(`/api/students/${editingStudent.id}/guardians/${guardianId}/primary`, {
+        method: 'PATCH',
+        token,
+      });
+      toast.success(
+        'Acudiente principal actualizado',
+        'Se mantuvo la regla de un único acudiente principal.',
+      );
+      await loadAll();
+    } catch (err) {
+      toast.error('No se pudo cambiar el acudiente principal', err instanceof Error ? err.message : '');
+    }
+  }
+
   async function handleUnlinkGuardian(guardianId: string) {
     if (!editingStudent) return;
     try {
-      await apiFetch(`/api/students/${editingStudent.id}/guardians/${guardianId}`, {
-        method: 'DELETE',
-        token,
-      });
-      toast.success('Acudiente desvinculado');
+      const res = await apiFetch<{ promotedGuardianId?: string | null }>(
+        `/api/students/${editingStudent.id}/guardians/${guardianId}`,
+        { method: 'DELETE', token },
+      );
+      toast.success(
+        'Acudiente desvinculado',
+        res.promotedGuardianId
+          ? 'Otro acudiente restante fue promovido automáticamente a principal.'
+          : undefined,
+      );
       await loadAll();
     } catch (err) {
       toast.error('Error desvinculando acudiente', err instanceof Error ? err.message : '');
@@ -997,23 +1259,134 @@ export function EnrollmentsManager({
     }
   }
 
-  // Filtrado de matrículas y KPIs
+  // Opciones únicas en cascada derivadas de los grupos activos (Sedes, Jornadas, Grados)
+  const campusOptions = useMemo(() => {
+    const map = new Map<string, { id: string; code: string; name: string }>();
+    for (const g of groups) {
+      if (!map.has(g.campus.id)) map.set(g.campus.id, g.campus);
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [groups]);
+
+  const shiftOptions = useMemo(() => {
+    const map = new Map<string, { id: string; code: string; name: string }>();
+    for (const g of groups) {
+      if (!map.has(g.shift.id)) map.set(g.shift.id, g.shift);
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [groups]);
+
+  const gradeOptions = useMemo(() => {
+    const map = new Map<string, { id: string; code: string; name: string; sortOrder: number }>();
+    for (const g of groups) {
+      if (!map.has(g.gradeLevel.id)) {
+        map.set(g.gradeLevel.id, {
+          id: g.gradeLevel.id,
+          code: g.gradeLevel.code,
+          name: g.gradeLevel.name,
+          sortOrder: g.gradeLevel.sortOrder ?? 999,
+        });
+      }
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name),
+    );
+  }, [groups]);
+
+  // Filtrado en cascada de matrículas y KPIs
   const filteredEnrollments = enrollments.filter((enr) => {
     if (yearFilter && enr.academicYearId !== yearFilter) return false;
+    if (campusFilter && enr.academicGroup.campus.id !== campusFilter) return false;
+    if (shiftFilter && enr.academicGroup.shift.id !== shiftFilter) return false;
+    if (gradeFilter && enr.academicGroup.gradeLevel.id !== gradeFilter) return false;
     if (groupFilter && enr.academicGroupId !== groupFilter) return false;
     if (statusFilter && enr.status !== statusFilter) return false;
     if (riskFilter && enr.simpadeProfile?.riskLevel !== riskFilter) return false;
+    if (onlyMissingGuardian && !enr.missingGuardianWarning) return false;
     return true;
   });
 
   const activeEnrolledCount = filteredEnrollments.filter((e) => e.status === 'MATRICULADO').length;
   const inscritoCount = filteredEnrollments.filter((e) => e.status === 'INSCRITO').length;
+  const missingGuardianCount = filteredEnrollments.filter((e) => e.missingGuardianWarning).length;
   const withdrawnCount = filteredEnrollments.filter((e) => e.status === 'RETIRADO').length;
   const highRiskCount = filteredEnrollments.filter(
     (e) => e.simpadeProfile?.riskLevel === 'HIGH' || e.simpadeProfile?.riskLevel === 'CRITICAL',
   ).length;
 
+  // Indicadores de matriculados / cupos por grado para el alcance filtrado
+  const gradeIndicators = useMemo(() => {
+    const scoped = groups.filter(
+      (g) =>
+        g.isActive &&
+        (!yearFilter || g.academicYearId === yearFilter) &&
+        (!campusFilter || g.campusId === campusFilter) &&
+        (!shiftFilter || g.shiftId === shiftFilter) &&
+        (!gradeFilter || g.gradeLevelId === gradeFilter) &&
+        (!groupFilter || g.id === groupFilter),
+    );
+    const map = new Map<
+      string,
+      {
+        gradeLevelId: string;
+        gradeName: string;
+        sortOrder: number;
+        groupsCount: number;
+        maxCapacity: number;
+        enrolledCount: number;
+        inscribedCount: number;
+      }
+    >();
+    for (const g of scoped) {
+      const prev = map.get(g.gradeLevelId) ?? {
+        gradeLevelId: g.gradeLevelId,
+        gradeName: g.gradeLevel.name,
+        sortOrder: g.gradeLevel.sortOrder ?? 999,
+        groupsCount: 0,
+        maxCapacity: 0,
+        enrolledCount: 0,
+        inscribedCount: 0,
+      };
+      prev.groupsCount += 1;
+      prev.maxCapacity += g.maxCapacity;
+      prev.enrolledCount += g.enrolledCount;
+      prev.inscribedCount += g.inscribedCount ?? 0;
+      map.set(g.gradeLevelId, prev);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.gradeName.localeCompare(b.gradeName),
+    );
+  }, [groups, yearFilter, campusFilter, shiftFilter, gradeFilter, groupFilter]);
+
+  // Grupos filtrados para Paso 1 del Wizard de Matrícula
+  const wizardFilteredGroups = useMemo(
+    () =>
+      groups.filter(
+        (g) =>
+          g.isActive &&
+          (!enrollForm.academicYearId || g.academicYearId === enrollForm.academicYearId) &&
+          (!wizardCampusId || g.campusId === wizardCampusId) &&
+          (!wizardShiftId || g.shiftId === wizardShiftId) &&
+          (!wizardGradeId || g.gradeLevelId === wizardGradeId),
+      ),
+    [groups, enrollForm.academicYearId, wizardCampusId, wizardShiftId, wizardGradeId],
+  );
+
   const selectedEnrollGroup = groups.find((g) => g.id === enrollForm.academicGroupId);
+  const selectedStudentForWizard = useMemo(
+    () =>
+      formalizingEnrollment
+        ? students.find((s) => s.id === formalizingEnrollment.studentId) ??
+          formalizingEnrollment.student
+        : studentInputMode === 'EXISTING'
+          ? students.find((s) => s.id === enrollForm.studentId) ?? null
+          : null,
+    [formalizingEnrollment, students, studentInputMode, enrollForm.studentId],
+  );
+  const recentlyEnrolledItem = useMemo(
+    () => (recentlyEnrolledId ? enrollments.find((e) => e.id === recentlyEnrolledId) ?? null : null),
+    [recentlyEnrolledId, enrollments],
+  );
 
   const activeMeta = ENROLLMENTS_VIEW_META[activeTab];
 
@@ -1085,7 +1458,9 @@ export function EnrollmentsManager({
                     id: 'FORM',
                     label: editingEnrollment
                       ? `Editando: ${editingEnrollment.enrollmentCode}`
-                      : 'Registrar Nueva Matrícula',
+                      : formalizingEnrollment
+                        ? `Formalizando: ${formalizingEnrollment.enrollmentCode}`
+                        : 'Nueva Matrícula (3 Pasos)',
                     icon: editingEnrollment ? Pencil : UserPlus,
                     hasError: Object.values(enrollErrors).some(Boolean),
                   },
@@ -1123,7 +1498,43 @@ export function EnrollmentsManager({
 
               {enrollView === 'LIST' && (
                 <div className="space-y-5">
-                  <div className="grid gap-3 sm:grid-cols-4">
+                  {/* Banner post-matrícula con acceso rápido a Ficha de Matrícula PDF */}
+                  {recentlyEnrolledItem && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs text-emerald-950">
+                      <div className="flex items-center gap-2">
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                        <span>
+                          <strong>Matrícula {recentlyEnrolledItem.enrollmentCode} registrada:</strong>{' '}
+                          {recentlyEnrolledItem.student.fullName} en{' '}
+                          {recentlyEnrolledItem.academicGroup.name}.
+                          {recentlyEnrolledItem.missingGuardianWarning && (
+                            <span className="ml-1.5 font-semibold text-amber-800">
+                              (Falta asignar acudiente principal)
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSheetPreviewEnrollment(recentlyEnrolledItem)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          Imprimir Ficha de Matrícula (PDF)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRecentlyEnrolledId(null)}
+                          className="rounded p-1 text-emerald-800 hover:bg-emerald-100"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                     <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
                       <p className="text-[11px] font-semibold uppercase text-emerald-700">Matriculados</p>
                       <p className="mt-1 text-xl font-bold text-emerald-900">{activeEnrolledCount}</p>
@@ -1132,17 +1543,22 @@ export function EnrollmentsManager({
                       <p className="text-[11px] font-semibold uppercase text-blue-700">Inscritos</p>
                       <p className="mt-1 text-xl font-bold text-blue-900">{inscritoCount}</p>
                     </div>
+                    <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-3">
+                      <p className="text-[11px] font-semibold uppercase text-amber-800">Sin Acudiente</p>
+                      <p className="mt-1 text-xl font-bold text-amber-950">{missingGuardianCount}</p>
+                    </div>
                     <div className="rounded-xl border border-red-200 bg-red-50/70 p-3">
-                      <p className="text-[11px] font-semibold uppercase text-red-700">Retirados (SIMPADE)</p>
+                      <p className="text-[11px] font-semibold uppercase text-red-700">Retirados</p>
                       <p className="mt-1 text-xl font-bold text-red-900">{withdrawnCount}</p>
                     </div>
-                    <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
-                      <p className="text-[11px] font-semibold uppercase text-amber-800">Riesgo Alto / Crítico</p>
-                      <p className="mt-1 text-xl font-bold text-amber-950">{highRiskCount}</p>
+                    <div className="rounded-xl border border-orange-200 bg-orange-50/70 p-3">
+                      <p className="text-[11px] font-semibold uppercase text-orange-800">Riesgo SIMPADE</p>
+                      <p className="mt-1 text-xl font-bold text-orange-950">{highRiskCount}</p>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-3">
+                  {/* Filtros en cascada: Año → Sede → Jornada → Grado → Grupo + Estado / Riesgo */}
+                  <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
                     <FormField label="Año Lectivo">
                       <select
                         value={yearFilter}
@@ -1160,15 +1576,72 @@ export function EnrollmentsManager({
                         ))}
                       </select>
                     </FormField>
+                    <FormField label="Sede">
+                      <select
+                        value={campusFilter}
+                        onChange={(e) => {
+                          setCampusFilter(e.target.value);
+                          setGroupFilter('');
+                        }}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todas las sedes</option>
+                        {campusOptions.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.code})
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                    <FormField label="Jornada">
+                      <select
+                        value={shiftFilter}
+                        onChange={(e) => {
+                          setShiftFilter(e.target.value);
+                          setGroupFilter('');
+                        }}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todas las jornadas</option>
+                        {shiftOptions.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                    <FormField label="Grado / CLEI">
+                      <select
+                        value={gradeFilter}
+                        onChange={(e) => {
+                          setGradeFilter(e.target.value);
+                          setGroupFilter('');
+                        }}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="">Todos los grados</option>
+                        {gradeOptions.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.name}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
                     <FormField label="Grupo">
                       <select
                         value={groupFilter}
                         onChange={(e) => setGroupFilter(e.target.value)}
                         className={fieldInputClass(false)}
                       >
-                        <option value="">Todos</option>
+                        <option value="">Todos los grupos</option>
                         {groups
-                          .filter((g) => !yearFilter || g.academicYearId === yearFilter)
+                          .filter(
+                            (g) =>
+                              (!yearFilter || g.academicYearId === yearFilter) &&
+                              (!campusFilter || g.campusId === campusFilter) &&
+                              (!shiftFilter || g.shiftId === shiftFilter) &&
+                              (!gradeFilter || g.gradeLevelId === gradeFilter),
+                          )
                           .map((g) => (
                             <option key={g.id} value={g.id}>
                               {g.name} ({g.enrolledCount}/{g.maxCapacity})
@@ -1203,6 +1676,91 @@ export function EnrollmentsManager({
                         <option value="CRITICAL">Crítico</option>
                       </select>
                     </FormField>
+                    <div className="flex items-end">
+                      <label className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                        <input
+                          type="checkbox"
+                          checked={onlyMissingGuardian}
+                          onChange={(e) => setOnlyMissingGuardian(e.target.checked)}
+                        />
+                        Solo sin acudiente ({missingGuardianCount})
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Indicadores de matriculados y cupos por grado */}
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowGradeIndicators((v) => !v)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <BarChart3 className="h-3.5 w-3.5 text-blue-600" />
+                      {showGradeIndicators
+                        ? 'Ocultar indicadores por grado y cupos'
+                        : 'Mostrar indicadores por grado y cupos'}{' '}
+                      ({gradeIndicators.length})
+                    </button>
+
+                    {showGradeIndicators && gradeIndicators.length > 0 && (
+                      <div className="grid gap-2.5 rounded-xl border border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-2 lg:grid-cols-4">
+                        {gradeIndicators.map((gi) => {
+                          const avail = Math.max(0, gi.maxCapacity - gi.enrolledCount);
+                          const pct =
+                            gi.maxCapacity > 0
+                              ? Math.round((gi.enrolledCount / gi.maxCapacity) * 100)
+                              : 0;
+                          return (
+                            <button
+                              key={gi.gradeLevelId}
+                              type="button"
+                              onClick={() =>
+                                setGradeFilter((prev) =>
+                                  prev === gi.gradeLevelId ? '' : gi.gradeLevelId,
+                                )
+                              }
+                              className={`rounded-lg border p-2.5 text-left text-xs transition ${
+                                gradeFilter === gi.gradeLevelId
+                                  ? 'border-blue-500 bg-blue-50 ring-1 ring-blue-500'
+                                  : 'border-slate-200 bg-white hover:border-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="truncate font-bold text-slate-900">
+                                  {gi.gradeName}
+                                </span>
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                  {gi.groupsCount} grp.
+                                </span>
+                              </div>
+                              <div className="mt-1 flex items-center justify-between text-[11px]">
+                                <span className="font-semibold text-blue-800">
+                                  {gi.enrolledCount}/{gi.maxCapacity} mat.
+                                </span>
+                                <span className="text-emerald-700">{avail} disp.</span>
+                              </div>
+                              {gi.inscribedCount > 0 && (
+                                <p className="text-[10px] font-medium text-indigo-700">
+                                  +{gi.inscribedCount} inscrito(s)
+                                </p>
+                              )}
+                              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    pct >= 100
+                                      ? 'bg-red-600'
+                                      : pct >= 85
+                                        ? 'bg-amber-500'
+                                        : 'bg-emerald-600'
+                                  }`}
+                                  style={{ width: `${Math.min(100, pct)}%` }}
+                                />
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
                   <DataTable
@@ -1211,7 +1769,7 @@ export function EnrollmentsManager({
                     schoolName={schoolName}
                     data={filteredEnrollments}
                     getRowKey={(e) => e.id}
-                    searchPlaceholder="Buscar por matrícula, estudiante, documento, grupo o sede..."
+                    searchPlaceholder="Buscar por matrícula, estudiante, documento, acudiente, grupo o sede..."
                     emptyMessage="No hay matrículas registradas para los filtros seleccionados."
                     columns={[
                       {
@@ -1243,11 +1801,11 @@ export function EnrollmentsManager({
                       },
                       {
                         key: 'group',
-                        header: 'Grupo / Sede',
+                        header: 'Sede / Jornada / Grado / Grupo',
                         render: (e) => (
                           <div>
                             <p className="font-medium text-slate-900">
-                              {e.academicGroup.name} ({e.academicGroup.gradeLevel.name})
+                              {e.academicGroup.gradeLevel.name} · {e.academicGroup.name}
                             </p>
                             <p className="text-[11px] text-slate-500">
                               {e.academicGroup.campus.name} · {e.academicGroup.shift.name}
@@ -1255,7 +1813,36 @@ export function EnrollmentsManager({
                           </div>
                         ),
                         exportValue: (e) =>
-                          `${e.academicGroup.name} - ${e.academicGroup.gradeLevel.name} (${e.academicGroup.campus.name})`,
+                          `${e.academicGroup.campus.name} - ${e.academicGroup.shift.name} - ${e.academicGroup.gradeLevel.name} - ${e.academicGroup.name}`,
+                      },
+                      {
+                        key: 'guardian',
+                        header: 'Acudiente Principal',
+                        render: (e) =>
+                          e.primaryGuardian ? (
+                            <div>
+                              <p className="flex items-center gap-1 font-medium text-slate-900">
+                                <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-500" />
+                                {e.primaryGuardian.fullName}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                {e.primaryGuardian.relationship} ·{' '}
+                                {e.primaryGuardian.phone || 'Sin tel'}
+                              </p>
+                            </div>
+                          ) : (
+                            <span
+                              title="Matrícula sin acudiente principal asignado"
+                              className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900"
+                            >
+                              <AlertTriangle className="h-3 w-3" />
+                              Falta acudiente
+                            </span>
+                          ),
+                        exportValue: (e) =>
+                          e.primaryGuardian
+                            ? `${e.primaryGuardian.fullName} (${e.primaryGuardian.relationship} - ${e.primaryGuardian.phone || ''})`
+                            : 'FALTA ACUDIENTE PRINCIPAL',
                       },
                       {
                         key: 'status',
@@ -1281,7 +1868,7 @@ export function EnrollmentsManager({
                       },
                       {
                         key: 'simpade',
-                        header: 'Riesgo SIMPADE',
+                        header: 'SIMPADE',
                         render: (e) =>
                           e.simpadeProfile ? (
                             <div className="flex items-center gap-1.5">
@@ -1312,6 +1899,26 @@ export function EnrollmentsManager({
                         excludeFromExport: true,
                         render: (e) => (
                           <div className="flex flex-wrap gap-1">
+                            {e.status === 'INSCRITO' && (
+                              <button
+                                type="button"
+                                onClick={() => openFormalizeEnrollment(e)}
+                                title="Formalizar inscripción a matrícula oficial"
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                Formalizar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setSheetPreviewEnrollment(e)}
+                              title="Imprimir Ficha de Matrícula (Visor PDF)"
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
+                            >
+                              <Printer className="h-3 w-3" />
+                              Ficha PDF
+                            </button>
                             <button
                               type="button"
                               onClick={() => openEditEnrollment(e)}
@@ -1330,7 +1937,7 @@ export function EnrollmentsManager({
                               <ShieldAlert className="h-3 w-3" />
                               SIMPADE
                             </button>
-                            {(e.status === 'MATRICULADO' || e.status === 'INSCRITO') && (
+                            {e.status === 'MATRICULADO' && (
                               <>
                                 <button
                                   type="button"
@@ -1358,372 +1965,127 @@ export function EnrollmentsManager({
                 </div>
               )}
 
-              {enrollView === 'FORM' && (
+              {enrollView === 'FORM' && editingEnrollment && (
                 <form noValidate onSubmit={submitEnrollment} className="space-y-5">
-                  {editingEnrollment && (
-                    <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-blue-950">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-blue-950">
+                    <div>
                       <strong>Matrícula {editingEnrollment.enrollmentCode}:</strong>{' '}
                       {editingEnrollment.student.fullName} · {editingEnrollment.academicGroup.name} (
-                      {editingEnrollment.academicYear.yearCode}). Para cambiar de grupo usa la acción{' '}
+                      {editingEnrollment.academicYear.yearCode}). Para cambiar de grupo usa{' '}
                       <strong>Trasladar</strong> y para retiros usa <strong>Retiro SIMPADE</strong>.
                     </div>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => setSheetPreviewEnrollment(editingEnrollment)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      Imprimir Ficha de Matrícula (PDF)
+                    </button>
+                  </div>
 
-                  <FormTabs
-                    activeTab={enrollFormTab}
-                    onChange={(t) => setEnrollFormTab(t as 'CORE' | 'SIMAT' | 'SIMPADE')}
-                    tabs={[
-                      ...(!editingEnrollment
-                        ? [
-                            {
-                              id: 'CORE',
-                              label: 'Estudiante y Grupo',
-                              icon: FileCheck2,
-                              hasError: Boolean(
-                                enrollErrors.studentId ||
-                                  enrollErrors.academicYearId ||
-                                  enrollErrors.academicGroupId,
-                              ),
-                            },
-                          ]
-                        : []),
-                      { id: 'SIMAT', label: 'Estado y Variables SIMAT', icon: CheckCircle2 },
-                      ...(!editingEnrollment
-                        ? [{ id: 'SIMPADE', label: 'Factores SIMPADE (Cifrado)', icon: ShieldAlert }]
-                        : []),
-                    ]}
-                  />
-
-                  {!editingEnrollment && enrollFormTab === 'CORE' && (
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <FormField label="Estudiante" required error={enrollErrors.studentId}>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {editingEnrollment.status !== 'RETIRADO' && (
+                      <FormField label="Estado de la Matrícula" className="sm:col-span-2">
                         <select
-                          value={enrollForm.studentId}
-                          onChange={(e) => {
-                            setEnrollForm({ ...enrollForm, studentId: e.target.value });
-                            setEnrollErrors((p) => ({ ...p, studentId: '' }));
-                          }}
-                          className={fieldInputClass(Boolean(enrollErrors.studentId))}
-                        >
-                          <option value="">Selecciona estudiante...</option>
-                          {students.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.fullName} — {s.documentType} {s.documentNumber} ({s.studentCode})
-                            </option>
-                          ))}
-                        </select>
-                      </FormField>
-
-                      <FormField label="Año Lectivo" required error={enrollErrors.academicYearId}>
-                        <select
-                          value={enrollForm.academicYearId}
-                          onChange={(e) => {
+                          value={enrollForm.status}
+                          onChange={(e) =>
                             setEnrollForm({
                               ...enrollForm,
-                              academicYearId: e.target.value,
-                              academicGroupId: '',
-                            });
-                            setEnrollErrors((p) => ({ ...p, academicYearId: '' }));
-                          }}
-                          className={fieldInputClass(Boolean(enrollErrors.academicYearId))}
+                              status: e.target.value as typeof enrollForm.status,
+                            })
+                          }
+                          className={fieldInputClass(false)}
                         >
-                          <option value="">Selecciona año...</option>
-                          {years
-                            .filter((y) => !y.isClosed)
-                            .map((y) => (
-                              <option key={y.id} value={y.id}>
-                                {y.yearCode} — {y.name} {y.isCurrent ? '(Vigente)' : ''}
-                              </option>
-                            ))}
+                          <option value="INSCRITO">INSCRITO</option>
+                          <option value="MATRICULADO">MATRICULADO</option>
+                          <option value="PROMOVIDO">PROMOVIDO</option>
+                          <option value="GRADUADO">GRADUADO</option>
                         </select>
                       </FormField>
+                    )}
 
-                      <FormField
-                        label="Grupo Académico"
-                        required
-                        error={enrollErrors.academicGroupId}
-                        hint={
-                          selectedEnrollGroup
-                            ? selectedEnrollGroup.availableSeats > 0
-                              ? `Cupos disponibles: ${selectedEnrollGroup.availableSeats} de ${selectedEnrollGroup.maxCapacity} (${selectedEnrollGroup.campus.name} · ${selectedEnrollGroup.shift.name})`
-                              : `CUPO LLENO (${selectedEnrollGroup.enrolledCount}/${selectedEnrollGroup.maxCapacity}) — El servidor bloqueará la sobreasignación.`
-                            : 'El servidor valida cupo en transacción SELECT ... FOR UPDATE.'
+                    <FormField label="ID Externo SIMAT (opcional)">
+                      <input
+                        value={enrollForm.simatExternalId}
+                        onChange={(e) =>
+                          setEnrollForm({ ...enrollForm, simatExternalId: e.target.value })
                         }
-                      >
-                        <select
-                          value={enrollForm.academicGroupId}
-                          onChange={(e) => {
-                            setEnrollForm({ ...enrollForm, academicGroupId: e.target.value });
-                            setEnrollErrors((p) => ({ ...p, academicGroupId: '' }));
-                          }}
-                          className={fieldInputClass(Boolean(enrollErrors.academicGroupId))}
-                        >
-                          <option value="">Selecciona grupo...</option>
-                          {groups
-                            .filter(
-                              (g) =>
-                                g.isActive &&
-                                (!enrollForm.academicYearId ||
-                                  g.academicYearId === enrollForm.academicYearId),
-                            )
-                            .map((g) => (
-                              <option key={g.id} value={g.id}>
-                                {g.name} ({g.gradeLevel.name} · {g.campus.code}) — {g.enrolledCount}/
-                                {g.maxCapacity} cupos
-                              </option>
-                            ))}
-                        </select>
-                      </FormField>
+                        placeholder="Código consecutivo SIMAT"
+                        className={fieldInputClass(false)}
+                      />
+                    </FormField>
 
-                      <div className="grid grid-cols-2 gap-3">
-                        <FormField label="Estado Inicial">
-                          <select
-                            value={enrollForm.status}
-                            onChange={(e) =>
-                              setEnrollForm({
-                                ...enrollForm,
-                                status: e.target.value as 'INSCRITO' | 'MATRICULADO',
-                              })
-                            }
-                            className={fieldInputClass(false)}
-                          >
-                            <option value="MATRICULADO">MATRICULADO</option>
-                            <option value="INSCRITO">INSCRITO</option>
-                          </select>
-                        </FormField>
-                        <FormField label="Código Matrícula (auto)">
-                          <input
-                            value={enrollForm.enrollmentCode}
-                            onChange={(e) =>
-                              setEnrollForm({
-                                ...enrollForm,
-                                enrollmentCode: e.target.value.toUpperCase(),
-                              })
-                            }
-                            placeholder="Autogenerado"
-                            className={fieldInputClass(false)}
-                          />
-                        </FormField>
-                      </div>
+                    <FormField label="Institución Educativa Anterior (opcional)">
+                      <input
+                        value={enrollForm.previousInstitution}
+                        onChange={(e) =>
+                          setEnrollForm({ ...enrollForm, previousInstitution: e.target.value })
+                        }
+                        placeholder="I.E. de procedencia"
+                        className={fieldInputClass(false)}
+                      />
+                    </FormField>
+
+                    <div className="grid gap-3 text-xs sm:col-span-2 sm:grid-cols-2">
+                      <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                        <input
+                          type="checkbox"
+                          checked={enrollForm.isRepeating}
+                          onChange={(e) =>
+                            setEnrollForm({ ...enrollForm, isRepeating: e.target.checked })
+                          }
+                          className="mt-0.5 h-4 w-4"
+                        />
+                        <span>
+                          <strong className="block text-slate-900">Estudiante Repitente</strong>
+                          <span className="text-slate-600">Suma +20 pts al indicador SIMPADE.</span>
+                        </span>
+                      </label>
+                      <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                        <input
+                          type="checkbox"
+                          checked={enrollForm.isOverAge}
+                          onChange={(e) =>
+                            setEnrollForm({ ...enrollForm, isOverAge: e.target.checked })
+                          }
+                          className="mt-0.5 h-4 w-4"
+                        />
+                        <span>
+                          <strong className="block text-slate-900">Extraedad Escolar</strong>
+                          <span className="text-slate-600">Suma +20 pts al indicador SIMPADE.</span>
+                        </span>
+                      </label>
+                      <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                        <input
+                          type="checkbox"
+                          checked={enrollForm.receivesPae}
+                          onChange={(e) =>
+                            setEnrollForm({ ...enrollForm, receivesPae: e.target.checked })
+                          }
+                          className="mt-0.5 h-4 w-4"
+                        />
+                        <span>
+                          <strong className="block text-slate-900">Beneficiario PAE</strong>
+                          <span className="text-slate-600">Programa de Alimentación Escolar.</span>
+                        </span>
+                      </label>
+                      <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                        <input
+                          type="checkbox"
+                          checked={enrollForm.usesSchoolTransport}
+                          onChange={(e) =>
+                            setEnrollForm({ ...enrollForm, usesSchoolTransport: e.target.checked })
+                          }
+                          className="mt-0.5 h-4 w-4"
+                        />
+                        <span>
+                          <strong className="block text-slate-900">Usa Transporte Escolar</strong>
+                          <span className="text-slate-600">Variable de apoyo SIMAT / SIMPADE.</span>
+                        </span>
+                      </label>
                     </div>
-                  )}
-
-                  {enrollFormTab === 'SIMAT' && (
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      {editingEnrollment && editingEnrollment.status !== 'RETIRADO' && (
-                        <FormField label="Estado de la Matrícula" className="sm:col-span-2">
-                          <select
-                            value={enrollForm.status}
-                            onChange={(e) =>
-                              setEnrollForm({
-                                ...enrollForm,
-                                status: e.target.value as typeof enrollForm.status,
-                              })
-                            }
-                            className={fieldInputClass(false)}
-                          >
-                            <option value="INSCRITO">INSCRITO</option>
-                            <option value="MATRICULADO">MATRICULADO</option>
-                            <option value="PROMOVIDO">PROMOVIDO</option>
-                            <option value="GRADUADO">GRADUADO</option>
-                          </select>
-                        </FormField>
-                      )}
-
-                      <FormField label="ID Externo SIMAT (opcional)">
-                        <input
-                          value={enrollForm.simatExternalId}
-                          onChange={(e) =>
-                            setEnrollForm({ ...enrollForm, simatExternalId: e.target.value })
-                          }
-                          placeholder="Código consecutivo SIMAT"
-                          className={fieldInputClass(false)}
-                        />
-                      </FormField>
-
-                      <FormField label="Institución Educativa Anterior (opcional)">
-                        <input
-                          value={enrollForm.previousInstitution}
-                          onChange={(e) =>
-                            setEnrollForm({ ...enrollForm, previousInstitution: e.target.value })
-                          }
-                          placeholder="I.E. de procedencia"
-                          className={fieldInputClass(false)}
-                        />
-                      </FormField>
-
-                      <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2 text-xs">
-                        <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                          <input
-                            type="checkbox"
-                            checked={enrollForm.isRepeating}
-                            onChange={(e) =>
-                              setEnrollForm({ ...enrollForm, isRepeating: e.target.checked })
-                            }
-                            className="mt-0.5 h-4 w-4"
-                          />
-                          <span>
-                            <strong className="block text-slate-900">Estudiante Repitente</strong>
-                            <span className="text-slate-600">Suma +20 pts al indicador de riesgo SIMPADE.</span>
-                          </span>
-                        </label>
-                        <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                          <input
-                            type="checkbox"
-                            checked={enrollForm.isOverAge}
-                            onChange={(e) =>
-                              setEnrollForm({ ...enrollForm, isOverAge: e.target.checked })
-                            }
-                            className="mt-0.5 h-4 w-4"
-                          />
-                          <span>
-                            <strong className="block text-slate-900">Extraedad Escolar</strong>
-                            <span className="text-slate-600">Suma +20 pts al indicador de riesgo SIMPADE.</span>
-                          </span>
-                        </label>
-                        <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                          <input
-                            type="checkbox"
-                            checked={enrollForm.receivesPae}
-                            onChange={(e) =>
-                              setEnrollForm({ ...enrollForm, receivesPae: e.target.checked })
-                            }
-                            className="mt-0.5 h-4 w-4"
-                          />
-                          <span>
-                            <strong className="block text-slate-900">Beneficiario PAE</strong>
-                            <span className="text-slate-600">Programa de Alimentación Escolar (estrategia permanencia).</span>
-                          </span>
-                        </label>
-                        <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                          <input
-                            type="checkbox"
-                            checked={enrollForm.usesSchoolTransport}
-                            onChange={(e) =>
-                              setEnrollForm({
-                                ...enrollForm,
-                                usesSchoolTransport: e.target.checked,
-                              })
-                            }
-                            className="mt-0.5 h-4 w-4"
-                          />
-                          <span>
-                            <strong className="block text-slate-900">Usa Transporte Escolar</strong>
-                            <span className="text-slate-600">Variable de apoyo SIMAT / SIMPADE.</span>
-                          </span>
-                        </label>
-                      </div>
-                    </div>
-                  )}
-
-                  {!editingEnrollment && enrollFormTab === 'SIMPADE' && (
-                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                      <FormField label="Tipo de Vivienda">
-                        <select
-                          value={enrollForm.housingType}
-                          onChange={(e) =>
-                            setEnrollForm({ ...enrollForm, housingType: e.target.value })
-                          }
-                          className={fieldInputClass(false)}
-                        >
-                          <option value="">Sin especificar</option>
-                          <option value="PROPIA">Propia</option>
-                          <option value="ARRIENDO">Arriendo</option>
-                          <option value="FAMILIAR">Familiar</option>
-                          <option value="OTRA">Otra</option>
-                        </select>
-                      </FormField>
-                      <FormField label="¿Tiene Internet en casa?">
-                        <select
-                          value={enrollForm.hasInternet}
-                          onChange={(e) =>
-                            setEnrollForm({
-                              ...enrollForm,
-                              hasInternet: e.target.value as '' | 'true' | 'false',
-                            })
-                          }
-                          className={fieldInputClass(false)}
-                        >
-                          <option value="">Sin dato</option>
-                          <option value="true">Sí</option>
-                          <option value="false">No (+10 pts riesgo)</option>
-                        </select>
-                      </FormField>
-                      <FormField label="¿Computador / Tableta?">
-                        <select
-                          value={enrollForm.hasComputerOrTablet}
-                          onChange={(e) =>
-                            setEnrollForm({
-                              ...enrollForm,
-                              hasComputerOrTablet: e.target.value as '' | 'true' | 'false',
-                            })
-                          }
-                          className={fieldInputClass(false)}
-                        >
-                          <option value="">Sin dato</option>
-                          <option value="true">Sí</option>
-                          <option value="false">No (+10 pts riesgo)</option>
-                        </select>
-                      </FormField>
-                      <FormField label="Tiempo de desplazamiento (min)">
-                        <input
-                          type="number"
-                          min={0}
-                          max={480}
-                          value={enrollForm.commuteMinutes}
-                          onChange={(e) =>
-                            setEnrollForm({ ...enrollForm, commuteMinutes: e.target.value })
-                          }
-                          placeholder="20"
-                          className={fieldInputClass(false)}
-                        />
-                      </FormField>
-                      <FormField label="Personas en el hogar">
-                        <input
-                          type="number"
-                          min={1}
-                          max={30}
-                          value={enrollForm.householdSize}
-                          onChange={(e) =>
-                            setEnrollForm({ ...enrollForm, householdSize: e.target.value })
-                          }
-                          placeholder="4"
-                          className={fieldInputClass(false)}
-                        />
-                      </FormField>
-                      <FormField label="Inasistencias previas (días)">
-                        <input
-                          type="number"
-                          min={0}
-                          max={365}
-                          value={enrollForm.priorAbsencesCount}
-                          onChange={(e) =>
-                            setEnrollForm({
-                              ...enrollForm,
-                              priorAbsencesCount: Number(e.target.value),
-                            })
-                          }
-                          className={fieldInputClass(false)}
-                        />
-                      </FormField>
-                      <FormField
-                        label="Factores Sociofamiliares Sensibles (Cifrado AES-256-GCM)"
-                        icon={Lock}
-                        hint="Se almacena cifrado con Envelope Encryption (DEK por registro) y auditoría en aud_datos_sensibles."
-                        className="sm:col-span-2 lg:col-span-3"
-                      >
-                        <textarea
-                          rows={2}
-                          value={enrollForm.sensitiveNotes}
-                          onChange={(e) =>
-                            setEnrollForm({ ...enrollForm, sensitiveNotes: e.target.value })
-                          }
-                          placeholder="Observaciones reservadas de orientación / contexto familiar..."
-                          className={fieldInputClass(false)}
-                        />
-                      </FormField>
-                    </div>
-                  )}
+                  </div>
 
                   <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
                     <button
@@ -1740,17 +2102,825 @@ export function EnrollmentsManager({
                     <button
                       type="submit"
                       disabled={saving}
-                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm disabled:opacity-50"
                       style={{ backgroundColor: 'var(--brand-primary)' }}
                     >
                       <Save className="h-4 w-4" />
-                      {saving
-                        ? 'Guardando...'
-                        : editingEnrollment
-                          ? 'Actualizar Matrícula'
-                          : 'Confirmar Matrícula'}
+                      {saving ? 'Guardando...' : 'Actualizar Matrícula'}
                     </button>
                   </div>
+                </form>
+              )}
+
+              {enrollView === 'FORM' && !editingEnrollment && (
+                <form noValidate onSubmit={submitEnrollment} className="space-y-5">
+                  {formalizingEnrollment && (
+                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-3 text-xs text-indigo-950">
+                      <strong>Formalizando Inscripción {formalizingEnrollment.enrollmentCode}:</strong>{' '}
+                      {formalizingEnrollment.student.fullName} (
+                      {formalizingEnrollment.student.documentType}{' '}
+                      {formalizingEnrollment.student.documentNumber}). Confirma el grupo definitivo,
+                      variables SIMAT y acudiente principal para pasar a estado{' '}
+                      <strong>MATRICULADO</strong>.
+                    </div>
+                  )}
+
+                  {/* Barra de pasos (3 Pasos) */}
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {[
+                      {
+                        num: 1 as const,
+                        title: 'Paso 1: Ubicación Académica',
+                        desc: 'Año, Sede, Jornada, Grado y Grupo',
+                      },
+                      {
+                        num: 2 as const,
+                        title: 'Paso 2: Estudiante y SIMAT',
+                        desc: formalizingEnrollment
+                          ? 'Estudiante inscrito + variables'
+                          : 'Existente o registro directo',
+                      },
+                      {
+                        num: 3 as const,
+                        title: 'Paso 3: Acudiente y Confirmar',
+                        desc: 'Acudiente principal + cupo FOR UPDATE',
+                      },
+                    ].map((s) => (
+                      <button
+                        key={s.num}
+                        type="button"
+                        onClick={() => setEnrollStep(s.num)}
+                        className={`rounded-xl border px-4 py-3 text-left text-xs transition ${
+                          enrollStep === s.num
+                            ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-600'
+                            : enrollStep > s.num
+                              ? 'border-emerald-200 bg-emerald-50/50'
+                              : 'border-slate-200 bg-slate-50/60'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
+                              enrollStep === s.num
+                                ? 'bg-blue-600 text-white'
+                                : enrollStep > s.num
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {enrollStep > s.num ? '✓' : s.num}
+                          </span>
+                          <strong className="text-slate-900">{s.title}</strong>
+                        </div>
+                        <p className="mt-1 pl-7 text-[11px] text-slate-600">{s.desc}</p>
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* PASO 1: UBICACIÓN EN CASCADA + INDICADORES DE CUPO */}
+                  {enrollStep === 1 && (
+                    <div className="space-y-4 rounded-xl border border-slate-200 p-5">
+                      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        <FormField label="Año Lectivo" required error={enrollErrors.academicYearId}>
+                          <select
+                            value={enrollForm.academicYearId}
+                            disabled={Boolean(formalizingEnrollment)}
+                            onChange={(e) => {
+                              setEnrollForm({
+                                ...enrollForm,
+                                academicYearId: e.target.value,
+                                academicGroupId: '',
+                              });
+                              setEnrollErrors((p) => ({ ...p, academicYearId: '' }));
+                            }}
+                            className={fieldInputClass(Boolean(enrollErrors.academicYearId))}
+                          >
+                            <option value="">Selecciona año abierto...</option>
+                            {years
+                              .filter((y) => !y.isClosed)
+                              .map((y) => (
+                                <option key={y.id} value={y.id}>
+                                  {y.yearCode} — {y.name} {y.isCurrent ? '(Vigente)' : ''}
+                                </option>
+                              ))}
+                          </select>
+                        </FormField>
+
+                        <FormField label="Sede Educativa">
+                          <select
+                            value={wizardCampusId}
+                            onChange={(e) => {
+                              setWizardCampusId(e.target.value);
+                              setEnrollForm((p) => ({ ...p, academicGroupId: '' }));
+                            }}
+                            className={fieldInputClass(false)}
+                          >
+                            <option value="">Todas las sedes</option>
+                            {campusOptions.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name} ({c.code})
+                              </option>
+                            ))}
+                          </select>
+                        </FormField>
+
+                        <FormField label="Jornada">
+                          <select
+                            value={wizardShiftId}
+                            onChange={(e) => {
+                              setWizardShiftId(e.target.value);
+                              setEnrollForm((p) => ({ ...p, academicGroupId: '' }));
+                            }}
+                            className={fieldInputClass(false)}
+                          >
+                            <option value="">Todas las jornadas</option>
+                            {shiftOptions.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name}
+                              </option>
+                            ))}
+                          </select>
+                        </FormField>
+
+                        <FormField label="Grado / CLEI">
+                          <select
+                            value={wizardGradeId}
+                            onChange={(e) => {
+                              setWizardGradeId(e.target.value);
+                              setEnrollForm((p) => ({ ...p, academicGroupId: '' }));
+                            }}
+                            className={fieldInputClass(false)}
+                          >
+                            <option value="">Todos los grados</option>
+                            {gradeOptions.map((g) => (
+                              <option key={g.id} value={g.id}>
+                                {g.name}
+                              </option>
+                            ))}
+                          </select>
+                        </FormField>
+
+                        <FormField
+                          label="Grupo Definitivo (obligatorio)"
+                          required
+                          error={enrollErrors.academicGroupId}
+                          className="sm:col-span-2"
+                        >
+                          <select
+                            value={enrollForm.academicGroupId}
+                            onChange={(e) => {
+                              setEnrollForm({ ...enrollForm, academicGroupId: e.target.value });
+                              setEnrollErrors((p) => ({ ...p, academicGroupId: '' }));
+                            }}
+                            className={fieldInputClass(Boolean(enrollErrors.academicGroupId))}
+                          >
+                            <option value="">Selecciona grupo con cupo disponible...</option>
+                            {wizardFilteredGroups.map((g) => (
+                              <option key={g.id} value={g.id}>
+                                {g.name} ({g.gradeLevel.name} · {g.campus.code} · {g.shift.name}) —{' '}
+                                {g.enrolledCount}/{g.maxCapacity} mat. ({g.availableSeats} disp.)
+                              </option>
+                            ))}
+                          </select>
+                        </FormField>
+                      </div>
+
+                      {/* Tarjetas de cupo de grupos coincidentes */}
+                      {wizardFilteredGroups.length > 0 && (
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                          <p className="mb-2 text-xs font-bold text-slate-800">
+                            Cupos en vivo por Grupo ({wizardFilteredGroups.length}) — haz clic para elegir
+                          </p>
+                          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                            {wizardFilteredGroups.slice(0, 9).map((g) => {
+                              const isSelected = enrollForm.academicGroupId === g.id;
+                              const full = g.availableSeats <= 0;
+                              return (
+                                <button
+                                  key={g.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setEnrollForm({ ...enrollForm, academicGroupId: g.id });
+                                    setEnrollErrors((p) => ({ ...p, academicGroupId: '' }));
+                                  }}
+                                  className={`rounded-lg border p-2.5 text-left text-xs transition ${
+                                    isSelected
+                                      ? 'border-blue-600 bg-blue-50 ring-1 ring-blue-600'
+                                      : full
+                                        ? 'border-red-200 bg-red-50/50'
+                                        : 'border-slate-200 bg-white hover:border-slate-300'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-1">
+                                    <span className="font-bold text-slate-900">
+                                      {g.name} ({g.code})
+                                    </span>
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                        full
+                                          ? 'bg-red-100 text-red-800'
+                                          : 'bg-emerald-100 text-emerald-800'
+                                      }`}
+                                    >
+                                      {full ? 'LLENO' : `${g.availableSeats} disp.`}
+                                    </span>
+                                  </div>
+                                  <p className="mt-0.5 text-[11px] text-slate-600">
+                                    {g.gradeLevel.name} · {g.campus.name} · {g.shift.name}
+                                  </p>
+                                  <p className="mt-1 text-[11px] font-semibold text-slate-800">
+                                    {g.enrolledCount}/{g.maxCapacity} matriculados
+                                    {(g.inscribedCount ?? 0) > 0 && (
+                                      <span className="ml-1.5 font-normal text-indigo-700">
+                                        (+{g.inscribedCount} ins.)
+                                      </span>
+                                    )}
+                                  </p>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex justify-between gap-2 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormalizingEnrollment(null);
+                            onClearFormalizeEnrollment?.();
+                            setEnrollView('LIST');
+                          }}
+                          className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!enrollForm.academicYearId || !enrollForm.academicGroupId) {
+                              toast.warning(
+                                'Selecciona Año y Grupo',
+                                'El grupo definitivo es obligatorio para matricular.',
+                              );
+                              return;
+                            }
+                            setEnrollStep(2);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold text-white"
+                          style={{ backgroundColor: 'var(--brand-primary)' }}
+                        >
+                          Siguiente: Estudiante y SIMAT
+                          <ArrowRight className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* PASO 2: ESTUDIANTE (EXISTENTE O CREACIÓN DIRECTA) + SIMAT / SIMPADE */}
+                  {enrollStep === 2 && (
+                    <div className="space-y-4 rounded-xl border border-slate-200 p-5">
+                      {formalizingEnrollment ? (
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs text-emerald-950">
+                          <p className="font-bold">Estudiante Inscrito</p>
+                          <p className="mt-1 text-sm font-bold text-slate-900">
+                            {formalizingEnrollment.student.fullName}
+                          </p>
+                          <p className="text-slate-700">
+                            {formalizingEnrollment.student.documentType}{' '}
+                            {formalizingEnrollment.student.documentNumber} · Código:{' '}
+                            {formalizingEnrollment.student.studentCode}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          <div className="grid gap-2.5 sm:grid-cols-2">
+                            <button
+                              type="button"
+                              onClick={() => setStudentInputMode('EXISTING')}
+                              className={`rounded-xl border p-3 text-left text-xs transition ${
+                                studentInputMode === 'EXISTING'
+                                  ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-600'
+                                  : 'border-slate-200 bg-white'
+                              }`}
+                            >
+                              <p className="flex items-center gap-1.5 font-bold text-slate-900">
+                                <Search className="h-3.5 w-3.5 text-blue-600" />
+                                Seleccionar Estudiante Existente
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-slate-600">
+                                Estudiante antiguo o previamente registrado en el directorio.
+                              </p>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setStudentInputMode('NEW')}
+                              className={`rounded-xl border p-3 text-left text-xs transition ${
+                                studentInputMode === 'NEW'
+                                  ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-600'
+                                  : 'border-slate-200 bg-white'
+                              }`}
+                            >
+                              <p className="flex items-center gap-1.5 font-bold text-slate-900">
+                                <UserPlus className="h-3.5 w-3.5 text-emerald-600" />
+                                Matrícula Directa (Estudiante Nuevo)
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-slate-600">
+                                Registra datos básicos del documento sin requerir inscripción previa.
+                              </p>
+                            </button>
+                          </div>
+
+                          {studentInputMode === 'EXISTING' ? (
+                            <FormField
+                              label="Estudiante del Directorio"
+                              required
+                              error={enrollErrors.studentId}
+                            >
+                              <select
+                                value={enrollForm.studentId}
+                                onChange={(e) => {
+                                  setEnrollForm({ ...enrollForm, studentId: e.target.value });
+                                  setEnrollErrors((p) => ({ ...p, studentId: '' }));
+                                }}
+                                className={fieldInputClass(Boolean(enrollErrors.studentId))}
+                              >
+                                <option value="">Selecciona estudiante...</option>
+                                {students.map((s) => (
+                                  <option key={s.id} value={s.id}>
+                                    {s.fullName} — {s.documentType} {s.documentNumber} (
+                                    {s.studentCode})
+                                  </option>
+                                ))}
+                              </select>
+                            </FormField>
+                          ) : (
+                            <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4 sm:grid-cols-2 lg:grid-cols-3">
+                              <FormField label="Tipo Documento" required>
+                                <select
+                                  value={inlineStudentForm.documentType}
+                                  onChange={(e) =>
+                                    setInlineStudentForm({
+                                      ...inlineStudentForm,
+                                      documentType: e.target.value as (typeof DOC_TYPES)[number],
+                                    })
+                                  }
+                                  className={fieldInputClass(false)}
+                                >
+                                  {DOC_TYPES.map((dt) => (
+                                    <option key={dt} value={dt}>
+                                      {dt}
+                                    </option>
+                                  ))}
+                                </select>
+                              </FormField>
+                              <FormField
+                                label="Número Documento"
+                                required
+                                error={enrollErrors.documentNumber}
+                              >
+                                <input
+                                  value={inlineStudentForm.documentNumber}
+                                  onChange={(e) =>
+                                    setInlineStudentForm({
+                                      ...inlineStudentForm,
+                                      documentNumber: e.target.value,
+                                    })
+                                  }
+                                  className={fieldInputClass(Boolean(enrollErrors.documentNumber))}
+                                />
+                              </FormField>
+                              <FormField
+                                label="Fecha de Nacimiento"
+                                required
+                                error={enrollErrors.birthDate}
+                              >
+                                <input
+                                  type="date"
+                                  value={inlineStudentForm.birthDate}
+                                  onChange={(e) =>
+                                    setInlineStudentForm({
+                                      ...inlineStudentForm,
+                                      birthDate: e.target.value,
+                                    })
+                                  }
+                                  className={fieldInputClass(Boolean(enrollErrors.birthDate))}
+                                />
+                              </FormField>
+                              <FormField
+                                label="Primer Nombre"
+                                required
+                                error={enrollErrors.firstName}
+                              >
+                                <input
+                                  value={inlineStudentForm.firstName}
+                                  onChange={(e) =>
+                                    setInlineStudentForm({
+                                      ...inlineStudentForm,
+                                      firstName: e.target.value,
+                                    })
+                                  }
+                                  className={fieldInputClass(Boolean(enrollErrors.firstName))}
+                                />
+                              </FormField>
+                              <FormField label="Segundo Nombre">
+                                <input
+                                  value={inlineStudentForm.middleName}
+                                  onChange={(e) =>
+                                    setInlineStudentForm({
+                                      ...inlineStudentForm,
+                                      middleName: e.target.value,
+                                    })
+                                  }
+                                  className={fieldInputClass(false)}
+                                />
+                              </FormField>
+                              <FormField
+                                label="Primer Apellido"
+                                required
+                                error={enrollErrors.lastName}
+                              >
+                                <input
+                                  value={inlineStudentForm.lastName}
+                                  onChange={(e) =>
+                                    setInlineStudentForm({
+                                      ...inlineStudentForm,
+                                      lastName: e.target.value,
+                                    })
+                                  }
+                                  className={fieldInputClass(Boolean(enrollErrors.lastName))}
+                                />
+                              </FormField>
+                              <FormField label="Segundo Apellido">
+                                <input
+                                  value={inlineStudentForm.secondLastName}
+                                  onChange={(e) =>
+                                    setInlineStudentForm({
+                                      ...inlineStudentForm,
+                                      secondLastName: e.target.value,
+                                    })
+                                  }
+                                  className={fieldInputClass(false)}
+                                />
+                              </FormField>
+                              <FormField label="Sexo Biológico">
+                                <select
+                                  value={inlineStudentForm.biologicalSex}
+                                  onChange={(e) =>
+                                    setInlineStudentForm({
+                                      ...inlineStudentForm,
+                                      biologicalSex: e.target.value as typeof inlineStudentForm.biologicalSex,
+                                    })
+                                  }
+                                  className={fieldInputClass(false)}
+                                >
+                                  <option value="UNSPECIFIED">Sin especificar</option>
+                                  <option value="F">Femenino (F)</option>
+                                  <option value="M">Masculino (M)</option>
+                                  <option value="INTERSEX">Intersexual</option>
+                                </select>
+                              </FormField>
+                              <FormField label="Dirección de Residencia">
+                                <input
+                                  value={inlineStudentForm.residenceAddress}
+                                  onChange={(e) =>
+                                    setInlineStudentForm({
+                                      ...inlineStudentForm,
+                                      residenceAddress: e.target.value,
+                                    })
+                                  }
+                                  className={fieldInputClass(false)}
+                                />
+                              </FormField>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Variables SIMAT */}
+                      <div className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-3">
+                        <FormField label="Código Matrícula (auto)">
+                          <input
+                            value={enrollForm.enrollmentCode}
+                            disabled={Boolean(formalizingEnrollment)}
+                            onChange={(e) =>
+                              setEnrollForm({
+                                ...enrollForm,
+                                enrollmentCode: e.target.value.toUpperCase(),
+                              })
+                            }
+                            placeholder="Autogenerado"
+                            className={fieldInputClass(false)}
+                          />
+                        </FormField>
+                        <FormField label="ID Externo SIMAT">
+                          <input
+                            value={enrollForm.simatExternalId}
+                            onChange={(e) =>
+                              setEnrollForm({ ...enrollForm, simatExternalId: e.target.value })
+                            }
+                            placeholder="Opcional"
+                            className={fieldInputClass(false)}
+                          />
+                        </FormField>
+                        <FormField label="I.E. Anterior">
+                          <input
+                            value={enrollForm.previousInstitution}
+                            onChange={(e) =>
+                              setEnrollForm({ ...enrollForm, previousInstitution: e.target.value })
+                            }
+                            placeholder="Opcional"
+                            className={fieldInputClass(false)}
+                          />
+                        </FormField>
+                      </div>
+
+                      <div className="grid gap-2.5 text-xs sm:grid-cols-4">
+                        <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                          <input
+                            type="checkbox"
+                            checked={enrollForm.isRepeating}
+                            onChange={(e) =>
+                              setEnrollForm({ ...enrollForm, isRepeating: e.target.checked })
+                            }
+                          />
+                          <span>Repitente</span>
+                        </label>
+                        <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                          <input
+                            type="checkbox"
+                            checked={enrollForm.isOverAge}
+                            onChange={(e) =>
+                              setEnrollForm({ ...enrollForm, isOverAge: e.target.checked })
+                            }
+                          />
+                          <span>Extraedad</span>
+                        </label>
+                        <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                          <input
+                            type="checkbox"
+                            checked={enrollForm.receivesPae}
+                            onChange={(e) =>
+                              setEnrollForm({ ...enrollForm, receivesPae: e.target.checked })
+                            }
+                          />
+                          <span>Beneficiario PAE</span>
+                        </label>
+                        <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                          <input
+                            type="checkbox"
+                            checked={enrollForm.usesSchoolTransport}
+                            onChange={(e) =>
+                              setEnrollForm({
+                                ...enrollForm,
+                                usesSchoolTransport: e.target.checked,
+                              })
+                            }
+                          />
+                          <span>Transporte Escolar</span>
+                        </label>
+                      </div>
+
+                      {/* Factores SIMPADE opcionales colapsables */}
+                      <div className="border-t border-slate-100 pt-3">
+                        <button
+                          type="button"
+                          onClick={() => setShowWizardSimpade((v) => !v)}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800 hover:underline"
+                        >
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                          {showWizardSimpade
+                            ? 'Ocultar caracterización SIMPADE inicial'
+                            : 'Agregar caracterización SIMPADE inicial (opcional)'}
+                        </button>
+
+                        {showWizardSimpade && (
+                          <div className="mt-3 grid gap-3 rounded-xl border border-amber-200 bg-amber-50/40 p-3.5 sm:grid-cols-3">
+                            <FormField label="Tipo de Vivienda">
+                              <select
+                                value={enrollForm.housingType}
+                                onChange={(e) =>
+                                  setEnrollForm({ ...enrollForm, housingType: e.target.value })
+                                }
+                                className={fieldInputClass(false)}
+                              >
+                                <option value="">Sin especificar</option>
+                                <option value="PROPIA">Propia</option>
+                                <option value="ARRIENDO">Arriendo</option>
+                                <option value="FAMILIAR">Familiar</option>
+                                <option value="OTRA">Otra</option>
+                              </select>
+                            </FormField>
+                            <FormField label="¿Internet en casa?">
+                              <select
+                                value={enrollForm.hasInternet}
+                                onChange={(e) =>
+                                  setEnrollForm({
+                                    ...enrollForm,
+                                    hasInternet: e.target.value as '' | 'true' | 'false',
+                                  })
+                                }
+                                className={fieldInputClass(false)}
+                              >
+                                <option value="">Sin dato</option>
+                                <option value="true">Sí</option>
+                                <option value="false">No</option>
+                              </select>
+                            </FormField>
+                            <FormField label="¿Computador / Tableta?">
+                              <select
+                                value={enrollForm.hasComputerOrTablet}
+                                onChange={(e) =>
+                                  setEnrollForm({
+                                    ...enrollForm,
+                                    hasComputerOrTablet: e.target.value as '' | 'true' | 'false',
+                                  })
+                                }
+                                className={fieldInputClass(false)}
+                              >
+                                <option value="">Sin dato</option>
+                                <option value="true">Sí</option>
+                                <option value="false">No</option>
+                              </select>
+                            </FormField>
+                            <FormField label="Desplazamiento (min)">
+                              <input
+                                type="number"
+                                min={0}
+                                max={480}
+                                value={enrollForm.commuteMinutes}
+                                onChange={(e) =>
+                                  setEnrollForm({ ...enrollForm, commuteMinutes: e.target.value })
+                                }
+                                className={fieldInputClass(false)}
+                              />
+                            </FormField>
+                            <FormField label="Personas hogar">
+                              <input
+                                type="number"
+                                min={1}
+                                max={30}
+                                value={enrollForm.householdSize}
+                                onChange={(e) =>
+                                  setEnrollForm({ ...enrollForm, householdSize: e.target.value })
+                                }
+                                className={fieldInputClass(false)}
+                              />
+                            </FormField>
+                            <FormField label="Inasistencias previas">
+                              <input
+                                type="number"
+                                min={0}
+                                max={365}
+                                value={enrollForm.priorAbsencesCount}
+                                onChange={(e) =>
+                                  setEnrollForm({
+                                    ...enrollForm,
+                                    priorAbsencesCount: Number(e.target.value),
+                                  })
+                                }
+                                className={fieldInputClass(false)}
+                              />
+                            </FormField>
+                            <FormField
+                              label="Notas sensibles SIMPADE (Cifrado AES-256-GCM)"
+                              icon={Lock}
+                              className="sm:col-span-3"
+                            >
+                              <textarea
+                                rows={2}
+                                value={enrollForm.sensitiveNotes}
+                                onChange={(e) =>
+                                  setEnrollForm({ ...enrollForm, sensitiveNotes: e.target.value })
+                                }
+                                className={fieldInputClass(false)}
+                              />
+                            </FormField>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex justify-between gap-2 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setEnrollStep(1)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <ArrowLeft className="h-4 w-4" />
+                          Anterior
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!formalizingEnrollment) {
+                              if (studentInputMode === 'EXISTING' && !enrollForm.studentId) {
+                                toast.warning('Selecciona un estudiante');
+                                return;
+                              }
+                              if (
+                                studentInputMode === 'NEW' &&
+                                (inlineStudentForm.documentNumber.trim().length < 4 ||
+                                  inlineStudentForm.firstName.trim().length < 2 ||
+                                  inlineStudentForm.lastName.trim().length < 2 ||
+                                  !inlineStudentForm.birthDate)
+                              ) {
+                                toast.warning(
+                                  'Completa los datos básicos del estudiante',
+                                  'Documento, primer nombre, primer apellido y fecha de nacimiento son obligatorios.',
+                                );
+                                return;
+                              }
+                            }
+                            setEnrollStep(3);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold text-white"
+                          style={{ backgroundColor: 'var(--brand-primary)' }}
+                        >
+                          Siguiente: Acudiente y Confirmación
+                          <ArrowRight className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* PASO 3: ACUDIENTE(S) (NO BLOQUEANTE PERO CON ALERTA) + CONFIRMACIÓN */}
+                  {enrollStep === 3 && (
+                    <div className="space-y-4 rounded-xl border border-slate-200 p-5">
+                      {/* Resumen del cupo y estudiante */}
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
+                        <p className="font-bold text-slate-900">Resumen de Matrícula</p>
+                        <p className="mt-1 text-slate-700">
+                          <strong>Estudiante:</strong>{' '}
+                          {selectedStudentForWizard
+                            ? `${selectedStudentForWizard.fullName} (${selectedStudentForWizard.documentType} ${selectedStudentForWizard.documentNumber})`
+                            : `${inlineStudentForm.firstName} ${inlineStudentForm.lastName} (${inlineStudentForm.documentType} ${inlineStudentForm.documentNumber})`}
+                        </p>
+                        {selectedEnrollGroup && (
+                          <p className="mt-0.5 text-slate-600">
+                            <strong>Ubicación:</strong> {selectedEnrollGroup.academicYear.name} ·{' '}
+                            {selectedEnrollGroup.campus.name} · {selectedEnrollGroup.shift.name} ·{' '}
+                            {selectedEnrollGroup.gradeLevel.name} ·{' '}
+                            <strong>{selectedEnrollGroup.name}</strong> (Cupos:{' '}
+                            {selectedEnrollGroup.enrolledCount}/{selectedEnrollGroup.maxCapacity})
+                          </p>
+                        )}
+                      </div>
+
+                      <InlineGuardianPicker
+                        token={token}
+                        guardians={guardians}
+                        draft={enrollGuardianDraft}
+                        onChange={setEnrollGuardianDraft}
+                        existingStudentId={selectedStudentForWizard?.id}
+                        existingStudentGuardians={selectedStudentForWizard?.guardians ?? []}
+                        onStudentGuardiansChanged={loadAll}
+                        allowSkip
+                        skipLabel="Puedes matricular sin acudiente, pero quedará marcada la alerta hasta asignarlo."
+                      />
+
+                      {/* Aviso NO bloqueante cuando falta acudiente principal */}
+                      {!(selectedStudentForWizard?.guardians?.some((g) => g.isPrimaryGuardian)) &&
+                        enrollGuardianDraft.mode === 'NONE' && (
+                          <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+                            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                            <div>
+                              <p className="font-bold">
+                                Falta asignar un acudiente principal (no bloquea la matrícula)
+                              </p>
+                              <p className="mt-0.5 text-amber-800">
+                                Puedes confirmar la matrícula ahora mismo, pero el registro aparecerá
+                                señalado con la alerta <strong>&ldquo;Falta acudiente&rdquo;</strong>{' '}
+                                en el directorio y sin nombre de acudiente en la Ficha de Matrícula.
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
+                        <button
+                          type="button"
+                          onClick={() => setEnrollStep(2)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <ArrowLeft className="h-4 w-4" />
+                          Anterior
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={saving}
+                          className="inline-flex items-center gap-2 rounded-lg px-5 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+                          style={{ backgroundColor: 'var(--brand-primary)' }}
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          {saving
+                            ? 'Procesando (FOR UPDATE)...'
+                            : formalizingEnrollment
+                              ? 'Confirmar y Formalizar Matrícula'
+                              : 'Confirmar Matrícula (FOR UPDATE)'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </form>
               )}
 
@@ -2644,7 +3814,14 @@ export function EnrollmentsManager({
                           <FormField label="Acudiente del Directorio" required>
                             <select
                               value={linkGuardianId}
-                              onChange={(e) => setLinkGuardianId(e.target.value)}
+                              onChange={(e) => {
+                                const id = e.target.value;
+                                setLinkGuardianId(id);
+                                const found = guardians.find((g) => g.id === id);
+                                setLinkUpdateAddress(found?.address ?? '');
+                                setLinkUpdatePhone(found?.phone ?? '');
+                                setLinkUpdateEmail(found?.email ?? '');
+                              }}
                               className={fieldInputClass(false)}
                             >
                               <option value="">Selecciona acudiente...</option>
@@ -2675,17 +3852,51 @@ export function EnrollmentsManager({
                               style={{ backgroundColor: 'var(--brand-primary)' }}
                             >
                               <Link2 className="h-4 w-4" />
-                              Vincular Acudiente
+                              Vincular / Actualizar Contacto
                             </button>
                           </div>
+
+                          {linkGuardianId && (
+                            <>
+                              <FormField label="Actualizar Dirección (Residencia)">
+                                <input
+                                  value={linkUpdateAddress}
+                                  onChange={(e) => setLinkUpdateAddress(e.target.value)}
+                                  placeholder="Dirección actual"
+                                  className={fieldInputClass(false)}
+                                />
+                              </FormField>
+                              <FormField label="Actualizar Teléfono">
+                                <input
+                                  value={linkUpdatePhone}
+                                  onChange={(e) => setLinkUpdatePhone(e.target.value)}
+                                  placeholder="Celular / Teléfono"
+                                  className={fieldInputClass(false)}
+                                />
+                              </FormField>
+                              <FormField label="Actualizar Correo">
+                                <input
+                                  type="email"
+                                  value={linkUpdateEmail}
+                                  onChange={(e) => setLinkUpdateEmail(e.target.value)}
+                                  placeholder="correo@ejemplo.com"
+                                  className={fieldInputClass(false)}
+                                />
+                              </FormField>
+                            </>
+                          )}
+
                           <div className="flex flex-wrap gap-5 text-xs sm:col-span-3">
                             <label className="inline-flex items-center gap-1.5 font-medium">
                               <input
                                 type="checkbox"
-                                checked={linkIsPrimary}
+                                checked={
+                                  editingStudent.guardians.length === 0 ? true : linkIsPrimary
+                                }
+                                disabled={editingStudent.guardians.length === 0}
                                 onChange={(e) => setLinkIsPrimary(e.target.checked)}
                               />
-                              Acudiente Principal
+                              Acudiente Principal (único)
                             </label>
                             <label className="inline-flex items-center gap-1.5 font-medium">
                               <input
@@ -2715,7 +3926,11 @@ export function EnrollmentsManager({
                             {editingStudent.guardians.map((lnk) => (
                               <div
                                 key={lnk.id}
-                                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs"
+                                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3 text-xs ${
+                                  lnk.isPrimaryGuardian
+                                    ? 'border-amber-300 bg-amber-50/50'
+                                    : 'border-slate-200 bg-white'
+                                }`}
                               >
                                 <div>
                                   <span className="font-semibold text-slate-900">
@@ -2727,21 +3942,34 @@ export function EnrollmentsManager({
                                   {lnk.isPrimaryGuardian && (
                                     <span className="ml-1.5 inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
                                       <Star className="h-2.5 w-2.5 fill-amber-500" />
-                                      Principal
+                                      Acudiente Principal
                                     </span>
                                   )}
                                   <p className="mt-0.5 text-[11px] text-slate-500">
                                     {lnk.guardian.phone || 'Sin tel'} · {lnk.guardian.email || 'Sin correo'}
+                                    {lnk.guardian.address ? ` · ${lnk.guardian.address}` : ''}
                                   </p>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={() => handleUnlinkGuardian(lnk.guardianId)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
-                                >
-                                  <Unlink className="h-3 w-3" />
-                                  Quitar
-                                </button>
+                                <div className="flex items-center gap-1.5">
+                                  {!lnk.isPrimaryGuardian && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSetPrimaryGuardian(lnk.guardianId)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-50"
+                                    >
+                                      <Star className="h-3 w-3" />
+                                      Marcar principal
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUnlinkGuardian(lnk.guardianId)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                                  >
+                                    <Unlink className="h-3 w-3" />
+                                    Quitar
+                                  </button>
+                                </div>
                               </div>
                             ))}
                           </div>
@@ -3248,6 +4476,13 @@ export function EnrollmentsManager({
           )}
         </>
       )}
+
+      {/* Visor preliminar PDF de Ficha de Matrícula (Fase 6 placeholder) */}
+      <EnrollmentSheetPreviewModal
+        enrollment={sheetPreviewEnrollment}
+        schoolName={schoolName}
+        onClose={() => setSheetPreviewEnrollment(null)}
+      />
     </div>
   );
 }
