@@ -27,6 +27,8 @@ import {
   curriculumPlanUpdateSchema,
   gradeLevelCreateSchema,
   gradeLevelUpdateSchema,
+  groupCatalogCreateSchema,
+  groupCatalogUpdateSchema,
   shiftCreateSchema,
   shiftUpdateSchema,
   subjectCreateSchema,
@@ -81,14 +83,20 @@ export class AcademicController {
 
   @Get('years')
   @RequirePermissions('academic:read')
-  @ApiOperation({ summary: 'Lista todos los años lectivos del colegio' })
-  listYears() {
-    return this.academicService.listAcademicYears();
+  @ApiOperation({
+    summary:
+      'Lista años lectivos según alcance (ALL, ACTIVE/ENROLLMENT, INSCRIPTION, DIRECTORY, OPERATION)',
+  })
+  listYears(@Query('scope') scope?: string) {
+    return this.academicService.listAcademicYears(scope);
   }
 
   @Post('years')
   @RequirePermissions('academic:manage')
-  @ApiOperation({ summary: 'Crea un año lectivo (con gestión atómica del año vigente)' })
+  @ApiOperation({
+    summary:
+      'Crea o apertura un año lectivo (si ya existe uno Vigente, apertura el siguiente en estado INSCRIPCION)',
+  })
   createYear(
     @Body() body: unknown,
     @CurrentUser() actor: TenantAccessJwtPayload,
@@ -100,7 +108,7 @@ export class AcademicController {
 
   @Patch('years/:id')
   @RequirePermissions('academic:manage')
-  @ApiOperation({ summary: 'Actualiza un año lectivo' })
+  @ApiOperation({ summary: 'Actualiza un año lectivo y sincroniza su estado de ciclo de vida' })
   updateYear(
     @Param('id') id: string,
     @Body() body: unknown,
@@ -111,15 +119,45 @@ export class AcademicController {
     return this.academicService.updateAcademicYear(id, dto, actor, extractMeta(req));
   }
 
+  @Post('years/:id/set-inscription')
+  @RequirePermissions('academic:manage')
+  @ApiOperation({
+    summary: 'Habilita un año lectivo futuro como año en estado INSCRIPCION sin alterar el Vigente',
+  })
+  setInscriptionYear(
+    @Param('id') id: string,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.academicService.setAcademicYearInscription(id, actor, extractMeta(req));
+  }
+
   @Post('years/:id/set-current')
   @RequirePermissions('academic:manage')
-  @ApiOperation({ summary: 'Designa atómicamente un año lectivo como vigente' })
+  @ApiOperation({
+    summary:
+      'Designa atómicamente un año lectivo como VIGENTE y transiciona el vigente anterior a FINALIZADO',
+  })
   setCurrentYear(
     @Param('id') id: string,
     @CurrentUser() actor: TenantAccessJwtPayload,
     @Req() req: AuthenticatedTenantRequest,
   ) {
     return this.academicService.setCurrentAcademicYear(id, actor, extractMeta(req));
+  }
+
+  @Post('years/:id/finalize')
+  @RequirePermissions('academic:manage')
+  @ApiOperation({
+    summary:
+      'Finaliza el año lectivo VIGENTE actual y promueve automáticamente el año EN INSCRIPCIÓN a VIGENTE (exige tener aperturado el año siguiente)',
+  })
+  finalizeYear(
+    @Param('id') id: string,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.academicService.finalizeAcademicYear(id, actor, extractMeta(req));
   }
 
   @Delete('years/:id')
@@ -140,8 +178,8 @@ export class AcademicController {
   @Get('shifts')
   @RequirePermissions('academic:read')
   @ApiOperation({ summary: 'Lista las jornadas escolares (compatibles SIMAT)' })
-  listShifts() {
-    return this.academicService.listShifts();
+  listShifts(@Query('onlyActive') onlyActive?: string) {
+    return this.academicService.listShifts(onlyActive === 'true');
   }
 
   @Post('shifts')
@@ -187,8 +225,8 @@ export class AcademicController {
   @Get('grades')
   @RequirePermissions('academic:read')
   @ApiOperation({ summary: 'Lista grados educativos y ciclos CLEI (compatibles SIMAT)' })
-  listGrades() {
-    return this.academicService.listGrades();
+  listGrades(@Query('onlyActive') onlyActive?: string) {
+    return this.academicService.listGrades(onlyActive === 'true');
   }
 
   @Post('grades')
@@ -228,6 +266,53 @@ export class AcademicController {
   }
 
   // ---------------------------------------------------------------------------
+  // CATÁLOGO MAESTRO DE GRUPOS (aca_catalogo_grupos)
+  // ---------------------------------------------------------------------------
+
+  @Get('group-catalog')
+  @RequirePermissions('academic:read')
+  @ApiOperation({ summary: 'Lista el catálogo maestro de códigos/nombres de grupos (con estado activo/inactivo)' })
+  listGroupCatalog(@Query('onlyActive') onlyActive?: string) {
+    return this.academicService.listGroupCatalog(onlyActive === 'true');
+  }
+
+  @Post('group-catalog')
+  @RequirePermissions('academic:manage')
+  @ApiOperation({ summary: 'Crea un grupo base en el catálogo maestro (ej. A, B, 01, 02)' })
+  createGroupCatalog(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(groupCatalogCreateSchema, body);
+    return this.academicService.createGroupCatalog(dto, actor, extractMeta(req));
+  }
+
+  @Patch('group-catalog/:id')
+  @RequirePermissions('academic:manage')
+  @ApiOperation({ summary: 'Actualiza un grupo base del catálogo maestro (incluyendo estado Activo/Inactivo)' })
+  updateGroupCatalog(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(groupCatalogUpdateSchema, body);
+    return this.academicService.updateGroupCatalog(id, dto, actor, extractMeta(req));
+  }
+
+  @Delete('group-catalog/:id')
+  @RequirePermissions('academic:manage')
+  @ApiOperation({ summary: 'Elimina un grupo del catálogo maestro si no está asociado a grupos ofertados' })
+  deleteGroupCatalog(
+    @Param('id') id: string,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.academicService.deleteGroupCatalog(id, actor, extractMeta(req));
+  }
+
+  // ---------------------------------------------------------------------------
   // GRUPOS ACADÉMICOS Y CUPOS (aca_grupos — gestión individual y masiva por año)
   // ---------------------------------------------------------------------------
 
@@ -239,10 +324,17 @@ export class AcademicController {
     @Query('campusId') campusId: string | undefined,
     @Query('shiftId') shiftId: string | undefined,
     @Query('gradeLevelId') gradeLevelId: string | undefined,
+    @Query('onlyActive') onlyActive: string | undefined,
     @CurrentUser() actor: TenantAccessJwtPayload,
   ) {
     return this.academicService.getOfferStats(
-      { academicYearId, campusId, shiftId, gradeLevelId },
+      {
+        academicYearId,
+        campusId,
+        shiftId,
+        gradeLevelId,
+        onlyActive: onlyActive === undefined ? true : onlyActive === 'true',
+      },
       actor,
     );
   }
@@ -255,10 +347,17 @@ export class AcademicController {
     @Query('campusId') campusId: string | undefined,
     @Query('shiftId') shiftId: string | undefined,
     @Query('gradeLevelId') gradeLevelId: string | undefined,
+    @Query('onlyActive') onlyActive: string | undefined,
     @CurrentUser() actor: TenantAccessJwtPayload,
   ) {
     return this.academicService.listGroups(
-      { academicYearId, campusId, shiftId, gradeLevelId },
+      {
+        academicYearId,
+        campusId,
+        shiftId,
+        gradeLevelId,
+        onlyActive: onlyActive === 'true',
+      },
       actor,
     );
   }

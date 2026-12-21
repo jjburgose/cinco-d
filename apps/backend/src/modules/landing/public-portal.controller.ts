@@ -23,6 +23,7 @@ import { StorageService } from '../../core/storage/storage.service';
 import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage';
 import { TenantRequiredGuard } from '../../core/tenancy/tenant.decorators';
 import { NotificationsService } from '../notifications/notifications.service';
+import { DocumentsPdfService } from '../documents-pdf/documents-pdf.service';
 
 @ApiTags('Portal Público del Colegio (White-Label + Landing)')
 @Controller('public')
@@ -32,6 +33,7 @@ export class PublicPortalController {
     private readonly tenantContextStorage: TenantContextStorage,
     private readonly storageService: StorageService,
     private readonly notificationsService: NotificationsService,
+    private readonly documentsPdfService: DocumentsPdfService,
   ) {}
 
   @Get('bootstrap')
@@ -212,11 +214,11 @@ export class PublicPortalController {
       };
     }
 
-    const [academicYears, campuses, shifts, grades, activeGroups] = await Promise.all([
+    const [openYears, campuses, shifts, grades, inactiveCatalogRows] = await Promise.all([
       prisma.academicYear.findMany({
-        where: { deletedAt: null, isClosed: false },
-        orderBy: [{ isCurrent: 'desc' }, { yearCode: 'desc' }],
-        select: { id: true, yearCode: true, name: true, isCurrent: true },
+        where: { deletedAt: null, status: { in: ['INSCRIPCION', 'VIGENTE'] }, isClosed: false },
+        orderBy: [{ yearCode: 'desc' }],
+        select: { id: true, yearCode: true, name: true, status: true, isCurrent: true },
       }),
       prisma.campus.findMany({
         where: { deletedAt: null, isActive: true },
@@ -238,20 +240,39 @@ export class PublicPortalController {
           sortOrder: true,
         },
       }),
-      prisma.academicGroup.findMany({
-        where: {
-          deletedAt: null,
-          isActive: true,
-          academicYear: { deletedAt: null, isClosed: false },
-        },
-        select: {
-          academicYearId: true,
-          campusId: true,
-          shiftId: true,
-          gradeLevelId: true,
-        },
+      prisma.groupCatalog.findMany({
+        where: { isActive: false },
+        select: { code: true },
       }),
     ]);
+
+    // En inscripciones públicas solo aparece el año EN INSCRIPCIÓN; si no existe, el año VIGENTE (nunca FINALIZADO)
+    const targetInscriptionYear =
+      openYears.find((y) => y.status === 'INSCRIPCION') ??
+      openYears.find((y) => y.status === 'VIGENTE' || y.isCurrent) ??
+      null;
+    const academicYears = targetInscriptionYear ? [targetInscriptionYear] : [];
+
+    const inactiveCatalogCodes = inactiveCatalogRows.map((c) => c.code);
+    const activeGroups = targetInscriptionYear
+      ? await prisma.academicGroup.findMany({
+          where: {
+            deletedAt: null,
+            isActive: true,
+            academicYearId: targetInscriptionYear.id,
+            campus: { deletedAt: null, isActive: true },
+            shift: { isActive: true },
+            gradeLevel: { deletedAt: null, isActive: true },
+            ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
+          },
+          select: {
+            academicYearId: true,
+            campusId: true,
+            shiftId: true,
+            gradeLevelId: true,
+          },
+        })
+      : [];
 
     // Deduplicar combinaciones (Año, Sede, Jornada, Grado) sin exponer cupos ni datos personales (Ley 1581)
     const comboMap = new Map<
@@ -453,5 +474,14 @@ export class PublicPortalController {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.send(buffer);
+  }
+
+  @Get('verify-document/:code')
+  @ApiOperation({
+    summary:
+      'Verifica públicamente la autenticidad, vigencia e integridad SHA-256 de un PDF emitido mediante su código QR (doc_emitidos)',
+  })
+  verifyDocument(@Param('code') code: string) {
+    return this.documentsPdfService.verifyPublicDocument(code);
   }
 }

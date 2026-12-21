@@ -348,11 +348,14 @@ export class SchoolAdminController {
 
   @Get('campuses')
   @RequirePermissions('school_config:read')
-  @ApiOperation({ summary: 'Lista todas las sedes educativas del colegio (Sede Principal primero)' })
-  async listCampuses() {
+  @ApiOperation({ summary: 'Lista sedes educativas del colegio (Sede Principal primero; soporta ?onlyActive=true)' })
+  async listCampuses(@Query('onlyActive') onlyActive?: string) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     return prisma.campus.findMany({
-      where: { deletedAt: null },
+      where: {
+        deletedAt: null,
+        ...(onlyActive === 'true' ? { isActive: true } : {}),
+      },
       orderBy: [{ isMain: 'desc' }, { isActive: 'desc' }, { name: 'asc' }],
       include: {
         coordinatorUser: {

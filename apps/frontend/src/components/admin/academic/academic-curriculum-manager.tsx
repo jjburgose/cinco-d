@@ -17,6 +17,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { getAcademicYearStatusLabel, resolveAcademicYearStatus } from '@cincod/shared-types';
 import {
   compareSimatGrades,
   compareSimatGroups,
@@ -31,6 +32,7 @@ import {
 } from '@/components/ui/form-field';
 import { FormTabs } from '@/components/ui/form-tabs';
 import { useToast } from '@/components/ui/toast-provider';
+import { deriveAcademicCascade } from '@/lib/academic-cascade';
 import { apiFetch } from '@/lib/api';
 import type {
   AcademicGroupItem,
@@ -110,12 +112,22 @@ export function AcademicCurriculumManager({
   const [teacherView, setTeacherView] = useState<'LIST' | 'FORM'>('LIST');
   const [loadView, setLoadView] = useState<'LIST' | 'FORM'>('LIST');
 
-  // Filtros
+  // Filtros dependientes en cascada (Malla y Carga Académica)
   const [subjectAreaFilter, setSubjectAreaFilter] = useState('');
   const [planYearFilter, setPlanYearFilter] = useState('');
   const [planGradeFilter, setPlanGradeFilter] = useState('');
   const [loadYearFilter, setLoadYearFilter] = useState('');
+  const [loadCampusFilter, setLoadCampusFilter] = useState('');
+  const [loadShiftFilter, setLoadShiftFilter] = useState('');
+  const [loadGradeFilter, setLoadGradeFilter] = useState('');
+  const [loadGroupFilter, setLoadGroupFilter] = useState('');
   const [loadTeacherFilter, setLoadTeacherFilter] = useState('');
+
+  // Cascada en formulario de Asignación de Carga Docente (Año => Sede => Jornada => Grado => Grupo)
+  const [loadFormYearId, setLoadFormYearId] = useState('');
+  const [loadFormCampusId, setLoadFormCampusId] = useState('');
+  const [loadFormShiftId, setLoadFormShiftId] = useState('');
+  const [loadFormGradeId, setLoadFormGradeId] = useState('');
 
   // Form Área
   const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
@@ -191,8 +203,8 @@ export function AcademicCurriculumManager({
       const [yList, gList, grpList, aList, subList, pList, tList, candList, asgList] =
         await Promise.all([
           apiFetch<AcademicYearItem[]>('/api/academic/years', { token }),
-          apiFetch<GradeLevelItem[]>('/api/academic/grades', { token }),
-          apiFetch<AcademicGroupItem[]>('/api/academic/groups', { token }),
+          apiFetch<GradeLevelItem[]>('/api/academic/grades?onlyActive=true', { token }),
+          apiFetch<AcademicGroupItem[]>('/api/academic/groups?onlyActive=true', { token }),
           apiFetch<AreaItem[]>('/api/academic/areas', { token }),
           apiFetch<SubjectItem[]>('/api/academic/subjects', { token }),
           apiFetch<CurriculumPlanItem[]>('/api/academic/curriculum-plans', { token }),
@@ -213,7 +225,9 @@ export function AcademicCurriculumManager({
       setCandidates(candList);
       setAssignments(asgList);
 
-      const curYear = yList.find((y) => y.isCurrent) ?? yList[0];
+      const openYears = yList.filter((y) => resolveAcademicYearStatus(y) !== 'FINALIZADO');
+      const curYear =
+        openYears.find((y) => resolveAcademicYearStatus(y) === 'VIGENTE') ?? openYears[0] ?? yList[0];
       if (curYear) {
         setPlanYearFilter((prev) => prev || curYear.id);
         setLoadYearFilter((prev) => prev || curYear.id);
@@ -681,13 +695,30 @@ export function AcademicCurriculumManager({
   }
 
   function openNewLoad() {
-    const defaultGrp = groups.find((g) => !loadYearFilter || g.academicYearId === loadYearFilter);
+    const targetYearId = loadYearFilter || years.find((y) => y.isCurrent)?.id || years[0]?.id || '';
+    const cascadeInit = deriveAcademicCascade(
+      groups,
+      {
+        academicYearId: targetYearId,
+        campusId: loadCampusFilter,
+        shiftId: loadShiftFilter,
+        gradeLevelId: loadGradeFilter,
+      },
+      { onlyActive: true },
+    );
+    const defaultGrp =
+      (loadGroupFilter ? cascadeInit.groups.find((g) => g.id === loadGroupFilter) : null) ??
+      cascadeInit.groups[0];
     setEditingLoadId(null);
     setEditingLoadLabel('');
+    setLoadFormYearId(targetYearId);
+    setLoadFormCampusId(defaultGrp?.campusId ?? loadCampusFilter ?? '');
+    setLoadFormShiftId(defaultGrp?.shiftId ?? loadShiftFilter ?? '');
+    setLoadFormGradeId(defaultGrp?.gradeLevelId ?? loadGradeFilter ?? '');
     setLoadForm({
-      teacherId: loadTeacherFilter || teachers[0]?.id || '',
+      teacherId: loadTeacherFilter || teachers.find((t) => t.isActive)?.id || '',
       academicGroupId: defaultGrp?.id || '',
-      subjectId: subjects[0]?.id || '',
+      subjectId: subjects.find((s) => s.isActive)?.id || '',
       weeklyHours: 4,
       isActive: true,
     });
@@ -790,8 +821,42 @@ export function AcademicCurriculumManager({
     return Array.from(byArea.values()).filter((a) => Math.abs(a.total - 100) > 0.01);
   }, [filteredPlans, planYearFilter, planGradeFilter]);
 
+  const loadListCascade = useMemo(
+    () =>
+      deriveAcademicCascade(
+        groups,
+        {
+          academicYearId: loadYearFilter,
+          campusId: loadCampusFilter,
+          shiftId: loadShiftFilter,
+          gradeLevelId: loadGradeFilter,
+        },
+        { onlyActive: true },
+      ),
+    [groups, loadYearFilter, loadCampusFilter, loadShiftFilter, loadGradeFilter],
+  );
+
+  const loadFormCascade = useMemo(
+    () =>
+      deriveAcademicCascade(
+        groups,
+        {
+          academicYearId: loadFormYearId,
+          campusId: loadFormCampusId,
+          shiftId: loadFormShiftId,
+          gradeLevelId: loadFormGradeId,
+        },
+        { onlyActive: true },
+      ),
+    [groups, loadFormYearId, loadFormCampusId, loadFormShiftId, loadFormGradeId],
+  );
+
   const filteredAssignments = assignments.filter((a) => {
     if (loadYearFilter && a.academicGroup.academicYear.id !== loadYearFilter) return false;
+    if (loadCampusFilter && a.academicGroup.campus.id !== loadCampusFilter) return false;
+    if (loadShiftFilter && a.academicGroup.shift.id !== loadShiftFilter) return false;
+    if (loadGradeFilter && a.academicGroup.gradeLevel.id !== loadGradeFilter) return false;
+    if (loadGroupFilter && a.academicGroupId !== loadGroupFilter) return false;
     if (loadTeacherFilter && a.teacherId !== loadTeacherFilter) return false;
     return true;
   });
@@ -1300,12 +1365,14 @@ export function AcademicCurriculumManager({
                         onChange={(e) => setPlanYearFilter(e.target.value)}
                         className={fieldInputClass(false)}
                       >
-                        <option value="">Todos los años</option>
-                        {years.map((y) => (
-                          <option key={y.id} value={y.id}>
-                            {y.yearCode} — {y.name}
-                          </option>
-                        ))}
+                        <option value="">Todos los años activos</option>
+                        {years
+                          .filter((y) => resolveAcademicYearStatus(y) !== 'FINALIZADO')
+                          .map((y) => (
+                            <option key={y.id} value={y.id}>
+                              {y.yearCode} — {y.name} ({getAcademicYearStatusLabel(resolveAcademicYearStatus(y))})
+                            </option>
+                          ))}
                       </SearchableSelect>
                     </FormField>
                     <FormField label="Grado / CLEI">
@@ -1443,12 +1510,14 @@ export function AcademicCurriculumManager({
                             }}
                             className={fieldInputClass(Boolean(planErrors.academicYearId))}
                           >
-                            <option value="">Selecciona año...</option>
-                            {years.map((y) => (
-                              <option key={y.id} value={y.id}>
-                                {y.yearCode} — {y.name}
-                              </option>
-                            ))}
+                            <option value="">Selecciona año activo...</option>
+                            {years
+                              .filter((y) => resolveAcademicYearStatus(y) !== 'FINALIZADO')
+                              .map((y) => (
+                                <option key={y.id} value={y.id}>
+                                  {y.yearCode} — {y.name} ({getAcademicYearStatusLabel(resolveAcademicYearStatus(y))})
+                                </option>
+                              ))}
                           </SearchableSelect>
                         </FormField>
 
@@ -1485,11 +1554,13 @@ export function AcademicCurriculumManager({
                             className={fieldInputClass(Boolean(planErrors.subjectId))}
                           >
                             <option value="">Selecciona asignatura...</option>
-                            {subjects.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name} ({s.area.code})
-                              </option>
-                            ))}
+                            {subjects
+                              .filter((s) => s.isActive)
+                              .map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name} ({s.area.code})
+                                </option>
+                              ))}
                           </SearchableSelect>
                         </FormField>
                       </>
@@ -1604,12 +1675,14 @@ export function AcademicCurriculumManager({
                         }}
                         className={fieldInputClass(Boolean(cloneErrors.targetAcademicYearId))}
                       >
-                        <option value="">Selecciona año destino...</option>
-                        {years.map((y) => (
-                          <option key={y.id} value={y.id}>
-                            {y.yearCode} — {y.name}
-                          </option>
-                        ))}
+                        <option value="">Selecciona año destino activo...</option>
+                        {years
+                          .filter((y) => resolveAcademicYearStatus(y) !== 'FINALIZADO')
+                          .map((y) => (
+                            <option key={y.id} value={y.id}>
+                              {y.yearCode} — {y.name} ({getAcademicYearStatusLabel(resolveAcademicYearStatus(y))})
+                            </option>
+                          ))}
                       </SearchableSelect>
                     </FormField>
 
@@ -1905,35 +1978,118 @@ export function AcademicCurriculumManager({
 
               {loadView === 'LIST' && (
                 <div className="space-y-4">
-                  <div className="flex flex-wrap gap-3">
-                    <FormField label="Año Lectivo">
-                      <SearchableSelect
-                        value={loadYearFilter}
-                        onChange={(e) => setLoadYearFilter(e.target.value)}
-                        className={fieldInputClass(false)}
-                      >
-                        <option value="">Todos los años</option>
-                        {years.map((y) => (
-                          <option key={y.id} value={y.id}>
-                            {y.yearCode} — {y.name}
-                          </option>
-                        ))}
-                      </SearchableSelect>
-                    </FormField>
-                    <FormField label="Docente">
-                      <SearchableSelect
-                        value={loadTeacherFilter}
-                        onChange={(e) => setLoadTeacherFilter(e.target.value)}
-                        className={fieldInputClass(false)}
-                      >
-                        <option value="">Todos los docentes</option>
-                        {teachers.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.user.firstName} {t.user.lastName}
-                          </option>
-                        ))}
-                      </SearchableSelect>
-                    </FormField>
+                  {/* Filtros dependientes en cascada: Año → Sede → Jornada → Grado → Grupo + Docente */}
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <FormField label="Año Lectivo">
+                        <SearchableSelect
+                          value={loadYearFilter}
+                          onChange={(e) => {
+                            setLoadYearFilter(e.target.value);
+                            setLoadCampusFilter('');
+                            setLoadShiftFilter('');
+                            setLoadGradeFilter('');
+                            setLoadGroupFilter('');
+                          }}
+                          className={fieldInputClass(false)}
+                        >
+                          <option value="">Todos los años activos</option>
+                          {years
+                            .filter((y) => resolveAcademicYearStatus(y) !== 'FINALIZADO')
+                            .map((y) => (
+                              <option key={y.id} value={y.id}>
+                                {y.yearCode} — {y.name} ({getAcademicYearStatusLabel(resolveAcademicYearStatus(y))})
+                              </option>
+                            ))}
+                        </SearchableSelect>
+                      </FormField>
+                      <FormField label="Sede Educativa">
+                        <SearchableSelect
+                          value={loadCampusFilter}
+                          onChange={(e) => {
+                            setLoadCampusFilter(e.target.value);
+                            setLoadShiftFilter('');
+                            setLoadGradeFilter('');
+                            setLoadGroupFilter('');
+                          }}
+                          className={fieldInputClass(false)}
+                        >
+                          <option value="">Todas las sedes ({loadListCascade.campuses.length})</option>
+                          {loadListCascade.campuses.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.code})
+                            </option>
+                          ))}
+                        </SearchableSelect>
+                      </FormField>
+                      <FormField label="Jornada">
+                        <SearchableSelect
+                          value={loadShiftFilter}
+                          onChange={(e) => {
+                            setLoadShiftFilter(e.target.value);
+                            setLoadGradeFilter('');
+                            setLoadGroupFilter('');
+                          }}
+                          className={fieldInputClass(false)}
+                        >
+                          <option value="">Todas las jornadas ({loadListCascade.shifts.length})</option>
+                          {loadListCascade.shifts.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </SearchableSelect>
+                      </FormField>
+                      <FormField label="Grado / CLEI">
+                        <SearchableSelect
+                          value={loadGradeFilter}
+                          onChange={(e) => {
+                            setLoadGradeFilter(e.target.value);
+                            setLoadGroupFilter('');
+                          }}
+                          className={fieldInputClass(false)}
+                        >
+                          <option value="">Todos los grados ({loadListCascade.grades.length})</option>
+                          {loadListCascade.grades.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.name}
+                            </option>
+                          ))}
+                        </SearchableSelect>
+                      </FormField>
+                    </div>
+                    <div className="grid gap-3 border-t border-slate-200/80 pt-3 sm:grid-cols-2">
+                      <FormField label="Grupo Académico">
+                        <SearchableSelect
+                          value={loadGroupFilter}
+                          onChange={(e) => setLoadGroupFilter(e.target.value)}
+                          className={fieldInputClass(false)}
+                        >
+                          <option value="">Todos los grupos ({loadListCascade.groups.length})</option>
+                          {loadListCascade.groups.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {formatAcademicGroupLabel(g)} · {g.campus.code}
+                            </option>
+                          ))}
+                        </SearchableSelect>
+                      </FormField>
+                      <FormField label="Docente">
+                        <SearchableSelect
+                          value={loadTeacherFilter}
+                          onChange={(e) => setLoadTeacherFilter(e.target.value)}
+                          className={fieldInputClass(false)}
+                        >
+                          <option value="">Todos los docentes</option>
+                          {teachers
+                            .filter((t) => t.isActive)
+                            .map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.user.firstName} {t.user.lastName}
+                              </option>
+                            ))}
+                        </SearchableSelect>
+                      </FormField>
+                    </div>
                   </div>
 
                   <DataTable
@@ -2070,23 +2226,112 @@ export function AcademicCurriculumManager({
 
                     {!editingLoadId && (
                       <>
+                        <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:col-span-2 sm:grid-cols-2 lg:grid-cols-4">
+                          <FormField label="Año Lectivo">
+                            <SearchableSelect
+                              value={loadFormYearId}
+                              onChange={(e) => {
+                                setLoadFormYearId(e.target.value);
+                                setLoadFormCampusId('');
+                                setLoadFormShiftId('');
+                                setLoadFormGradeId('');
+                                handleLoadGroupOrSubjectChange('', loadForm.subjectId);
+                              }}
+                              className={fieldInputClass(false)}
+                            >
+                              <option value="">Todos los años activos</option>
+                              {years
+                                .filter((y) => resolveAcademicYearStatus(y) !== 'FINALIZADO')
+                                .map((y) => (
+                                  <option key={y.id} value={y.id}>
+                                    {y.yearCode} — {y.name} ({getAcademicYearStatusLabel(resolveAcademicYearStatus(y))})
+                                  </option>
+                                ))}
+                            </SearchableSelect>
+                          </FormField>
+
+                          <FormField label="Sede Educativa">
+                            <SearchableSelect
+                              value={loadFormCampusId}
+                              onChange={(e) => {
+                                setLoadFormCampusId(e.target.value);
+                                setLoadFormShiftId('');
+                                setLoadFormGradeId('');
+                                handleLoadGroupOrSubjectChange('', loadForm.subjectId);
+                              }}
+                              className={fieldInputClass(false)}
+                            >
+                              <option value="">Todas las sedes ({loadFormCascade.campuses.length})</option>
+                              {loadFormCascade.campuses.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name} ({c.code})
+                                </option>
+                              ))}
+                            </SearchableSelect>
+                          </FormField>
+
+                          <FormField label="Jornada">
+                            <SearchableSelect
+                              value={loadFormShiftId}
+                              onChange={(e) => {
+                                setLoadFormShiftId(e.target.value);
+                                setLoadFormGradeId('');
+                                handleLoadGroupOrSubjectChange('', loadForm.subjectId);
+                              }}
+                              className={fieldInputClass(false)}
+                            >
+                              <option value="">Todas las jornadas ({loadFormCascade.shifts.length})</option>
+                              {loadFormCascade.shifts.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name}
+                                </option>
+                              ))}
+                            </SearchableSelect>
+                          </FormField>
+
+                          <FormField label="Grado / CLEI">
+                            <SearchableSelect
+                              value={loadFormGradeId}
+                              onChange={(e) => {
+                                setLoadFormGradeId(e.target.value);
+                                handleLoadGroupOrSubjectChange('', loadForm.subjectId);
+                              }}
+                              className={fieldInputClass(false)}
+                            >
+                              <option value="">Todos los grados ({loadFormCascade.grades.length})</option>
+                              {loadFormCascade.grades.map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.name}
+                                </option>
+                              ))}
+                            </SearchableSelect>
+                          </FormField>
+                        </div>
+
                         <FormField label="Grupo Académico" required error={loadErrors.academicGroupId}>
                           <SearchableSelect
                             value={loadForm.academicGroupId}
                             onChange={(e) => {
-                              handleLoadGroupOrSubjectChange(e.target.value, loadForm.subjectId);
+                              const gid = e.target.value;
+                              const grp = groups.find((g) => g.id === gid);
+                              if (grp) {
+                                setLoadFormYearId(grp.academicYearId);
+                                setLoadFormCampusId(grp.campusId);
+                                setLoadFormShiftId(grp.shiftId);
+                                setLoadFormGradeId(grp.gradeLevelId);
+                              }
+                              handleLoadGroupOrSubjectChange(gid, loadForm.subjectId);
                               setLoadErrors((p) => ({ ...p, academicGroupId: '' }));
                             }}
                             className={fieldInputClass(Boolean(loadErrors.academicGroupId))}
                           >
                             <option value="">Selecciona grupo...</option>
-                            {groups
-                              .filter((g) => g.isActive && (!loadYearFilter || g.academicYearId === loadYearFilter))
-                              .map((g) => (
-                                <option key={g.id} value={g.id}>
-                                  {formatAcademicGroupLabel(g)} ({g.campus.code} · {g.academicYear.yearCode})
-                                </option>
-                              ))}
+                            {loadFormCascade.groups.map((g) => (
+                              <option key={g.id} value={g.id}>
+                                {formatAcademicGroupLabel(g)} ({g.campus.code} · {g.shift.name} ·{' '}
+                                {g.academicYear.yearCode})
+                              </option>
+                            ))}
                           </SearchableSelect>
                         </FormField>
 

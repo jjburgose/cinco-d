@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode } from '@cincod/shared-types';
 import {
+  compareGroupCatalogItems,
   compareSimatGrades,
   compareSimatGroups,
   compareSimatShifts,
@@ -22,6 +23,8 @@ import {
   type CurriculumPlanUpdateInput,
   type GradeLevelCreateInput,
   type GradeLevelUpdateInput,
+  type GroupCatalogCreateInput,
+  type GroupCatalogUpdateInput,
   type ShiftCreateInput,
   type ShiftUpdateInput,
   type SubjectCreateInput,
@@ -56,10 +59,20 @@ export class AcademicService {
   // RESUMEN Y CATÁLOGOS DE APOYO
   // ===========================================================================
 
+  private async getInactiveCatalogCodes(): Promise<string[]> {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const inactive = await prisma.groupCatalog.findMany({
+      where: { isActive: false },
+      select: { code: true },
+    });
+    return inactive.map((c) => c.code);
+  }
+
   async getSummary(actor: TenantAccessJwtPayload) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
     const campusFilter = allowedCampuses !== null ? { in: allowedCampuses } : undefined;
+    const inactiveCatalogCodes = await this.getInactiveCatalogCodes();
 
     const [
       currentYear,
@@ -86,6 +99,10 @@ export class AcademicService {
         where: {
           deletedAt: null,
           isActive: true,
+          campus: { isActive: true, deletedAt: null },
+          shift: { isActive: true },
+          gradeLevel: { isActive: true, deletedAt: null },
+          ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
           ...(campusFilter ? { campusId: campusFilter } : {}),
         },
         select: {
@@ -139,14 +156,16 @@ export class AcademicService {
   }
 
   // ===========================================================================
-  // 1. AÑOS LECTIVOS (aca_anios_lectivos)
+  // 1. AÑOS LECTIVOS (aca_anios_lectivos: INSCRIPCION / VIGENTE / FINALIZADO)
   // ===========================================================================
 
-  async listAcademicYears() {
+  async listAcademicYears(scope?: string) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    return prisma.academicYear.findMany({
+    const normalizedScope = (scope ?? 'ALL').trim().toUpperCase();
+
+    const allYears = await prisma.academicYear.findMany({
       where: { deletedAt: null },
-      orderBy: [{ isCurrent: 'desc' }, { yearCode: 'desc' }],
+      orderBy: [{ yearCode: 'desc' }],
       include: {
         _count: {
           select: {
@@ -157,6 +176,28 @@ export class AcademicService {
         },
       },
     });
+
+    if (normalizedScope === 'INSCRIPTION') {
+      const inscriptionYear = allYears.find((y) => y.status === 'INSCRIPCION');
+      if (inscriptionYear) return [inscriptionYear];
+      const currentYear = allYears.find((y) => y.status === 'VIGENTE' || y.isCurrent);
+      return currentYear ? [currentYear] : [];
+    }
+
+    if (normalizedScope === 'ACTIVE' || normalizedScope === 'ENROLLMENT') {
+      return allYears.filter((y) => y.status !== 'FINALIZADO' && !y.isClosed);
+    }
+
+    if (normalizedScope === 'DIRECTORY') {
+      return allYears.filter((y) => y.status !== 'INSCRIPCION');
+    }
+
+    if (normalizedScope === 'OPERATION') {
+      const currentYear = allYears.find((y) => y.status === 'VIGENTE' || y.isCurrent);
+      return currentYear ? [currentYear] : [];
+    }
+
+    return allYears;
   }
 
   async createAcademicYear(
@@ -175,15 +216,87 @@ export class AcademicService {
     }
 
     const created = await prisma.$transaction(async (tx) => {
-      const activeCount = await tx.academicYear.count({ where: { deletedAt: null } });
-      const shouldBeCurrent = activeCount === 0 ? true : Boolean(dto.isCurrent);
+      const activeYears = await tx.academicYear.findMany({
+        where: { deletedAt: null },
+        orderBy: [{ yearCode: 'desc' }],
+      });
+      const currentYear = activeYears.find((y) => y.status === 'VIGENTE' || y.isCurrent) ?? null;
+      const existingInscription = activeYears.find((y) => y.status === 'INSCRIPCION') ?? null;
+      const maxExistingYear = activeYears[0] ?? null; // ordenado desc por yearCode
 
-      if (shouldBeCurrent) {
+      let targetStatus: 'INSCRIPCION' | 'VIGENTE' | 'FINALIZADO';
+      if (activeYears.length === 0) {
+        targetStatus = 'VIGENTE';
+      } else if (dto.status) {
+        targetStatus = dto.status;
+      } else if (dto.isCurrent === true) {
+        targetStatus = 'VIGENTE';
+      } else if (dto.isClosed === true) {
+        targetStatus = 'FINALIZADO';
+      } else if (currentYear && dto.yearCode > currentYear.yearCode) {
+        targetStatus = 'INSCRIPCION';
+      } else if (currentYear && dto.yearCode < currentYear.yearCode) {
+        targetStatus = 'FINALIZADO';
+      } else {
+        targetStatus = 'INSCRIPCION';
+      }
+
+      if (targetStatus === 'INSCRIPCION') {
+        if (maxExistingYear && dto.yearCode < maxExistingYear.yearCode) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            `El estado EN INSCRIPCIÓN solo está permitido para el mayor año lectivo (actualmente existe ${maxExistingYear.yearCode}).`,
+            HttpStatus.BAD_REQUEST,
+            [
+              {
+                field: 'yearCode',
+                message: `Debe ser mayor o igual al mayor año registrado (${maxExistingYear.yearCode}).`,
+              },
+            ],
+          );
+        }
+        if (currentYear && dto.yearCode <= currentYear.yearCode) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            `Un año lectivo en estado EN INSCRIPCIÓN debe ser posterior al año vigente actual (${currentYear.yearCode}).`,
+            HttpStatus.BAD_REQUEST,
+            [
+              {
+                field: 'yearCode',
+                message: `Debe ser mayor al año vigente (${currentYear.yearCode}).`,
+              },
+            ],
+          );
+        }
+        if (existingInscription) {
+          throw new DomainException(
+            ErrorCode.CONFLICT,
+            `Ya existe el año ${existingInscription.yearCode} en estado EN INSCRIPCIÓN. Pásalo a Vigente o finalízalo antes de aperturar otro.`,
+            HttpStatus.CONFLICT,
+          );
+        }
+      }
+
+      if (targetStatus === 'VIGENTE') {
         await tx.academicYear.updateMany({
-          where: { isCurrent: true, deletedAt: null },
-          data: { isCurrent: false },
+          where: {
+            deletedAt: null,
+            OR: [{ status: 'VIGENTE' }, { isCurrent: true }, { yearCode: { lt: dto.yearCode } }],
+          },
+          data: { status: 'FINALIZADO', isCurrent: false, isClosed: true },
+        });
+        await tx.academicYear.updateMany({
+          where: {
+            deletedAt: null,
+            status: 'INSCRIPCION',
+            yearCode: { lte: dto.yearCode },
+          },
+          data: { status: 'FINALIZADO', isCurrent: false, isClosed: true },
         });
       }
+
+      const isCurrent = targetStatus === 'VIGENTE';
+      const isClosed = targetStatus === 'FINALIZADO';
 
       if (existing && existing.deletedAt) {
         return tx.academicYear.update({
@@ -192,8 +305,9 @@ export class AcademicService {
             name: dto.name,
             startsAt: new Date(dto.startsAt),
             endsAt: new Date(dto.endsAt),
-            isCurrent: shouldBeCurrent,
-            isClosed: shouldBeCurrent ? false : Boolean(dto.isClosed),
+            status: targetStatus,
+            isCurrent,
+            isClosed,
             deletedAt: null,
           },
         });
@@ -205,8 +319,9 @@ export class AcademicService {
           name: dto.name,
           startsAt: new Date(dto.startsAt),
           endsAt: new Date(dto.endsAt),
-          isCurrent: shouldBeCurrent,
-          isClosed: shouldBeCurrent ? false : Boolean(dto.isClosed),
+          status: targetStatus,
+          isCurrent,
+          isClosed,
         },
       });
     });
@@ -222,7 +337,83 @@ export class AcademicService {
       after: created,
     });
 
-    return created;
+    let clonedGroupsCount = 0;
+    let clonedPeriodsCount = 0;
+
+    if (
+      created.status !== 'FINALIZADO' &&
+      !created.isClosed &&
+      dto.cloneGroupsFromYearId &&
+      dto.cloneGroupsFromYearId !== created.id
+    ) {
+      const cloned = await this.cloneGroupsFromYear(
+        {
+          sourceAcademicYearId: dto.cloneGroupsFromYearId,
+          targetAcademicYearId: created.id,
+          copyHomeroomTeachers: Boolean(dto.copyHomeroomTeachers),
+        },
+        actor,
+        meta,
+      );
+      clonedGroupsCount = cloned.createdCount;
+    }
+
+    if (
+      created.status !== 'FINALIZADO' &&
+      !created.isClosed &&
+      dto.clonePeriodsFromYearId &&
+      dto.clonePeriodsFromYearId !== created.id
+    ) {
+      const sourceYear = await prisma.academicYear.findFirst({
+        where: { id: dto.clonePeriodsFromYearId, deletedAt: null },
+        select: { id: true, yearCode: true },
+      });
+      if (sourceYear) {
+        const yearShift = created.yearCode - sourceYear.yearCode;
+        const shiftDateYears = (dt: Date) => {
+          const next = new Date(dt.getTime());
+          next.setUTCFullYear(next.getUTCFullYear() + yearShift);
+          return next;
+        };
+        const sourcePeriods = await prisma.academicPeriod.findMany({
+          where: { academicYearId: sourceYear.id },
+          orderBy: { periodNumber: 'asc' },
+        });
+        for (const p of sourcePeriods) {
+          const dupPeriod = await prisma.academicPeriod.findUnique({
+            where: {
+              academicYearId_periodNumber: {
+                academicYearId: created.id,
+                periodNumber: p.periodNumber,
+              },
+            },
+            select: { id: true },
+          });
+          if (dupPeriod) continue;
+          await prisma.academicPeriod.create({
+            data: {
+              academicYearId: created.id,
+              periodNumber: p.periodNumber,
+              name: p.name,
+              weightPct: p.weightPct,
+              startsAt: shiftDateYears(p.startsAt),
+              endsAt: shiftDateYears(p.endsAt),
+              gradeEntryOpensAt: shiftDateYears(p.gradeEntryOpensAt),
+              gradeEntryClosesAt: shiftDateYears(p.gradeEntryClosesAt),
+              status: 'UPCOMING',
+              closedAt: null,
+            },
+          });
+          clonedPeriodsCount += 1;
+        }
+      }
+    }
+
+    return {
+      ...created,
+      clonedGroupsCount,
+      clonedPeriodsCount,
+    };
   }
 
   async updateAcademicYear(
@@ -237,6 +428,7 @@ export class AcademicService {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo no encontrado.', HttpStatus.NOT_FOUND);
     }
 
+    const nextYearCode = dto.yearCode ?? current.yearCode;
     if (dto.yearCode !== undefined && dto.yearCode !== current.yearCode) {
       const dup = await prisma.academicYear.findFirst({
         where: { yearCode: dto.yearCode, id: { not: id } },
@@ -261,33 +453,122 @@ export class AcademicService {
       );
     }
 
-    if (current.isCurrent && dto.isClosed === true) {
+    let nextStatus: 'INSCRIPCION' | 'VIGENTE' | 'FINALIZADO' = current.status;
+    if (dto.status) {
+      nextStatus = dto.status;
+    } else if (dto.isCurrent === true) {
+      nextStatus = 'VIGENTE';
+    } else if (dto.isClosed === true) {
+      nextStatus = 'FINALIZADO';
+    } else if (dto.isClosed === false && current.status === 'FINALIZADO') {
+      nextStatus = 'INSCRIPCION';
+    }
+
+    if (current.status === 'INSCRIPCION' && nextStatus === 'FINALIZADO') {
       throw new DomainException(
         ErrorCode.VALIDATION_ERROR,
-        'No puedes cerrar el año lectivo vigente. Activa primero el siguiente año lectivo.',
+        'Un año en estado EN INSCRIPCIÓN aún no ha cursado vigencia y no puede pasar directamente a FINALIZADO. Si no lo necesitas, elimínalo (si no tiene datos) o pásalo a VIGENTE.',
         HttpStatus.BAD_REQUEST,
       );
     }
 
     const updated = await prisma.$transaction(async (tx) => {
-      const becomingCurrent = dto.isCurrent === true;
-      if (becomingCurrent) {
+      const allActive = await tx.academicYear.findMany({
+        where: { deletedAt: null },
+        orderBy: [{ yearCode: 'desc' }],
+      });
+      const maxYearCode = Math.max(
+        nextYearCode,
+        ...allActive.filter((y) => y.id !== id).map((y) => y.yearCode),
+      );
+      const otherCurrent =
+        allActive.find((y) => y.id !== id && (y.status === 'VIGENTE' || y.isCurrent)) ?? null;
+
+      if ((current.status === 'VIGENTE' || current.isCurrent) && nextStatus === 'FINALIZADO') {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'Para finalizar el año lectivo VIGENTE utiliza la acción "Finalizar" en el directorio (requiere tener aperturado el siguiente año en estado EN INSCRIPCIÓN).',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+
+      if (nextStatus === 'INSCRIPCION') {
+        if (nextYearCode < maxYearCode) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            `El estado EN INSCRIPCIÓN solo está permitido para el mayor año lectivo (${maxYearCode}).`,
+            HttpStatus.BAD_REQUEST,
+          );
+        }
+        if (otherCurrent && nextYearCode <= otherCurrent.yearCode) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            `Solo un año posterior al vigente actual (${otherCurrent.yearCode}) puede estar en estado EN INSCRIPCIÓN.`,
+            HttpStatus.BAD_REQUEST,
+          );
+        }
+        if ((current.status === 'VIGENTE' || current.isCurrent) && !otherCurrent) {
+          const prevYear = allActive.find((y) => y.id !== id && y.yearCode < nextYearCode) ?? null;
+          if (!prevYear) {
+            throw new DomainException(
+              ErrorCode.VALIDATION_ERROR,
+              'No puedes pasar el único año lectivo a EN INSCRIPCIÓN sin otro año anterior que asuma como VIGENTE.',
+              HttpStatus.BAD_REQUEST,
+            );
+          }
+          await tx.academicYear.update({
+            where: { id: prevYear.id },
+            data: { status: 'VIGENTE', isCurrent: true, isClosed: false },
+          });
+        }
+        const otherIns = allActive.find((y) => y.id !== id && y.status === 'INSCRIPCION');
+        if (otherIns) {
+          throw new DomainException(
+            ErrorCode.CONFLICT,
+            `Ya existe el año ${otherIns.yearCode} en estado EN INSCRIPCIÓN. Pásalo a Vigente o reactiva otro año primero.`,
+            HttpStatus.CONFLICT,
+          );
+        }
+      }
+
+      if (nextStatus === 'VIGENTE' && current.status !== 'VIGENTE') {
+        const prevVigente = otherCurrent;
+        // Cualquier año anterior al nuevo vigente queda FINALIZADO
         await tx.academicYear.updateMany({
-          where: { isCurrent: true, deletedAt: null, id: { not: id } },
-          data: { isCurrent: false },
+          where: {
+            deletedAt: null,
+            id: { not: id },
+            OR: [{ yearCode: { lt: nextYearCode } }, { status: 'VIGENTE' }, { isCurrent: true }],
+          },
+          data: { status: 'FINALIZADO', isCurrent: false, isClosed: true },
         });
+        // Si se reactiva un año anterior y el año mayor era el vigente anterior, el mayor pasa automáticamente a INSCRIPCION
+        if (
+          prevVigente &&
+          prevVigente.yearCode > nextYearCode &&
+          prevVigente.yearCode === maxYearCode
+        ) {
+          await tx.academicYear.updateMany({
+            where: { deletedAt: null, status: 'INSCRIPCION', id: { not: prevVigente.id } },
+            data: { status: 'FINALIZADO', isCurrent: false, isClosed: true },
+          });
+          await tx.academicYear.update({
+            where: { id: prevVigente.id },
+            data: { status: 'INSCRIPCION', isCurrent: false, isClosed: false },
+          });
+        }
       }
 
       return tx.academicYear.update({
         where: { id },
         data: {
-          ...(dto.yearCode !== undefined ? { yearCode: dto.yearCode } : {}),
+          ...(dto.yearCode !== undefined ? { yearCode: nextYearCode } : {}),
           ...(dto.name !== undefined ? { name: dto.name } : {}),
           ...(dto.startsAt !== undefined ? { startsAt: nextStartsAt } : {}),
           ...(dto.endsAt !== undefined ? { endsAt: nextEndsAt } : {}),
-          ...(becomingCurrent ? { isCurrent: true, isClosed: false } : {}),
-          ...(dto.isCurrent === false && !current.isCurrent ? { isCurrent: false } : {}),
-          ...(dto.isClosed !== undefined && !becomingCurrent ? { isClosed: dto.isClosed } : {}),
+          status: nextStatus,
+          isCurrent: nextStatus === 'VIGENTE',
+          isClosed: nextStatus === 'FINALIZADO',
         },
       });
     });
@@ -307,6 +588,94 @@ export class AcademicService {
     return updated;
   }
 
+  async setAcademicYearInscription(
+    id: string,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const target = await prisma.academicYear.findUnique({ where: { id } });
+    if (!target || target.deletedAt) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const allActive = await tx.academicYear.findMany({
+        where: { deletedAt: null },
+        orderBy: [{ yearCode: 'desc' }],
+      });
+      const maxYear = allActive[0] ?? null;
+      if (!maxYear || target.yearCode < maxYear.yearCode) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `El estado EN INSCRIPCIÓN solo está permitido para el mayor año lectivo (${maxYear?.yearCode ?? target.yearCode}).`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+
+      let restoredVigente: { id: string; yearCode: number; name: string } | null = null;
+      if (target.status === 'VIGENTE' || target.isCurrent) {
+        const prevYear = allActive.find((y) => y.id !== id && y.yearCode < target.yearCode) ?? null;
+        if (!prevYear) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            'No puedes pasar el único año lectivo a EN INSCRIPCIÓN porque la institución quedaría sin un año VIGENTE.',
+            HttpStatus.BAD_REQUEST,
+          );
+        }
+        await tx.academicYear.update({
+          where: { id: prevYear.id },
+          data: { status: 'VIGENTE', isCurrent: true, isClosed: false },
+        });
+        restoredVigente = { id: prevYear.id, yearCode: prevYear.yearCode, name: prevYear.name };
+      } else {
+        const currentYear =
+          allActive.find((y) => y.id !== id && (y.status === 'VIGENTE' || y.isCurrent)) ?? null;
+        if (currentYear && target.yearCode <= currentYear.yearCode) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            `Solo un año posterior al año vigente actual (${currentYear.yearCode}) puede habilitarse en estado EN INSCRIPCIÓN.`,
+            HttpStatus.BAD_REQUEST,
+          );
+        }
+      }
+
+      await tx.academicYear.updateMany({
+        where: { deletedAt: null, id: { not: id }, status: 'INSCRIPCION' },
+        data: { status: 'FINALIZADO', isCurrent: false, isClosed: true },
+      });
+
+      const updated = await tx.academicYear.update({
+        where: { id },
+        data: { status: 'INSCRIPCION', isCurrent: false, isClosed: false },
+      });
+
+      return { updated, restoredVigente };
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'ACADEMIC_YEAR_SET_INSCRIPTION',
+      entityType: 'ACADEMIC_YEAR',
+      entityId: id,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      before: { status: target.status },
+      after: {
+        id: result.updated.id,
+        yearCode: result.updated.yearCode,
+        status: result.updated.status,
+        restoredVigente: result.restoredVigente,
+      },
+    });
+
+    return {
+      ...result.updated,
+      restoredVigente: result.restoredVigente,
+    };
+  }
+
   async setCurrentAcademicYear(
     id: string,
     actor: TenantAccessJwtPayload,
@@ -318,15 +687,54 @@ export class AcademicService {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo no encontrado.', HttpStatus.NOT_FOUND);
     }
 
-    const updated = await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
+      const allActive = await tx.academicYear.findMany({
+        where: { deletedAt: null },
+        orderBy: [{ yearCode: 'desc' }],
+      });
+      const maxYear = allActive[0] ?? null;
+      const prevVigente =
+        allActive.find((y) => y.id !== id && (y.status === 'VIGENTE' || y.isCurrent)) ?? null;
+
+      // Cualquier vigente anterior y años anteriores al nuevo vigente pasan a FINALIZADO
       await tx.academicYear.updateMany({
-        where: { isCurrent: true, deletedAt: null },
-        data: { isCurrent: false },
+        where: {
+          deletedAt: null,
+          id: { not: id },
+          OR: [{ status: 'VIGENTE' }, { isCurrent: true }, { yearCode: { lt: target.yearCode } }],
+        },
+        data: { status: 'FINALIZADO', isCurrent: false, isClosed: true },
       });
-      return tx.academicYear.update({
+
+      // Si se reactiva un año anterior (ej. 2026) y el mayor año (ej. 2027) estaba VIGENTE, el mayor vuelve automáticamente a INSCRIPCION
+      let movedToInscription: { id: string; yearCode: number; name: string } | null = null;
+      if (
+        prevVigente &&
+        maxYear &&
+        prevVigente.id === maxYear.id &&
+        prevVigente.yearCode > target.yearCode
+      ) {
+        await tx.academicYear.updateMany({
+          where: { deletedAt: null, status: 'INSCRIPCION', id: { not: prevVigente.id } },
+          data: { status: 'FINALIZADO', isCurrent: false, isClosed: true },
+        });
+        await tx.academicYear.update({
+          where: { id: prevVigente.id },
+          data: { status: 'INSCRIPCION', isCurrent: false, isClosed: false },
+        });
+        movedToInscription = {
+          id: prevVigente.id,
+          yearCode: prevVigente.yearCode,
+          name: prevVigente.name,
+        };
+      }
+
+      const updated = await tx.academicYear.update({
         where: { id },
-        data: { isCurrent: true, isClosed: false },
+        data: { status: 'VIGENTE', isCurrent: true, isClosed: false },
       });
+
+      return { updated, movedToInscription };
     });
 
     await this.auditService.logTenant({
@@ -337,10 +745,110 @@ export class AcademicService {
       entityId: id,
       ipAddress: meta.ipAddress,
       requestId: meta.requestId,
-      after: { id: updated.id, yearCode: updated.yearCode, name: updated.name },
+      after: {
+        id: result.updated.id,
+        yearCode: result.updated.yearCode,
+        name: result.updated.name,
+        status: result.updated.status,
+        movedToInscription: result.movedToInscription,
+      },
     });
 
-    return updated;
+    return {
+      ...result.updated,
+      movedToInscription: result.movedToInscription,
+    };
+  }
+
+  async finalizeAcademicYear(
+    id: string,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const target = await prisma.academicYear.findUnique({ where: { id } });
+    if (!target || target.deletedAt) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo no encontrado.', HttpStatus.NOT_FOUND);
+    }
+    if (target.status !== 'VIGENTE' && !target.isCurrent) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'La opción Finalizar aplica únicamente al año lectivo VIGENTE actual (un año en Inscripción aún no ha iniciado y un año Finalizado ya se encuentra cerrado).',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const nextInscription = await tx.academicYear.findFirst({
+        where: {
+          deletedAt: null,
+          id: { not: id },
+          status: 'INSCRIPCION',
+          yearCode: { gt: target.yearCode },
+        },
+        orderBy: { yearCode: 'asc' },
+      });
+
+      if (!nextInscription) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `Antes de finalizar el año vigente (${target.yearCode}), apertura primero el siguiente año lectivo (${target.yearCode + 1}) en estado EN INSCRIPCIÓN para que asuma como nuevo año vigente sin dejar la institución sin vigencia activa.`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+
+      // Finalizar el vigente actual (y cualquier año previo abierto) y promover automáticamente el año EN INSCRIPCIÓN a VIGENTE
+      await tx.academicYear.updateMany({
+        where: {
+          deletedAt: null,
+          id: { not: nextInscription.id },
+          OR: [{ id }, { status: 'VIGENTE' }, { isCurrent: true }, { yearCode: { lt: nextInscription.yearCode } }],
+        },
+        data: { status: 'FINALIZADO', isCurrent: false, isClosed: true },
+      });
+
+      const finalized = await tx.academicYear.findUniqueOrThrow({ where: { id } });
+      const promoted = await tx.academicYear.update({
+        where: { id: nextInscription.id },
+        data: { status: 'VIGENTE', isCurrent: true, isClosed: false },
+      });
+
+      return { finalized, promoted };
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'ACADEMIC_YEAR_FINALIZED',
+      entityType: 'ACADEMIC_YEAR',
+      entityId: id,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      before: { status: target.status },
+      after: {
+        finalizedYear: {
+          id: result.finalized.id,
+          yearCode: result.finalized.yearCode,
+          status: result.finalized.status,
+        },
+        promotedToCurrentYear: {
+          id: result.promoted.id,
+          yearCode: result.promoted.yearCode,
+          name: result.promoted.name,
+          status: result.promoted.status,
+        },
+      },
+    });
+
+    return {
+      ...result.finalized,
+      promotedYear: {
+        id: result.promoted.id,
+        yearCode: result.promoted.yearCode,
+        name: result.promoted.name,
+        status: result.promoted.status,
+      },
+    };
   }
 
   async deleteAcademicYear(id: string, actor: TenantAccessJwtPayload, meta: RequestAuditMeta) {
@@ -372,7 +880,7 @@ export class AcademicService {
 
     await prisma.academicYear.update({
       where: { id },
-      data: { deletedAt: new Date(), isCurrent: false, isClosed: true },
+      data: { deletedAt: new Date(), status: 'FINALIZADO', isCurrent: false, isClosed: true },
     });
 
     await this.auditService.logTenant({
@@ -393,9 +901,10 @@ export class AcademicService {
   // 2. JORNADAS (aca_jornadas)
   // ===========================================================================
 
-  async listShifts() {
+  async listShifts(onlyActive = false) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const shifts = await prisma.shift.findMany({
+      where: onlyActive ? { isActive: true } : undefined,
       include: {
         _count: {
           select: { groups: { where: { deletedAt: null } } },
@@ -528,10 +1037,13 @@ export class AcademicService {
   // 3. GRADOS / CLEI (aca_grados)
   // ===========================================================================
 
-  async listGrades() {
+  async listGrades(onlyActive = false) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const grades = await prisma.gradeLevel.findMany({
-      where: { deletedAt: null },
+      where: {
+        deletedAt: null,
+        ...(onlyActive ? { isActive: true } : {}),
+      },
       include: {
         _count: {
           select: {
@@ -700,6 +1212,264 @@ export class AcademicService {
   }
 
   // ===========================================================================
+  // 3.5 CATÁLOGO MAESTRO DE GRUPOS (aca_catalogo_grupos)
+  // ===========================================================================
+
+  async listGroupCatalog(onlyActive = false) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const [items, groupCounts] = await Promise.all([
+      prisma.groupCatalog.findMany({
+        where: onlyActive ? { isActive: true } : undefined,
+      }),
+      prisma.academicGroup.groupBy({
+        by: ['code'],
+        where: { deletedAt: null },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const countByCode = new Map<string, number>();
+    for (const row of groupCounts) {
+      countByCode.set(row.code.trim().toUpperCase(), row._count._all);
+    }
+
+    return items
+      .sort(compareGroupCatalogItems)
+      .map((item) => ({
+        ...item,
+        _count: {
+          groups: countByCode.get(item.code.trim().toUpperCase()) ?? 0,
+        },
+      }));
+  }
+
+  async createGroupCatalog(
+    dto: GroupCatalogCreateInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const code = dto.code.trim().toUpperCase();
+    const dup = await prisma.groupCatalog.findUnique({ where: { code } });
+    if (dup) {
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        `Ya existe un grupo en el catálogo con el código "${code}".`,
+        HttpStatus.CONFLICT,
+        [{ field: 'code', message: `El código "${code}" ya está registrado.` }],
+      );
+    }
+
+    const created = await prisma.groupCatalog.create({
+      data: {
+        code,
+        name: dto.name?.trim() || null,
+        sortOrder: dto.sortOrder ?? 0,
+        isActive: dto.isActive ?? true,
+      },
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'GROUP_CATALOG_CREATED',
+      entityType: 'GROUP_CATALOG',
+      entityId: created.id,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      after: created,
+    });
+
+    return { ...created, _count: { groups: 0 } };
+  }
+
+  async updateGroupCatalog(
+    id: string,
+    dto: GroupCatalogUpdateInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const current = await prisma.groupCatalog.findUnique({ where: { id } });
+    if (!current) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Grupo del catálogo no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const nextCode = dto.code !== undefined ? dto.code.trim().toUpperCase() : current.code;
+    const nextName = dto.name !== undefined ? dto.name?.trim() || null : current.name;
+    const codeChanged = nextCode !== current.code;
+
+    if (codeChanged) {
+      const dup = await prisma.groupCatalog.findFirst({
+        where: { code: nextCode, id: { not: id } },
+      });
+      if (dup) {
+        throw new DomainException(
+          ErrorCode.CONFLICT,
+          `Ya existe otro grupo en el catálogo con el código SIMAT "${nextCode}".`,
+          HttpStatus.CONFLICT,
+          [{ field: 'code', message: `El código "${nextCode}" ya está registrado.` }],
+        );
+      }
+    }
+
+    const { updated, propagatedGroupsCount } = await prisma.$transaction(async (tx) => {
+      let updatedGroups = 0;
+
+      if (codeChanged) {
+        const linkedGroups = await tx.academicGroup.findMany({
+          where: { code: current.code },
+          select: {
+            id: true,
+            academicYearId: true,
+            campusId: true,
+            shiftId: true,
+            gradeLevelId: true,
+            deletedAt: true,
+          },
+        });
+
+        if (linkedGroups.length > 0) {
+          const existingTargetGroups = await tx.academicGroup.findMany({
+            where: { code: nextCode },
+            select: {
+              id: true,
+              academicYearId: true,
+              campusId: true,
+              shiftId: true,
+              gradeLevelId: true,
+              deletedAt: true,
+              _count: {
+                select: {
+                  enrollments: true,
+                  attendanceRecords: true,
+                  teacherAssignments: true,
+                },
+              },
+            },
+          });
+
+          const targetByTuple = new Map(
+            existingTargetGroups.map((g) => [
+              `${g.academicYearId}|${g.campusId}|${g.shiftId}|${g.gradeLevelId}`,
+              g,
+            ]),
+          );
+
+          for (const grp of linkedGroups) {
+            const tupleKey = `${grp.academicYearId}|${grp.campusId}|${grp.shiftId}|${grp.gradeLevelId}`;
+            const collision = targetByTuple.get(tupleKey);
+            if (!collision) continue;
+
+            if (!collision.deletedAt) {
+              throw new DomainException(
+                ErrorCode.CONFLICT,
+                `No se puede cambiar el código "${current.code}" a "${nextCode}" porque ya existe un grupo ofertado con el código "${nextCode}" en el mismo año, sede, jornada y grado.`,
+                HttpStatus.CONFLICT,
+                [{ field: 'code', message: `El código "${nextCode}" colisiona con un grupo ofertado existente.` }],
+              );
+            }
+
+            // Si la colisión es con un registro eliminado sin dependencias, limpiarlo para permitir el renombrado
+            const hasDeps =
+              collision._count.enrollments > 0 ||
+              collision._count.attendanceRecords > 0 ||
+              collision._count.teacherAssignments > 0;
+            if (hasDeps) {
+              throw new DomainException(
+                ErrorCode.CONFLICT,
+                `No se puede cambiar el código "${current.code}" a "${nextCode}" porque existe un registro histórico con el código "${nextCode}" en la misma combinación académica.`,
+                HttpStatus.CONFLICT,
+                [{ field: 'code', message: `Existe un registro histórico con código "${nextCode}".` }],
+              );
+            }
+            await tx.academicGroup.delete({ where: { id: collision.id } });
+          }
+
+          const renameRes = await tx.academicGroup.updateMany({
+            where: { code: current.code },
+            data: {
+              code: nextCode,
+              ...(dto.syncGroupNames && dto.name !== undefined ? { name: nextName } : {}),
+            },
+          });
+          updatedGroups = renameRes.count;
+        }
+      } else if (dto.syncGroupNames && dto.name !== undefined) {
+        const nameRes = await tx.academicGroup.updateMany({
+          where: { code: current.code, deletedAt: null },
+          data: { name: nextName },
+        });
+        updatedGroups = nameRes.count;
+      }
+
+      const saved = await tx.groupCatalog.update({
+        where: { id },
+        data: {
+          ...(dto.code !== undefined ? { code: nextCode } : {}),
+          ...(dto.name !== undefined ? { name: nextName } : {}),
+          ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+          ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        },
+      });
+
+      return { updated: saved, propagatedGroupsCount: updatedGroups };
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'GROUP_CATALOG_UPDATED',
+      entityType: 'GROUP_CATALOG',
+      entityId: id,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      before: current,
+      after: { ...updated, propagatedGroupsCount },
+    });
+
+    const groupsCount = await prisma.academicGroup.count({
+      where: { code: updated.code, deletedAt: null },
+    });
+
+    return { ...updated, propagatedGroupsCount, _count: { groups: groupsCount } };
+  }
+
+  async deleteGroupCatalog(id: string, actor: TenantAccessJwtPayload, meta: RequestAuditMeta) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const target = await prisma.groupCatalog.findUnique({ where: { id } });
+    if (!target) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Grupo del catálogo no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const groupsCount = await prisma.academicGroup.count({
+      where: { code: target.code, deletedAt: null },
+    });
+    if (groupsCount > 0) {
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        `El grupo "${target.code}" está asociado a ${groupsCount} grupo(s) ofertado(s). Desactívalo en lugar de eliminarlo.`,
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    await prisma.groupCatalog.delete({ where: { id } });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'GROUP_CATALOG_DELETED',
+      entityType: 'GROUP_CATALOG',
+      entityId: id,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      before: target,
+    });
+
+    return { id, deleted: true };
+  }
+
+  // ===========================================================================
   // 4. GRUPOS ACADÉMICOS Y CONTROL DE CUPOS (aca_grupos — SELECT ... FOR UPDATE)
   // ===========================================================================
 
@@ -709,6 +1479,7 @@ export class AcademicService {
       campusId?: string;
       shiftId?: string;
       gradeLevelId?: string;
+      onlyActive?: boolean;
     },
     actor: TenantAccessJwtPayload,
   ) {
@@ -723,9 +1494,21 @@ export class AcademicService {
       );
     }
 
+    const inactiveCatalogCodes = await this.getInactiveCatalogCodes();
+    const inactiveCodeSet = new Set(inactiveCatalogCodes.map((c) => c.trim().toUpperCase()));
+
     const groups = await prisma.academicGroup.findMany({
       where: {
         deletedAt: null,
+        ...(filters.onlyActive
+          ? {
+              isActive: true,
+              campus: { isActive: true, deletedAt: null },
+              shift: { isActive: true },
+              gradeLevel: { isActive: true, deletedAt: null },
+              ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
+            }
+          : {}),
         ...(filters.academicYearId ? { academicYearId: filters.academicYearId } : {}),
         ...(filters.campusId
           ? { campusId: filters.campusId }
@@ -741,9 +1524,11 @@ export class AcademicService {
         { code: 'asc' },
       ],
       include: {
-        academicYear: { select: { id: true, yearCode: true, name: true, isCurrent: true, isClosed: true } },
-        campus: { select: { id: true, code: true, name: true, isMain: true } },
-        shift: { select: { id: true, code: true, name: true, simatCode: true } },
+        academicYear: {
+          select: { id: true, yearCode: true, name: true, status: true, isCurrent: true, isClosed: true },
+        },
+        campus: { select: { id: true, code: true, name: true, isMain: true, isActive: true } },
+        shift: { select: { id: true, code: true, name: true, simatCode: true, isActive: true } },
         gradeLevel: {
           select: {
             id: true,
@@ -753,6 +1538,7 @@ export class AcademicService {
             sortOrder: true,
             educationLevel: true,
             educationMode: true,
+            isActive: true,
           },
         },
         homeroomTeacher: {
@@ -793,9 +1579,14 @@ export class AcademicService {
         const canDelete = deleteReasons.length === 0;
         const deleteBlockReason =
           deleteReasons.length > 0 ? `Protegido: tiene ${deleteReasons.join(', ')}.` : null;
+        const catalogActive = !inactiveCodeSet.has(g.code.trim().toUpperCase());
+        const isEffectivelyActive =
+          g.isActive && g.campus.isActive && g.shift.isActive && g.gradeLevel.isActive && catalogActive;
         const { enrollments: _ignoredEnrollments, ...rest } = g;
         return {
           ...rest,
+          catalogActive,
+          isEffectivelyActive,
           inscribedCount,
           matriculatedCount,
           totalEnrollmentsCount,
@@ -813,10 +1604,11 @@ export class AcademicService {
       campusId?: string;
       shiftId?: string;
       gradeLevelId?: string;
+      onlyActive?: boolean;
     },
     actor: TenantAccessJwtPayload,
   ) {
-    const groups = await this.listGroups(filters, actor);
+    const groups = await this.listGroups({ ...filters, onlyActive: filters.onlyActive ?? true }, actor);
 
     const byGradeMap = new Map<
       string,
@@ -969,6 +1761,17 @@ export class AcademicService {
       throw new DomainException(ErrorCode.VALIDATION_ERROR, 'El grado/CLEI no existe o está inactivo.', HttpStatus.BAD_REQUEST);
     }
 
+    const normalizedCode = dto.code.trim().toUpperCase();
+    const catalogEntry = await prisma.groupCatalog.findUnique({ where: { code: normalizedCode } });
+    if (catalogEntry && !catalogEntry.isActive) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `El grupo "${normalizedCode}" se encuentra inactivo en el Catálogo de Grupos. Actívalo primero en Configuración → Catálogo de Grupos.`,
+        HttpStatus.BAD_REQUEST,
+        [{ field: 'code', message: `El grupo "${normalizedCode}" está inactivo en el catálogo.` }],
+      );
+    }
+
     if (dto.homeroomTeacherId) {
       const teacher = await prisma.teacherProfile.findFirst({
         where: { id: dto.homeroomTeacherId, deletedAt: null, isActive: true },
@@ -1002,7 +1805,8 @@ export class AcademicService {
       );
     }
 
-    const normalizedName = dto.name?.trim() || null;
+    const normalizedName =
+      dto.name !== undefined ? dto.name?.trim() || null : catalogEntry?.name?.trim() || null;
 
     const created = existingSameTuple?.deletedAt
       ? await prisma.academicGroup.update({
@@ -1081,6 +1885,56 @@ export class AcademicService {
     await this.abacService.assertCampusAccess(actor.sub, existing.campusId);
     if (dto.campusId && dto.campusId !== existing.campusId) {
       await this.abacService.assertCampusAccess(actor.sub, dto.campusId);
+      const nextCampus = await prisma.campus.findFirst({
+        where: { id: dto.campusId, deletedAt: null, isActive: true },
+      });
+      if (!nextCampus) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'La sede seleccionada no existe o está inactiva.',
+          HttpStatus.BAD_REQUEST,
+          [{ field: 'campusId', message: 'Selecciona una sede activa.' }],
+        );
+      }
+    }
+    if (dto.shiftId && dto.shiftId !== existing.shiftId) {
+      const nextShift = await prisma.shift.findFirst({
+        where: { id: dto.shiftId, isActive: true },
+      });
+      if (!nextShift) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'La jornada seleccionada no existe o está inactiva.',
+          HttpStatus.BAD_REQUEST,
+          [{ field: 'shiftId', message: 'Selecciona una jornada activa.' }],
+        );
+      }
+    }
+    if (dto.gradeLevelId && dto.gradeLevelId !== existing.gradeLevelId) {
+      const nextGrade = await prisma.gradeLevel.findFirst({
+        where: { id: dto.gradeLevelId, deletedAt: null, isActive: true },
+      });
+      if (!nextGrade) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'El grado/CLEI seleccionado no existe o está inactivo.',
+          HttpStatus.BAD_REQUEST,
+          [{ field: 'gradeLevelId', message: 'Selecciona un grado activo.' }],
+        );
+      }
+    }
+    if (dto.code && dto.code.trim().toUpperCase() !== existing.code.trim().toUpperCase()) {
+      const catEntry = await prisma.groupCatalog.findUnique({
+        where: { code: dto.code.trim().toUpperCase() },
+      });
+      if (catEntry && !catEntry.isActive) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `El grupo "${dto.code}" está inactivo en el Catálogo de Grupos.`,
+          HttpStatus.BAD_REQUEST,
+          [{ field: 'code', message: 'Selecciona un grupo activo del catálogo.' }],
+        );
+      }
     }
 
     if (dto.homeroomTeacherId) {
@@ -1331,6 +2185,21 @@ export class AcademicService {
     }
 
     const uniqueCodes = Array.from(new Set(dto.groupCodes.map((c) => c.trim().toUpperCase()).filter(Boolean)));
+    const catalogEntries = await prisma.groupCatalog.findMany({
+      where: { code: { in: uniqueCodes } },
+      select: { code: true, name: true, isActive: true },
+    });
+    const inactiveCodesInRequest = catalogEntries.filter((c) => !c.isActive);
+    if (inactiveCodesInRequest.length > 0) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `Los siguientes códigos están inactivos en el Catálogo de Grupos: ${inactiveCodesInRequest.map((c) => c.code).join(', ')}.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const catalogNameByCode = new Map(
+      catalogEntries.map((c) => [c.code.trim().toUpperCase(), c.name?.trim() || null]),
+    );
     const totalRequested = campuses.length * shifts.length * grades.length * uniqueCodes.length;
     if (totalRequested > 300) {
       throw new DomainException(
@@ -1349,6 +2218,7 @@ export class AcademicService {
         for (const shift of shifts) {
           for (const grade of grades) {
             for (const code of uniqueCodes) {
+              const defaultCatalogName = catalogNameByCode.get(code) ?? null;
               const existing = await tx.academicGroup.findUnique({
                 where: {
                   academicYearId_campusId_shiftId_gradeLevelId_code: {
@@ -1370,7 +2240,7 @@ export class AcademicService {
                 await tx.academicGroup.update({
                   where: { id: existing.id },
                   data: {
-                    name: null,
+                    name: defaultCatalogName,
                     maxCapacity: dto.maxCapacity,
                     isActive: true,
                     deletedAt: null,
@@ -1385,7 +2255,7 @@ export class AcademicService {
                     shiftId: shift.id,
                     gradeLevelId: grade.id,
                     code,
-                    name: null,
+                    name: defaultCatalogName,
                     maxCapacity: dto.maxCapacity,
                     enrolledCount: 0,
                     isActive: true,
@@ -1464,11 +2334,16 @@ export class AcademicService {
       }
     }
 
+    const inactiveCatalogCodes = await this.getInactiveCatalogCodes();
     const sourceGroups = await prisma.academicGroup.findMany({
       where: {
         academicYearId: sourceYear.id,
         deletedAt: null,
         isActive: true,
+        campus: { isActive: true, deletedAt: null },
+        shift: { isActive: true },
+        gradeLevel: { isActive: true, deletedAt: null },
+        ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
         ...(dto.campusIds && dto.campusIds.length > 0
           ? { campusId: { in: dto.campusIds } }
           : allowedCampuses !== null
@@ -2122,8 +2997,8 @@ export class AcademicService {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const [year, grade, subject] = await Promise.all([
       prisma.academicYear.findFirst({ where: { id: dto.academicYearId, deletedAt: null } }),
-      prisma.gradeLevel.findFirst({ where: { id: dto.gradeLevelId, deletedAt: null } }),
-      prisma.subject.findFirst({ where: { id: dto.subjectId, deletedAt: null } }),
+      prisma.gradeLevel.findFirst({ where: { id: dto.gradeLevelId, deletedAt: null, isActive: true } }),
+      prisma.subject.findFirst({ where: { id: dto.subjectId, deletedAt: null, isActive: true } }),
     ]);
 
     if (!year || !grade || !subject) {
@@ -2634,13 +3509,22 @@ export class AcademicService {
     meta: RequestAuditMeta,
   ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const inactiveCatalogCodes = await this.getInactiveCatalogCodes();
     const [teacher, group, subject] = await Promise.all([
       prisma.teacherProfile.findFirst({
         where: { id: dto.teacherId, deletedAt: null, isActive: true },
         include: { user: { select: { id: true, firstName: true, lastName: true, email: true } } },
       }),
       prisma.academicGroup.findFirst({
-        where: { id: dto.academicGroupId, deletedAt: null, isActive: true },
+        where: {
+          id: dto.academicGroupId,
+          deletedAt: null,
+          isActive: true,
+          campus: { isActive: true, deletedAt: null },
+          shift: { isActive: true },
+          gradeLevel: { isActive: true, deletedAt: null },
+          ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
+        },
         include: { gradeLevel: true, academicYear: true },
       }),
       prisma.subject.findFirst({

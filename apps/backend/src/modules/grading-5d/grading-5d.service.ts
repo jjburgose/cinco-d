@@ -282,12 +282,13 @@ export class Grading5dService {
     const [activeScale, years, periodsRaw] = await Promise.all([
       this.getActiveScaleFull(prisma),
       prisma.academicYear.findMany({
-        where: { deletedAt: null },
+        where: { deletedAt: null, status: { not: 'FINALIZADO' }, isClosed: false },
         orderBy: [{ isCurrent: 'desc' }, { yearCode: 'desc' }],
         select: {
           id: true,
           yearCode: true,
           name: true,
+          status: true,
           startsAt: true,
           endsAt: true,
           isCurrent: true,
@@ -295,9 +296,10 @@ export class Grading5dService {
         },
       }),
       prisma.academicPeriod.findMany({
+        where: { academicYear: { deletedAt: null, status: { not: 'FINALIZADO' }, isClosed: false } },
         include: {
           academicYear: {
-            select: { id: true, yearCode: true, name: true, isCurrent: true, isClosed: true },
+            select: { id: true, yearCode: true, name: true, status: true, isCurrent: true, isClosed: true },
           },
           _count: {
             select: { indicators: true, activities: true, periodGrades: true, attendance: true },
@@ -309,15 +311,27 @@ export class Grading5dService {
 
     const now = new Date();
     const periods = periodsRaw.map((p) => this.serializePeriod(p, now));
+    const inactiveCatalogCodes = (
+      await prisma.groupCatalog.findMany({
+        where: { isActive: false },
+        select: { code: true },
+      })
+    ).map((c) => c.code);
+    const activeGroupScopeWhere = {
+      deletedAt: null,
+      isActive: true,
+      academicYear: { deletedAt: null, status: { not: 'FINALIZADO' as const }, isClosed: false },
+      campus: { deletedAt: null, isActive: true },
+      shift: { isActive: true },
+      gradeLevel: { deletedAt: null, isActive: true },
+      ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
+      ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
+    };
 
     if (isGlobalReader) {
       const [groups, subjects, assignments] = await Promise.all([
         prisma.academicGroup.findMany({
-          where: {
-            deletedAt: null,
-            isActive: true,
-            ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
-          },
+          where: activeGroupScopeWhere,
           include: {
             academicYear: { select: { id: true, yearCode: true, name: true, isCurrent: true } },
             campus: { select: { id: true, code: true, name: true } },
@@ -345,11 +359,7 @@ export class Grading5dService {
         prisma.teacherAssignment.findMany({
           where: {
             isActive: true,
-            academicGroup: {
-              deletedAt: null,
-              isActive: true,
-              ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
-            },
+            academicGroup: activeGroupScopeWhere,
           },
           include: {
             teacher: {
@@ -428,11 +438,7 @@ export class Grading5dService {
         where: {
           teacherId: teacherProfile.id,
           isActive: true,
-          academicGroup: {
-            deletedAt: null,
-            isActive: true,
-            ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
-          },
+          academicGroup: activeGroupScopeWhere,
         },
         include: {
           teacher: {
@@ -463,9 +469,7 @@ export class Grading5dService {
       prisma.academicGroup.findMany({
         where: {
           homeroomTeacherId: teacherProfile.id,
-          deletedAt: null,
-          isActive: true,
-          ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
+          ...activeGroupScopeWhere,
         },
         include: {
           academicYear: { select: { id: true, yearCode: true, name: true, isCurrent: true } },
@@ -2215,7 +2219,7 @@ export class Grading5dService {
       where: {
         academicGroupId: query.academicGroupId,
         academicYearId: access.group.academicYearId,
-        status: { in: ['MATRICULADO', 'PROMOVIDO', 'GRADUADO'] },
+        status: { in: ['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO'] },
         deletedAt: null,
       },
       include: {
@@ -3246,7 +3250,7 @@ export class Grading5dService {
         where: {
           academicGroupId: group.id,
           academicYearId: group.academicYearId,
-          status: { in: ['MATRICULADO', 'PROMOVIDO', 'GRADUADO'] },
+          status: { in: ['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO'] },
           deletedAt: null,
         },
         include: {

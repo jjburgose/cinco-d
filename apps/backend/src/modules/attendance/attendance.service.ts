@@ -56,13 +56,14 @@ export class AttendanceService {
     const isGlobalReader = this.abacService.hasGlobalAttendanceReadRole(actor);
     const isGlobalWriter = this.abacService.hasGlobalAttendanceWriteRole(actor);
 
-    const [years, periods] = await Promise.all([
+    const [years, periods, inactiveCatalogRows] = await Promise.all([
       prisma.academicYear.findMany({
-        where: { deletedAt: null },
+        where: { deletedAt: null, status: { not: 'FINALIZADO' }, isClosed: false },
         orderBy: [{ isCurrent: 'desc' }, { yearCode: 'desc' }],
-        select: { id: true, yearCode: true, name: true, isCurrent: true, isClosed: true },
+        select: { id: true, yearCode: true, name: true, status: true, isCurrent: true, isClosed: true },
       }),
       prisma.academicPeriod.findMany({
+        where: { academicYear: { deletedAt: null, status: { not: 'FINALIZADO' }, isClosed: false } },
         orderBy: [{ academicYear: { yearCode: 'desc' } }, { periodNumber: 'asc' }],
         select: {
           id: true,
@@ -74,16 +75,28 @@ export class AttendanceService {
           endsAt: true,
         },
       }),
+      prisma.groupCatalog.findMany({
+        where: { isActive: false },
+        select: { code: true },
+      }),
     ]);
+
+    const inactiveCatalogCodes = inactiveCatalogRows.map((c) => c.code);
+    const activeGroupScopeWhere = {
+      deletedAt: null,
+      isActive: true,
+      academicYear: { deletedAt: null, status: { not: 'FINALIZADO' as const }, isClosed: false },
+      campus: { deletedAt: null, isActive: true },
+      shift: { isActive: true },
+      gradeLevel: { deletedAt: null, isActive: true },
+      ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
+      ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
+    };
 
     if (isGlobalReader) {
       const [groups, subjects, assignments] = await Promise.all([
         prisma.academicGroup.findMany({
-          where: {
-            deletedAt: null,
-            isActive: true,
-            ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
-          },
+          where: activeGroupScopeWhere,
           include: {
             academicYear: { select: { id: true, yearCode: true, name: true } },
             campus: { select: { id: true, code: true, name: true } },
@@ -106,11 +119,7 @@ export class AttendanceService {
         prisma.teacherAssignment.findMany({
           where: {
             isActive: true,
-            academicGroup: {
-              deletedAt: null,
-              isActive: true,
-              ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
-            },
+            academicGroup: activeGroupScopeWhere,
           },
           select: {
             id: true,
@@ -156,11 +165,7 @@ export class AttendanceService {
         where: {
           teacherId: teacherProfile.id,
           isActive: true,
-          academicGroup: {
-            deletedAt: null,
-            isActive: true,
-            ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
-          },
+          academicGroup: activeGroupScopeWhere,
         },
         include: {
           academicGroup: {
@@ -179,9 +184,7 @@ export class AttendanceService {
       prisma.academicGroup.findMany({
         where: {
           homeroomTeacherId: teacherProfile.id,
-          deletedAt: null,
-          isActive: true,
-          ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
+          ...activeGroupScopeWhere,
         },
         include: {
           academicYear: { select: { id: true, yearCode: true, name: true } },
@@ -279,7 +282,7 @@ export class AttendanceService {
         where: {
           academicGroupId: query.academicGroupId,
           academicYearId: access.group.academicYearId,
-          status: { in: ['MATRICULADO', 'PROMOVIDO', 'GRADUADO'] },
+          status: { in: ['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO'] },
           deletedAt: null,
         },
         include: {
@@ -876,7 +879,7 @@ export class AttendanceService {
         where: {
           academicGroupId: query.academicGroupId,
           academicYearId: access.group.academicYearId,
-          status: { in: ['MATRICULADO', 'PROMOVIDO', 'GRADUADO'] },
+          status: { in: ['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO'] },
           deletedAt: null,
         },
         include: {

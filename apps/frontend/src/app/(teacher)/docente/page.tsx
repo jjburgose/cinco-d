@@ -9,8 +9,10 @@ import {
   CalendarCheck,
   ClipboardList,
   ExternalLink,
+  FileSpreadsheet,
   FileWarning,
   LogOut,
+  Printer,
   Users,
 } from 'lucide-react';
 import { formatAcademicGroupLabel } from '@cincod/shared-validation';
@@ -20,6 +22,7 @@ import type {
   TeacherProfileItem,
 } from '@/components/admin/academic/types';
 import { useBrand } from '@/components/branding/brand-provider';
+import { DocumentsPdfManager } from '@/components/documents/documents-pdf-manager';
 import { AttendanceManager } from '@/components/grading/attendance-manager';
 import { GradebookManager } from '@/components/grading/gradebook-manager';
 import {
@@ -45,7 +48,7 @@ export default function TeacherShellPage() {
   const { bootstrap } = useBrand();
   const { tenantToken, tenantUser, setTenantSession, clearTenantSession } = useAuthStore();
 
-  const [active, setActive] = useState<'groups' | 'grades' | 'attendance'>('groups');
+  const [active, setActive] = useState<'groups' | 'grades' | 'attendance' | 'rosters'>('groups');
   const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(undefined);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
@@ -70,7 +73,7 @@ export default function TeacherShellPage() {
     try {
       const parsed = new URL(targetUrl, window.location.origin);
       const sec = parsed.searchParams.get('section');
-      if (sec === 'grades' || sec === 'attendance' || sec === 'groups') {
+      if (sec === 'grades' || sec === 'attendance' || sec === 'groups' || sec === 'rosters') {
         setActive(sec);
       }
     } catch {
@@ -126,6 +129,12 @@ export default function TeacherShellPage() {
     setActive('attendance');
   }
 
+  function openRostersFor(groupId: string, subjectId?: string) {
+    setSelectedGroupId(groupId);
+    setSelectedSubjectId(subjectId ?? '');
+    setActive('rosters');
+  }
+
   const groups: SidebarAccordionGroup[] = [
     {
       id: 'load',
@@ -148,6 +157,11 @@ export default function TeacherShellPage() {
           id: 'attendance',
           label: 'Control de Asistencia',
           icon: CalendarCheck,
+        },
+        {
+          id: 'rosters',
+          label: 'Planillas y Listas PDF',
+          icon: FileSpreadsheet,
         },
       ],
     },
@@ -175,7 +189,7 @@ export default function TeacherShellPage() {
       brandLogoUrl={bootstrap?.schoolConfig?.logoUrl}
       groups={groups}
       activeItemId={active}
-      onSelectItem={(id) => setActive(id as 'groups' | 'grades' | 'attendance')}
+      onSelectItem={(id) => setActive(id as 'groups' | 'grades' | 'attendance' | 'rosters')}
       onNotificationNavigate={navigateFromTargetUrl}
       headerActions={
         <>
@@ -251,6 +265,14 @@ export default function TeacherShellPage() {
                           <CalendarCheck className="h-3 w-3" />
                           Asistencia Diaria
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => openRostersFor(g.id)}
+                          className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700 hover:bg-slate-200"
+                        >
+                          <Printer className="h-3 w-3" />
+                          Lista PDF
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -322,6 +344,14 @@ export default function TeacherShellPage() {
                           <CalendarCheck className="h-3 w-3" />
                           Asistencia
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => openRostersFor(a.academicGroupId, a.subjectId)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Printer className="h-3 w-3" />
+                          Planilla PDF
+                        </button>
                       </div>
                     ),
                   },
@@ -340,6 +370,14 @@ export default function TeacherShellPage() {
         />
       ) : active === 'attendance' && tenantToken ? (
         <AttendanceManager
+          token={tenantToken}
+          schoolName={bootstrap?.schoolConfig?.officialName}
+          roleMode="TEACHER"
+          initialGroupId={selectedGroupId}
+          initialSubjectId={selectedSubjectId}
+        />
+      ) : active === 'rosters' && tenantToken ? (
+        <DocumentsPdfManager
           token={tenantToken}
           schoolName={bootstrap?.schoolConfig?.officialName}
           roleMode="TEACHER"

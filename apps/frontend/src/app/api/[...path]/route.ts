@@ -44,14 +44,22 @@ async function proxyToBackend(
   });
 
   const responseHeaders = new Headers();
+  const forwardResponseHeaderNames = [
+    'content-type',
+    'content-disposition',
+    'content-length',
+    'cache-control',
+    'x-content-type-options',
+    'x-document-verification-code',
+    'x-document-sha256',
+  ];
+  for (const headerName of forwardResponseHeaderNames) {
+    const value = upstream.headers.get(headerName);
+    if (value) {
+      responseHeaders.set(headerName, value);
+    }
+  }
   const contentType = upstream.headers.get('content-type');
-  if (contentType) {
-    responseHeaders.set('content-type', contentType);
-  }
-  const cacheControl = upstream.headers.get('cache-control');
-  if (cacheControl) {
-    responseHeaders.set('cache-control', cacheControl);
-  }
 
   // Preservar múltiples cookies HttpOnly (ej. Refresh Token rotativo)
   const setCookies = upstream.headers.getSetCookie?.() ?? [];

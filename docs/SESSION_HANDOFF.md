@@ -1,16 +1,16 @@
 # SESSION HANDOFF — CINCO D (5D)
 
-> **Última actualización:** 2026-12-19 (cierre de sesión)  
+> **Última actualización:** 2026-12-21 (cierre Fase 6 + Matrículas Ágiles, Catálogo SIMAT de Grupos, Ciclo de Vida de Años Lectivos y despliegue a producción)  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git:** Commits locales en `main` listos para revisión/sincronización (`origin/main` sin push hasta autorización explícita del usuario) cubriendo **Fases 1–5 + Consola SuperAdmin SaaS + Módulo `admissions`, Oferta Masiva por Año, Configuración Global Institucional, `SearchableSelect`, Ordenamiento SIMAT Ascendente, Nombre de Grupo Opcional y Eliminación Individual/Masiva por Checkboxes**.
+> **Estado Git:** Fases 1–6 + Consola SuperAdmin SaaS + mejoras operativas de Inscripciones/Promoción/Matrículas/Años Lectivos sincronizadas en `origin/main` y listas para despliegue en producción (`185.240.88.10`).
 
 ---
 
 ## 1. Estado General
 
-- **Fases completadas:** **Fase 1, Fase 2, Fase 3, Fase 4 y Fase 5 de 9 + Consola SuperAdmin SaaS Completa** (100% funcionales, compiladas y verificadas en vivo contra MariaDB 11).
-- **Fase actual lista para iniciar:** **Fase 6 de 9 — Paquetes de Plantillas Documentales (HTML/CSS → PDF + QR)**.
-- **Avance estimado global del proyecto:** **~64%** (5 de 9 fases + Plano de Control SuperAdmin completo; ver [phase-action-plan.md](architecture/phase-action-plan.md)).
+- **Fases completadas:** **Fase 1, Fase 2, Fase 3, Fase 4, Fase 5 y Fase 6 de 9 + Consola SuperAdmin SaaS Completa** (100% funcionales, compiladas y verificadas en vivo contra MariaDB 11).
+- **Fase actual lista para iniciar:** **Fase 7 de 9 — Convivencia (Ley 1620), PIAR Cifrado (Decreto 1421), Interoperabilidad SIMAT/SIMPADE y Portal Familias**.
+- **Avance estimado global del proyecto:** **~74%** (6 de 9 fases + Plano de Control SuperAdmin completo; ver [phase-action-plan.md](architecture/phase-action-plan.md)).
 
 | Fase | Estado | Resumen |
 | :--- | :--- | :--- |
@@ -19,8 +19,9 @@
 | Fase 3 — Auth, RBAC, White-Label, Landing, UX y SuperAdmin SaaS | Completada | Login dual Argon2id/OTP, registro configurable, White-Label, landing modular, SSE, `DataTable`, Institución + Sedes (`aca_sedes`) y Plano de Control SuperAdmin completo. |
 | Fase 4 — Estructura Académica y Matrículas (SIMAT/SIMPADE) | Completada | Años lectivos, jornadas, grados/CLEI, grupos con control transaccional `SELECT ... FOR UPDATE`, áreas/asignaturas/malla curricular, planta y carga docente (`ABAC-01`), ficha integral SIMAT/Decreto 1421, acudientes, traslados atómicos, retiros SIMPADE, perfil preventivo cifrado AES-256-GCM (`aud_datos_sensibles`) y Dashboard ejecutivo `/admin`. |
 | **Fase 5 — Motor 5D y Asistencia** | **Completada** | Escala parametrizable (`eva_escalas_5d`), niveles de desempeño sin solapamiento (`eva_desempenos_5d`), componentes ponderados (`eva_componentes_5d`), periodos con generación automática y ventanas temporales (`eva_periodos`), logros (`eva_logros`), actividades (`eva_actividades`), notas ponderadas, nivelaciones de periodo y fin de año (`eva_notas_actividades`, `eva_calificaciones_periodo`, `eva_calificaciones_finales`), análisis de promoción por áreas y control de asistencia (`asi_asistencias`) con alertas SSE SIMPADE y cumplimiento estricto de `ABAC-01`, `ABAC-02`, `ABAC-03`, `ABAC-04` y `ABAC-08` en `/admin` y `/docente`. |
-| **Fase 6 — Plantillas Documentales PDF + QR** | **Siguiente** | Motor HTML/CSS → PDF respetando `ten_plantillas_habilitadas`, escudo, paleta CSS y firmas digitales para Boletines, Certificados con QR (`/api/public/verify-document/:code`) y Listas/Planillas. |
-| Fases 7 a 9 | Pendientes | Convivencia/PIAR/SIMAT/SIMPADE/Familias → Finanzas/Horarios/Admisiones → Calidad y despliegue. |
+| **Fase 6 — Plantillas Documentales PDF + QR** | **Completada** | Motor HTML/CSS → PDF (`puppeteer-core` + `qrcode` SVG) respetando `ten_plantillas_habilitadas` → `cfg_plantillas`, escudo, paleta `--brand-*` y firmas digitales (`rectorSignature`, `secretarySignature`) para Fichas de Matrícula, Boletines 5D (periodo/anual, individual/grupal), Certificados con QR (`/api/public/verify-document/:code`, `/verificar/[code]`) y Planillas/Listas (`ABAC-01`/`ABAC-04`), con SHA-256 en `doc_archivos`, historial/revocación en `doc_emitidos` e interfaces en `/admin` y `/docente`. |
+| **Fase 7 — Convivencia, PIAR, SIMAT/SIMPADE y Familias** | **Siguiente** | Observador Ley 1620, fichas PIAR/Orientación cifradas AES-256-GCM (`aud_datos_sensibles`), importador/exportador CSV/XLSX SIMAT/SIMPADE y portal `/familia`. |
+| Fases 8 a 9 | Pendientes | Finanzas/Horarios/Admisiones → Calidad, endurecimiento y despliegue. |
 
 ---
 
@@ -105,14 +106,69 @@
 
 ---
 
+## 2.6 Lo que se completó en la Fase 6 de 9 (Paquetes de Plantillas Documentales HTML/CSS → PDF + QR)
+
+### `packages/shared-types` & `packages/shared-validation`
+- Nuevos catálogos compartidos: `DOCUMENT_KINDS` (`FICHA_MATRICULA`, `BOLETIN_PERIODO`, `BOLETIN_ANUAL`, `CERTIFICADO_ESTUDIO`, `CERTIFICADO_NOTAS`, `CERTIFICADO_MATRICULA`, `PLANILLA_NOTAS`, `PLANILLA_ASISTENCIA`, `LISTA_ESTUDIANTES`), `TEMPLATE_CATEGORIES`, `PDF_PAGE_FORMATS`, `PDF_ORIENTATIONS` y códigos de error `TEMPLATE_PACKAGE_NOT_ALLOWED` y `DOCUMENT_REVOKED`.
+- Esquemas Zod en español: `templateOverridesSchema` + `resolveTemplateOverrides`, `templateSelectionUpdateSchema`, `generateDocumentSchema` (validación contextual por tipo de documento) y `revokeDocumentSchema`.
+
+### `apps/backend/src/modules/documents-pdf/`
+- **`PdfRendererService` (`pdf-renderer.service.ts`):** motor headless `puppeteer-core` con autodetección de Chrome/Edge/Chromium (Windows ARM64 y Linux, configurable con `PDF_CHROME_PATH`), bloqueo de tráfico externo (recursos embebidos inline), generador de códigos QR vectoriales SVG (`qrcode`) y cargador base64 de escudo y firmas desde `StorageService`.
+- **`document-templates.themes.ts` y `document-templates.builder.ts`:** 3 paquetes oficiales sincronizados en `db_cincod.tpl_plantillas` (`classic_institutional`, `modern_minimal`, `executive`) heredando `--brand-primary`, `--brand-secondary`, `--brand-accent`, `--brand-header-bg`, `--brand-header-text`, escudo y firmas digitales (`rectorSignature`, `secretarySignature`), con constructores seguros (`escapeHtml`) para Ficha de Matrícula, Boletín 5D por Periodo (individual y lote grupal multi-página), Informe Final Anual 5D, Certificados Oficiales con QR y Planillas/Listas (Notas, Asistencia, Lista de Estudiantes).
+- **`DocumentsPdfService`, `TemplatesController` (`/api/templates/selection`) y `DocumentsPdfController` (`/api/documents/*`):**
+  - Validación estricta contra `db_cincod.ten_plantillas_habilitadas` → `cfg_plantillas` (`403 TEMPLATE_PACKAGE_NOT_ALLOWED` si el paquete no está habilitado por SuperAdmin, con auto-saneamiento al paquete por defecto si se revoca).
+  - Almacenamiento aislado con validación magic bytes `%PDF-` y checksum SHA-256 en `doc_archivos`, registro en `doc_emitidos` con `verificationCode` único (`CD-YYYY-...`), descarga binaria con verificación criptográfica SHA-256 (`GET /api/documents/:id/download`), revocación auditada (`PATCH /api/documents/:id/revoke`) y cumplimiento estricto de `ABAC-01` (docentes limitados a planillas/listas de su carga) y `ABAC-04` (sedes).
+- **Verificación Pública QR (`PublicPortalController`):** `GET /api/public/verify-document/:code` validando existencia, vigencia (`VALID` / `REVOKED` / `NOT_FOUND`), integridad física SHA-256 del PDF en disco y enmascaramiento de documento Ley 1581.
+
+### `apps/frontend` (Next.js App Router — 100% `ui-ux-standards.md`)
+- Proxy `/api/[...path]/route.ts` actualizado para reenviar `content-disposition`, `content-length`, `x-content-type-options`, `x-document-verification-code` y `x-document-sha256`; helper `apiDownloadBlob` en `src/lib/api.ts`.
+- **Visor Ficha de Matrícula (`enrollment-sheet-preview-modal.tsx`):** conectado a `POST /api/documents/generate` (`FICHA_MATRICULA`) con alternancia **PDF Real / Resumen**, descarga directa y enlace a `/verificar/[code]`.
+- **`DocumentsPdfManager` (`src/components/documents/documents-pdf-manager.tsx`) y `PdfPreviewModal`:**
+  - En `/admin` (**Boletines, Certificados y PDF**): pestañas `FormTabs` (*Boletines 5D*, *Certificados con QR*, *Planillas y Listas*, *Historial Emitidos* en `DataTable` con imprimir/Excel y modal de anulación, y *Paquetes de Plantillas* con estado de escudo/firmas y candados por plan `ten_plantillas_habilitadas`).
+  - En `/docente`: nueva entrada **Planillas y Listas PDF** (`ABAC-01`), accesos directos desde cada fila de carga y direcciones de grupo, más botones **Planilla PDF** integrados en `GradebookManager` y `AttendanceManager`.
+- **Páginas Públicas QR:** `/verificar` y `/verificar/[code]` con `PublicShell` White-Label, indicador visual de autenticidad/revocación, huella SHA-256 copiable y enlace en el pie de página institucional.
+
+### Verificación Fase 6
+- `pnpm -r run typecheck`: **0 errores** en los 5 proyectos del workspace.
+- `pnpm --filter @cincod/backend run build`: compilación NestJS limpia (0 errores).
+- `pnpm run db:seed:master`: 3 paquetes y 9 plantillas sincronizadas en `db_cincod`.
+- Suite E2E real contra MariaDB 11 (`db_cincod` + `db_cincod_demo`) + Chromium headless PDF aprobada (**10/10**): bloqueo `403 TEMPLATE_PACKAGE_NOT_ALLOWED`, persistencia `cfg_plantillas`, Ficha de Matrícula, Boletín Periodo/Anual individual y grupal multi-página con firmas PNG embebidas, Certificados Estudio/Notas/Matrícula, verificación pública QR (`VALID` + SHA-256 + masking Ley 1581 + `NOT_FOUND` + `REVOKED`), `ABAC-01` docente en planillas/listas y trazabilidad `doc_archivos`/`doc_emitidos`/`aud_eventos`.
+
+---
+
+## 2.7 Refinamientos Operativos: Estados de Matrícula, Catálogo SIMAT de Grupos, Flujos Ágiles y Ciclo de Vida de Años Lectivos
+
+- **Visor PDF Modal (`enrollment-sheet-preview-modal.tsx` y `pdf-preview-modal.tsx`):** altura vertical ampliada (`h-[88vh]`, `flex-1 min-h-0`) para visualización cómoda sin recorte del documento PDF.
+- **Catálogo Oficial de 8 Estados de Matrícula (`est_estados_matricula`):**
+  - Semilla idempotente (`scripts/lib/default-enrollment-statuses.ts`) integrada en `migrate-all-tenants.ts` y `provision-tenant.ts`: `1 INSCRITO`, `2 MATRICULADO (CURSANDO)`, `3 PROMOVIDO`, `4 REPROBADO`, `5 RETIRADO`, `6 GRADUADO (N)`, `7 SANCIONADO (N)`, `8 CANCELADO`.
+  - Endpoints `GET /api/enrollments/statuses` y `PATCH /api/enrollments/statuses/:id`, validación de estados activos (`estado = Y`) al editar/cerrar matrículas y uso del texto oficial de `certificado` en certificados PDF.
+- **Catálogo Maestro SIMAT de Grupos (`aca_catalogo_grupos`), Entidades Activas y Cascadas Dependientes:**
+  - Códigos SIMAT numéricos (`01, 02, 03...`), nombre opcional, estado Activo/Inactivo, renombrado atómico en cascada hacia `aca_grupos` y administración en *Configuración → Grupos (Catálogo)*.
+  - Filtrado estricto solo de entidades activas (`?onlyActive=true`) y helper compartido `deriveAcademicCascade` (`apps/frontend/src/lib/academic-cascade.ts`) aplicando cascada `Año => Sede => Jornada => Grado => Grupo` en Inscripciones, Matrículas, Oferta, Malla, Carga, Planillas 5D, Asistencia, Documentos PDF y `/registro`.
+- **Inscripciones, Promoción, Cierre de Año y Matrículas Ágiles:**
+  - **Bandeja de Inscritos (`inscriptions-manager.tsx`):** filtro de **Estado de Matrícula** (predeterminado `INSCRITO`, `GET /api/admissions/inscriptions?status=INSCRITO|ALL|<estado>`), matrícula directa en **1 clic reversible** (`Matricular` ↔ `Matriculado (Deshacer)` manteniendo fila visible hasta pulsar **Recargar lista** o cambiar filtros), formalización guiada opcional (**Formalizar**), botón rápido **`+ Acudiente`** (`QuickGuardianModal` + `POST /api/enrollments/:id/quick-guardian`), verificación temprana de duplicados/grado sugerido en Nueva Inscripción y `InlineGuardianPicker` unificado (búsqueda por documento + creación en un solo formulario). Corregido el anclaje vertical hacia arriba en `SearchableSelect`.
+  - **Cierre / Promoción Académica Masiva del Año Vigente:** `GET /api/enrollments/year-end-candidates` y `POST /api/enrollments/year-end-promotion` con sugerencias automáticas desde definitivas 5D (`PROMOVIDO`, `REPROBADO`, `GRADUADO`) y ajuste atómico de cupos bajo `FOR UPDATE`.
+  - **Promoción Año Anterior (`continuity-candidates` / `continuity-batch`):** registra siempre `INSCRITO (Antiguo)` con sugerencia de grado siguiente SIMAT, soporta modo opcional **Pre-promoción (`MATRICULADO`)** cuando el año origen sigue `VIGENTE` y asignación masiva de **Grupo Destino** en 1 clic.
+  - **Matrículas (`enrollments-manager.tsx`):** **Matrícula Masiva Independiente (Origen → Destino)** con precarga sincronizada y bloqueo estricto de grado (`400`), **Matrícula Express (1 paso)** con precarga inteligente desde `GET /api/students/lookup` (`suggestedOffer`) y formalización 1-clic de inscripciones existentes, retorno directo a **Bandeja de Inscritos** tras formalizar en año `INSCRIPCION`, unificación automática de código `INS-` → `MAT-` (y `MAT-` → `INS-` al revertir), bloqueo `409` al intentar revertir `MATRICULADO → INSCRITO` con notas/asistencias registradas, solo lectura en años `FINALIZADO`, y bloqueo de grado por defecto en **Traslado de Grupo** y **Corregir Grupo** de inscritos antiguos.
+- **Ciclo de Vida de 3 Estados para Años Lectivos (`enum AcademicYearStatus { INSCRIPCION VIGENTE FINALIZADO }`):**
+  - Columna `aca_anios_lectivos.status` + normalizador idempotente `scripts/lib/sync-academic-year-statuses.ts` conectado a `migrate-all-tenants.ts` y `provision-tenant.ts`.
+  - Apertura rápida con clonación automática opcional de grupos activos y periodos (`cloneGroupsFromYearId`, `copyHomeroomTeachers`, `clonePeriodsFromYearId`).
+  - Alcances `GET /api/academic/years?scope=ALL|ACTIVE|INSCRIPTION|ENROLLMENT|DIRECTORY|OPERATION`, `GET /api/public/offer` restringido a `INSCRIPCION` (o `VIGENTE` fallback), ocultamiento de `FINALIZADO` en procesos operativos activos y ocultamiento de `INSCRIPCION` en **Directorio de Matrículas** (con alerta visible en Matrículas al seleccionar `VIGENTE` mientras exista un año `INSCRIPCION`).
+  - Reglas de transición: **`Finalizar`** exclusivo sobre `VIGENTE` (promoviendo automáticamente `INSCRIPCION → VIGENTE` o exigiendo aperturar el siguiente año), **`Inscripción`** exclusivo sobre el mayor año lectivo (restaurando el año anterior a `VIGENTE` si el mayor estaba vigente) y **`Pasar a Vigente`** habilitado para reactivar cualquier año anterior si se requiere.
+
+---
+
 ## 3. Estado de Base de Datos y Multi-Tenancy
 
 - **BD Maestra:** `db_cincod` (MariaDB 11 en `localhost:3306`).
 - **BD por Colegio:** `db_cincod_{slug}` (demo local: `db_cincod_demo` con datos de prueba migrados de `avacol_santajuliana`), **prefijo funcional de 3 letras + `_`** en todas las tablas.
-- **Cambios de esquema aplicados en local (`db_cincod_demo`):**
-  - `ALTER TABLE aca_grupos MODIFY COLUMN name VARCHAR(80) NULL;`
-  - `UPDATE aca_grupos SET name = NULL;` (0 grupos con nombre heredado; `@prisma/client-tenant` regenerado).
-- **Nota para próximo despliegue en producción (`185.240.88.10` / `santajuliana.nexuscloud.com.co`):** cuando se autorice `git push` y despliegue a producción, aplicar `prisma db push --schema=prisma/tenant/schema.prisma` (o `ALTER TABLE aca_grupos MODIFY COLUMN name VARCHAR(80) NULL; UPDATE aca_grupos SET name = NULL;`) y regenerar `@prisma/client-tenant` en el servidor.
+- **Cambios de esquema tenant acumulados desde `7a1af91` (aplicables automáticamente vía `pnpm run tenant:migrate:all`):**
+  - `est_estados_matricula` (catálogo oficial de 8 estados de matrícula + sincronización idempotente).
+  - `aca_catalogo_grupos` (catálogo SIMAT de grupos `01, 02, 03` + `is_active`).
+  - `est_matriculas.origin_type` y `est_matriculas.previous_enrollment_id` (clasificación `NUEVO` / `ANTIGUO` y continuidad).
+  - `aca_anios_lectivos.status` (`ENUM('INSCRIPCION','VIGENTE','FINALIZADO')` + índice y sincronización idempotente).
+  - `db_cincod.tpl_plantillas` (3 paquetes y 9 plantillas sincronizadas con `pnpm run db:seed:master`).
+- **Despliegue en producción (`185.240.88.10`):** automatizado mediante script de actualización en el servidor (pull en `main`, `pnpm install`, build `@cincod/shared-types` / `@cincod/shared-validation`, `prisma:generate`, `db:seed:master`, `tenant:migrate:all`, build backend/frontend y reinicio de servicios con verificación de salud).
 
 ---
 
@@ -126,7 +182,7 @@
 
 ## 5. Siguiente Paso Exacto
 
-Iniciar la **Fase 6 de 9 — Paquetes de Plantillas Documentales (HTML/CSS → PDF + QR)**:
-1. Módulo backend `apps/backend/src/modules/documents-pdf/` que verifique los paquetes habilitados por el SuperAdmin (`ten_plantillas_habilitadas` → `cfg_plantillas`), herede escudo, colores `--brand-*` y firmas digitales (`rectorSignature`, `secretarySignature`), genere PDFs reales (Boletines por periodo/anuales, Certificados de estudio/notas y Planillas/Listas), almacene checksum SHA-256 en `doc_archivos` y registre cada documento en `doc_emitidos` con `verificationCode` QR.
-2. Endpoint público `/api/public/verify-document/:code` y página pública `/verificar/[code]` (o `/verificar`) para validación instantánea de autenticidad documental mediante código QR.
-3. Interfaz en `/admin` (**Boletines y Certificados PDF**, selección de paquete de plantillas e historial `doc_emitidos` en `DataTable`) y descarga de planillas para `/docente` cumpliendo `docs/architecture/ui-ux-standards.md`.
+Iniciar la **Fase 7 de 9 — Convivencia (Ley 1620), PIAR Cifrado (Decreto 1421), Interoperabilidad SIMAT/SIMPADE y Portal Familias**:
+1. Módulo backend de Observador del Estudiante (`cnv_observador`, cifrado AES-256-GCM en `is_confidential = true`) y Fichas de Orientación/PIAR (`cnv_fichas_orientacion_piar`, 100% cifrado con `ABAC-06` y auditoría obligatoria de lectura en `aud_datos_sensibles`).
+2. Módulo de interoperabilidad SIMAT/SIMPADE (`syn_simat_simpade_trabajos`) con pre-validación, importación y exportación CSV/XLSX.
+3. Portal funcional `/familia` para estudiantes y acudientes (boletines/certificados propios vía `documents:read_own`, asistencia, observador no confidencial y alertas SSE).

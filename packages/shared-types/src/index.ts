@@ -86,14 +86,190 @@ export type SimatEducationModeCode = (typeof SIMAT_EDUCATION_MODES)[number];
 export const MEDIA_CHARACTERS = ['ACADEMIC', 'TECHNICAL', 'NOT_APPLICABLE'] as const;
 export type MediaCharacterCode = (typeof MEDIA_CHARACTERS)[number];
 
+export const ACADEMIC_YEAR_STATUSES = ['INSCRIPCION', 'VIGENTE', 'FINALIZADO'] as const;
+export type AcademicYearStatusCode = (typeof ACADEMIC_YEAR_STATUSES)[number];
+
+export function resolveAcademicYearStatus(year: {
+  status?: string | null;
+  isCurrent?: boolean | null;
+  isClosed?: boolean | null;
+}): AcademicYearStatusCode {
+  const raw = (year.status ?? '').trim().toUpperCase();
+  if (raw === 'INSCRIPCION' || raw === 'VIGENTE' || raw === 'FINALIZADO') {
+    return raw;
+  }
+  if (year.isCurrent) return 'VIGENTE';
+  if (year.isClosed) return 'FINALIZADO';
+  return 'INSCRIPCION';
+}
+
+export function getAcademicYearStatusLabel(status: string | null | undefined): string {
+  switch ((status ?? '').trim().toUpperCase()) {
+    case 'VIGENTE':
+      return 'Vigente';
+    case 'INSCRIPCION':
+      return 'En Inscripción';
+    case 'FINALIZADO':
+      return 'Finalizado';
+    default:
+      return status || 'En Inscripción';
+  }
+}
+
 export const ENROLLMENT_STATUSES = [
   'INSCRITO',
   'MATRICULADO',
+  'PROMOVIDO',
+  'REPROBADO',
   'RETIRADO',
   'GRADUADO',
-  'PROMOVIDO',
+  'SANCIONADO',
+  'CANCELADO',
 ] as const;
 export type EnrollmentStatusCode = (typeof ENROLLMENT_STATUSES)[number];
+
+export interface EnrollmentStatusMeta {
+  id: number;
+  code: EnrollmentStatusCode;
+  description: string;
+  certificateLabel: string;
+  isActive: boolean;
+  occupiesSeat: boolean;
+}
+
+export const ENROLLMENT_STATUS_CATALOG: readonly EnrollmentStatusMeta[] = [
+  {
+    id: 1,
+    code: 'INSCRITO',
+    description: 'INSCRITO',
+    certificateLabel: 'INSCRITO',
+    isActive: true,
+    occupiesSeat: false,
+  },
+  {
+    id: 2,
+    code: 'MATRICULADO',
+    description: 'MATRICULADO',
+    certificateLabel: 'CURSANDO',
+    isActive: true,
+    occupiesSeat: true,
+  },
+  {
+    id: 3,
+    code: 'PROMOVIDO',
+    description: 'PROMOVIDO',
+    certificateLabel: 'PROMOVIDO(A)',
+    isActive: true,
+    occupiesSeat: false,
+  },
+  {
+    id: 4,
+    code: 'REPROBADO',
+    description: 'REPROBADO',
+    certificateLabel: 'REPROBADO(A)',
+    isActive: true,
+    occupiesSeat: false,
+  },
+  {
+    id: 5,
+    code: 'RETIRADO',
+    description: 'RETIRADO',
+    certificateLabel: 'RETIRADO(A)',
+    isActive: true,
+    occupiesSeat: false,
+  },
+  {
+    id: 6,
+    code: 'GRADUADO',
+    description: 'GRADUADO',
+    certificateLabel: 'GRADUADO(A)',
+    isActive: false,
+    occupiesSeat: false,
+  },
+  {
+    id: 7,
+    code: 'SANCIONADO',
+    description: 'SANCIONADO',
+    certificateLabel: 'SANCIONADO(A)',
+    isActive: false,
+    occupiesSeat: false,
+  },
+  {
+    id: 8,
+    code: 'CANCELADO',
+    description: 'CANCELADO',
+    certificateLabel: 'CANCELADO',
+    isActive: true,
+    occupiesSeat: false,
+  },
+] as const;
+
+export const ACADEMIC_RECORD_ENROLLMENT_STATUSES = [
+  'MATRICULADO',
+  'PROMOVIDO',
+  'REPROBADO',
+  'GRADUADO',
+] as const;
+
+export function getEnrollmentStatusMeta(code: string | null | undefined): EnrollmentStatusMeta {
+  const normalized = (code ?? '').trim().toUpperCase();
+  return (
+    ENROLLMENT_STATUS_CATALOG.find((item) => item.code === normalized) ?? {
+      id: 0,
+      code: 'MATRICULADO',
+      description: normalized || 'MATRICULADO',
+      certificateLabel: normalized || 'CURSANDO',
+      isActive: true,
+      occupiesSeat: false,
+    }
+  );
+}
+
+export function getEnrollmentCertificateLabel(code: string | null | undefined): string {
+  return getEnrollmentStatusMeta(code).certificateLabel;
+}
+
+export const ENROLLMENT_ORIGIN_TYPES = [
+  'NEW_ADMISSION',
+  'PROMOTION',
+  'REPEAT',
+  'REENTRY',
+  'DIRECT_ENROLLMENT',
+] as const;
+export type EnrollmentOriginTypeCode = (typeof ENROLLMENT_ORIGIN_TYPES)[number];
+
+export const STUDENT_CONDITIONS = ['NUEVO', 'ANTIGUO'] as const;
+export type StudentConditionCode = (typeof STUDENT_CONDITIONS)[number];
+
+export function getStudentConditionFromOrigin(
+  originType: string | null | undefined,
+  hasPriorEnrollment = false,
+): StudentConditionCode {
+  const normalized = (originType ?? '').trim().toUpperCase();
+  if (normalized === 'PROMOTION' || normalized === 'REPEAT' || normalized === 'REENTRY') {
+    return 'ANTIGUO';
+  }
+  if (normalized === 'NEW_ADMISSION') {
+    return hasPriorEnrollment ? 'ANTIGUO' : 'NUEVO';
+  }
+  return hasPriorEnrollment ? 'ANTIGUO' : 'NUEVO';
+}
+
+export function getEnrollmentOriginLabel(originType: string | null | undefined): string {
+  switch ((originType ?? '').trim().toUpperCase()) {
+    case 'PROMOTION':
+      return 'Antiguo · Promovido';
+    case 'REPEAT':
+      return 'Antiguo · Repitente';
+    case 'REENTRY':
+      return 'Antiguo · Reingreso';
+    case 'DIRECT_ENROLLMENT':
+      return 'Matrícula directa';
+    case 'NEW_ADMISSION':
+    default:
+      return 'Nuevo';
+  }
+}
 
 export const DROPOUT_RISK_LEVELS = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
 export type DropoutRiskLevelCode = (typeof DROPOUT_RISK_LEVELS)[number];
@@ -124,6 +300,28 @@ export type AcademicPeriodStatusCode = (typeof ACADEMIC_PERIOD_STATUSES)[number]
 
 export const ATTENDANCE_STATUSES = ['PRESENT', 'ABSENT', 'LATE', 'EXCUSED'] as const;
 export type AttendanceStatusCode = (typeof ATTENDANCE_STATUSES)[number];
+
+export const TEMPLATE_CATEGORIES = ['REPORT_CARD', 'CERTIFICATE', 'ROSTER_SHEET'] as const;
+export type TemplateCategoryCode = (typeof TEMPLATE_CATEGORIES)[number];
+
+export const PDF_PAGE_FORMATS = ['LETTER', 'LEGAL', 'A4'] as const;
+export type PdfPageFormatCode = (typeof PDF_PAGE_FORMATS)[number];
+
+export const PDF_ORIENTATIONS = ['PORTRAIT', 'LANDSCAPE'] as const;
+export type PdfOrientationCode = (typeof PDF_ORIENTATIONS)[number];
+
+export const DOCUMENT_KINDS = [
+  'FICHA_MATRICULA',
+  'BOLETIN_PERIODO',
+  'BOLETIN_ANUAL',
+  'CERTIFICADO_ESTUDIO',
+  'CERTIFICADO_NOTAS',
+  'CERTIFICADO_MATRICULA',
+  'PLANILLA_NOTAS',
+  'PLANILLA_ASISTENCIA',
+  'LISTA_ESTUDIANTES',
+] as const;
+export type DocumentKindCode = (typeof DOCUMENT_KINDS)[number];
 
 export const PERMISSION_CODES = [
   'school_config:read',
@@ -199,6 +397,8 @@ export enum ErrorCode {
   MODULE_DISABLED = 'MODULE_DISABLED',
   PUBLIC_REGISTRATION_DISABLED = 'PUBLIC_REGISTRATION_DISABLED',
   GROUP_CAPACITY_EXCEEDED = 'GROUP_CAPACITY_EXCEEDED',
+  TEMPLATE_PACKAGE_NOT_ALLOWED = 'TEMPLATE_PACKAGE_NOT_ALLOWED',
+  DOCUMENT_REVOKED = 'DOCUMENT_REVOKED',
   INTERNAL_SERVER_ERROR = 'INTERNAL_SERVER_ERROR',
 }
 

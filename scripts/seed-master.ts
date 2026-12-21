@@ -4,6 +4,7 @@ import mysql from 'mysql2/promise';
 import * as path from 'path';
 import { PrismaClient as MasterPrismaClient } from '../apps/backend/node_modules/@prisma/client-master';
 import { hashPasswordForRuntime } from './lib/password-helper';
+import { PACKAGE_TEMPLATE_CSS_BY_CODE } from '../apps/backend/src/modules/documents-pdf/document-templates.themes';
 
 const GLOBAL_MODULES_SEED = [
   { code: 'landing_page', name: 'Página Inicial Pública Modular', category: 'WEB', isCore: true, defaultOn: true, minPlan: 'STARTER' as const, sortOrder: 1 },
@@ -126,12 +127,32 @@ async function main(): Promise<void> {
       });
 
       const baseItems = [
-        { category: 'REPORT_CARD' as const, templateKey: `${pkg.code}_report_card`, name: `Boletín 5D — ${pkg.name}` },
-        { category: 'CERTIFICATE' as const, templateKey: `${pkg.code}_certificate`, name: `Certificado QR — ${pkg.name}` },
-        { category: 'ROSTER_SHEET' as const, templateKey: `${pkg.code}_roster`, name: `Planilla — ${pkg.name}` },
+        {
+          category: 'REPORT_CARD' as const,
+          templateKey: `${pkg.code}_report_card`,
+          name: `Boletín 5D — ${pkg.name}`,
+          orientation: 'PORTRAIT',
+        },
+        {
+          category: 'CERTIFICATE' as const,
+          templateKey: `${pkg.code}_certificate`,
+          name: `Certificado QR — ${pkg.name}`,
+          orientation: 'PORTRAIT',
+        },
+        {
+          category: 'ROSTER_SHEET' as const,
+          templateKey: `${pkg.code}_roster`,
+          name: `Planilla — ${pkg.name}`,
+          orientation: 'LANDSCAPE',
+        },
       ];
 
+      const pkgCss =
+        PACKAGE_TEMPLATE_CSS_BY_CODE[pkg.code] ??
+        PACKAGE_TEMPLATE_CSS_BY_CODE.classic_institutional;
+
       for (const item of baseItems) {
+        const htmlDescriptor = `<!-- Plantilla oficial Fase 6 (${item.templateKey}) — Motor HTML/CSS -> PDF + QR -->`;
         await prisma.templatePackageItem.upsert({
           where: {
             packageId_category_templateKey: {
@@ -140,14 +161,20 @@ async function main(): Promise<void> {
               templateKey: item.templateKey,
             },
           },
-          update: { name: item.name },
+          update: {
+            name: item.name,
+            orientation: item.orientation,
+            htmlTemplate: htmlDescriptor,
+            cssTemplate: pkgCss,
+          },
           create: {
             packageId: savedPkg.id,
             category: item.category,
             templateKey: item.templateKey,
             name: item.name,
-            htmlTemplate: '<!-- Plantilla base inicializada en Fase 2; renderizador completo en Fase 6 -->',
-            cssTemplate: ':root { --brand-primary: #1E3A8A; }',
+            orientation: item.orientation,
+            htmlTemplate: htmlDescriptor,
+            cssTemplate: pkgCss,
           },
         });
       }

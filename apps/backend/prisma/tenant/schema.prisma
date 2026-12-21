@@ -112,12 +112,29 @@ enum MediaCharacter {
   NOT_APPLICABLE
 }
 
+enum AcademicYearStatus {
+  INSCRIPCION
+  VIGENTE
+  FINALIZADO
+}
+
 enum EnrollmentStatus {
   INSCRITO
   MATRICULADO
+  PROMOVIDO
+  REPROBADO
   RETIRADO
   GRADUADO
-  PROMOVIDO
+  SANCIONADO
+  CANCELADO
+}
+
+enum EnrollmentOriginType {
+  NEW_ADMISSION
+  PROMOTION
+  REPEAT
+  REENTRY
+  DIRECT_ENROLLMENT
 }
 
 enum DropoutRiskLevel {
@@ -604,25 +621,27 @@ model PublicRegistrationRequest {
 // -----------------------------------------------------------------------------
 
 model AcademicYear {
-  id        String   @id @default(uuid()) @db.Char(36)
-  yearCode  Int      @unique @map("year_code")
-  name      String   @db.VarChar(80)
-  startsAt  DateTime @map("starts_at") @db.DateTime(3)
-  endsAt    DateTime @map("ends_at") @db.DateTime(3)
-  isCurrent Boolean  @default(false) @map("is_current")
-  isClosed  Boolean  @default(false) @map("is_closed")
+  id        String             @id @default(uuid()) @db.Char(36)
+  yearCode  Int                @unique @map("year_code")
+  name      String             @db.VarChar(80)
+  startsAt  DateTime           @map("starts_at") @db.DateTime(3)
+  endsAt    DateTime           @map("ends_at") @db.DateTime(3)
+  status    AcademicYearStatus @default(INSCRIPCION)
+  isCurrent Boolean            @default(false) @map("is_current")
+  isClosed  Boolean            @default(false) @map("is_closed")
 
   createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
   deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
 
-  groups           AcademicGroup[]
-  curriculumPlans  CurriculumPlan[]
-  periods          AcademicPeriod[]
-  enrollments      Enrollment[]
-  finalGrades      FinalSubjectGrade[]
-  feeConcepts      FeeConcept[]
+  groups          AcademicGroup[]
+  curriculumPlans CurriculumPlan[]
+  periods         AcademicPeriod[]
+  enrollments     Enrollment[]
+  finalGrades     FinalSubjectGrade[]
+  feeConcepts     FeeConcept[]
 
+  @@index([status, yearCode])
   @@map("aca_anios_lectivos")
 }
 
@@ -696,6 +715,20 @@ model GradeLevel {
 
   @@index([sortOrder])
   @@map("aca_grados")
+}
+
+model GroupCatalog {
+  id        String  @id @default(uuid()) @db.Char(36)
+  code      String  @unique @db.VarChar(32)
+  name      String? @db.VarChar(80)
+  sortOrder Int     @default(0) @map("sort_order")
+  isActive  Boolean @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([isActive, sortOrder])
+  @@map("aca_catalogo_grupos")
 }
 
 model AcademicGroup {
@@ -931,6 +964,20 @@ model StudentGuardian {
   @@map("est_estudiante_acudientes")
 }
 
+model EnrollmentStatusCatalog {
+  id               Int              @id // 1..8 (id_estadomatricula)
+  code             EnrollmentStatus @unique
+  description      String           @db.VarChar(80)
+  certificateLabel String           @map("certificate_label") @db.VarChar(80)
+  isActive         Boolean          @default(true) @map("is_active") // Y / N
+  occupiesSeat     Boolean          @default(false) @map("occupies_seat")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@map("est_estados_matricula")
+}
+
 model WithdrawalCauseCatalog {
   id          String  @id @default(uuid()) @db.Char(36)
   simpadeCode String  @unique @map("simpade_code") @db.VarChar(32)
@@ -945,17 +992,19 @@ model WithdrawalCauseCatalog {
 }
 
 model Enrollment {
-  id                  String           @id @default(uuid()) @db.Char(36)
-  enrollmentCode      String           @unique @map("enrollment_code") @db.VarChar(40)
-  studentId           String           @map("student_id") @db.Char(36)
-  academicYearId      String           @map("academic_year_id") @db.Char(36)
-  academicGroupId     String           @map("academic_group_id") @db.Char(36)
-  status              EnrollmentStatus @default(INSCRITO)
-  enrolledAt          DateTime         @default(now()) @map("enrolled_at") @db.DateTime(3)
-  withdrawnAt         DateTime?        @map("withdrawn_at") @db.DateTime(3)
-  withdrawalCauseId   String?          @map("withdrawal_cause_id") @db.Char(36)
-  withdrawalNotes     String?          @map("withdrawal_notes") @db.Text
-  simatExternalId     String?          @map("simat_external_id") @db.VarChar(64)
+  id                   String               @id @default(uuid()) @db.Char(36)
+  enrollmentCode       String               @unique @map("enrollment_code") @db.VarChar(40)
+  studentId            String               @map("student_id") @db.Char(36)
+  academicYearId       String               @map("academic_year_id") @db.Char(36)
+  academicGroupId      String               @map("academic_group_id") @db.Char(36)
+  status               EnrollmentStatus     @default(INSCRITO)
+  originType           EnrollmentOriginType @default(NEW_ADMISSION) @map("origin_type")
+  previousEnrollmentId String?              @map("previous_enrollment_id") @db.Char(36)
+  enrolledAt           DateTime             @default(now()) @map("enrolled_at") @db.DateTime(3)
+  withdrawnAt          DateTime?            @map("withdrawn_at") @db.DateTime(3)
+  withdrawalCauseId    String?              @map("withdrawal_cause_id") @db.Char(36)
+  withdrawalNotes      String?              @map("withdrawal_notes") @db.Text
+  simatExternalId      String?              @map("simat_external_id") @db.VarChar(64)
 
   // Variables SIMAT / SIMPADE por matrícula anual
   isRepeating         Boolean @default(false) @map("is_repeating")
@@ -968,19 +1017,23 @@ model Enrollment {
   updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
   deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
 
-  student         Student                 @relation(fields: [studentId], references: [id], onDelete: Restrict)
-  academicYear    AcademicYear            @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  academicGroup   AcademicGroup           @relation(fields: [academicGroupId], references: [id], onDelete: Restrict)
-  withdrawalCause WithdrawalCauseCatalog? @relation(fields: [withdrawalCauseId], references: [id], onDelete: SetNull)
-  simpadeProfile  SimpadeProfile?
-  activityScores  ActivityScore[]
-  periodGrades    PeriodSubjectGrade[]
-  finalGrades     FinalSubjectGrade[]
-  attendance      AttendanceRecord[]
+  student            Student                 @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  academicYear       AcademicYear            @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  academicGroup      AcademicGroup           @relation(fields: [academicGroupId], references: [id], onDelete: Restrict)
+  withdrawalCause    WithdrawalCauseCatalog? @relation(fields: [withdrawalCauseId], references: [id], onDelete: SetNull)
+  previousEnrollment Enrollment?             @relation("EnrollmentContinuity", fields: [previousEnrollmentId], references: [id], onDelete: SetNull)
+  nextEnrollments    Enrollment[]            @relation("EnrollmentContinuity")
+  simpadeProfile     SimpadeProfile?
+  activityScores     ActivityScore[]
+  periodGrades       PeriodSubjectGrade[]
+  finalGrades        FinalSubjectGrade[]
+  attendance         AttendanceRecord[]
 
   @@unique([studentId, academicYearId])
   @@index([academicGroupId, status])
   @@index([academicYearId, status])
+  @@index([academicYearId, originType])
+  @@index([previousEnrollmentId])
   @@index([withdrawalCauseId])
   @@map("est_matriculas")
 }

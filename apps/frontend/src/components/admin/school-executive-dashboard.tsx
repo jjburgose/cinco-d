@@ -194,11 +194,14 @@ interface SchoolExecutiveDashboardProps {
 const DONUT_COLORS = ['#DC2626', '#EA580C', '#D97706', '#2563EB', '#7C3AED', '#0F766E'];
 
 const STATUS_BADGE: Record<string, string> = {
-  MATRICULADO: 'bg-emerald-100 text-emerald-800',
   INSCRITO: 'bg-blue-100 text-blue-800',
-  RETIRADO: 'bg-red-100 text-red-800',
+  MATRICULADO: 'bg-emerald-100 text-emerald-800',
   PROMOVIDO: 'bg-teal-100 text-teal-800',
+  REPROBADO: 'bg-rose-100 text-rose-800',
+  RETIRADO: 'bg-red-100 text-red-800',
   GRADUADO: 'bg-purple-100 text-purple-800',
+  SANCIONADO: 'bg-orange-100 text-orange-800',
+  CANCELADO: 'bg-slate-200 text-slate-700',
 };
 
 const RISK_BADGE: Record<string, string> = {

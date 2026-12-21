@@ -76,7 +76,7 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
   const loadData = useCallback(async () => {
     try {
       const [yearsList, periodsList] = await Promise.all([
-        apiFetch<SimpleAcademicYear[]>('/api/academic/years', { token }),
+        apiFetch<SimpleAcademicYear[]>('/api/academic/years?scope=ACTIVE', { token }),
         apiFetch<AcademicPeriodItem[]>('/api/grading/periods', { token }),
       ]);
       setYears(yearsList);

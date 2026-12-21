@@ -47,6 +47,7 @@ const DEFAULT_FOOTER_LINKS: FooterLinkItem[] = [
   { label: 'Acerca del Colegio', href: '/acerca' },
   { label: 'Memorias Institucionales', href: '/memorias' },
   { label: 'Documentos y Transparencia', href: '/documentos' },
+  { label: 'Verificar Documento QR', href: '/verificar' },
   { label: 'Contacto y PQRS', href: '/contacto' },
   { label: 'Iniciar Sesión 5D', href: '/login' },
 ];

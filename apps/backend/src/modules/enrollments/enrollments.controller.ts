@@ -13,14 +13,19 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
+  enrollmentBulkFormalizeSchema,
+  enrollmentContinuityBatchSchema,
   enrollmentCreateSchema,
   enrollmentFormalizeSchema,
+  enrollmentQuickGuardianSchema,
+  enrollmentStatusCatalogUpdateSchema,
   enrollmentTransferSchema,
   enrollmentUpdateSchema,
   enrollmentWithdrawSchema,
   simpadeProfileUpsertSchema,
   withdrawalCauseCreateSchema,
   withdrawalCauseUpdateSchema,
+  yearEndPromotionBatchSchema,
 } from '@cincod/shared-validation';
 import { parseWithZod } from '../../core/pipes/zod-validation.pipe';
 import { TenantRequiredGuard } from '../../core/tenancy/tenant.decorators';
@@ -54,6 +59,40 @@ function extractMeta(req: AuthenticatedTenantRequest) {
 @UseGuards(TenantRequiredGuard, TenantJwtAuthGuard, PermissionsGuard)
 export class EnrollmentsController {
   constructor(private readonly enrollmentsService: EnrollmentsService) {}
+
+  // ---------------------------------------------------------------------------
+  // CATÁLOGO DE ESTADOS DE MATRÍCULA (est_estados_matricula)
+  // ---------------------------------------------------------------------------
+
+  @Get('statuses')
+  @RequirePermissions('enrollments:read')
+  @ApiOperation({
+    summary:
+      'Lista el catálogo oficial de estados de matrícula (id 1..8, descripción, texto de certificado y estado activo Y/N)',
+  })
+  listEnrollmentStatuses() {
+    return this.enrollmentsService.listEnrollmentStatuses();
+  }
+
+  @Patch('statuses/:id')
+  @RequirePermissions('enrollments:manage')
+  @ApiOperation({
+    summary: 'Actualiza la configuración de un estado de matrícula (texto de certificado o estado activo Y/N)',
+  })
+  updateEnrollmentStatusCatalog(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(enrollmentStatusCatalogUpdateSchema, body);
+    return this.enrollmentsService.updateEnrollmentStatusCatalog(
+      Number(id),
+      dto,
+      actor,
+      extractMeta(req),
+    );
+  }
 
   // ---------------------------------------------------------------------------
   // CATÁLOGO DE CAUSAS DE RETIRO SIMPADE (est_causas_retiro_simpade)
@@ -93,6 +132,120 @@ export class EnrollmentsController {
   }
 
   // ---------------------------------------------------------------------------
+  // CONTINUIDAD / PROMOCIÓN AÑO ANTERIOR Y FORMALIZACIÓN MASIVA
+  // (Rutas estáticas antes de :id)
+  // ---------------------------------------------------------------------------
+
+  @Get('year-end-candidates')
+  @RequirePermissions('enrollments:read')
+  @ApiOperation({
+    summary:
+      'Lista estudiantes de un año lectivo para cierre/promoción masiva con sugerencia automática basada en definitivas 5D y último grado del ciclo',
+  })
+  getYearEndPromotionCandidates(
+    @Query('academicYearId') academicYearId: string,
+    @Query('campusId') campusId: string | undefined,
+    @Query('shiftId') shiftId: string | undefined,
+    @Query('gradeLevelId') gradeLevelId: string | undefined,
+    @Query('academicGroupId') academicGroupId: string | undefined,
+    @Query('statusFilter') statusFilter: string | undefined,
+    @Query('search') search: string | undefined,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+  ) {
+    return this.enrollmentsService.getYearEndPromotionCandidates(
+      {
+        academicYearId,
+        campusId,
+        shiftId,
+        gradeLevelId,
+        academicGroupId,
+        statusFilter,
+        search,
+      },
+      actor,
+    );
+  }
+
+  @Post('year-end-promotion')
+  @RequirePermissions('enrollments:manage')
+  @ApiOperation({
+    summary:
+      'Aplica en lote el cierre académico (PROMOVIDO, REPROBADO o GRADUADO) actualizando cupos atómicamente bajo FOR UPDATE',
+  })
+  applyYearEndPromotionBatch(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(yearEndPromotionBatchSchema, body);
+    return this.enrollmentsService.applyYearEndPromotionBatch(dto, actor, extractMeta(req));
+  }
+
+  @Get('continuity-candidates')
+  @RequirePermissions('enrollments:read')
+  @ApiOperation({
+    summary:
+      'Lista candidatos del año origen en estado PROMOVIDO o REPROBADO (y opcionalmente MATRICULADO en modo pre-promoción) con grado y grupo destino sugeridos',
+  })
+  getContinuityCandidates(
+    @Query('sourceAcademicYearId') sourceAcademicYearId: string,
+    @Query('targetAcademicYearId') targetAcademicYearId: string,
+    @Query('campusId') campusId: string | undefined,
+    @Query('shiftId') shiftId: string | undefined,
+    @Query('gradeLevelId') gradeLevelId: string | undefined,
+    @Query('academicGroupId') academicGroupId: string | undefined,
+    @Query('sourceStatus') sourceStatus: string | undefined,
+    @Query('includeEnrolled') includeEnrolled: string | undefined,
+    @Query('search') search: string | undefined,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+  ) {
+    return this.enrollmentsService.getContinuityCandidates(
+      {
+        sourceAcademicYearId,
+        targetAcademicYearId,
+        campusId,
+        shiftId,
+        gradeLevelId,
+        academicGroupId,
+        sourceStatus,
+        includeEnrolled: includeEnrolled === 'true',
+        search,
+      },
+      actor,
+    );
+  }
+
+  @Post('continuity-batch')
+  @RequirePermissions('enrollments:manage')
+  @ApiOperation({
+    summary:
+      'Registra en lote estudiantes promovidos o repitentes del año anterior en estado INSCRITO (Antiguos) para el año destino sin descontar cupo definitivo',
+  })
+  createContinuityBatch(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(enrollmentContinuityBatchSchema, body);
+    return this.enrollmentsService.createContinuityInscriptionsBatch(dto, actor, extractMeta(req));
+  }
+
+  @Post('bulk-formalize')
+  @RequirePermissions('enrollments:manage')
+  @ApiOperation({
+    summary:
+      'Formaliza matrículas en lote (INSCRITO → MATRICULADO) bajo SELECT ... FOR UPDATE; si especifica grupo destino permite cambiar sede/jornada/grupo bloqueando estrictamente cambios de grado',
+  })
+  bulkFormalizeEnrollments(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(enrollmentBulkFormalizeSchema, body);
+    return this.enrollmentsService.bulkFormalizeEnrollments(dto, actor, extractMeta(req));
+  }
+
+  // ---------------------------------------------------------------------------
   // MATRÍCULAS (est_matriculas) Y PERFIL SIMPADE (est_perfiles_simpade)
   // ---------------------------------------------------------------------------
 
@@ -100,7 +253,7 @@ export class EnrollmentsController {
   @RequirePermissions('enrollments:read')
   @ApiOperation({
     summary:
-      'Lista matrículas filtrables por año, sede, jornada, grado, grupo, estado, riesgo SIMPADE o alerta sin acudiente',
+      'Lista matrículas filtrables por año, sede, jornada, grado, grupo, estado, condición Nuevo/Antiguo, origen, riesgo SIMPADE o alerta sin acudiente',
   })
   listEnrollments(
     @Query('academicYearId') academicYearId: string | undefined,
@@ -109,6 +262,8 @@ export class EnrollmentsController {
     @Query('shiftId') shiftId: string | undefined,
     @Query('gradeLevelId') gradeLevelId: string | undefined,
     @Query('status') status: string | undefined,
+    @Query('studentCondition') studentCondition: string | undefined,
+    @Query('originType') originType: string | undefined,
     @Query('riskLevel') riskLevel: string | undefined,
     @Query('missingGuardian') missingGuardian: string | undefined,
     @Query('search') search: string | undefined,
@@ -122,6 +277,8 @@ export class EnrollmentsController {
         shiftId,
         gradeLevelId,
         status,
+        studentCondition,
+        originType,
         riskLevel,
         missingGuardian: missingGuardian === 'true',
         search,
@@ -149,7 +306,7 @@ export class EnrollmentsController {
   @RequirePermissions('enrollments:manage')
   @ApiOperation({
     summary:
-      'Formaliza una inscripción (INSCRITO → MATRICULADO) validando cupo bajo FOR UPDATE y aplicando acudiente/SIMAT/SIMPADE',
+      'Formaliza una inscripción (INSCRITO → MATRICULADO) validando cupo bajo FOR UPDATE, unificando prefijo MAT- y aplicando acudiente/SIMAT/SIMPADE',
   })
   formalizeEnrollment(
     @Param('id') id: string,
@@ -159,6 +316,22 @@ export class EnrollmentsController {
   ) {
     const dto = parseWithZod(enrollmentFormalizeSchema, body ?? {});
     return this.enrollmentsService.formalizeEnrollment(id, dto, actor, extractMeta(req));
+  }
+
+  @Post(':id/quick-guardian')
+  @RequirePermissions('enrollments:manage')
+  @ApiOperation({
+    summary:
+      'Asigna o vincula un acudiente directamente desde una fila de inscripción o matrícula sin abandonar la lista',
+  })
+  assignQuickGuardian(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(enrollmentQuickGuardianSchema, body);
+    return this.enrollmentsService.assignQuickGuardianToEnrollment(id, dto, actor, extractMeta(req));
   }
 
   @Patch(':id')

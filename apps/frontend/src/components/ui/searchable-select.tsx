@@ -132,7 +132,8 @@ export function SearchableSelect({
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [mounted, setMounted] = useState(false);
   const [dropdownStyle, setDropdownStyle] = useState<{
-    top: number;
+    top?: number;
+    bottom?: number;
     left: number;
     width: number;
     maxHeight: number;
@@ -185,21 +186,23 @@ export function SearchableSelect({
     const vh = window.innerHeight;
     const desiredWidth = Math.max(rect.width, 220);
     const left = Math.min(Math.max(8, rect.left), Math.max(8, vw - desiredWidth - 8));
-    const spaceBelow = vh - rect.bottom - 12;
-    const spaceAbove = rect.top - 12;
-    const openUpward = spaceBelow < 240 && spaceAbove > spaceBelow;
+    const spaceBelow = vh - rect.bottom - 10;
+    const spaceAbove = rect.top - 10;
+    const estimatedNeeded = Math.min(340, Math.max(104, allOptions.length * 32 + 54));
+    const openUpward = spaceBelow < estimatedNeeded && spaceAbove > spaceBelow;
     const availableHeight = openUpward ? spaceAbove : spaceBelow;
-    const maxHeight = Math.max(140, Math.min(300, availableHeight - 52));
-    const top = openUpward ? Math.max(8, rect.top - Math.min(340, maxHeight + 56)) : rect.bottom + 4;
+    const maxHeight = Math.max(100, Math.min(300, availableHeight - 48));
 
     setDropdownStyle({
-      top,
+      ...(openUpward
+        ? { bottom: Math.max(8, vh - rect.top + 4) }
+        : { top: rect.bottom + 4 }),
       left,
       width: Math.min(desiredWidth, vw - 16),
       maxHeight,
       openUpward,
     });
-  }, []);
+  }, [allOptions.length]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -366,7 +369,9 @@ export function SearchableSelect({
             ref={dropdownRef}
             style={{
               position: 'fixed',
-              top: dropdownStyle.top,
+              ...(dropdownStyle.openUpward
+                ? { bottom: dropdownStyle.bottom }
+                : { top: dropdownStyle.top }),
               left: dropdownStyle.left,
               width: dropdownStyle.width,
               zIndex: 9999,

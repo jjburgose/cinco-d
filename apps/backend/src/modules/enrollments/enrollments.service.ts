@@ -1,25 +1,39 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type {
   DocumentType,
+  EnrollmentOriginType,
   Prisma as TenantPrisma,
   PublicRegistrationRequest,
 } from '@prisma/client-tenant';
-import { ErrorCode, type DropoutRiskLevelCode } from '@cincod/shared-types';
 import {
+  ENROLLMENT_STATUS_CATALOG,
+  ErrorCode,
+  getStudentConditionFromOrigin,
+  type DropoutRiskLevelCode,
+  type EnrollmentOriginTypeCode,
+  type EnrollmentStatusCode,
+} from '@cincod/shared-types';
+import {
+  compareSimatGrades,
   compareSimatGroups,
   formatAcademicGroupLabel,
   formatAcademicGroupShortLabel,
   resolveInstitutionalSettings,
   type ApproveRegistrationOptionsInput,
   type BasicStudentInlineInput,
+  type EnrollmentBulkFormalizeInput,
+  type EnrollmentContinuityBatchInput,
   type EnrollmentCreateInput,
   type EnrollmentFormalizeInput,
+  type EnrollmentQuickGuardianInput,
+  type EnrollmentStatusCatalogUpdateInput,
   type EnrollmentTransferInput,
   type EnrollmentUpdateInput,
   type EnrollmentWithdrawInput,
   type GuardianCreateInput,
   type GuardianUpdateInput,
   type InscriptionCreateInput,
+  type InscriptionUpdateGroupInput,
   type SimpadeProfileUpsertInput,
   type StudentCreateInput,
   type StudentGuardianInlineUpsertInput,
@@ -27,6 +41,7 @@ import {
   type StudentUpdateInput,
   type WithdrawalCauseCreateInput,
   type WithdrawalCauseUpdateInput,
+  type YearEndPromotionBatchInput,
 } from '@cincod/shared-validation';
 import { AuditService } from '../../core/audit/audit.service';
 import { EnvelopeCryptoService } from '../../core/crypto/envelope-crypto.service';
@@ -278,6 +293,65 @@ export class EnrollmentsService {
     const year = new Date().getFullYear();
     const rand = Math.floor(100000 + Math.random() * 900000);
     return `${prefix}-${year}-${rand}`;
+  }
+
+  /**
+   * Valida que tanto el grupo académico como su jerarquía completa
+   * (Sede, Jornada, Grado/CLEI y Catálogo de Grupos) estén activos.
+   */
+  private async assertGroupHierarchyActiveInTx(
+    tx: TenantPrisma.TransactionClient,
+    academicGroupId: string,
+  ): Promise<void> {
+    const grp = await tx.academicGroup.findFirst({
+      where: { id: academicGroupId, deletedAt: null, isActive: true },
+      select: {
+        id: true,
+        code: true,
+        campus: { select: { name: true, isActive: true, deletedAt: true } },
+        shift: { select: { name: true, isActive: true } },
+        gradeLevel: { select: { name: true, isActive: true, deletedAt: true } },
+      },
+    });
+    if (!grp) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'El grupo académico seleccionado no existe o se encuentra inactivo.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    if (!grp.campus.isActive || grp.campus.deletedAt) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `La sede "${grp.campus.name}" se encuentra inactiva y no admite nuevas inscripciones ni matrículas.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    if (!grp.shift.isActive) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `La jornada "${grp.shift.name}" se encuentra inactiva.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    if (!grp.gradeLevel.isActive || grp.gradeLevel.deletedAt) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `El grado "${grp.gradeLevel.name}" se encuentra inactivo.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const cat = await tx.groupCatalog.findUnique({
+      where: { code: grp.code.trim().toUpperCase() },
+      select: { isActive: true },
+    });
+    if (cat && !cat.isActive) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `El grupo "${grp.code}" se encuentra inactivo en el Catálogo de Grupos.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
   }
 
   /**
@@ -917,7 +991,9 @@ export class EnrollmentsService {
           orderBy: { academicYear: { yearCode: 'desc' } },
           take: 5,
           include: {
-            academicYear: { select: { id: true, yearCode: true, name: true, isCurrent: true } },
+            academicYear: {
+              select: { id: true, yearCode: true, name: true, status: true, isCurrent: true, isClosed: true },
+            },
             academicGroup: {
               include: {
                 campus: { select: { id: true, code: true, name: true } },
@@ -934,6 +1010,57 @@ export class EnrollmentsService {
       return { found: false, student: null };
     }
 
+    let suggestedOffer: {
+      sourceEnrollmentId: string;
+      sourceYearCode: number;
+      sourceStatus: string;
+      campusId: string;
+      shiftId: string;
+      gradeLevelId: string | null;
+      gradeName: string | null;
+      isRepeating: boolean;
+      isTerminalGrade: boolean;
+    } | null = null;
+
+    const latestHistorical = student.enrollments.find((e) =>
+      ['PROMOVIDO', 'REPROBADO', 'MATRICULADO', 'GRADUADO'].includes(e.status),
+    );
+    if (latestHistorical) {
+      const activeGrades = await prisma.gradeLevel.findMany({
+        where: { deletedAt: null, isActive: true },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          simatGradeCode: true,
+          sortOrder: true,
+          educationMode: true,
+          educationLevel: true,
+        },
+      });
+      const nextGradeById = this.buildNextGradeByEducationMode(activeGrades);
+      const gradeById = new Map(activeGrades.map((g) => [g.id, g]));
+      const isRepeat = latestHistorical.status === 'REPROBADO';
+      const isGraduated = latestHistorical.status === 'GRADUADO';
+      const targetGrade = isGraduated
+        ? null
+        : isRepeat
+          ? gradeById.get(latestHistorical.academicGroup.gradeLevelId) ?? null
+          : nextGradeById.get(latestHistorical.academicGroup.gradeLevelId) ?? null;
+
+      suggestedOffer = {
+        sourceEnrollmentId: latestHistorical.id,
+        sourceYearCode: latestHistorical.academicYear.yearCode,
+        sourceStatus: latestHistorical.status,
+        campusId: latestHistorical.academicGroup.campusId,
+        shiftId: latestHistorical.academicGroup.shiftId,
+        gradeLevelId: targetGrade?.id ?? null,
+        gradeName: targetGrade?.name ?? null,
+        isRepeating: isRepeat,
+        isTerminalGrade: !isRepeat && !targetGrade,
+      };
+    }
+
     return {
       found: true,
       student: {
@@ -943,6 +1070,7 @@ export class EnrollmentsService {
           .join(' '),
         age: computeAgeYears(student.birthDate),
         ...summarizeGuardians(student.guardians),
+        suggestedOffer,
       },
     };
   }
@@ -1307,6 +1435,103 @@ export class EnrollmentsService {
   }
 
   // ===========================================================================
+  // 2.5 CATÁLOGO DE ESTADOS DE MATRÍCULA (est_estados_matricula)
+  // ===========================================================================
+
+  async listEnrollmentStatuses() {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    let rows = await prisma.enrollmentStatusCatalog.findMany({
+      orderBy: { id: 'asc' },
+    });
+
+    if (rows.length === 0) {
+      for (const item of ENROLLMENT_STATUS_CATALOG) {
+        await prisma.enrollmentStatusCatalog.upsert({
+          where: { id: item.id },
+          update: {},
+          create: {
+            id: item.id,
+            code: item.code,
+            description: item.description,
+            certificateLabel: item.certificateLabel,
+            isActive: item.isActive,
+            occupiesSeat: item.occupiesSeat,
+          },
+        });
+      }
+      rows = await prisma.enrollmentStatusCatalog.findMany({
+        orderBy: { id: 'asc' },
+      });
+    }
+
+    return rows.map((r) => ({
+      id: r.id,
+      code: r.code,
+      description: r.description,
+      certificateLabel: r.certificateLabel,
+      isActive: r.isActive,
+      estado: r.isActive ? ('Y' as const) : ('N' as const),
+      occupiesSeat: r.occupiesSeat,
+    }));
+  }
+
+  async updateEnrollmentStatusCatalog(
+    id: number,
+    dto: EnrollmentStatusCatalogUpdateInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    if (!Number.isInteger(id) || id < 1) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Identificador de estado de matrícula inválido.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const existing = await prisma.enrollmentStatusCatalog.findUnique({ where: { id } });
+    if (!existing) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'Estado de matrícula no encontrado en el catálogo.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const updated = await prisma.enrollmentStatusCatalog.update({
+      where: { id },
+      data: {
+        ...(dto.description !== undefined ? { description: dto.description } : {}),
+        ...(dto.certificateLabel !== undefined ? { certificateLabel: dto.certificateLabel } : {}),
+        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+      },
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'ENROLLMENT_STATUS_CATALOG_UPDATED',
+      entityType: 'EnrollmentStatusCatalog',
+      entityId: String(updated.id),
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      before: existing,
+      after: updated,
+    });
+
+    return {
+      id: updated.id,
+      code: updated.code,
+      description: updated.description,
+      certificateLabel: updated.certificateLabel,
+      isActive: updated.isActive,
+      estado: updated.isActive ? ('Y' as const) : ('N' as const),
+      occupiesSeat: updated.occupiesSeat,
+    };
+  }
+
+  // ===========================================================================
   // 3. CATÁLOGO DE CAUSAS DE RETIRO SIMPADE (est_causas_retiro_simpade)
   // ===========================================================================
 
@@ -1403,6 +1628,82 @@ export class EnrollmentsService {
   // 4. MATRÍCULAS (est_matriculas) CON CONTROL DE CUPOS SELECT ... FOR UPDATE
   // ===========================================================================
 
+  private async detectStudentOriginInTx(
+    tx: TenantPrisma.TransactionClient,
+    studentId: string,
+    targetAcademicYearId: string,
+    targetYearCode: number,
+    defaultWhenNew: EnrollmentOriginType,
+  ): Promise<{
+    originType: EnrollmentOriginType;
+    previousEnrollmentId: string | null;
+    inferredRepeating: boolean;
+  }> {
+    const prior = await tx.enrollment.findFirst({
+      where: {
+        studentId,
+        deletedAt: null,
+        academicYearId: { not: targetAcademicYearId },
+        academicYear: { yearCode: { lt: targetYearCode } },
+      },
+      orderBy: [{ academicYear: { yearCode: 'desc' } }, { enrolledAt: 'desc' }],
+      select: { id: true, status: true },
+    });
+
+    if (!prior) {
+      const anyOther = await tx.enrollment.findFirst({
+        where: {
+          studentId,
+          deletedAt: null,
+          academicYearId: { not: targetAcademicYearId },
+        },
+        orderBy: [{ academicYear: { yearCode: 'desc' } }],
+        select: { id: true },
+      });
+      if (anyOther) {
+        return { originType: 'REENTRY', previousEnrollmentId: anyOther.id, inferredRepeating: false };
+      }
+      return { originType: defaultWhenNew, previousEnrollmentId: null, inferredRepeating: false };
+    }
+
+    if (prior.status === 'PROMOVIDO') {
+      return { originType: 'PROMOTION', previousEnrollmentId: prior.id, inferredRepeating: false };
+    }
+    if (prior.status === 'REPROBADO') {
+      return { originType: 'REPEAT', previousEnrollmentId: prior.id, inferredRepeating: true };
+    }
+    return { originType: 'REENTRY', previousEnrollmentId: prior.id, inferredRepeating: false };
+  }
+
+  private buildNextGradeByEducationMode(
+    activeGrades: Array<{
+      id: string;
+      code: string;
+      name: string;
+      simatGradeCode: string | null;
+      sortOrder: number;
+      educationMode: string;
+      educationLevel: string;
+    }>,
+  ) {
+    const sorted = [...activeGrades].sort(compareSimatGrades);
+    const byMode = new Map<string, typeof sorted>();
+    for (const grade of sorted) {
+      const key = grade.educationMode || 'TRADITIONAL';
+      const list = byMode.get(key) ?? [];
+      list.push(grade);
+      byMode.set(key, list);
+    }
+
+    const nextGradeById = new Map<string, (typeof sorted)[number] | null>();
+    for (const list of byMode.values()) {
+      for (let i = 0; i < list.length; i += 1) {
+        nextGradeById.set(list[i].id, list[i + 1] ?? null);
+      }
+    }
+    return nextGradeById;
+  }
+
   async listEnrollments(
     filters: {
       academicYearId?: string;
@@ -1411,6 +1712,8 @@ export class EnrollmentsService {
       shiftId?: string;
       gradeLevelId?: string;
       status?: string;
+      studentCondition?: string;
+      originType?: string;
       riskLevel?: string;
       missingGuardian?: boolean;
       search?: string;
@@ -1430,111 +1733,188 @@ export class EnrollmentsService {
     }
 
     const q = filters.search?.trim();
+    const cond = filters.studentCondition?.trim().toUpperCase();
+    const origin = filters.originType?.trim().toUpperCase();
 
-    const rows = await prisma.enrollment.findMany({
-      where: {
-        deletedAt: null,
-        ...(filters.academicYearId ? { academicYearId: filters.academicYearId } : {}),
-        ...(filters.academicGroupId ? { academicGroupId: filters.academicGroupId } : {}),
-        ...(filters.status
-          ? { status: filters.status as 'INSCRITO' | 'MATRICULADO' | 'RETIRADO' | 'GRADUADO' | 'PROMOVIDO' }
-          : {}),
-        academicGroup: {
-          ...(filters.campusId
-            ? { campusId: filters.campusId }
-            : allowedCampuses !== null
-              ? { campusId: { in: allowedCampuses } }
+    const [rows, inactiveCatalogRows] = await Promise.all([
+      prisma.enrollment.findMany({
+        where: {
+          deletedAt: null,
+          ...(filters.academicYearId ? { academicYearId: filters.academicYearId } : {}),
+          ...(filters.academicGroupId ? { academicGroupId: filters.academicGroupId } : {}),
+          ...(filters.status ? { status: filters.status as EnrollmentStatusCode } : {}),
+          ...(origin ? { originType: origin as EnrollmentOriginTypeCode } : {}),
+          ...(cond === 'ANTIGUO'
+            ? {
+                OR: [
+                  { originType: { in: ['PROMOTION', 'REPEAT', 'REENTRY'] } },
+                  { previousEnrollmentId: { not: null } },
+                ],
+              }
+            : cond === 'NUEVO'
+              ? {
+                  originType: { in: ['NEW_ADMISSION', 'DIRECT_ENROLLMENT'] },
+                  previousEnrollmentId: null,
+                }
               : {}),
-          ...(filters.shiftId ? { shiftId: filters.shiftId } : {}),
-          ...(filters.gradeLevelId ? { gradeLevelId: filters.gradeLevelId } : {}),
-        },
-        ...(filters.missingGuardian
-          ? {
-              student: {
-                guardians: {
-                  none: { isPrimaryGuardian: true },
-                },
-              },
-            }
-          : {}),
-        ...(q
-          ? {
-              OR: [
-                { enrollmentCode: { contains: q } },
-                { student: { firstName: { contains: q } } },
-                { student: { lastName: { contains: q } } },
-                { student: { documentNumber: { contains: q } } },
-                { student: { studentCode: { contains: q } } },
-              ],
-            }
-          : {}),
-        ...(filters.riskLevel
-          ? {
-              simpadeProfile: {
-                riskLevel: filters.riskLevel as 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL',
-              },
-            }
-          : {}),
-      },
-      orderBy: [{ enrolledAt: 'desc' }],
-      include: {
-        student: {
-          include: {
-            guardians: {
-              include: {
-                guardian: {
-                  select: {
-                    id: true,
-                    documentType: true,
-                    documentNumber: true,
-                    firstName: true,
-                    lastName: true,
-                    phone: true,
-                    email: true,
-                    address: true,
-                    occupation: true,
-                    educationLevel: true,
+          academicGroup: {
+            ...(filters.campusId
+              ? { campusId: filters.campusId }
+              : allowedCampuses !== null
+                ? { campusId: { in: allowedCampuses } }
+                : {}),
+            ...(filters.shiftId ? { shiftId: filters.shiftId } : {}),
+            ...(filters.gradeLevelId ? { gradeLevelId: filters.gradeLevelId } : {}),
+          },
+          ...(filters.missingGuardian
+            ? {
+                student: {
+                  guardians: {
+                    none: { isPrimaryGuardian: true },
                   },
                 },
+              }
+            : {}),
+          ...(q
+            ? {
+                OR: [
+                  { enrollmentCode: { contains: q } },
+                  { student: { firstName: { contains: q } } },
+                  { student: { lastName: { contains: q } } },
+                  { student: { documentNumber: { contains: q } } },
+                  { student: { studentCode: { contains: q } } },
+                ],
+              }
+            : {}),
+          ...(filters.riskLevel
+            ? {
+                simpadeProfile: {
+                  riskLevel: filters.riskLevel as 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL',
+                },
+              }
+            : {}),
+        },
+        orderBy: [{ enrolledAt: 'desc' }],
+        include: {
+          student: {
+            include: {
+              guardians: {
+                include: {
+                  guardian: {
+                    select: {
+                      id: true,
+                      documentType: true,
+                      documentNumber: true,
+                      firstName: true,
+                      lastName: true,
+                      phone: true,
+                      email: true,
+                      address: true,
+                      occupation: true,
+                      educationLevel: true,
+                    },
+                  },
+                },
+                orderBy: { isPrimaryGuardian: 'desc' },
               },
-              orderBy: { isPrimaryGuardian: 'desc' },
+            },
+          },
+          academicYear: {
+            select: { id: true, yearCode: true, name: true, status: true, isCurrent: true, isClosed: true },
+          },
+          academicGroup: {
+            include: {
+              campus: { select: { id: true, code: true, name: true, isActive: true } },
+              shift: { select: { id: true, code: true, name: true, simatCode: true, isActive: true } },
+              gradeLevel: {
+                select: {
+                  id: true,
+                  code: true,
+                  name: true,
+                  simatGradeCode: true,
+                  sortOrder: true,
+                  isActive: true,
+                },
+              },
+            },
+          },
+          previousEnrollment: {
+            select: {
+              id: true,
+              enrollmentCode: true,
+              status: true,
+              academicYear: { select: { id: true, yearCode: true, name: true } },
+              academicGroup: {
+                select: {
+                  id: true,
+                  code: true,
+                  name: true,
+                  gradeLevel: { select: { id: true, code: true, name: true } },
+                },
+              },
+            },
+          },
+          withdrawalCause: true,
+          simpadeProfile: {
+            select: {
+              id: true,
+              housingType: true,
+              hasInternet: true,
+              hasComputerOrTablet: true,
+              commuteMinutes: true,
+              householdSize: true,
+              priorAbsencesCount: true,
+              riskLevel: true,
+              riskScore: true,
+              sensitiveCiphertext: true,
+              updatedAt: true,
             },
           },
         },
-        academicYear: { select: { id: true, yearCode: true, name: true, isCurrent: true, isClosed: true } },
-        academicGroup: {
-          include: {
-            campus: { select: { id: true, code: true, name: true } },
-            shift: { select: { id: true, code: true, name: true, simatCode: true } },
-            gradeLevel: {
-              select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
-            },
-          },
-        },
-        withdrawalCause: true,
-        simpadeProfile: {
-          select: {
-            id: true,
-            housingType: true,
-            hasInternet: true,
-            hasComputerOrTablet: true,
-            commuteMinutes: true,
-            householdSize: true,
-            priorAbsencesCount: true,
-            riskLevel: true,
-            riskScore: true,
-            sensitiveCiphertext: true,
-            updatedAt: true,
-          },
-        },
-      },
-    });
+      }),
+      prisma.groupCatalog.findMany({
+        where: { isActive: false },
+        select: { code: true },
+      }),
+    ]);
+
+    const inactiveCatalogSet = new Set(inactiveCatalogRows.map((c) => c.code.trim().toUpperCase()));
 
     return rows.map((row) => {
       const guardianSummary = summarizeGuardians(row.student.guardians);
+      const grp = row.academicGroup;
+      const groupIsEffectivelyActive = Boolean(
+        grp &&
+          !grp.deletedAt &&
+          grp.isActive &&
+          grp.campus.isActive &&
+          grp.shift.isActive &&
+          grp.gradeLevel.isActive &&
+          !inactiveCatalogSet.has(grp.code.trim().toUpperCase()),
+      );
+
+      let formalizeBlockReason: string | null = null;
+      if (row.status === 'INSCRITO') {
+        if (row.academicYear.isClosed) {
+          formalizeBlockReason = `El año lectivo ${row.academicYear.yearCode} está cerrado.`;
+        } else if (!groupIsEffectivelyActive) {
+          formalizeBlockReason = 'El grupo asignado está inactivo. Asigna un grupo activo antes de formalizar.';
+        } else if (norm.requirePrimaryGuardianOnEnrollment && !guardianSummary.hasPrimaryGuardian) {
+          formalizeBlockReason = 'Falta asignar un acudiente principal obligatorio.';
+        }
+      }
+
       return {
         ...row,
         ...guardianSummary,
+        originType: row.originType,
+        studentCondition: getStudentConditionFromOrigin(
+          row.originType,
+          Boolean(row.previousEnrollmentId),
+        ),
+        groupIsEffectivelyActive,
+        canFormalize: row.status === 'INSCRITO' && formalizeBlockReason === null,
+        formalizeBlockReason,
         student: {
           ...row.student,
           fullName: [
@@ -1611,7 +1991,8 @@ export class EnrollmentsService {
         );
       }
 
-      // 2. Validar alcance por sede ABAC-04
+      // 2. Validar jerarquía activa (Sede, Jornada, Grado y Catálogo) y alcance por sede ABAC-04
+      await this.assertGroupHierarchyActiveInTx(tx, group.id);
       await this.abacService.assertCampusAccess(actor.sub, group.campus_id);
 
       // 3. Verificar año lectivo abierto y resolver estudiante (existente o inline para matrícula directa)
@@ -1717,6 +2098,13 @@ export class EnrollmentsService {
       }
 
       // 6. Crear matrícula y perfil SIMPADE inicial (con cifrado AES-256-GCM en factores sensibles)
+      const detectedOrigin = await this.detectStudentOriginInTx(
+        tx,
+        student.id,
+        dto.academicYearId,
+        year.yearCode,
+        dto.status === 'INSCRITO' ? 'NEW_ADMISSION' : 'DIRECT_ENROLLMENT',
+      );
       const codePrefix =
         dto.status === 'INSCRITO' ? norm.inscriptionCodePrefix : norm.enrollmentCodePrefix;
       const enrollmentCode =
@@ -1730,8 +2118,10 @@ export class EnrollmentsService {
           academicYearId: dto.academicYearId,
           academicGroupId: dto.academicGroupId,
           status: dto.status,
+          originType: detectedOrigin.originType,
+          previousEnrollmentId: detectedOrigin.previousEnrollmentId,
           simatExternalId: dto.simatExternalId || null,
-          isRepeating: dto.isRepeating ?? false,
+          isRepeating: dto.isRepeating ?? detectedOrigin.inferredRepeating,
           isOverAge: dto.isOverAge ?? false,
           receivesPae: dto.receivesPae ?? false,
           usesSchoolTransport: dto.usesSchoolTransport ?? false,
@@ -1951,13 +2341,37 @@ export class EnrollmentsService {
       if (!year) {
         throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo no encontrado.', HttpStatus.NOT_FOUND);
       }
-      if (year.isClosed) {
+      if (year.status === 'FINALIZADO' || year.isClosed) {
         throw new DomainException(
           ErrorCode.VALIDATION_ERROR,
-          `El año lectivo ${year.name} está cerrado y no admite nuevas inscripciones.`,
+          `El año lectivo ${year.name} está finalizado y no admite nuevas inscripciones.`,
           HttpStatus.BAD_REQUEST,
         );
       }
+
+      const activeInscriptionYear = await tx.academicYear.findFirst({
+        where: { deletedAt: null, status: 'INSCRIPCION' },
+        select: { id: true, yearCode: true, name: true },
+      });
+      if (activeInscriptionYear && activeInscriptionYear.id !== year.id) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `Las inscripciones están habilitadas únicamente para el año ${activeInscriptionYear.yearCode} (${activeInscriptionYear.name} — En Inscripción).`,
+          HttpStatus.BAD_REQUEST,
+          [
+            {
+              field: 'academicYearId',
+              message: `Selecciona el año en inscripción (${activeInscriptionYear.yearCode}).`,
+            },
+          ],
+        );
+      }
+
+      const inactiveCatalogRows = await tx.groupCatalog.findMany({
+        where: { isActive: false },
+        select: { code: true },
+      });
+      const inactiveCatalogCodes = inactiveCatalogRows.map((c) => c.code);
 
       // Resolver grupo (explícito o primero activo que coincida con Año/Sede/Jornada/Grado)
       const group = dto.academicGroupId
@@ -1970,6 +2384,10 @@ export class EnrollmentsService {
               gradeLevelId: dto.gradeLevelId,
               isActive: true,
               deletedAt: null,
+              campus: { isActive: true, deletedAt: null },
+              shift: { isActive: true },
+              gradeLevel: { isActive: true, deletedAt: null },
+              ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
             },
             include: { campus: true, shift: true, gradeLevel: true },
           })
@@ -1981,6 +2399,10 @@ export class EnrollmentsService {
               gradeLevelId: dto.gradeLevelId,
               isActive: true,
               deletedAt: null,
+              campus: { isActive: true, deletedAt: null },
+              shift: { isActive: true },
+              gradeLevel: { isActive: true, deletedAt: null },
+              ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
             },
             orderBy: { code: 'asc' },
             include: { campus: true, shift: true, gradeLevel: true },
@@ -2034,6 +2456,13 @@ export class EnrollmentsService {
         await this.applyInlineGuardianInTx(tx, student.id, dto.guardian);
       }
 
+      const detectedOrigin = await this.detectStudentOriginInTx(
+        tx,
+        student.id,
+        dto.academicYearId,
+        year.yearCode,
+        'NEW_ADMISSION',
+      );
       const enrollmentCode = `${norm.inscriptionCodePrefix}-${year.yearCode}-${Math.floor(100000 + Math.random() * 900000)}`;
       const inscription = await tx.enrollment.create({
         data: {
@@ -2042,6 +2471,9 @@ export class EnrollmentsService {
           academicYearId: dto.academicYearId,
           academicGroupId: group.id,
           status: 'INSCRITO',
+          originType: detectedOrigin.originType,
+          previousEnrollmentId: detectedOrigin.previousEnrollmentId,
+          isRepeating: detectedOrigin.inferredRepeating,
           previousInstitution: dto.previousInstitution || null,
         },
       });
@@ -2173,6 +2605,7 @@ export class EnrollmentsService {
         );
       }
 
+      await this.assertGroupHierarchyActiveInTx(tx, group.id);
       await this.abacService.assertCampusAccess(actor.sub, group.campus_id);
 
       const currentEnrolled = Number(group.enrolled_count);
@@ -2207,10 +2640,20 @@ export class EnrollmentsService {
 
       const nextIsRepeating = dto.isRepeating ?? current.isRepeating;
       const nextIsOverAge = dto.isOverAge ?? current.isOverAge;
+      const nextEnrollmentCode = await this.resolveStatusAlignedCodeInTx(
+        tx,
+        current.id,
+        current.enrollmentCode,
+        current.academicYear.yearCode,
+        norm.inscriptionCodePrefix,
+        norm.enrollmentCodePrefix,
+        'MATRICULADO',
+      );
 
       const updated = await tx.enrollment.update({
         where: { id },
         data: {
+          enrollmentCode: nextEnrollmentCode,
           status: 'MATRICULADO',
           academicGroupId: targetGroupId,
           enrolledAt: new Date(),
@@ -2386,6 +2829,10 @@ export class EnrollmentsService {
     return {
       ...result.enrollment,
       ...result.guardianSummary,
+      studentCondition: getStudentConditionFromOrigin(
+        result.enrollment.originType,
+        Boolean(result.enrollment.previousEnrollmentId),
+      ),
       overcapacityWarning: result.overcapacityWarning,
       groupCapacity: result.group,
       simpadeProfile: {
@@ -2396,6 +2843,1658 @@ export class EnrollmentsService {
         hasSensitiveNotes: Boolean(result.simpadeProfile.sensitiveCiphertext),
       },
     };
+  }
+
+  /**
+   * Asigna o corrige el grupo académico activo de una inscripción pendiente (INSCRITO)
+   * antes de formalizar la matrícula. No modifica cupos definitivos.
+   */
+  async updateInscriptionGroup(
+    id: string,
+    dto: InscriptionUpdateGroupInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+
+    const result = await prisma.$transaction(async (tx) => {
+      const current = await tx.enrollment.findFirst({
+        where: { id, deletedAt: null },
+        include: {
+          academicYear: true,
+          academicGroup: { include: { campus: true, shift: true, gradeLevel: true } },
+          student: true,
+        },
+      });
+      if (!current) {
+        throw new DomainException(ErrorCode.NOT_FOUND, 'Inscripción no encontrada.', HttpStatus.NOT_FOUND);
+      }
+      if (current.status !== 'INSCRITO') {
+        throw new DomainException(
+          ErrorCode.CONFLICT,
+          'Solo se puede corregir el grupo de inscripciones en estado INSCRITO. Para matriculados usa Traslado de Grupo.',
+          HttpStatus.CONFLICT,
+        );
+      }
+      if (current.academicYear.isClosed) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `El año lectivo ${current.academicYear.name} se encuentra cerrado.`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+
+      await this.abacService.assertCampusAccess(actor.sub, current.academicGroup.campusId);
+
+      const targetGroup = await tx.academicGroup.findFirst({
+        where: { id: dto.academicGroupId, deletedAt: null, isActive: true },
+        include: { campus: true, shift: true, gradeLevel: true },
+      });
+      if (!targetGroup) {
+        throw new DomainException(
+          ErrorCode.NOT_FOUND,
+          'El grupo académico seleccionado no existe o está inactivo.',
+          HttpStatus.NOT_FOUND,
+        );
+      }
+      if (targetGroup.academicYearId !== current.academicYearId) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'El grupo seleccionado debe pertenecer al mismo año lectivo de la inscripción.',
+          HttpStatus.BAD_REQUEST,
+          [{ field: 'academicGroupId', message: 'El grupo no pertenece al mismo año lectivo.' }],
+        );
+      }
+
+      await this.assertGroupHierarchyActiveInTx(tx, targetGroup.id);
+      await this.abacService.assertCampusAccess(actor.sub, targetGroup.campusId);
+
+      const isReturningStudent =
+        getStudentConditionFromOrigin(current.originType, Boolean(current.previousEnrollmentId)) ===
+        'ANTIGUO';
+      if (
+        isReturningStudent &&
+        targetGroup.gradeLevelId !== current.academicGroup.gradeLevelId &&
+        !dto.allowGradeChange
+      ) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `El estudiante antiguo está inscrito en ${current.academicGroup.gradeLevel.name}. Habilita explícitamente la corrección administrativa de grado si deseas moverlo a ${targetGroup.gradeLevel.name}.`,
+          HttpStatus.BAD_REQUEST,
+          [
+            {
+              field: 'academicGroupId',
+              message: `Para cambiar de grado en un inscrito antiguo debes habilitar la corrección de grado.`,
+            },
+          ],
+        );
+      }
+
+      const updated = await tx.enrollment.update({
+        where: { id },
+        data: { academicGroupId: targetGroup.id },
+        include: {
+          academicYear: {
+            select: { id: true, yearCode: true, name: true, status: true, isCurrent: true, isClosed: true },
+          },
+          academicGroup: {
+            include: {
+              campus: { select: { id: true, code: true, name: true, isActive: true } },
+              shift: { select: { id: true, code: true, name: true, simatCode: true, isActive: true } },
+              gradeLevel: {
+                select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true, isActive: true },
+              },
+            },
+          },
+        },
+      });
+
+      return { current, updated, targetGroup };
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'INSCRIPTION_GROUP_UPDATED',
+      entityType: 'ENROLLMENT',
+      entityId: id,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      before: { academicGroupId: result.current.academicGroupId },
+      after: { academicGroupId: result.targetGroup.id },
+    });
+
+    return result.updated;
+  }
+
+  /**
+   * Formalización / Matrícula Masiva (INSCRITO → MATRICULADO) bajo `SELECT ... FOR UPDATE`
+   * ordenado determinísticamente por `academic_group_id` para evitar deadlocks.
+   * Cuando se indica `targetAcademicGroupId`, permite reubicar Sede/Jornada/Grupo pero
+   * BLOQUEA ESTRICTAMENTE cualquier cambio de grado (`400 VALIDATION_ERROR`).
+   */
+  async bulkFormalizeEnrollments(
+    dto: EnrollmentBulkFormalizeInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const norm = await this.getNormativeFlags();
+    const uniqueIds = Array.from(new Set(dto.enrollmentIds));
+
+    const result = await prisma.$transaction(async (tx) => {
+      let targetGroup: {
+        id: string;
+        academicYearId: string;
+        campusId: string;
+        shiftId: string;
+        gradeLevelId: string;
+        code: string;
+        name: string | null;
+        isActive: boolean;
+        deletedAt: Date | null;
+        gradeLevel: { id: string; name: string; code: string };
+      } | null = null;
+
+      if (dto.targetAcademicGroupId) {
+        const foundTarget = await tx.academicGroup.findFirst({
+          where: { id: dto.targetAcademicGroupId, deletedAt: null, isActive: true },
+          include: { gradeLevel: { select: { id: true, name: true, code: true } } },
+        });
+        if (!foundTarget) {
+          throw new DomainException(
+            ErrorCode.NOT_FOUND,
+            'El grupo destino seleccionado no existe o está inactivo.',
+            HttpStatus.NOT_FOUND,
+          );
+        }
+        await this.assertGroupHierarchyActiveInTx(tx, foundTarget.id);
+        await this.abacService.assertCampusAccess(actor.sub, foundTarget.campusId);
+        targetGroup = foundTarget;
+      }
+
+      const records = await tx.enrollment.findMany({
+        where: { id: { in: uniqueIds }, deletedAt: null },
+        include: {
+          student: {
+            include: {
+              guardians: {
+                where: { isPrimaryGuardian: true },
+                select: { id: true },
+              },
+            },
+          },
+          academicYear: true,
+          academicGroup: {
+            include: {
+              gradeLevel: { select: { id: true, name: true, code: true } },
+            },
+          },
+          simpadeProfile: true,
+        },
+      });
+      const recordMap = new Map(records.map((r) => [r.id, r]));
+
+      // Regla estricta anti-error: si se especificó grupo destino común, NINGÚN inscrito puede cambiar de grado ni de año lectivo
+      if (targetGroup) {
+        for (const rec of records) {
+          if (rec.status !== 'INSCRITO') continue;
+          if (rec.academicYearId !== targetGroup.academicYearId) {
+            throw new DomainException(
+              ErrorCode.VALIDATION_ERROR,
+              `El grupo destino no pertenece al año lectivo ${rec.academicYear.yearCode} de la inscripción ${rec.enrollmentCode}.`,
+              HttpStatus.BAD_REQUEST,
+              [{ field: 'targetAcademicGroupId', message: 'El grupo destino debe pertenecer al mismo año lectivo.' }],
+            );
+          }
+          if (rec.academicGroup.gradeLevelId !== targetGroup.gradeLevelId) {
+            throw new DomainException(
+              ErrorCode.VALIDATION_ERROR,
+              `La matrícula masiva no permite cambiar de grado al estudiante (${rec.student.firstName} ${rec.student.lastName} está inscrito en ${rec.academicGroup.gradeLevel.name} y el destino es ${targetGroup.gradeLevel.name}).`,
+              HttpStatus.BAD_REQUEST,
+              [
+                {
+                  field: 'targetAcademicGroupId',
+                  message: `El grado destino debe coincidir exactamente con ${rec.academicGroup.gradeLevel.name}.`,
+                },
+              ],
+            );
+          }
+        }
+      }
+
+      // Bloquear todos los grupos involucrados en orden determinístico de ID para prevenir deadlocks
+      const groupIdsToLock = Array.from(
+        new Set([
+          ...(targetGroup ? [targetGroup.id] : []),
+          ...records.map((r) => r.academicGroupId),
+        ]),
+      ).sort();
+
+      const lockedGroupState = new Map<
+        string,
+        {
+          id: string;
+          academicYearId: string;
+          campusId: string;
+          code: string;
+          name: string | null;
+          maxCapacity: number;
+          enrolledCount: number;
+          isActive: boolean;
+          deletedAt: Date | null;
+        }
+      >();
+
+      for (const gid of groupIdsToLock) {
+        const lockedRows = await tx.$queryRaw<LockedGroupRow[]>`
+          SELECT id, academic_year_id, campus_id, code, name, max_capacity, enrolled_count, is_active, deleted_at
+          FROM aca_grupos
+          WHERE id = ${gid}
+          FOR UPDATE
+        `;
+        const row = lockedRows[0];
+        if (row) {
+          lockedGroupState.set(row.id, {
+            id: row.id,
+            academicYearId: row.academic_year_id,
+            campusId: row.campus_id,
+            code: row.code,
+            name: row.name,
+            maxCapacity: Number(row.max_capacity),
+            enrolledCount: Number(row.enrolled_count),
+            isActive: Boolean(row.is_active),
+            deletedAt: row.deleted_at,
+          });
+        }
+      }
+
+      const activeHierarchyCache = new Map<string, string | null>();
+      const groupIncrements = new Map<string, number>();
+      const formalizedIds: string[] = [];
+      const skipped: Array<{
+        id: string;
+        enrollmentCode: string | null;
+        studentName: string;
+        reason: string;
+      }> = [];
+
+      const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+
+      for (const enrollmentId of uniqueIds) {
+        const current = recordMap.get(enrollmentId);
+        if (!current) {
+          skipped.push({
+            id: enrollmentId,
+            enrollmentCode: null,
+            studentName: 'Registro no encontrado',
+            reason: 'Inscripción no encontrada o eliminada.',
+          });
+          continue;
+        }
+
+        const studentName = [
+          current.student.firstName,
+          current.student.middleName,
+          current.student.lastName,
+          current.student.secondLastName,
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        if (current.status !== 'INSCRITO') {
+          skipped.push({
+            id: current.id,
+            enrollmentCode: current.enrollmentCode,
+            studentName,
+            reason: `Solo se formalizan registros en estado INSCRITO (actual: ${current.status}).`,
+          });
+          continue;
+        }
+
+        if (current.academicYear.isClosed) {
+          skipped.push({
+            id: current.id,
+            enrollmentCode: current.enrollmentCode,
+            studentName,
+            reason: `El año lectivo ${current.academicYear.yearCode} está cerrado.`,
+          });
+          continue;
+        }
+
+        if (allowedCampuses !== null && !allowedCampuses.includes(current.academicGroup.campusId)) {
+          skipped.push({
+            id: current.id,
+            enrollmentCode: current.enrollmentCode,
+            studentName,
+            reason: 'Sin permisos sobre la sede origen de la inscripción.',
+          });
+          continue;
+        }
+
+        const effectiveGroupId = targetGroup ? targetGroup.id : current.academicGroupId;
+        const lockedGrp = lockedGroupState.get(effectiveGroupId);
+
+        if (!lockedGrp || lockedGrp.deletedAt || !lockedGrp.isActive) {
+          skipped.push({
+            id: current.id,
+            enrollmentCode: current.enrollmentCode,
+            studentName,
+            reason: 'El grupo asignado no existe o está inactivo. Corrígelo antes de formalizar.',
+          });
+          continue;
+        }
+
+        if (allowedCampuses !== null && !allowedCampuses.includes(lockedGrp.campusId)) {
+          skipped.push({
+            id: current.id,
+            enrollmentCode: current.enrollmentCode,
+            studentName,
+            reason: 'Sin permisos sobre la sede destino.',
+          });
+          continue;
+        }
+
+        if (!activeHierarchyCache.has(effectiveGroupId)) {
+          try {
+            await this.assertGroupHierarchyActiveInTx(tx, effectiveGroupId);
+            activeHierarchyCache.set(effectiveGroupId, null);
+          } catch (err) {
+            activeHierarchyCache.set(
+              effectiveGroupId,
+              err instanceof Error ? err.message : 'La jerarquía del grupo está inactiva.',
+            );
+          }
+        }
+        const hierarchyErr = activeHierarchyCache.get(effectiveGroupId);
+        if (hierarchyErr) {
+          skipped.push({
+            id: current.id,
+            enrollmentCode: current.enrollmentCode,
+            studentName,
+            reason: hierarchyErr,
+          });
+          continue;
+        }
+
+        if (lockedGrp.enrolledCount >= lockedGrp.maxCapacity && norm.enforceGroupCapacity) {
+          skipped.push({
+            id: current.id,
+            enrollmentCode: current.enrollmentCode,
+            studentName,
+            reason: `Cupo lleno en ${formatAcademicGroupShortLabel(lockedGrp, { prefixIfEmpty: false })} (${lockedGrp.enrolledCount}/${lockedGrp.maxCapacity}).`,
+          });
+          continue;
+        }
+
+        if (norm.requirePrimaryGuardianOnEnrollment && current.student.guardians.length === 0) {
+          skipped.push({
+            id: current.id,
+            enrollmentCode: current.enrollmentCode,
+            studentName,
+            reason: 'Falta asignar un acudiente principal obligatorio antes de formalizar.',
+          });
+          continue;
+        }
+
+        const nextEnrollmentCode = await this.resolveStatusAlignedCodeInTx(
+          tx,
+          current.id,
+          current.enrollmentCode,
+          current.academicYear.yearCode,
+          norm.inscriptionCodePrefix,
+          norm.enrollmentCodePrefix,
+          'MATRICULADO',
+        );
+
+        await tx.enrollment.update({
+          where: { id: current.id },
+          data: {
+            enrollmentCode: nextEnrollmentCode,
+            status: 'MATRICULADO',
+            academicGroupId: effectiveGroupId,
+            enrolledAt: new Date(),
+          },
+        });
+
+        if (!current.simpadeProfile) {
+          const risk = computeSimpadeRisk({
+            isRepeating: current.isRepeating,
+            isOverAge: current.isOverAge,
+            priorAbsencesCount: 0,
+            hasInternet: null,
+            hasComputerOrTablet: null,
+            commuteMinutes: null,
+            conflictVictim: current.student.conflictVictim,
+            stratum: current.student.stratum,
+            hasPiar: current.student.hasPiar,
+          });
+          await tx.simpadeProfile.create({
+            data: {
+              enrollmentId: current.id,
+              priorAbsencesCount: 0,
+              riskLevel: risk.riskLevel,
+              riskScore: risk.riskScore,
+            },
+          });
+        }
+
+        lockedGrp.enrolledCount += 1;
+        groupIncrements.set(effectiveGroupId, (groupIncrements.get(effectiveGroupId) ?? 0) + 1);
+        formalizedIds.push(current.id);
+      }
+
+      for (const [gid, delta] of groupIncrements.entries()) {
+        await tx.$executeRaw`
+          UPDATE aca_grupos
+          SET enrolled_count = enrolled_count + ${delta}, updated_at = NOW(3)
+          WHERE id = ${gid}
+        `;
+      }
+
+      return {
+        formalizedCount: formalizedIds.length,
+        skippedCount: skipped.length,
+        formalizedIds,
+        skipped,
+      };
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'ENROLLMENTS_BULK_FORMALIZED',
+      entityType: 'ENROLLMENT',
+      entityId: dto.targetAcademicGroupId ?? result.formalizedIds[0] ?? 'bulk-formalize',
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      after: {
+        targetAcademicGroupId: dto.targetAcademicGroupId ?? null,
+        formalizedCount: result.formalizedCount,
+        skippedCount: result.skippedCount,
+        formalizedIds: result.formalizedIds,
+      },
+    });
+
+    return result;
+  }
+
+  private async resolveStatusAlignedCodeInTx(
+    tx: TenantPrisma.TransactionClient,
+    enrollmentId: string,
+    currentCode: string,
+    yearCode: number,
+    inscriptionPrefix: string,
+    enrollmentPrefix: string,
+    targetStatus: 'INSCRITO' | 'MATRICULADO',
+  ): Promise<string> {
+    const ins = inscriptionPrefix.trim().toUpperCase();
+    const mat = enrollmentPrefix.trim().toUpperCase();
+    if (!ins || !mat || ins === mat) return currentCode;
+
+    const fromPrefix = targetStatus === 'MATRICULADO' ? ins : mat;
+    const toPrefix = targetStatus === 'MATRICULADO' ? mat : ins;
+    if (!currentCode.toUpperCase().startsWith(`${fromPrefix}-`)) {
+      return currentCode;
+    }
+
+    const candidate = `${toPrefix}-${currentCode.slice(fromPrefix.length + 1)}`;
+    const dup = await tx.enrollment.findFirst({
+      where: { enrollmentCode: candidate, id: { not: enrollmentId } },
+      select: { id: true },
+    });
+    if (!dup) return candidate;
+
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const fallback = `${toPrefix}-${yearCode}-${Math.floor(100000 + Math.random() * 900000)}`;
+      const exists = await tx.enrollment.findFirst({
+        where: { enrollmentCode: fallback },
+        select: { id: true },
+      });
+      if (!exists) return fallback;
+    }
+    return currentCode;
+  }
+
+  /**
+   * Asigna o vincula un acudiente directamente a la inscripción/matrícula sin salir de la bandeja.
+   */
+  async assignQuickGuardianToEnrollment(
+    id: string,
+    dto: EnrollmentQuickGuardianInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const result = await prisma.$transaction(async (tx) => {
+      const enrollment = await tx.enrollment.findFirst({
+        where: { id, deletedAt: null },
+        include: {
+          academicYear: { select: { id: true, yearCode: true, status: true, isClosed: true } },
+          academicGroup: { select: { id: true, campusId: true } },
+          student: { select: { id: true, firstName: true, lastName: true } },
+        },
+      });
+      if (!enrollment) {
+        throw new DomainException(ErrorCode.NOT_FOUND, 'Registro de matrícula no encontrado.', HttpStatus.NOT_FOUND);
+      }
+      if (enrollment.academicYear.status === 'FINALIZADO' || enrollment.academicYear.isClosed) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `El año lectivo ${enrollment.academicYear.yearCode} está finalizado.`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+
+      await this.abacService.assertCampusAccess(actor.sub, enrollment.academicGroup.campusId);
+      await this.applyInlineGuardianInTx(tx, enrollment.studentId, dto.guardian);
+
+      const links = await tx.studentGuardian.findMany({
+        where: { studentId: enrollment.studentId },
+        include: { guardian: true },
+        orderBy: { isPrimaryGuardian: 'desc' },
+      });
+      return { enrollment, summary: summarizeGuardians(links) };
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'ENROLLMENT_QUICK_GUARDIAN_ASSIGNED',
+      entityType: 'ENROLLMENT',
+      entityId: id,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      after: {
+        studentId: result.enrollment.studentId,
+        primaryGuardian: result.summary.primaryGuardian,
+      },
+    });
+
+    return {
+      enrollmentId: id,
+      studentId: result.enrollment.studentId,
+      ...result.summary,
+    };
+  }
+
+  /**
+   * Lista estudiantes de un año lectivo para cierre/promoción académica masiva
+   * con sugerencia automática basada en definitivas 5D y último grado del ciclo.
+   */
+  async getYearEndPromotionCandidates(
+    filters: {
+      academicYearId: string;
+      campusId?: string;
+      shiftId?: string;
+      gradeLevelId?: string;
+      academicGroupId?: string;
+      statusFilter?: string;
+      search?: string;
+    },
+    actor: TenantAccessJwtPayload,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    if (!filters.academicYearId) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Debe seleccionar un año lectivo para consultar candidatos de cierre/promoción.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+    if (filters.campusId && allowedCampuses !== null && !allowedCampuses.includes(filters.campusId)) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN_CAMPUS_SCOPE,
+        'No tienes permisos para consultar esta sede educativa.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    const [academicYear, activeGrades, statusCatalogRows, activeScale] = await Promise.all([
+      prisma.academicYear.findFirst({ where: { id: filters.academicYearId, deletedAt: null } }),
+      prisma.gradeLevel.findMany({
+        where: { deletedAt: null, isActive: true },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          simatGradeCode: true,
+          sortOrder: true,
+          educationMode: true,
+          educationLevel: true,
+        },
+      }),
+      prisma.enrollmentStatusCatalog.findMany({
+        where: { code: { in: ['PROMOVIDO', 'REPROBADO', 'GRADUADO'] } },
+      }),
+      prisma.gradingScaleConfig.findFirst({
+        where: { isActive: true },
+        orderBy: { createdAt: 'desc' },
+        select: { passingScore: true, maxFailedAreasToPromote: true, name: true },
+      }),
+    ]);
+
+    if (!academicYear) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const statusActiveMap = new Map<string, boolean>();
+    for (const def of ENROLLMENT_STATUS_CATALOG) {
+      if (['PROMOVIDO', 'REPROBADO', 'GRADUADO'].includes(def.code)) {
+        statusActiveMap.set(def.code, def.isActive);
+      }
+    }
+    for (const row of statusCatalogRows) {
+      statusActiveMap.set(row.code, row.isActive);
+    }
+
+    const graduadoActive = statusActiveMap.get('GRADUADO') ?? false;
+    const maxFailedAreasToPromote = activeScale?.maxFailedAreasToPromote ?? 2;
+    const passingScore = activeScale ? Number(activeScale.passingScore) : 3.0;
+
+    const allowedStatuses: EnrollmentStatusCode[] =
+      filters.statusFilter?.toUpperCase() === 'ALL'
+        ? ['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO']
+        : filters.statusFilter?.toUpperCase() === 'PROMOVIDO'
+          ? ['PROMOVIDO']
+          : filters.statusFilter?.toUpperCase() === 'REPROBADO'
+            ? ['REPROBADO']
+            : filters.statusFilter?.toUpperCase() === 'GRADUADO'
+              ? ['GRADUADO']
+              : ['MATRICULADO'];
+
+    const q = filters.search?.trim();
+
+    const enrollments = await prisma.enrollment.findMany({
+      where: {
+        academicYearId: academicYear.id,
+        deletedAt: null,
+        status: { in: allowedStatuses },
+        ...(filters.academicGroupId ? { academicGroupId: filters.academicGroupId } : {}),
+        academicGroup: {
+          ...(filters.campusId
+            ? { campusId: filters.campusId }
+            : allowedCampuses !== null
+              ? { campusId: { in: allowedCampuses } }
+              : {}),
+          ...(filters.shiftId ? { shiftId: filters.shiftId } : {}),
+          ...(filters.gradeLevelId ? { gradeLevelId: filters.gradeLevelId } : {}),
+        },
+        ...(q
+          ? {
+              OR: [
+                { enrollmentCode: { contains: q } },
+                { student: { firstName: { contains: q } } },
+                { student: { lastName: { contains: q } } },
+                { student: { documentNumber: { contains: q } } },
+              ],
+            }
+          : {}),
+      },
+      include: {
+        student: true,
+        academicGroup: {
+          include: {
+            campus: { select: { id: true, code: true, name: true } },
+            shift: { select: { id: true, code: true, name: true, simatCode: true } },
+            gradeLevel: {
+              select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+            },
+          },
+        },
+      },
+      orderBy: [{ student: { lastName: 'asc' } }, { student: { firstName: 'asc' } }],
+    });
+
+    const enrollmentIds = enrollments.map((e) => e.id);
+    const [finalGrades, periodGradeCounts] = enrollmentIds.length
+      ? await Promise.all([
+          prisma.finalSubjectGrade.findMany({
+            where: { academicYearId: academicYear.id, enrollmentId: { in: enrollmentIds } },
+            include: { subject: { select: { id: true, areaId: true } } },
+          }),
+          prisma.periodSubjectGrade.groupBy({
+            by: ['enrollmentId'],
+            where: { enrollmentId: { in: enrollmentIds } },
+            _count: { _all: true },
+            _avg: { finalPeriodScore: true },
+          }),
+        ])
+      : [[], []];
+
+    const finalsByEnrollment = new Map<string, typeof finalGrades>();
+    for (const fg of finalGrades) {
+      const list = finalsByEnrollment.get(fg.enrollmentId) ?? [];
+      list.push(fg);
+      finalsByEnrollment.set(fg.enrollmentId, list);
+    }
+    const periodSummaryByEnrollment = new Map(
+      periodGradeCounts.map((row) => [
+        row.enrollmentId,
+        {
+          count: row._count._all,
+          avg: row._avg.finalPeriodScore !== null ? Number(row._avg.finalPeriodScore) : null,
+        },
+      ]),
+    );
+
+    const nextGradeById = this.buildNextGradeByEducationMode(activeGrades);
+    const canApplyYear = academicYear.status === 'VIGENTE' && !academicYear.isClosed;
+
+    const candidates = enrollments.map((enr) => {
+      const nextGrade = nextGradeById.get(enr.academicGroup.gradeLevelId) ?? null;
+      const isTerminalGrade = !nextGrade;
+      const finals = finalsByEnrollment.get(enr.id) ?? [];
+      const periodInfo = periodSummaryByEnrollment.get(enr.id) ?? { count: 0, avg: null };
+
+      let averageScore: number | null = null;
+      let failedSubjectsCount = 0;
+      let failedAreasCount = 0;
+      let gradeDataSource: 'FINAL' | 'PERIOD_PARTIAL' | 'NONE' = 'NONE';
+
+      if (finals.length > 0) {
+        gradeDataSource = 'FINAL';
+        const sum = finals.reduce((acc, f) => acc + Number(f.finalScore), 0);
+        averageScore = Number((sum / finals.length).toFixed(2));
+        const failedAreaIds = new Set<string>();
+        for (const f of finals) {
+          if (!f.isPassed) {
+            failedSubjectsCount += 1;
+            failedAreaIds.add(f.subject.areaId);
+          }
+        }
+        failedAreasCount = failedAreaIds.size;
+      } else if (periodInfo.count > 0) {
+        gradeDataSource = 'PERIOD_PARTIAL';
+        averageScore = periodInfo.avg !== null ? Number(periodInfo.avg.toFixed(2)) : null;
+      }
+
+      const failsByGrades =
+        gradeDataSource === 'FINAL' && failedAreasCount > maxFailedAreasToPromote;
+
+      const suggestedStatus: 'PROMOVIDO' | 'REPROBADO' | 'GRADUADO' = failsByGrades
+        ? 'REPROBADO'
+        : isTerminalGrade && graduadoActive
+          ? 'GRADUADO'
+          : 'PROMOVIDO';
+
+      return {
+        enrollmentId: enr.id,
+        enrollmentCode: enr.enrollmentCode,
+        currentStatus: enr.status,
+        student: {
+          id: enr.student.id,
+          documentType: enr.student.documentType,
+          documentNumber: enr.student.documentNumber,
+          fullName: [
+            enr.student.firstName,
+            enr.student.middleName,
+            enr.student.lastName,
+            enr.student.secondLastName,
+          ]
+            .filter(Boolean)
+            .join(' '),
+        },
+        academicGroup: {
+          id: enr.academicGroup.id,
+          code: enr.academicGroup.code,
+          name: enr.academicGroup.name,
+          label: formatAcademicGroupLabel(enr.academicGroup),
+          campusId: enr.academicGroup.campusId,
+          campusName: enr.academicGroup.campus.name,
+          shiftId: enr.academicGroup.shiftId,
+          shiftName: enr.academicGroup.shift.name,
+          gradeLevelId: enr.academicGroup.gradeLevelId,
+          gradeName: enr.academicGroup.gradeLevel.name,
+        },
+        isTerminalGrade,
+        nextGrade: nextGrade ? { id: nextGrade.id, name: nextGrade.name } : null,
+        gradeDataSource,
+        finalSubjectsCount: finals.length,
+        periodGradesCount: periodInfo.count,
+        failedSubjectsCount,
+        failedAreasCount,
+        averageScore,
+        suggestedStatus,
+      };
+    });
+
+    return {
+      academicYear: {
+        id: academicYear.id,
+        yearCode: academicYear.yearCode,
+        name: academicYear.name,
+        status: academicYear.status,
+        isClosed: academicYear.isClosed,
+        canApply: canApplyYear,
+      },
+      scaleSummary: {
+        name: activeScale?.name ?? 'Escala estándar',
+        passingScore,
+        maxFailedAreasToPromote,
+      },
+      activePromotionStatuses: {
+        PROMOVIDO: statusActiveMap.get('PROMOVIDO') ?? true,
+        REPROBADO: statusActiveMap.get('REPROBADO') ?? true,
+        GRADUADO: graduadoActive,
+      },
+      candidates,
+      summary: {
+        total: candidates.length,
+        enrolledCount: candidates.filter((c) => c.currentStatus === 'MATRICULADO').length,
+        suggestedPromoted: candidates.filter((c) => c.suggestedStatus === 'PROMOVIDO').length,
+        suggestedRepeated: candidates.filter((c) => c.suggestedStatus === 'REPROBADO').length,
+        suggestedGraduated: candidates.filter((c) => c.suggestedStatus === 'GRADUADO').length,
+        withFinalGrades: candidates.filter((c) => c.gradeDataSource === 'FINAL').length,
+      },
+    };
+  }
+
+  /**
+   * Cierre / Promoción Académica Masiva del año lectivo vigente (`MATRICULADO` → `PROMOVIDO` / `REPROBADO` / `GRADUADO`)
+   * con actualización atómica de cupos bajo `SELECT ... FOR UPDATE`.
+   */
+  async applyYearEndPromotionBatch(
+    dto: YearEndPromotionBatchInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+
+    const year = await prisma.academicYear.findFirst({
+      where: { id: dto.academicYearId, deletedAt: null },
+    });
+    if (!year) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo no encontrado.', HttpStatus.NOT_FOUND);
+    }
+    if (year.status === 'FINALIZADO' || year.isClosed) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `El año lectivo ${year.name} ya se encuentra finalizado y no permite cambios de cierre.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    if (year.status === 'INSCRIPCION') {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `No puedes ejecutar cierre/promoción sobre el año ${year.name} porque está en estado EN INSCRIPCIÓN.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const requestedStatuses = Array.from(new Set(dto.items.map((i) => i.targetStatus)));
+    const catalogRows = await prisma.enrollmentStatusCatalog.findMany({
+      where: { code: { in: requestedStatuses } },
+    });
+    const catalogMap = new Map(catalogRows.map((r) => [r.code, r.isActive]));
+    for (const st of requestedStatuses) {
+      const fallback = ENROLLMENT_STATUS_CATALOG.find((s) => s.code === st);
+      const isActive = catalogMap.has(st) ? catalogMap.get(st)! : (fallback?.isActive ?? true);
+      if (!isActive) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `El estado "${st}" está inactivo (estado = N) en el catálogo de estados de matrícula. Habilítalo en Configuración o elige otro estado.`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const ids = Array.from(new Set(dto.items.map((i) => i.enrollmentId)));
+      const records = await tx.enrollment.findMany({
+        where: { id: { in: ids }, academicYearId: dto.academicYearId, deletedAt: null },
+        include: {
+          student: { select: { firstName: true, middleName: true, lastName: true, secondLastName: true } },
+          academicGroup: { select: { id: true, campusId: true } },
+        },
+      });
+      const recMap = new Map(records.map((r) => [r.id, r]));
+
+      const groupIds = Array.from(new Set(records.map((r) => r.academicGroupId))).sort();
+      for (const gid of groupIds) {
+        await tx.$queryRaw<LockedGroupRow[]>`
+          SELECT id, academic_year_id, campus_id, code, name, max_capacity, enrolled_count, is_active, deleted_at
+          FROM aca_grupos WHERE id = ${gid} FOR UPDATE
+        `;
+      }
+
+      const seatDeltas = new Map<string, number>();
+      const updatedIds: string[] = [];
+      const countsByStatus: Record<'PROMOVIDO' | 'REPROBADO' | 'GRADUADO', number> = {
+        PROMOVIDO: 0,
+        REPROBADO: 0,
+        GRADUADO: 0,
+      };
+      const skipped: Array<{ enrollmentId: string; studentName: string; reason: string }> = [];
+
+      for (const item of dto.items) {
+        const rec = recMap.get(item.enrollmentId);
+        if (!rec) {
+          skipped.push({
+            enrollmentId: item.enrollmentId,
+            studentName: 'Registro no encontrado',
+            reason: 'Matrícula no encontrada en el año lectivo seleccionado.',
+          });
+          continue;
+        }
+        const studentName = [
+          rec.student.firstName,
+          rec.student.middleName,
+          rec.student.lastName,
+          rec.student.secondLastName,
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        if (allowedCampuses !== null && !allowedCampuses.includes(rec.academicGroup.campusId)) {
+          skipped.push({
+            enrollmentId: rec.id,
+            studentName,
+            reason: 'Sin permisos ABAC sobre la sede del estudiante.',
+          });
+          continue;
+        }
+
+        if (!['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO'].includes(rec.status)) {
+          skipped.push({
+            enrollmentId: rec.id,
+            studentName,
+            reason: `No se puede cerrar una matrícula en estado ${rec.status}.`,
+          });
+          continue;
+        }
+
+        if (rec.status === item.targetStatus) {
+          skipped.push({
+            enrollmentId: rec.id,
+            studentName,
+            reason: `El estudiante ya se encuentra en estado ${item.targetStatus}.`,
+          });
+          continue;
+        }
+
+        await tx.enrollment.update({
+          where: { id: rec.id },
+          data: { status: item.targetStatus },
+        });
+
+        if (SEAT_OCCUPYING_STATUSES.has(rec.status)) {
+          seatDeltas.set(rec.academicGroupId, (seatDeltas.get(rec.academicGroupId) ?? 0) + 1);
+        }
+
+        updatedIds.push(rec.id);
+        countsByStatus[item.targetStatus] += 1;
+      }
+
+      for (const [gid, dec] of seatDeltas.entries()) {
+        await tx.$executeRaw`
+          UPDATE aca_grupos
+          SET enrolled_count = GREATEST(0, enrolled_count - ${dec}), updated_at = NOW(3)
+          WHERE id = ${gid}
+        `;
+      }
+
+      return {
+        updatedCount: updatedIds.length,
+        skippedCount: skipped.length,
+        countsByStatus,
+        updatedIds,
+        skipped,
+      };
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'ENROLLMENTS_YEAR_END_PROMOTED',
+      entityType: 'ACADEMIC_YEAR',
+      entityId: dto.academicYearId,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      after: {
+        yearCode: year.yearCode,
+        updatedCount: result.updatedCount,
+        skippedCount: result.skippedCount,
+        countsByStatus: result.countsByStatus,
+      },
+    });
+
+    return result;
+  }
+
+  /**
+   * Lista candidatos de continuidad del año lectivo origen (PROMOVIDO → grado siguiente SIMAT,
+   * REPROBADO → mismo grado, y opcionalmente MATRICULADO en modo pre-promoción/reserva de cupo)
+   * excluyendo GRADUADO y estudiantes ya registrados en el año destino.
+   */
+  async getContinuityCandidates(
+    filters: {
+      sourceAcademicYearId: string;
+      targetAcademicYearId: string;
+      campusId?: string;
+      shiftId?: string;
+      gradeLevelId?: string;
+      academicGroupId?: string;
+      sourceStatus?: string;
+      includeEnrolled?: boolean;
+      search?: string;
+    },
+    actor: TenantAccessJwtPayload,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    if (!filters.sourceAcademicYearId || !filters.targetAcademicYearId) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Debe seleccionar el año lectivo origen y el año lectivo destino.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    if (filters.sourceAcademicYearId === filters.targetAcademicYearId) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'El año lectivo destino debe ser diferente al año lectivo origen.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+    if (filters.campusId && allowedCampuses !== null && !allowedCampuses.includes(filters.campusId)) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN_CAMPUS_SCOPE,
+        'No tienes permisos para consultar esta sede educativa.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    const [sourceYear, targetYear, activeGrades, inactiveCatalogRows, existingTargetEnrollments] =
+      await Promise.all([
+        prisma.academicYear.findFirst({ where: { id: filters.sourceAcademicYearId, deletedAt: null } }),
+        prisma.academicYear.findFirst({ where: { id: filters.targetAcademicYearId, deletedAt: null } }),
+        prisma.gradeLevel.findMany({
+          where: { deletedAt: null, isActive: true },
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            simatGradeCode: true,
+            sortOrder: true,
+            educationMode: true,
+            educationLevel: true,
+          },
+        }),
+        prisma.groupCatalog.findMany({ where: { isActive: false }, select: { code: true } }),
+        prisma.enrollment.findMany({
+          where: { academicYearId: filters.targetAcademicYearId, deletedAt: null },
+          select: { studentId: true },
+        }),
+      ]);
+
+    if (!sourceYear) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo origen no encontrado.', HttpStatus.NOT_FOUND);
+    }
+    if (!targetYear) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo destino no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const inactiveCatalogCodes = inactiveCatalogRows.map((c) => c.code);
+    const alreadyInTargetSet = new Set(existingTargetEnrollments.map((e) => e.studentId));
+    const nextGradeById = this.buildNextGradeByEducationMode(activeGrades);
+    const gradeById = new Map(activeGrades.map((g) => [g.id, g]));
+
+    const includeEnrolled = Boolean(filters.includeEnrolled && !sourceYear.isClosed);
+    const statusFilter: EnrollmentStatusCode[] =
+      filters.sourceStatus === 'PROMOVIDO'
+        ? ['PROMOVIDO']
+        : filters.sourceStatus === 'REPROBADO'
+          ? ['REPROBADO']
+          : filters.sourceStatus === 'MATRICULADO' && includeEnrolled
+            ? ['MATRICULADO']
+            : includeEnrolled
+              ? ['PROMOVIDO', 'REPROBADO', 'MATRICULADO']
+              : ['PROMOVIDO', 'REPROBADO'];
+
+    const q = filters.search?.trim();
+
+    const [sourceEnrollments, targetGroupsRaw] = await Promise.all([
+      prisma.enrollment.findMany({
+        where: {
+          academicYearId: filters.sourceAcademicYearId,
+          deletedAt: null,
+          status: { in: statusFilter },
+          ...(filters.academicGroupId ? { academicGroupId: filters.academicGroupId } : {}),
+          academicGroup: {
+            ...(filters.campusId
+              ? { campusId: filters.campusId }
+              : allowedCampuses !== null
+                ? { campusId: { in: allowedCampuses } }
+                : {}),
+            ...(filters.shiftId ? { shiftId: filters.shiftId } : {}),
+            ...(filters.gradeLevelId ? { gradeLevelId: filters.gradeLevelId } : {}),
+          },
+          ...(q
+            ? {
+                OR: [
+                  { enrollmentCode: { contains: q } },
+                  { student: { firstName: { contains: q } } },
+                  { student: { lastName: { contains: q } } },
+                  { student: { documentNumber: { contains: q } } },
+                ],
+              }
+            : {}),
+        },
+        include: {
+          student: {
+            include: {
+              guardians: {
+                include: {
+                  guardian: { select: { id: true, firstName: true, lastName: true, phone: true } },
+                },
+                orderBy: { isPrimaryGuardian: 'desc' },
+              },
+            },
+          },
+          academicGroup: {
+            include: {
+              campus: { select: { id: true, code: true, name: true } },
+              shift: { select: { id: true, code: true, name: true, simatCode: true } },
+              gradeLevel: {
+                select: {
+                  id: true,
+                  code: true,
+                  name: true,
+                  simatGradeCode: true,
+                  sortOrder: true,
+                  educationMode: true,
+                },
+              },
+            },
+          },
+        },
+        orderBy: [{ student: { lastName: 'asc' } }, { student: { firstName: 'asc' } }],
+      }),
+      prisma.academicGroup.findMany({
+        where: {
+          academicYearId: filters.targetAcademicYearId,
+          deletedAt: null,
+          isActive: true,
+          campus: {
+            isActive: true,
+            deletedAt: null,
+            ...(allowedCampuses !== null ? { id: { in: allowedCampuses } } : {}),
+          },
+          shift: { isActive: true },
+          gradeLevel: { isActive: true, deletedAt: null },
+          ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
+        },
+        include: {
+          academicYear: { select: { id: true, yearCode: true, name: true } },
+          campus: { select: { id: true, code: true, name: true } },
+          shift: { select: { id: true, code: true, name: true, simatCode: true } },
+          gradeLevel: {
+            select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+          },
+        },
+      }),
+    ]);
+
+    const sortedTargetGroups = [...targetGroupsRaw].sort(compareSimatGroups);
+    const targetGroupsByGrade: Record<
+      string,
+      Array<{
+        id: string;
+        code: string;
+        name: string | null;
+        label: string;
+        campusId: string;
+        campusName: string;
+        shiftId: string;
+        shiftName: string;
+        gradeLevelId: string;
+        gradeName: string;
+        enrolledCount: number;
+        maxCapacity: number;
+      }>
+    > = {};
+
+    for (const tg of sortedTargetGroups) {
+      const list = targetGroupsByGrade[tg.gradeLevelId] ?? [];
+      list.push({
+        id: tg.id,
+        code: tg.code,
+        name: tg.name,
+        label: formatAcademicGroupLabel(tg),
+        campusId: tg.campusId,
+        campusName: tg.campus.name,
+        shiftId: tg.shiftId,
+        shiftName: tg.shift.name,
+        gradeLevelId: tg.gradeLevelId,
+        gradeName: tg.gradeLevel.name,
+        enrolledCount: tg.enrolledCount,
+        maxCapacity: tg.maxCapacity,
+      });
+      targetGroupsByGrade[tg.gradeLevelId] = list;
+    }
+
+    const candidates = sourceEnrollments
+      .filter((enr) => !alreadyInTargetSet.has(enr.studentId))
+      .map((enr) => {
+        const isPrePromotion = enr.status === 'MATRICULADO';
+        const isPromotion = enr.status === 'PROMOVIDO' || isPrePromotion;
+        const originType: EnrollmentOriginType = isPromotion ? 'PROMOTION' : 'REPEAT';
+        const sourceGradeId = enr.academicGroup.gradeLevelId;
+        const expectedTargetGrade = isPromotion
+          ? nextGradeById.get(sourceGradeId) ?? null
+          : gradeById.get(sourceGradeId) ?? null;
+
+        const gradeOptions = expectedTargetGrade
+          ? targetGroupsByGrade[expectedTargetGrade.id] ?? []
+          : [];
+
+        const suggestedGroup =
+          gradeOptions.find(
+            (g) =>
+              g.campusId === enr.academicGroup.campusId &&
+              g.shiftId === enr.academicGroup.shiftId &&
+              g.code.trim().toUpperCase() === enr.academicGroup.code.trim().toUpperCase(),
+          ) ??
+          gradeOptions.find(
+            (g) =>
+              g.campusId === enr.academicGroup.campusId &&
+              g.shiftId === enr.academicGroup.shiftId,
+          ) ??
+          gradeOptions.find((g) => g.campusId === enr.academicGroup.campusId) ??
+          gradeOptions[0] ??
+          null;
+
+        const isTerminalGrade = isPromotion && !expectedTargetGrade;
+        let blockReason: string | null = null;
+        if (targetYear.isClosed) {
+          blockReason = `El año lectivo destino ${targetYear.yearCode} está cerrado.`;
+        } else if (isTerminalGrade) {
+          blockReason = 'Último grado del ciclo (egreso / graduación).';
+        } else if (!expectedTargetGrade) {
+          blockReason = 'El grado origen está inactivo en el catálogo de grados.';
+        } else if (!suggestedGroup) {
+          blockReason = `Sin grupos activos ofertados para ${expectedTargetGrade.name} en ${targetYear.yearCode}.`;
+        }
+
+        const primaryLink = enr.student.guardians.find((g) => g.isPrimaryGuardian);
+
+        return {
+          sourceEnrollmentId: enr.id,
+          sourceEnrollmentCode: enr.enrollmentCode,
+          sourceStatus: enr.status,
+          isPrePromotion,
+          originType,
+          studentCondition: 'ANTIGUO' as const,
+          isRepeating: !isPromotion,
+          student: {
+            id: enr.student.id,
+            studentCode: enr.student.studentCode,
+            documentType: enr.student.documentType,
+            documentNumber: enr.student.documentNumber,
+            fullName: [
+              enr.student.firstName,
+              enr.student.middleName,
+              enr.student.lastName,
+              enr.student.secondLastName,
+            ]
+              .filter(Boolean)
+              .join(' '),
+            hasPrimaryGuardian: Boolean(primaryLink),
+            primaryGuardianName: primaryLink
+              ? `${primaryLink.guardian.firstName} ${primaryLink.guardian.lastName}`.trim()
+              : null,
+          },
+          sourceGroup: {
+            id: enr.academicGroup.id,
+            code: enr.academicGroup.code,
+            name: enr.academicGroup.name,
+            label: formatAcademicGroupLabel(enr.academicGroup),
+            campusId: enr.academicGroup.campusId,
+            campusName: enr.academicGroup.campus.name,
+            shiftId: enr.academicGroup.shiftId,
+            shiftName: enr.academicGroup.shift.name,
+            gradeLevelId: enr.academicGroup.gradeLevelId,
+            gradeName: enr.academicGroup.gradeLevel.name,
+          },
+          targetGrade: expectedTargetGrade
+            ? {
+                id: expectedTargetGrade.id,
+                code: expectedTargetGrade.code,
+                name: expectedTargetGrade.name,
+              }
+            : null,
+          suggestedTargetGroupId: suggestedGroup?.id ?? null,
+          isTerminalGrade,
+          canRegister: blockReason === null,
+          blockReason,
+        };
+      });
+
+    return {
+      sourceYear: {
+        id: sourceYear.id,
+        yearCode: sourceYear.yearCode,
+        name: sourceYear.name,
+      },
+      targetYear: {
+        id: targetYear.id,
+        yearCode: targetYear.yearCode,
+        name: targetYear.name,
+        isClosed: targetYear.isClosed,
+      },
+      candidates,
+      targetGroupsByGrade,
+      summary: {
+        totalCandidates: candidates.length,
+        promotedCount: candidates.filter((c) => c.sourceStatus === 'PROMOVIDO').length,
+        repeatedCount: candidates.filter((c) => c.sourceStatus === 'REPROBADO').length,
+        enrolledPrePromoCount: candidates.filter((c) => c.sourceStatus === 'MATRICULADO').length,
+        readyCount: candidates.filter((c) => c.canRegister).length,
+        terminalCount: candidates.filter((c) => c.isTerminalGrade).length,
+        missingOfferCount: candidates.filter((c) => !c.isTerminalGrade && !c.canRegister).length,
+      },
+    };
+  }
+
+  /**
+   * Registra en lote estudiantes promovidos o repitentes del año anterior en estado `INSCRITO`
+   * (Antiguos) para el año lectivo destino, sin descontar cupo definitivo hasta su formalización.
+   */
+  async createContinuityInscriptionsBatch(
+    dto: EnrollmentContinuityBatchInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const norm = await this.getNormativeFlags();
+    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+
+    const [sourceYear, targetYear, activeGrades] = await Promise.all([
+      prisma.academicYear.findFirst({ where: { id: dto.sourceAcademicYearId, deletedAt: null } }),
+      prisma.academicYear.findFirst({ where: { id: dto.targetAcademicYearId, deletedAt: null } }),
+      prisma.gradeLevel.findMany({
+        where: { deletedAt: null, isActive: true },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          simatGradeCode: true,
+          sortOrder: true,
+          educationMode: true,
+          educationLevel: true,
+        },
+      }),
+    ]);
+
+    if (!sourceYear) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo origen no encontrado.', HttpStatus.NOT_FOUND);
+    }
+    if (!targetYear) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo destino no encontrado.', HttpStatus.NOT_FOUND);
+    }
+    if (targetYear.status === 'FINALIZADO' || targetYear.isClosed) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `El año lectivo destino ${targetYear.name} está finalizado y no admite inscripciones.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const activeInscriptionYear = await prisma.academicYear.findFirst({
+      where: { deletedAt: null, status: 'INSCRIPCION', isClosed: false },
+      select: { id: true, yearCode: true, name: true },
+    });
+    if (activeInscriptionYear && activeInscriptionYear.id !== targetYear.id) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `Las inscripciones por continuidad deben registrarse en el año habilitado EN INSCRIPCIÓN (${activeInscriptionYear.yearCode} — ${activeInscriptionYear.name}).`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const nextGradeById = this.buildNextGradeByEducationMode(activeGrades);
+    const gradeById = new Map(activeGrades.map((g) => [g.id, g]));
+
+    const result = await prisma.$transaction(async (tx) => {
+      const sourceIds = Array.from(new Set(dto.items.map((i) => i.sourceEnrollmentId)));
+      const targetGroupIds = Array.from(new Set(dto.items.map((i) => i.targetAcademicGroupId)));
+
+      const [sourceEnrollments, targetGroups] = await Promise.all([
+        tx.enrollment.findMany({
+          where: {
+            id: { in: sourceIds },
+            academicYearId: dto.sourceAcademicYearId,
+            deletedAt: null,
+          },
+          include: {
+            student: true,
+            academicGroup: { include: { gradeLevel: true } },
+          },
+        }),
+        tx.academicGroup.findMany({
+          where: {
+            id: { in: targetGroupIds },
+            academicYearId: dto.targetAcademicYearId,
+            deletedAt: null,
+            isActive: true,
+          },
+          include: { gradeLevel: true },
+        }),
+      ]);
+
+      const sourceMap = new Map(sourceEnrollments.map((s) => [s.id, s]));
+      const targetGroupMap = new Map(targetGroups.map((g) => [g.id, g]));
+      const hierarchyErrorCache = new Map<string, string | null>();
+
+      const createdIds: string[] = [];
+      const skipped: Array<{
+        sourceEnrollmentId: string;
+        studentName: string;
+        reason: string;
+      }> = [];
+      const processedStudentIds = new Set<string>();
+
+      for (const item of dto.items) {
+        const src = sourceMap.get(item.sourceEnrollmentId);
+        if (!src) {
+          skipped.push({
+            sourceEnrollmentId: item.sourceEnrollmentId,
+            studentName: 'Registro no encontrado',
+            reason: 'Matrícula origen no encontrada en el año lectivo origen.',
+          });
+          continue;
+        }
+
+        const studentName = [
+          src.student.firstName,
+          src.student.middleName,
+          src.student.lastName,
+          src.student.secondLastName,
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        if (processedStudentIds.has(src.studentId)) {
+          skipped.push({
+            sourceEnrollmentId: src.id,
+            studentName,
+            reason: 'Estudiante duplicado en el mismo lote.',
+          });
+          continue;
+        }
+        processedStudentIds.add(src.studentId);
+
+        const allowPrePromo = Boolean(dto.allowEnrolledPrePromotion && !sourceYear.isClosed);
+        const validSourceStatus =
+          src.status === 'PROMOVIDO' ||
+          src.status === 'REPROBADO' ||
+          (allowPrePromo && src.status === 'MATRICULADO');
+        if (!validSourceStatus) {
+          skipped.push({
+            sourceEnrollmentId: src.id,
+            studentName,
+            reason: allowPrePromo
+              ? `Solo se procesan estudiantes PROMOVIDO, REPROBADO o MATRICULADO en pre-promoción (estado actual: ${src.status}).`
+              : `Solo se procesan estudiantes PROMOVIDO o REPROBADO (estado actual: ${src.status}).`,
+          });
+          continue;
+        }
+
+        const targetGrp = targetGroupMap.get(item.targetAcademicGroupId);
+        if (!targetGrp) {
+          skipped.push({
+            sourceEnrollmentId: src.id,
+            studentName,
+            reason: 'El grupo destino no existe, está inactivo o no pertenece al año destino.',
+          });
+          continue;
+        }
+
+        if (
+          allowedCampuses !== null &&
+          (!allowedCampuses.includes(src.academicGroup.campusId) ||
+            !allowedCampuses.includes(targetGrp.campusId))
+        ) {
+          skipped.push({
+            sourceEnrollmentId: src.id,
+            studentName,
+            reason: 'Sin permisos ABAC sobre la sede origen o destino.',
+          });
+          continue;
+        }
+
+        if (!hierarchyErrorCache.has(targetGrp.id)) {
+          try {
+            await this.assertGroupHierarchyActiveInTx(tx, targetGrp.id);
+            hierarchyErrorCache.set(targetGrp.id, null);
+          } catch (err) {
+            hierarchyErrorCache.set(
+              targetGrp.id,
+              err instanceof Error ? err.message : 'Jerarquía del grupo destino inactiva.',
+            );
+          }
+        }
+        const hErr = hierarchyErrorCache.get(targetGrp.id);
+        if (hErr) {
+          skipped.push({
+            sourceEnrollmentId: src.id,
+            studentName,
+            reason: hErr,
+          });
+          continue;
+        }
+
+        const isPromotion = src.status === 'PROMOVIDO' || src.status === 'MATRICULADO';
+        const expectedGrade = isPromotion
+          ? nextGradeById.get(src.academicGroup.gradeLevelId) ?? null
+          : gradeById.get(src.academicGroup.gradeLevelId) ?? null;
+
+        if (!expectedGrade) {
+          skipped.push({
+            sourceEnrollmentId: src.id,
+            studentName,
+            reason: isPromotion
+              ? 'El estudiante culminó el último grado del ciclo (egreso/graduación).'
+              : 'El grado origen está inactivo.',
+          });
+          continue;
+        }
+
+        if (targetGrp.gradeLevelId !== expectedGrade.id) {
+          skipped.push({
+            sourceEnrollmentId: src.id,
+            studentName,
+            reason: `El grupo destino corresponde a ${targetGrp.gradeLevel.name}, pero según su resultado (${src.status}) debe inscribirse en ${expectedGrade.name}.`,
+          });
+          continue;
+        }
+
+        const dupInTarget = await tx.enrollment.findUnique({
+          where: {
+            studentId_academicYearId: {
+              studentId: src.studentId,
+              academicYearId: dto.targetAcademicYearId,
+            },
+          },
+          select: { id: true, status: true, deletedAt: true },
+        });
+        if (dupInTarget && !dupInTarget.deletedAt) {
+          skipped.push({
+            sourceEnrollmentId: src.id,
+            studentName,
+            reason: `Ya cuenta con registro en ${targetYear.yearCode} (estado: ${dupInTarget.status}).`,
+          });
+          continue;
+        }
+
+        const enrollmentCode = `${norm.inscriptionCodePrefix}-${targetYear.yearCode}-${Math.floor(100000 + Math.random() * 900000)}`;
+        const created = dupInTarget?.deletedAt
+          ? await tx.enrollment.update({
+              where: { id: dupInTarget.id },
+              data: {
+                enrollmentCode,
+                academicGroupId: targetGrp.id,
+                status: 'INSCRITO',
+                originType: isPromotion ? 'PROMOTION' : 'REPEAT',
+                previousEnrollmentId: src.id,
+                isRepeating: !isPromotion,
+                receivesPae: src.receivesPae,
+                usesSchoolTransport: src.usesSchoolTransport,
+                withdrawnAt: null,
+                withdrawalCauseId: null,
+                withdrawalNotes: null,
+                enrolledAt: new Date(),
+                deletedAt: null,
+              },
+            })
+          : await tx.enrollment.create({
+              data: {
+                enrollmentCode,
+                studentId: src.studentId,
+                academicYearId: dto.targetAcademicYearId,
+                academicGroupId: targetGrp.id,
+                status: 'INSCRITO',
+                originType: isPromotion ? 'PROMOTION' : 'REPEAT',
+                previousEnrollmentId: src.id,
+                isRepeating: !isPromotion,
+                receivesPae: src.receivesPae,
+                usesSchoolTransport: src.usesSchoolTransport,
+              },
+            });
+
+        createdIds.push(created.id);
+      }
+
+      return {
+        createdCount: createdIds.length,
+        skippedCount: skipped.length,
+        createdIds,
+        skipped,
+      };
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'CONTINUITY_INSCRIPTIONS_BATCH_CREATED',
+      entityType: 'ENROLLMENT',
+      entityId: dto.targetAcademicYearId,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      after: {
+        sourceAcademicYearId: dto.sourceAcademicYearId,
+        targetAcademicYearId: dto.targetAcademicYearId,
+        createdCount: result.createdCount,
+        skippedCount: result.skippedCount,
+      },
+    });
+
+    return result;
   }
 
   /**
@@ -2462,13 +4561,66 @@ export class EnrollmentsService {
     const updated = await prisma.$transaction(async (tx) => {
       const current = await tx.enrollment.findFirst({
         where: { id, deletedAt: null },
-        include: { student: true, academicGroup: true, simpadeProfile: true },
+        include: {
+          student: true,
+          academicYear: { select: { id: true, yearCode: true, name: true, status: true, isClosed: true } },
+          academicGroup: true,
+          simpadeProfile: true,
+        },
       });
       if (!current) {
         throw new DomainException(ErrorCode.NOT_FOUND, 'Matrícula no encontrada.', HttpStatus.NOT_FOUND);
       }
+      if (current.academicYear.status === 'FINALIZADO' || current.academicYear.isClosed) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `El año lectivo ${current.academicYear.name} se encuentra finalizado y sus matrículas son de solo lectura.`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
 
       await this.abacService.assertCampusAccess(actor.sub, current.academicGroup.campusId);
+
+      // Validar que si se cambia a un nuevo estado, este se encuentre activo (estado = Y) en est_estados_matricula
+      if (dto.status && dto.status !== current.status) {
+        if (current.status === 'MATRICULADO' && dto.status === 'INSCRITO') {
+          const [periodGradesCount, finalGradesCount, activityScoresCount, attendanceCount] =
+            await Promise.all([
+              tx.periodSubjectGrade.count({ where: { enrollmentId: current.id } }),
+              tx.finalSubjectGrade.count({ where: { enrollmentId: current.id } }),
+              tx.activityScore.count({ where: { enrollmentId: current.id } }),
+              tx.attendanceRecord.count({ where: { enrollmentId: current.id } }),
+            ]);
+          const totalAcademicRecords =
+            periodGradesCount + finalGradesCount + activityScoresCount + attendanceCount;
+          if (totalAcademicRecords > 0) {
+            throw new DomainException(
+              ErrorCode.CONFLICT,
+              `No puedes devolver a INSCRITO a ${current.student.firstName} ${current.student.lastName} porque ya registra ${periodGradesCount + finalGradesCount + activityScoresCount} calificación(es) y ${attendanceCount} registro(s) de asistencia en ${current.academicYear.yearCode}. Utiliza Retiro SIMPADE o Traslado.`,
+              HttpStatus.CONFLICT,
+            );
+          }
+        }
+
+        const statusMeta = await tx.enrollmentStatusCatalog.findUnique({
+          where: { code: dto.status },
+        });
+        const fallbackMeta = ENROLLMENT_STATUS_CATALOG.find((s) => s.code === dto.status);
+        const isActiveStatus = statusMeta ? statusMeta.isActive : (fallbackMeta?.isActive ?? true);
+        if (!isActiveStatus) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            `El estado de matrícula "${dto.status}" se encuentra inactivo (estado = N) y no puede asignarse.`,
+            HttpStatus.BAD_REQUEST,
+            [
+              {
+                field: 'status',
+                message: `El estado ${dto.status} está deshabilitado en el catálogo de estados de matrícula.`,
+              },
+            ],
+          );
+        }
+      }
 
       // Si cambia el estado entre ocupante de cupo y no ocupante, bloquear grupo con FOR UPDATE
       const wasOccupying = SEAT_OCCUPYING_STATUSES.has(current.status);
@@ -2509,9 +4661,33 @@ export class EnrollmentsService {
       const nextIsRepeating = dto.isRepeating ?? current.isRepeating;
       const nextIsOverAge = dto.isOverAge ?? current.isOverAge;
 
+      let alignedCode: string | undefined;
+      if (dto.status === 'MATRICULADO' && current.status === 'INSCRITO') {
+        alignedCode = await this.resolveStatusAlignedCodeInTx(
+          tx,
+          current.id,
+          current.enrollmentCode,
+          current.academicYear.yearCode,
+          norm.inscriptionCodePrefix,
+          norm.enrollmentCodePrefix,
+          'MATRICULADO',
+        );
+      } else if (dto.status === 'INSCRITO' && current.status === 'MATRICULADO') {
+        alignedCode = await this.resolveStatusAlignedCodeInTx(
+          tx,
+          current.id,
+          current.enrollmentCode,
+          current.academicYear.yearCode,
+          norm.inscriptionCodePrefix,
+          norm.enrollmentCodePrefix,
+          'INSCRITO',
+        );
+      }
+
       const enr = await tx.enrollment.update({
         where: { id },
         data: {
+          ...(alignedCode !== undefined ? { enrollmentCode: alignedCode } : {}),
           ...(dto.status !== undefined ? { status: dto.status } : {}),
           ...(dto.simatExternalId !== undefined ? { simatExternalId: dto.simatExternalId || null } : {}),
           ...(dto.isRepeating !== undefined ? { isRepeating: dto.isRepeating } : {}),
@@ -2580,10 +4756,23 @@ export class EnrollmentsService {
     const result = await prisma.$transaction(async (tx) => {
       const enrollment = await tx.enrollment.findFirst({
         where: { id, deletedAt: null },
-        include: { student: true },
+        include: {
+          student: true,
+          academicYear: { select: { id: true, yearCode: true, name: true, status: true, isClosed: true } },
+          academicGroup: {
+            include: { gradeLevel: { select: { id: true, name: true } } },
+          },
+        },
       });
       if (!enrollment) {
         throw new DomainException(ErrorCode.NOT_FOUND, 'Matrícula no encontrada.', HttpStatus.NOT_FOUND);
+      }
+      if (enrollment.academicYear.status === 'FINALIZADO' || enrollment.academicYear.isClosed) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `El año lectivo ${enrollment.academicYear.name} está finalizado y no permite traslados de grupo.`,
+          HttpStatus.BAD_REQUEST,
+        );
       }
       if (!SEAT_OCCUPYING_STATUSES.has(enrollment.status)) {
         throw new DomainException(
@@ -2597,6 +4786,32 @@ export class EnrollmentsService {
           ErrorCode.VALIDATION_ERROR,
           'El grupo destino debe ser diferente al grupo actual.',
           HttpStatus.BAD_REQUEST,
+        );
+      }
+
+      const targetMeta = await tx.academicGroup.findFirst({
+        where: { id: dto.targetAcademicGroupId, deletedAt: null, isActive: true },
+        include: { gradeLevel: { select: { id: true, name: true } } },
+      });
+      if (!targetMeta) {
+        throw new DomainException(
+          ErrorCode.NOT_FOUND,
+          'El grupo destino no existe o se encuentra inactivo.',
+          HttpStatus.NOT_FOUND,
+        );
+      }
+      const gradeChanged = targetMeta.gradeLevelId !== enrollment.academicGroup.gradeLevelId;
+      if (gradeChanged && !dto.allowGradeChange) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `El traslado conserva por defecto el mismo grado (${enrollment.academicGroup.gradeLevel.name}). Si necesitas corregir el grado a ${targetMeta.gradeLevel.name}, habilita "Permitir cambio de grado (corrección administrativa)" e indica el motivo.`,
+          HttpStatus.BAD_REQUEST,
+          [
+            {
+              field: 'targetAcademicGroupId',
+              message: `El grupo destino pertenece a ${targetMeta.gradeLevel.name} (actual: ${enrollment.academicGroup.gradeLevel.name}).`,
+            },
+          ],
         );
       }
 
@@ -2630,6 +4845,7 @@ export class EnrollmentsService {
         );
       }
 
+      await this.assertGroupHierarchyActiveInTx(tx, targetGroup.id);
       await this.abacService.assertCampusAccess(actor.sub, sourceGroup.campus_id);
       await this.abacService.assertCampusAccess(actor.sub, targetGroup.campus_id);
 
@@ -2661,11 +4877,18 @@ export class EnrollmentsService {
 
       return {
         updated,
-        sourceGroup: { id: sourceGroup.id, code: sourceGroup.code, name: sourceGroup.name },
+        gradeChanged,
+        sourceGroup: {
+          id: sourceGroup.id,
+          code: sourceGroup.code,
+          name: sourceGroup.name,
+          gradeName: enrollment.academicGroup.gradeLevel.name,
+        },
         targetGroup: {
           id: targetGroup.id,
           code: targetGroup.code,
           name: targetGroup.name,
+          gradeName: targetMeta.gradeLevel.name,
           enrolledCount: Number(targetGroup.enrolled_count) + 1,
           maxCapacity: Number(targetGroup.max_capacity),
         },
@@ -2681,7 +4904,11 @@ export class EnrollmentsService {
       ipAddress: meta.ipAddress,
       requestId: meta.requestId,
       before: { academicGroup: result.sourceGroup },
-      after: { academicGroup: result.targetGroup, reason: dto.reason ?? null },
+      after: {
+        academicGroup: result.targetGroup,
+        gradeChanged: result.gradeChanged,
+        reason: dto.reason ?? null,
+      },
     });
 
     return result;
@@ -3098,8 +5325,14 @@ export class EnrollmentsService {
    */
   async buildPublicRegistrationReconciliation(requests: PublicRegistrationRequest[]) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const inactiveCatalogCodes = (
+      await prisma.groupCatalog.findMany({ where: { isActive: false }, select: { code: true } })
+    ).map((c) => c.code);
     const [years, campuses, shifts, grades, groups, admissionsMod] = await Promise.all([
-      prisma.academicYear.findMany({ where: { deletedAt: null }, select: { id: true, yearCode: true, name: true, isCurrent: true, isClosed: true } }),
+      prisma.academicYear.findMany({
+        where: { deletedAt: null },
+        select: { id: true, yearCode: true, name: true, status: true, isCurrent: true, isClosed: true },
+      }),
       prisma.campus.findMany({ where: { deletedAt: null }, select: { id: true, code: true, name: true } }),
       prisma.shift.findMany({ select: { id: true, code: true, name: true, simatCode: true } }),
       prisma.gradeLevel.findMany({
@@ -3107,7 +5340,15 @@ export class EnrollmentsService {
         select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
       }),
       prisma.academicGroup.findMany({
-        where: { deletedAt: null, isActive: true },
+        where: {
+          deletedAt: null,
+          isActive: true,
+          academicYear: { deletedAt: null, status: { not: 'FINALIZADO' }, isClosed: false },
+          campus: { deletedAt: null, isActive: true },
+          shift: { isActive: true },
+          gradeLevel: { deletedAt: null, isActive: true },
+          ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
+        },
         select: {
           id: true,
           code: true,
@@ -3147,7 +5388,10 @@ export class EnrollmentsService {
         },
       ),
     );
-    const defaultYear = years.find((y) => y.isCurrent && !y.isClosed) ?? years.find((y) => !y.isClosed) ?? null;
+    const defaultYear =
+      years.find((y) => y.status === 'INSCRIPCION' && !y.isClosed) ??
+      years.find((y) => (y.status === 'VIGENTE' || y.isCurrent) && !y.isClosed) ??
+      null;
 
     const enriched = [];
     for (const reqItem of requests) {
@@ -3396,9 +5640,21 @@ export class EnrollmentsService {
     });
 
     if (studentId && options.createInscription !== false && admissionsMod?.isEnabled) {
+      const inactiveCatCodes = (
+        await tx.groupCatalog.findMany({ where: { isActive: false }, select: { code: true } })
+      ).map((c) => c.code);
+      const activeGroupHierarchyWhere = {
+        deletedAt: null,
+        isActive: true,
+        campus: { deletedAt: null, isActive: true },
+        shift: { isActive: true },
+        gradeLevel: { deletedAt: null, isActive: true },
+        ...(inactiveCatCodes.length > 0 ? { code: { notIn: inactiveCatCodes } } : {}),
+      };
+
       let targetGroup = options.academicGroupId
         ? await tx.academicGroup.findFirst({
-            where: { id: options.academicGroupId, deletedAt: null, isActive: true },
+            where: { id: options.academicGroupId, ...activeGroupHierarchyWhere },
             include: { academicYear: true },
           })
         : null;
@@ -3406,12 +5662,16 @@ export class EnrollmentsService {
       if (!targetGroup && desiredOffer.campusId && desiredOffer.shiftId && desiredOffer.gradeLevelId) {
         let yearId = options.academicYearId ?? desiredOffer.academicYearId;
         if (!yearId) {
-          const currentYear = await tx.academicYear.findFirst({
-            where: { deletedAt: null, isClosed: false },
-            orderBy: [{ isCurrent: 'desc' }, { yearCode: 'desc' }],
-            select: { id: true },
+          const openYears = await tx.academicYear.findMany({
+            where: { deletedAt: null, status: { in: ['INSCRIPCION', 'VIGENTE'] }, isClosed: false },
+            orderBy: [{ yearCode: 'desc' }],
+            select: { id: true, status: true, isCurrent: true },
           });
-          yearId = currentYear?.id ?? null;
+          const preferredYear =
+            openYears.find((y) => y.status === 'INSCRIPCION') ??
+            openYears.find((y) => y.status === 'VIGENTE' || y.isCurrent) ??
+            null;
+          yearId = preferredYear?.id ?? null;
         }
         if (yearId) {
           targetGroup = await tx.academicGroup.findFirst({
@@ -3420,8 +5680,7 @@ export class EnrollmentsService {
               campusId: desiredOffer.campusId,
               shiftId: desiredOffer.shiftId,
               gradeLevelId: desiredOffer.gradeLevelId,
-              deletedAt: null,
-              isActive: true,
+              ...activeGroupHierarchyWhere,
             },
             orderBy: { code: 'asc' },
             include: { academicYear: true },
@@ -3429,7 +5688,7 @@ export class EnrollmentsService {
         }
       }
 
-      if (targetGroup && !targetGroup.academicYear.isClosed) {
+      if (targetGroup && targetGroup.academicYear.status !== 'FINALIZADO' && !targetGroup.academicYear.isClosed) {
         const dupEnr = await tx.enrollment.findUnique({
           where: {
             studentId_academicYearId: {
@@ -3439,6 +5698,13 @@ export class EnrollmentsService {
           },
         });
         if (!dupEnr) {
+          const detectedOrigin = await this.detectStudentOriginInTx(
+            tx,
+            studentId,
+            targetGroup.academicYearId,
+            targetGroup.academicYear.yearCode,
+            'NEW_ADMISSION',
+          );
           enrollmentCode = `INS-${targetGroup.academicYear.yearCode}-${Math.floor(100000 + Math.random() * 900000)}`;
           const ins = await tx.enrollment.create({
             data: {
@@ -3447,6 +5713,9 @@ export class EnrollmentsService {
               academicYearId: targetGroup.academicYearId,
               academicGroupId: targetGroup.id,
               status: 'INSCRITO',
+              originType: detectedOrigin.originType,
+              previousEnrollmentId: detectedOrigin.previousEnrollmentId,
+              isRepeating: detectedOrigin.inferredRepeating,
             },
           });
           inscriptionId = ins.id;

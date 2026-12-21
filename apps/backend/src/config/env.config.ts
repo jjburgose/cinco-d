@@ -29,6 +29,8 @@ const envSchema = z.object({
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().default('CINCO D <no-reply@cincod.edu.co>'),
   DEV_LOG_OTP: z.string().optional().default('false'),
+  PDF_CHROME_PATH: z.string().optional(),
+  PUBLIC_APP_BASE_URL: z.string().optional(),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

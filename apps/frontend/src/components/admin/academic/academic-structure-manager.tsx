@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Building2,
@@ -12,6 +12,7 @@ import {
   Grid2x2Plus,
   Hash,
   Layers,
+  LayoutList,
   Lock,
   Pencil,
   Plus,
@@ -25,6 +26,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  getAcademicYearStatusLabel,
+  resolveAcademicYearStatus,
+  type AcademicYearStatusCode,
+} from '@cincod/shared-types';
+import {
+  compareGroupCatalogItems,
   compareSimatGrades,
   compareSimatGroups,
   compareSimatShifts,
@@ -41,17 +48,19 @@ import {
 } from '@/components/ui/form-field';
 import { FormTabs } from '@/components/ui/form-tabs';
 import { useToast } from '@/components/ui/toast-provider';
+import { deriveAcademicCascade } from '@/lib/academic-cascade';
 import { apiFetch } from '@/lib/api';
 import type {
   AcademicGroupItem,
   AcademicYearItem,
   GradeLevelItem,
+  GroupCatalogItem,
   ShiftItem,
   TeacherProfileItem,
 } from './types';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 
-export type StructureTabKey = 'YEARS' | 'SHIFTS' | 'GRADES' | 'GROUPS';
+export type StructureTabKey = 'YEARS' | 'SHIFTS' | 'GRADES' | 'GROUP_CATALOG' | 'GROUPS';
 
 function IndeterminateCheckbox({
   checked,
@@ -116,10 +125,15 @@ const STRUCTURE_VIEW_META: Record<StructureTabKey, { title: string; subtitle: st
     subtitle:
       'Parametriza los grados por nivel educativo (Preescolar, Básica, Media) y ciclos CLEI compatibles con reportes SIMAT.',
   },
-  GROUPS: {
-    title: 'Grupos y Cupos',
+  GROUP_CATALOG: {
+    title: 'Grupos (Catálogo SIMAT)',
     subtitle:
-      'Crea y administra los grupos por Sede, Año Lectivo, Jornada y Grado con control transaccional de cupos y director de grupo.',
+      'Configura los códigos SIMAT de grupo (01, 02, 03...) y el nombre libre que desees mostrar (ej. A, B, Único, Bilingüe) con estado Activo / Inactivo.',
+  },
+  GROUPS: {
+    title: 'Grupos y Cupos (Oferta por Año)',
+    subtitle:
+      'Crea y administra la oferta anual cruzando Sede, Jornada, Grado y Grupo del catálogo con control transaccional de cupos, estado Activo/Inactivo y director de grupo.',
   },
 };
 
@@ -166,6 +180,7 @@ export function AcademicStructureManager({
   const [years, setYears] = useState<AcademicYearItem[]>([]);
   const [shifts, setShifts] = useState<ShiftItem[]>([]);
   const [grades, setGrades] = useState<GradeLevelItem[]>([]);
+  const [groupCatalog, setGroupCatalog] = useState<GroupCatalogItem[]>([]);
   const [groups, setGroups] = useState<AcademicGroupItem[]>([]);
   const [teachers, setTeachers] = useState<TeacherProfileItem[]>([]);
 
@@ -174,14 +189,16 @@ export function AcademicStructureManager({
   const [shiftView, setShiftView] = useState<'LIST' | 'FORM'>('LIST');
   const [gradeView, setGradeView] = useState<'LIST' | 'FORM'>('LIST');
   const [gradeSubTab, setGradeSubTab] = useState<'GENERAL' | 'SIMAT'>('GENERAL');
+  const [groupCatalogView, setGroupCatalogView] = useState<'LIST' | 'FORM'>('LIST');
   const [groupView, setGroupView] = useState<'LIST' | 'FORM' | 'BULK_GENERATE' | 'CLONE'>('LIST');
   const [groupSubTab, setGroupSubTab] = useState<'BASE' | 'CAPACITY'>('BASE');
 
-  // Filtros en cascada de grupos (Año → Sede → Jornada → Grado)
+  // Filtros dependientes en cascada de grupos (Año → Sede → Jornada → Grado + Estado)
   const [groupYearFilter, setGroupYearFilter] = useState('');
   const [groupCampusFilter, setGroupCampusFilter] = useState('');
   const [groupShiftFilter, setGroupShiftFilter] = useState('');
   const [groupGradeFilter, setGroupGradeFilter] = useState('');
+  const [groupStatusFilter, setGroupStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
 
   // Modo edición masiva en tabla (cupos, directores y borrado seguro en lote)
   const [bulkEditMode, setBulkEditMode] = useState(false);
@@ -191,13 +208,13 @@ export function AcademicStructureManager({
   const [selectedEmptyGroupIds, setSelectedEmptyGroupIds] = useState<string[]>([]);
   const [deleteConfirmGroups, setDeleteConfirmGroups] = useState<AcademicGroupItem[] | null>(null);
 
-  // Form Generación Masiva de Matriz (Año × Sedes × Jornadas × Grados × Códigos)
+  // Form Generación Masiva de Matriz (Año × Sedes × Jornadas × Grados × Grupos del Catálogo)
   const [bulkGenForm, setBulkGenForm] = useState({
     academicYearId: '',
     campusIds: [] as string[],
     shiftIds: [] as string[],
     gradeLevelIds: [] as string[],
-    groupCodesText: 'A, B',
+    groupCodes: [] as string[],
     maxCapacity: 35,
     includeCampusInName: false,
   });
@@ -212,14 +229,30 @@ export function AcademicStructureManager({
 
   // Form Año Lectivo
   const [editingYearId, setEditingYearId] = useState<string | null>(null);
-  const [editingYearIsCurrent, setEditingYearIsCurrent] = useState(false);
-  const [yearForm, setYearForm] = useState({
+  const [editingYearOriginalStatus, setEditingYearOriginalStatus] =
+    useState<AcademicYearStatusCode | null>(null);
+  const [finalizeModalYear, setFinalizeModalYear] = useState<AcademicYearItem | null>(null);
+  const [finalizingYear, setFinalizingYear] = useState(false);
+  const [yearForm, setYearForm] = useState<{
+    yearCode: number;
+    name: string;
+    startsAt: string;
+    endsAt: string;
+    status: AcademicYearStatusCode;
+    cloneGroups: boolean;
+    cloneSourceYearId: string;
+    copyHomeroomTeachers: boolean;
+    clonePeriods: boolean;
+  }>({
     yearCode: new Date().getFullYear(),
     name: `Año Lectivo ${new Date().getFullYear()}`,
     startsAt: `${new Date().getFullYear()}-01-15`,
     endsAt: `${new Date().getFullYear()}-11-30`,
-    isCurrent: true,
-    isClosed: false,
+    status: 'INSCRIPCION',
+    cloneGroups: true,
+    cloneSourceYearId: '',
+    copyHomeroomTeachers: false,
+    clonePeriods: true,
   });
   const [yearErrors, setYearErrors] = useState<FieldErrors>({});
 
@@ -251,6 +284,17 @@ export function AcademicStructureManager({
   });
   const [gradeErrors, setGradeErrors] = useState<FieldErrors>({});
 
+  // Form Catálogo Maestro de Grupos (aca_catalogo_grupos)
+  const [editingGroupCatalogId, setEditingGroupCatalogId] = useState<string | null>(null);
+  const [groupCatalogForm, setGroupCatalogForm] = useState({
+    code: '',
+    name: '',
+    sortOrder: 0,
+    isActive: true,
+    syncGroupNames: true,
+  });
+  const [groupCatalogErrors, setGroupCatalogErrors] = useState<FieldErrors>({});
+
   // Form Grupo Académico
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [groupForm, setGroupForm] = useState({
@@ -271,22 +315,25 @@ export function AcademicStructureManager({
     setYearView('LIST');
     setShiftView('LIST');
     setGradeView('LIST');
+    setGroupCatalogView('LIST');
     setGroupView('LIST');
   }, [initialTab]);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [yList, sList, gList, grpList, tList] = await Promise.all([
+      const [yList, sList, gList, gcList, grpList, tList] = await Promise.all([
         apiFetch<AcademicYearItem[]>('/api/academic/years', { token }),
         apiFetch<ShiftItem[]>('/api/academic/shifts', { token }),
         apiFetch<GradeLevelItem[]>('/api/academic/grades', { token }),
+        apiFetch<GroupCatalogItem[]>('/api/academic/group-catalog', { token }),
         apiFetch<AcademicGroupItem[]>('/api/academic/groups', { token }),
         apiFetch<TeacherProfileItem[]>('/api/academic/teachers', { token }),
       ]);
       setYears(yList);
       setShifts([...sList].sort(compareSimatShifts));
       setGrades([...gList].sort(compareSimatGrades));
+      setGroupCatalog([...gcList].sort(compareGroupCatalogItems));
       setGroups([...grpList].sort(compareSimatGroups));
       setTeachers(tList);
 
@@ -320,17 +367,22 @@ export function AcademicStructureManager({
   // ---------------------------------------------------------------------------
 
   function openNewYear() {
-    const nextYear =
-      years.length > 0 ? Math.max(...years.map((y) => y.yearCode)) + 1 : new Date().getFullYear();
+    const vigente = years.find((y) => resolveAcademicYearStatus(y) === 'VIGENTE');
+    const latestWithGroups = vigente ?? years[0] ?? null;
+    const maxCode = years.length > 0 ? Math.max(...years.map((y) => y.yearCode)) : new Date().getFullYear() - 1;
+    const nextYear = vigente ? Math.max(vigente.yearCode + 1, maxCode + 1) : new Date().getFullYear();
     setEditingYearId(null);
-    setEditingYearIsCurrent(false);
+    setEditingYearOriginalStatus(null);
     setYearForm({
       yearCode: nextYear,
       name: `Año Lectivo ${nextYear}`,
       startsAt: `${nextYear}-01-15`,
       endsAt: `${nextYear}-11-30`,
-      isCurrent: years.length === 0,
-      isClosed: false,
+      status: years.length === 0 ? 'VIGENTE' : 'INSCRIPCION',
+      cloneGroups: Boolean(latestWithGroups),
+      cloneSourceYearId: latestWithGroups?.id ?? '',
+      copyHomeroomTeachers: false,
+      clonePeriods: Boolean(latestWithGroups),
     });
     setYearErrors({});
     setYearView('FORM');
@@ -338,15 +390,19 @@ export function AcademicStructureManager({
   }
 
   function openEditYear(y: AcademicYearItem) {
+    const st = resolveAcademicYearStatus(y);
     setEditingYearId(y.id);
-    setEditingYearIsCurrent(y.isCurrent);
+    setEditingYearOriginalStatus(st);
     setYearForm({
       yearCode: y.yearCode,
       name: y.name,
       startsAt: toDateInput(y.startsAt),
       endsAt: toDateInput(y.endsAt),
-      isCurrent: y.isCurrent,
-      isClosed: y.isClosed,
+      status: st,
+      cloneGroups: false,
+      cloneSourceYearId: '',
+      copyHomeroomTeachers: false,
+      clonePeriods: false,
     });
     setYearErrors({});
     setYearView('FORM');
@@ -369,6 +425,16 @@ export function AcademicStructureManager({
       return;
     }
 
+    const basePayload = {
+      yearCode: yearForm.yearCode,
+      name: yearForm.name,
+      startsAt: yearForm.startsAt,
+      endsAt: yearForm.endsAt,
+      status: yearForm.status,
+      isCurrent: yearForm.status === 'VIGENTE',
+      isClosed: yearForm.status === 'FINALIZADO',
+    };
+
     setYearErrors({});
     setSaving(true);
     try {
@@ -376,16 +442,40 @@ export function AcademicStructureManager({
         await apiFetch(`/api/academic/years/${editingYearId}`, {
           method: 'PATCH',
           token,
-          body: yearForm,
+          body: basePayload,
         });
-        toast.success('Año lectivo actualizado', `${yearForm.name} fue guardado.`);
+        toast.success('Año lectivo actualizado', `${yearForm.name} (${getAcademicYearStatusLabel(yearForm.status)}) guardado.`);
       } else {
-        await apiFetch('/api/academic/years', {
+        const shouldClone = yearForm.status !== 'FINALIZADO' && Boolean(yearForm.cloneSourceYearId);
+        const created = await apiFetch<
+          AcademicYearItem & { clonedGroupsCount?: number; clonedPeriodsCount?: number }
+        >('/api/academic/years', {
           method: 'POST',
           token,
-          body: yearForm,
+          body: {
+            ...basePayload,
+            ...(shouldClone && yearForm.cloneGroups
+              ? {
+                  cloneGroupsFromYearId: yearForm.cloneSourceYearId,
+                  copyHomeroomTeachers: yearForm.copyHomeroomTeachers,
+                }
+              : {}),
+            ...(shouldClone && yearForm.clonePeriods
+              ? { clonePeriodsFromYearId: yearForm.cloneSourceYearId }
+              : {}),
+          },
         });
-        toast.success('Año lectivo creado', `${yearForm.name} quedó registrado.`);
+        const extras: string[] = [];
+        if (created.clonedGroupsCount && created.clonedGroupsCount > 0) {
+          extras.push(`${created.clonedGroupsCount} grupo(s) clonado(s)`);
+        }
+        if (created.clonedPeriodsCount && created.clonedPeriodsCount > 0) {
+          extras.push(`${created.clonedPeriodsCount} periodo(s) clonado(s)`);
+        }
+        toast.success(
+          'Año lectivo aperturado',
+          `${yearForm.name} quedó en estado ${getAcademicYearStatusLabel(yearForm.status)}${extras.length > 0 ? ` · ${extras.join(' · ')}` : ''}.`,
+        );
       }
       await loadAll();
       setEditingYearId(null);
@@ -398,13 +488,59 @@ export function AcademicStructureManager({
     }
   }
 
-  async function handleSetCurrentYear(y: AcademicYearItem) {
+  async function handleSetInscriptionYear(y: AcademicYearItem) {
     try {
-      await apiFetch(`/api/academic/years/${y.id}/set-current`, { method: 'POST', token });
-      toast.success('Año vigente actualizado', `${y.name} es ahora el año lectivo activo.`);
+      const res = await apiFetch<
+        AcademicYearItem & { restoredVigente?: { yearCode: number; name: string } | null }
+      >(`/api/academic/years/${y.id}/set-inscription`, { method: 'POST', token });
+      toast.success(
+        'Año habilitado para Inscripciones',
+        res.restoredVigente
+          ? `${y.name} pasó a EN INSCRIPCIÓN y ${res.restoredVigente.name} (${res.restoredVigente.yearCode}) quedó como Año Vigente.`
+          : `${y.name} pasó a estado EN INSCRIPCIÓN sin alterar el año vigente.`,
+      );
       await loadAll();
     } catch (err) {
-      toast.error('No se pudo activar el año', err instanceof Error ? err.message : '');
+      toast.error('No se pudo habilitar en inscripción', err instanceof Error ? err.message : '');
+    }
+  }
+
+  async function handleSetCurrentYear(y: AcademicYearItem) {
+    try {
+      const res = await apiFetch<
+        AcademicYearItem & { movedToInscription?: { yearCode: number; name: string } | null }
+      >(`/api/academic/years/${y.id}/set-current`, { method: 'POST', token });
+      toast.success(
+        'Año vigente actualizado',
+        res.movedToInscription
+          ? `${y.name} es ahora VIGENTE y ${res.movedToInscription.name} (${res.movedToInscription.yearCode}) pasó a EN INSCRIPCIÓN.`
+          : `${y.name} es ahora VIGENTE y el año vigente anterior pasó a FINALIZADO.`,
+      );
+      await loadAll();
+    } catch (err) {
+      toast.error('No se pudo activar el año como vigente', err instanceof Error ? err.message : '');
+    }
+  }
+
+  async function confirmFinalizeYear() {
+    if (!finalizeModalYear) return;
+    setFinalizingYear(true);
+    try {
+      const res = await apiFetch<
+        AcademicYearItem & { promotedYear?: { yearCode: number; name: string } }
+      >(`/api/academic/years/${finalizeModalYear.id}/finalize`, { method: 'POST', token });
+      toast.success(
+        'Año lectivo finalizado',
+        res.promotedYear
+          ? `${finalizeModalYear.name} pasó a FINALIZADO y ${res.promotedYear.name} (${res.promotedYear.yearCode}) ahora es el Año Lectivo VIGENTE.`
+          : `${finalizeModalYear.name} pasó a estado FINALIZADO.`,
+      );
+      setFinalizeModalYear(null);
+      await loadAll();
+    } catch (err) {
+      toast.error('No se pudo finalizar el año', err instanceof Error ? err.message : '');
+    } finally {
+      setFinalizingYear(false);
     }
   }
 
@@ -610,23 +746,171 @@ export function AcademicStructureManager({
   }
 
   // ---------------------------------------------------------------------------
+  // HANDLERS: CATÁLOGO MAESTRO DE GRUPOS (aca_catalogo_grupos)
+  // ---------------------------------------------------------------------------
+
+  function openNewGroupCatalog() {
+    const existingCodes = new Set(groupCatalog.map((gc) => gc.code.trim()));
+    const maxNum = groupCatalog.reduce((max, gc) => {
+      const m = /^\d+$/.test(gc.code.trim()) ? Number(gc.code.trim()) : 0;
+      return Math.max(max, m);
+    }, 0);
+    let candidateNum = maxNum + 1;
+    while (existingCodes.has(String(candidateNum).padStart(2, '0'))) {
+      candidateNum += 1;
+    }
+    const nextCode = String(candidateNum).padStart(2, '0');
+    const nextOrder =
+      groupCatalog.reduce((max, gc) => Math.max(max, gc.sortOrder ?? 0), 0) + 1;
+
+    setEditingGroupCatalogId(null);
+    setGroupCatalogForm({
+      code: nextCode,
+      name: '',
+      sortOrder: nextOrder,
+      isActive: true,
+      syncGroupNames: false,
+    });
+    setGroupCatalogErrors({});
+    setGroupCatalogView('FORM');
+    scrollTopSmooth();
+  }
+
+  function openEditGroupCatalog(item: GroupCatalogItem) {
+    setEditingGroupCatalogId(item.id);
+    setGroupCatalogForm({
+      code: item.code,
+      name: item.name ?? '',
+      sortOrder: item.sortOrder,
+      isActive: item.isActive,
+      syncGroupNames: true,
+    });
+    setGroupCatalogErrors({});
+    setGroupCatalogView('FORM');
+    scrollTopSmooth();
+  }
+
+  async function submitGroupCatalog(e: FormEvent) {
+    e.preventDefault();
+    const errs: FieldErrors = {};
+    const rawCode = groupCatalogForm.code.trim();
+    const code = /^\d$/.test(rawCode) ? rawCode.padStart(2, '0') : rawCode.toUpperCase();
+    if (!code || !/^\d{2,4}$/.test(code)) {
+      errs.code = 'El código SIMAT del grupo debe ser numérico de 2 a 4 dígitos (ej. 01, 02, 03).';
+    }
+    if (Object.keys(errs).length > 0) {
+      setGroupCatalogErrors(errs);
+      toast.warning('Revisa los campos marcados', 'Corrige los errores antes de guardar el grupo.');
+      return;
+    }
+
+    const payload = {
+      code,
+      name: groupCatalogForm.name.trim() || null,
+      sortOrder: Number(groupCatalogForm.sortOrder) || 0,
+      isActive: groupCatalogForm.isActive,
+      ...(editingGroupCatalogId ? { syncGroupNames: groupCatalogForm.syncGroupNames } : {}),
+    };
+
+    setGroupCatalogErrors({});
+    setSaving(true);
+    try {
+      if (editingGroupCatalogId) {
+        const res = await apiFetch<GroupCatalogItem & { propagatedGroupsCount?: number }>(
+          `/api/academic/group-catalog/${editingGroupCatalogId}`,
+          {
+            method: 'PATCH',
+            token,
+            body: payload,
+          },
+        );
+        const propMsg =
+          res.propagatedGroupsCount && res.propagatedGroupsCount > 0
+            ? ` Se actualizaron ${res.propagatedGroupsCount} grupo(s) ofertado(s).`
+            : '';
+        toast.success(
+          'Grupo actualizado en el catálogo',
+          `Código SIMAT ${payload.code}${payload.name ? ` (${payload.name})` : ''} guardado.${propMsg}`,
+        );
+      } else {
+        await apiFetch('/api/academic/group-catalog', { method: 'POST', token, body: payload });
+        toast.success(
+          'Grupo registrado en el catálogo',
+          `Código SIMAT ${payload.code}${payload.name ? ` (${payload.name})` : ''} disponible para oferta.`,
+        );
+      }
+      await loadAll();
+      setEditingGroupCatalogId(null);
+      setGroupCatalogView('LIST');
+    } catch (err) {
+      setGroupCatalogErrors(extractFieldErrors(err));
+      toast.error('Error guardando grupo', err instanceof Error ? err.message : '');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleToggleGroupCatalogStatus(item: GroupCatalogItem) {
+    try {
+      await apiFetch(`/api/academic/group-catalog/${item.id}`, {
+        method: 'PATCH',
+        token,
+        body: { isActive: !item.isActive },
+      });
+      toast.success(
+        !item.isActive ? 'Grupo activado' : 'Grupo desactivado',
+        `Grupo ${item.code} ahora está ${!item.isActive ? 'Activo' : 'Inactivo'}.`,
+      );
+      await loadAll();
+    } catch (err) {
+      toast.error('No se pudo cambiar el estado', err instanceof Error ? err.message : '');
+    }
+  }
+
+  async function handleDeleteGroupCatalog(item: GroupCatalogItem) {
+    try {
+      await apiFetch(`/api/academic/group-catalog/${item.id}`, { method: 'DELETE', token });
+      toast.success('Grupo eliminado del catálogo', item.code);
+      await loadAll();
+    } catch (err) {
+      toast.error('No se pudo eliminar el grupo', err instanceof Error ? err.message : '');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // HANDLERS: GRUPOS ACADÉMICOS Y CUPOS
   // ---------------------------------------------------------------------------
 
+  const activeCampuses = useMemo(() => campuses.filter((c) => c.isActive), [campuses]);
+  const activeShifts = useMemo(() => shifts.filter((s) => s.isActive), [shifts]);
+  const activeGrades = useMemo(() => grades.filter((g) => g.isActive), [grades]);
+  const activeGroupCatalog = useMemo(() => groupCatalog.filter((gc) => gc.isActive), [groupCatalog]);
+
   function openNewGroup() {
     const curYear = years.find((y) => y.isCurrent) ?? years[0];
-    const mainCampus = campuses.find((c) => c.isMain) ?? campuses[0];
-    const firstShift = shifts.find((s) => s.isActive) ?? shifts[0];
-    const firstGrade = grades.find((g) => g.isActive) ?? grades[0];
+    const mainCampus = activeCampuses.find((c) => c.isMain) ?? activeCampuses[0];
+    const firstShift = activeShifts[0];
+    const firstGrade = activeGrades[0];
+    const firstCatalogItem = activeGroupCatalog[0];
+    const firstCatalogCode = firstCatalogItem?.code ?? '';
 
     setEditingGroupId(null);
     setGroupForm({
       academicYearId: groupYearFilter || curYear?.id || '',
-      campusId: groupCampusFilter || mainCampus?.id || '',
-      shiftId: firstShift?.id || '',
-      gradeLevelId: firstGrade?.id || '',
-      code: '',
-      name: '',
+      campusId:
+        (groupCampusFilter && activeCampuses.some((c) => c.id === groupCampusFilter)
+          ? groupCampusFilter
+          : mainCampus?.id) || '',
+      shiftId:
+        (groupShiftFilter && activeShifts.some((s) => s.id === groupShiftFilter)
+          ? groupShiftFilter
+          : firstShift?.id) || '',
+      gradeLevelId:
+        (groupGradeFilter && activeGrades.some((g) => g.id === groupGradeFilter)
+          ? groupGradeFilter
+          : firstGrade?.id) || '',
+      code: firstCatalogCode,
+      name: firstCatalogItem?.name ?? '',
       homeroomTeacherId: '',
       maxCapacity: defaultGroupCapacity,
       isActive: true,
@@ -664,7 +948,9 @@ export function AcademicStructureManager({
     if (!groupForm.campusId) errs.campusId = 'Selecciona una sede educativa.';
     if (!groupForm.shiftId) errs.shiftId = 'Selecciona una jornada.';
     if (!groupForm.gradeLevelId) errs.gradeLevelId = 'Selecciona un grado/CLEI.';
-    if (!code || !/^[A-Z0-9_-]+$/.test(code)) errs.code = 'Código alfanumérico (ej. 601, 10-A).';
+    if (!code || !/^[A-Z0-9_-]+$/.test(code)) {
+      errs.code = 'Selecciona un grupo activo del catálogo SIMAT (ej. 01, 02, 03).';
+    }
     if (groupForm.maxCapacity < 1 || groupForm.maxCapacity > 200) {
       errs.maxCapacity = 'El cupo debe estar entre 1 y 200 estudiantes.';
     }
@@ -815,16 +1101,19 @@ export function AcademicStructureManager({
     const curYear = years.find((y) => y.isCurrent && !y.isClosed) ?? years.find((y) => !y.isClosed) ?? years[0];
     setBulkGenForm({
       academicYearId: groupYearFilter || curYear?.id || '',
-      campusIds: groupCampusFilter
-        ? [groupCampusFilter]
-        : campuses.filter((c) => c.isActive).map((c) => c.id),
-      shiftIds: groupShiftFilter
-        ? [groupShiftFilter]
-        : shifts.filter((s) => s.isActive).slice(0, 1).map((s) => s.id),
-      gradeLevelIds: groupGradeFilter
-        ? [groupGradeFilter]
-        : grades.filter((g) => g.isActive).map((g) => g.id),
-      groupCodesText: 'A',
+      campusIds:
+        groupCampusFilter && activeCampuses.some((c) => c.id === groupCampusFilter)
+          ? [groupCampusFilter]
+          : activeCampuses.map((c) => c.id),
+      shiftIds:
+        groupShiftFilter && activeShifts.some((s) => s.id === groupShiftFilter)
+          ? [groupShiftFilter]
+          : activeShifts.slice(0, 1).map((s) => s.id),
+      gradeLevelIds:
+        groupGradeFilter && activeGrades.some((g) => g.id === groupGradeFilter)
+          ? [groupGradeFilter]
+          : activeGrades.map((g) => g.id),
+      groupCodes: activeGroupCatalog.slice(0, 1).map((gc) => gc.code),
       maxCapacity: defaultGroupCapacity,
       includeCampusInName: false,
     });
@@ -918,12 +1207,12 @@ export function AcademicStructureManager({
 
   async function submitBulkGenerate(e: FormEvent) {
     e.preventDefault();
+    const activeCatalogCodes = new Set(activeGroupCatalog.map((gc) => gc.code));
     const codes = Array.from(
       new Set(
-        bulkGenForm.groupCodesText
-          .split(/[,;\s]+/)
+        bulkGenForm.groupCodes
           .map((c) => c.trim().toUpperCase())
-          .filter(Boolean),
+          .filter((c) => Boolean(c) && activeCatalogCodes.has(c)),
       ),
     );
     if (
@@ -935,7 +1224,7 @@ export function AcademicStructureManager({
     ) {
       toast.warning(
         'Completa la matriz de oferta',
-        'Selecciona Año, al menos una Sede, una Jornada, un Grado y uno o más códigos de grupo.',
+        'Selecciona Año, al menos una Sede activa, una Jornada activa, un Grado activo y uno o más Grupos activos del catálogo.',
       );
       return;
     }
@@ -1015,11 +1304,36 @@ export function AcademicStructureManager({
     }
   }
 
+  // Cascada dependiente Año => Sede => Jornada => Grado (solo entidades activas configuradas en el año)
+  const groupFilterCascade = useMemo(
+    () =>
+      deriveAcademicCascade(
+        groups,
+        {
+          academicYearId: groupYearFilter,
+          campusId: groupCampusFilter,
+          shiftId: groupShiftFilter,
+        },
+        { onlyActive: false },
+      ),
+    [groups, groupYearFilter, groupCampusFilter, groupShiftFilter],
+  );
+
   const filteredGroups = groups.filter((g) => {
     if (groupYearFilter && g.academicYearId !== groupYearFilter) return false;
     if (groupCampusFilter && g.campusId !== groupCampusFilter) return false;
     if (groupShiftFilter && g.shiftId !== groupShiftFilter) return false;
     if (groupGradeFilter && g.gradeLevelId !== groupGradeFilter) return false;
+    const effectivelyActive =
+      g.isEffectivelyActive !== undefined
+        ? g.isEffectivelyActive
+        : g.isActive &&
+          g.campus.isActive !== false &&
+          g.shift.isActive !== false &&
+          g.gradeLevel.isActive !== false &&
+          g.catalogActive !== false;
+    if (groupStatusFilter === 'ACTIVE' && !effectivelyActive) return false;
+    if (groupStatusFilter === 'INACTIVE' && effectivelyActive) return false;
     return true;
   });
 
@@ -1037,14 +1351,7 @@ export function AcademicStructureManager({
   const totalInscribed = filteredGroups.reduce((a, g) => a + (g.inscribedCount ?? 0), 0);
   const totalAvail = Math.max(0, totalCap - totalEnr);
 
-  const parsedBulkCodes = Array.from(
-    new Set(
-      bulkGenForm.groupCodesText
-        .split(/[,;\s]+/)
-        .map((c) => c.trim().toUpperCase())
-        .filter(Boolean),
-    ),
-  );
+  const parsedBulkCodes = bulkGenForm.groupCodes;
   const estimatedBulkCombinations =
     bulkGenForm.campusIds.length *
     bulkGenForm.shiftIds.length *
@@ -1063,7 +1370,16 @@ export function AcademicStructureManager({
       }).length
     : 0;
 
-  const currentYear = years.find((y) => y.isCurrent);
+  const currentYear = years.find((y) => resolveAcademicYearStatus(y) === 'VIGENTE');
+  const inscriptionYear = years.find((y) => resolveAcademicYearStatus(y) === 'INSCRIPCION');
+  const maxYearCode = useMemo(
+    () => (years.length > 0 ? Math.max(...years.map((y) => y.yearCode)) : null),
+    [years],
+  );
+  const openYears = useMemo(
+    () => years.filter((y) => resolveAcademicYearStatus(y) !== 'FINALIZADO'),
+    [years],
+  );
 
   const activeMeta = STRUCTURE_VIEW_META[activeTab];
 
@@ -1085,20 +1401,39 @@ export function AcademicStructureManager({
         </p>
       </div>
 
-      {currentYear && (!singleView || activeTab === 'YEARS' || activeTab === 'GROUPS') && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950">
-          <div className="flex items-center gap-2.5">
-            <Star className="h-4 w-4 shrink-0 fill-emerald-500 text-emerald-600" />
-            <span>
-              <strong>Año Lectivo Vigente:</strong> {currentYear.name} ({currentYear.yearCode}) ·{' '}
-              {toDateInput(currentYear.startsAt)} a {toDateInput(currentYear.endsAt)}
-            </span>
+      {(currentYear || inscriptionYear) &&
+        (!singleView || activeTab === 'YEARS' || activeTab === 'GROUPS') && (
+          <div className="grid gap-3 md:grid-cols-2">
+            {currentYear && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950">
+                <div className="flex items-center gap-2.5">
+                  <Star className="h-4 w-4 shrink-0 fill-emerald-500 text-emerald-600" />
+                  <span>
+                    <strong>Año Lectivo Vigente:</strong> {currentYear.name} ({currentYear.yearCode}) ·{' '}
+                    {toDateInput(currentYear.startsAt)} a {toDateInput(currentYear.endsAt)}
+                  </span>
+                </div>
+                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                  En Curso
+                </span>
+              </div>
+            )}
+            {inscriptionYear && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-3 text-xs text-indigo-950">
+                <div className="flex items-center gap-2.5">
+                  <Calendar className="h-4 w-4 shrink-0 text-indigo-600" />
+                  <span>
+                    <strong>Año en Inscripción:</strong> {inscriptionYear.name} ({inscriptionYear.yearCode}) ·{' '}
+                    {toDateInput(inscriptionYear.startsAt)} a {toDateInput(inscriptionYear.endsAt)}
+                  </span>
+                </div>
+                <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800">
+                  Activo en Inscripciones
+                </span>
+              </div>
+            )}
           </div>
-          <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
-            Activo para Grupos y Matrículas
-          </span>
-        </div>
-      )}
+        )}
 
       {!singleView && (
         <FormTabs
@@ -1108,6 +1443,12 @@ export function AcademicStructureManager({
             { id: 'YEARS', label: 'Años Lectivos', icon: Calendar, badgeCount: years.length },
             { id: 'SHIFTS', label: 'Jornadas', icon: Clock, badgeCount: shifts.length },
             { id: 'GRADES', label: 'Grados y CLEI', icon: GraduationCap, badgeCount: grades.length },
+            {
+              id: 'GROUP_CATALOG',
+              label: 'Grupos (Catálogo)',
+              icon: LayoutList,
+              badgeCount: groupCatalog.length,
+            },
             { id: 'GROUPS', label: 'Grupos y Cupos', icon: Users, badgeCount: groups.length },
           ]}
         />
@@ -1131,7 +1472,7 @@ export function AcademicStructureManager({
                     else setYearView('FORM');
                   } else {
                     setEditingYearId(null);
-                    setEditingYearIsCurrent(false);
+                    setEditingYearOriginalStatus(null);
                     setYearView('LIST');
                   }
                 }}
@@ -1159,19 +1500,29 @@ export function AcademicStructureManager({
                     {
                       key: 'year',
                       header: 'Año Lectivo',
-                      render: (y) => (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono font-bold text-slate-900">{y.yearCode}</span>
-                          <span className="font-medium text-slate-800">{y.name}</span>
-                          {y.isCurrent && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
-                              <Star className="h-3 w-3 fill-emerald-500" />
-                              Vigente
-                            </span>
-                          )}
-                        </div>
-                      ),
-                      exportValue: (y) => `${y.yearCode} - ${y.name}${y.isCurrent ? ' [VIGENTE]' : ''}`,
+                      render: (y) => {
+                        const st = resolveAcademicYearStatus(y);
+                        return (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold text-slate-900">{y.yearCode}</span>
+                            <span className="font-medium text-slate-800">{y.name}</span>
+                            {st === 'VIGENTE' && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
+                                <Star className="h-3 w-3 fill-emerald-500" />
+                                Vigente
+                              </span>
+                            )}
+                            {st === 'INSCRIPCION' && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold uppercase text-indigo-800">
+                                <Calendar className="h-3 w-3" />
+                                En Inscripción
+                              </span>
+                            )}
+                          </div>
+                        );
+                      },
+                      exportValue: (y) =>
+                        `${y.yearCode} - ${y.name} [${getAcademicYearStatusLabel(resolveAcademicYearStatus(y))}]`,
                     },
                     {
                       key: 'dates',
@@ -1198,55 +1549,106 @@ export function AcademicStructureManager({
                     {
                       key: 'status',
                       header: 'Estado',
-                      render: (y) => (
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                            y.isClosed
-                              ? 'bg-slate-200 text-slate-700'
-                              : 'bg-blue-100 text-blue-800'
-                          }`}
-                        >
-                          {y.isClosed ? <Lock className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
-                          {y.isClosed ? 'Cerrado' : 'Abierto'}
-                        </span>
-                      ),
-                      exportValue: (y) => (y.isClosed ? 'Cerrado' : 'Abierto'),
+                      render: (y) => {
+                        const st = resolveAcademicYearStatus(y);
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                              st === 'VIGENTE'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : st === 'INSCRIPCION'
+                                  ? 'bg-indigo-100 text-indigo-800'
+                                  : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {st === 'FINALIZADO' ? (
+                              <Lock className="h-3 w-3" />
+                            ) : (
+                              <CheckCircle2 className="h-3 w-3" />
+                            )}
+                            {getAcademicYearStatusLabel(st)}
+                          </span>
+                        );
+                      },
+                      exportValue: (y) => getAcademicYearStatusLabel(resolveAcademicYearStatus(y)),
                     },
                     {
                       key: 'actions',
                       header: 'Acciones',
                       excludeFromExport: true,
-                      render: (y) => (
-                        <div className="flex flex-wrap gap-1.5">
-                          {!y.isCurrent && (
+                      render: (y) => {
+                        const st = resolveAcademicYearStatus(y);
+                        const hasDependencies =
+                          (y._count?.groups ?? 0) > 0 || (y._count?.enrollments ?? 0) > 0;
+                        const isHighestYear = maxYearCode !== null && y.yearCode === maxYearCode;
+                        const hasEarlierYear = years.some((other) => other.yearCode < y.yearCode);
+                        // Inscripción solo se permite sobre el mayor año (y si ese mayor está Vigente, requiere un año anterior que retome como Vigente)
+                        const canMarkInscription =
+                          isHighestYear &&
+                          st !== 'INSCRIPCION' &&
+                          (st !== 'VIGENTE' || hasEarlierYear);
+                        // Pasar a Vigente se permite en cualquier año no vigente (para poder reactivar un año anterior si se requiere)
+                        const canPromoteToCurrent = st !== 'VIGENTE';
+                        return (
+                          <div className="flex flex-wrap gap-1.5">
+                            {canMarkInscription && (
+                              <button
+                                type="button"
+                                onClick={() => handleSetInscriptionYear(y)}
+                                title={
+                                  st === 'VIGENTE'
+                                    ? 'Devolver el mayor año a EN INSCRIPCIÓN y restaurar el año anterior como VIGENTE'
+                                    : 'Habilitar el mayor año lectivo en estado EN INSCRIPCIÓN'
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100"
+                              >
+                                <Calendar className="h-3 w-3" />
+                                Inscripción
+                              </button>
+                            )}
+                            {canPromoteToCurrent && (
+                              <button
+                                type="button"
+                                onClick={() => handleSetCurrentYear(y)}
+                                title="Establecer este año como VIGENTE"
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                              >
+                                <Star className="h-3 w-3" />
+                                Pasar a Vigente
+                              </button>
+                            )}
+                            {st === 'VIGENTE' && (
+                              <button
+                                type="button"
+                                onClick={() => setFinalizeModalYear(y)}
+                                title="Finalizar año vigente actual (promueve el año EN INSCRIPCIÓN a VIGENTE)"
+                                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                              >
+                                <Lock className="h-3 w-3" />
+                                Finalizar
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => handleSetCurrentYear(y)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                              onClick={() => openEditYear(y)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
                             >
-                              <Star className="h-3 w-3" />
-                              Vigente
+                              <Pencil className="h-3 w-3" />
+                              Editar
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => openEditYear(y)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                          >
-                            <Pencil className="h-3 w-3" />
-                            Editar
-                          </button>
-                          {!y.isCurrent && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteYear(y)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          )}
-                        </div>
-                      ),
+                            {st !== 'VIGENTE' && !hasDependencies && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteYear(y)}
+                                title="Eliminar año lectivo vacío"
+                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      },
                     },
                   ]}
                 />
@@ -1309,48 +1711,132 @@ export function AcademicStructureManager({
                       />
                     </FormField>
 
-                    <label className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={yearForm.isCurrent}
-                        disabled={editingYearIsCurrent}
+                    <FormField
+                      label="Estado del Ciclo de Vida del Año Lectivo"
+                      required
+                      className="sm:col-span-2"
+                      hint={
+                        editingYearOriginalStatus === 'VIGENTE'
+                          ? 'El estado EN INSCRIPCIÓN aplica solo al mayor año. Para cerrar el año vigente utiliza la acción "Finalizar" en el directorio.'
+                          : editingYearOriginalStatus === 'INSCRIPCION'
+                            ? 'Un año EN INSCRIPCIÓN solo puede mantenerse en inscripción o pasar a VIGENTE (no puede finalizarse sin haber cursado vigencia).'
+                            : 'EN INSCRIPCIÓN solo está permitido para el mayor año lectivo. Puedes reactivar un año anterior como VIGENTE si lo requieres.'
+                      }
+                    >
+                      <SearchableSelect
+                        value={yearForm.status}
                         onChange={(e) =>
                           setYearForm({
                             ...yearForm,
-                            isCurrent: e.target.checked,
-                            isClosed: e.target.checked ? false : yearForm.isClosed,
+                            status: e.target.value as AcademicYearStatusCode,
                           })
                         }
-                        className="mt-0.5 h-4 w-4"
-                      />
-                      <span>
-                        <strong className="flex items-center gap-1 text-slate-900">
-                          <Star className="h-3.5 w-3.5 text-emerald-600" />
-                          Designar como Año Lectivo Vigente
-                        </strong>
-                        <span className="mt-0.5 block text-slate-600">
-                          {editingYearIsCurrent
-                            ? 'Este es el año lectivo vigente actual. Para cambiarlo, marca otro año como vigente.'
-                            : 'Al activarlo, reemplazará atómicamente al año vigente anterior.'}
-                        </span>
-                      </span>
-                    </label>
+                        className={fieldInputClass(false)}
+                      >
+                        {(!editingYearId ||
+                          maxYearCode === null ||
+                          yearForm.yearCode >= maxYearCode) && (
+                          <option value="INSCRIPCION">
+                            En Inscripción — Solo permitido para el mayor año lectivo
+                          </option>
+                        )}
+                        <option value="VIGENTE">
+                          Vigente — Año lectivo en curso
+                        </option>
+                        {editingYearOriginalStatus !== 'INSCRIPCION' &&
+                          editingYearOriginalStatus !== 'VIGENTE' && (
+                            <option value="FINALIZADO">
+                              Finalizado — Solo consulta histórica (oculto en inscripciones y procesos activos)
+                            </option>
+                          )}
+                      </SearchableSelect>
+                    </FormField>
 
-                    <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={yearForm.isCurrent ? false : yearForm.isClosed}
-                        disabled={yearForm.isCurrent}
-                        onChange={(e) => setYearForm({ ...yearForm, isClosed: e.target.checked })}
-                        className="mt-0.5 h-4 w-4"
-                      />
-                      <span>
-                        <strong className="block text-slate-900">Año Lectivo Cerrado</strong>
-                        <span className="mt-0.5 block text-slate-600">
-                          Impide crear nuevos grupos o nuevas matrículas sobre este calendario.
-                        </span>
-                      </span>
-                    </label>
+                    {!editingYearId && yearForm.status !== 'FINALIZADO' && years.length > 0 && (
+                      <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 text-xs sm:col-span-2">
+                        <div>
+                          <p className="font-bold text-indigo-950">
+                            Apertura rápida de oferta académica (recomendado)
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-indigo-800">
+                            Clona automáticamente los grupos activos (y periodos) desde un año existente para que
+                            Inscripciones y Promoción queden listos de inmediato sin tener que crear grupos uno por uno.
+                          </p>
+                        </div>
+
+                        <FormField label="Año Lectivo Origen para Clonar">
+                          <SearchableSelect
+                            value={yearForm.cloneSourceYearId}
+                            onChange={(e) =>
+                              setYearForm({ ...yearForm, cloneSourceYearId: e.target.value })
+                            }
+                            className={fieldInputClass(false)}
+                          >
+                            <option value="">No clonar (crear año vacío)</option>
+                            {years.map((y) => (
+                              <option key={y.id} value={y.id}>
+                                {y.yearCode} — {y.name} ({getAcademicYearStatusLabel(resolveAcademicYearStatus(y))}) ·{' '}
+                                {y._count?.groups ?? 0} grupos
+                              </option>
+                            ))}
+                          </SearchableSelect>
+                        </FormField>
+
+                        {yearForm.cloneSourceYearId && (
+                          <div className="grid gap-2.5 sm:grid-cols-2">
+                            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-indigo-200/80 bg-white p-2.5">
+                              <input
+                                type="checkbox"
+                                checked={yearForm.cloneGroups}
+                                onChange={(e) =>
+                                  setYearForm({ ...yearForm, cloneGroups: e.target.checked })
+                                }
+                                className="mt-0.5 h-4 w-4"
+                              />
+                              <span>
+                                <strong className="block text-slate-900">Clonar grupos activos y cupos</strong>
+                                <span className="text-[11px] text-slate-600">
+                                  Replica únicamente sedes, jornadas, grados y códigos SIMAT activos.
+                                </span>
+                              </span>
+                            </label>
+
+                            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-indigo-200/80 bg-white p-2.5">
+                              <input
+                                type="checkbox"
+                                checked={yearForm.clonePeriods}
+                                onChange={(e) =>
+                                  setYearForm({ ...yearForm, clonePeriods: e.target.checked })
+                                }
+                                className="mt-0.5 h-4 w-4"
+                              />
+                              <span>
+                                <strong className="block text-slate-900">Clonar periodos académicos</strong>
+                                <span className="text-[11px] text-slate-600">
+                                  Ajusta automáticamente las fechas al nuevo año en estado Próximo.
+                                </span>
+                              </span>
+                            </label>
+
+                            {yearForm.cloneGroups && (
+                              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:col-span-2">
+                                <input
+                                  type="checkbox"
+                                  checked={yearForm.copyHomeroomTeachers}
+                                  onChange={(e) =>
+                                    setYearForm({ ...yearForm, copyHomeroomTeachers: e.target.checked })
+                                  }
+                                  className="h-4 w-4"
+                                />
+                                <span className="text-slate-700">
+                                  Copiar también los <strong>directores de grupo</strong> activos del año origen
+                                </span>
+                              </label>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
@@ -1908,6 +2394,295 @@ export function AcademicStructureManager({
             </div>
           )}
 
+          {/* TAB 3.5: CATÁLOGO MAESTRO DE GRUPOS (aca_catalogo_grupos) */}
+          {activeTab === 'GROUP_CATALOG' && (
+            <div className="space-y-5">
+              <FormTabs
+                activeTab={groupCatalogView}
+                onChange={(id) => {
+                  const next = id as 'LIST' | 'FORM';
+                  if (next === 'FORM') {
+                    if (!editingGroupCatalogId) openNewGroupCatalog();
+                    else setGroupCatalogView('FORM');
+                  } else {
+                    setEditingGroupCatalogId(null);
+                    setGroupCatalogView('LIST');
+                  }
+                }}
+                tabs={[
+                  {
+                    id: 'LIST',
+                    label: 'Catálogo de Grupos',
+                    icon: LayoutList,
+                    badgeCount: groupCatalog.length,
+                  },
+                  {
+                    id: 'FORM',
+                    label: editingGroupCatalogId
+                      ? `Editando: ${groupCatalogForm.code || 'Grupo'}`
+                      : 'Registrar Nuevo Grupo',
+                    icon: editingGroupCatalogId ? Pencil : Plus,
+                    hasError: Object.values(groupCatalogErrors).some(Boolean),
+                  },
+                ]}
+              />
+
+              {groupCatalogView === 'LIST' && (
+                <DataTable
+                  title="Catálogo Maestro de Grupos"
+                  exportFilename="catalogo_grupos"
+                  schoolName={schoolName}
+                  data={groupCatalog}
+                  getRowKey={(gc) => gc.id}
+                  defaultPageSize={20}
+                  searchPlaceholder="Buscar por código o nombre de grupo..."
+                  emptyMessage="No hay grupos registrados en el catálogo. Crea códigos SIMAT (ej. 01, 02, 03)."
+                  columns={[
+                    {
+                      key: 'order',
+                      header: '#',
+                      render: (gc) => <span className="font-mono text-slate-500">{gc.sortOrder}</span>,
+                      exportValue: (gc) => gc.sortOrder,
+                    },
+                    {
+                      key: 'code',
+                      header: 'Código SIMAT',
+                      render: (gc) => (
+                        <span className="font-mono text-sm font-bold text-slate-900">{gc.code}</span>
+                      ),
+                      exportValue: (gc) => gc.code,
+                    },
+                    {
+                      key: 'name',
+                      header: 'Nombre del Grupo',
+                      render: (gc) =>
+                        gc.name ? (
+                          <span className="font-medium text-slate-800">{gc.name}</span>
+                        ) : (
+                          <span className="text-slate-400">Sin nombre adicional</span>
+                        ),
+                      exportValue: (gc) => gc.name || '',
+                    },
+                    {
+                      key: 'groupsCount',
+                      header: 'Grupos Ofertados',
+                      render: (gc) => (
+                        <span className="font-semibold text-slate-700">
+                          {gc._count?.groups ?? 0} grupo(s)
+                        </span>
+                      ),
+                      exportValue: (gc) => gc._count?.groups ?? 0,
+                    },
+                    {
+                      key: 'status',
+                      header: 'Estado',
+                      render: (gc) => (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            gc.isActive
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          <CheckCircle2 className="h-3 w-3" />
+                          {gc.isActive ? 'Activo' : 'Inactivo'}
+                        </span>
+                      ),
+                      exportValue: (gc) => (gc.isActive ? 'Activo' : 'Inactivo'),
+                    },
+                    {
+                      key: 'actions',
+                      header: 'Acciones',
+                      excludeFromExport: true,
+                      render: (gc) => (
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleGroupCatalogStatus(gc)}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                              gc.isActive
+                                ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                            }`}
+                          >
+                            {gc.isActive ? 'Desactivar' : 'Activar'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditGroupCatalog(gc)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteGroupCatalog(gc)}
+                            title="Eliminar grupo del catálogo (solo si no tiene grupos ofertados)"
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+
+              {groupCatalogView === 'FORM' && (() => {
+                const editingCatalogItem = editingGroupCatalogId
+                  ? groupCatalog.find((gc) => gc.id === editingGroupCatalogId) ?? null
+                  : null;
+                const linkedGroupsCount = editingCatalogItem?._count?.groups ?? 0;
+                return (
+                <form noValidate onSubmit={submitGroupCatalog} className="space-y-5">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <FormField
+                      label="Código SIMAT del Grupo"
+                      required
+                      icon={Hash}
+                      error={groupCatalogErrors.code}
+                      hint="Código numérico SIMAT de 2 dígitos (ej. 01, 02, 03, 04). Al editarlo se actualiza automáticamente en todos los grupos ofertados."
+                    >
+                      <input
+                        inputMode="numeric"
+                        maxLength={4}
+                        value={groupCatalogForm.code}
+                        onChange={(e) => {
+                          const digitsOnly = e.target.value.replace(/[^0-9]/g, '');
+                          setGroupCatalogForm({
+                            ...groupCatalogForm,
+                            code: digitsOnly,
+                          });
+                          setGroupCatalogErrors((p) => ({ ...p, code: '' }));
+                        }}
+                        onBlur={() => {
+                          const trimmed = groupCatalogForm.code.trim();
+                          if (/^\d$/.test(trimmed)) {
+                            setGroupCatalogForm((prev) => ({
+                              ...prev,
+                              code: trimmed.padStart(2, '0'),
+                            }));
+                          }
+                        }}
+                        placeholder="01"
+                        className={fieldInputClass(Boolean(groupCatalogErrors.code))}
+                      />
+                    </FormField>
+
+                    <FormField
+                      label="Nombre del Grupo"
+                      icon={LayoutList}
+                      error={groupCatalogErrors.name}
+                      hint="Nombre libre que desees asignarle al grupo (ej. A, B, Único, Bilingüe, 601)."
+                    >
+                      <input
+                        value={groupCatalogForm.name}
+                        onChange={(e) => {
+                          setGroupCatalogForm({ ...groupCatalogForm, name: e.target.value });
+                          setGroupCatalogErrors((p) => ({ ...p, name: '' }));
+                        }}
+                        placeholder="Ej. A, B, Único, Bilingüe"
+                        className={fieldInputClass(Boolean(groupCatalogErrors.name))}
+                      />
+                    </FormField>
+
+                    <FormField
+                      label="Orden de Visualización"
+                      hint="Orden numérico ascendente en listas y selectores."
+                    >
+                      <input
+                        type="number"
+                        min={0}
+                        max={999}
+                        value={groupCatalogForm.sortOrder}
+                        onChange={(e) =>
+                          setGroupCatalogForm({
+                            ...groupCatalogForm,
+                            sortOrder: Number(e.target.value),
+                          })
+                        }
+                        className={fieldInputClass(false)}
+                      />
+                    </FormField>
+
+                    <FormField
+                      label="Estado del Grupo"
+                      hint="Solo los grupos Activos aparecen en oferta anual, filtros y matrículas."
+                    >
+                      <SearchableSelect
+                        value={groupCatalogForm.isActive ? 'ACTIVE' : 'INACTIVE'}
+                        onChange={(e) =>
+                          setGroupCatalogForm({
+                            ...groupCatalogForm,
+                            isActive: e.target.value === 'ACTIVE',
+                          })
+                        }
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="ACTIVE">Activo — Disponible en toda la plataforma</option>
+                        <option value="INACTIVE">Inactivo — Oculto en selectores y oferta</option>
+                      </SearchableSelect>
+                    </FormField>
+
+                    {editingGroupCatalogId && linkedGroupsCount > 0 && (
+                      <label className="flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 text-xs sm:col-span-2">
+                        <input
+                          type="checkbox"
+                          checked={groupCatalogForm.syncGroupNames}
+                          onChange={(e) =>
+                            setGroupCatalogForm({
+                              ...groupCatalogForm,
+                              syncGroupNames: e.target.checked,
+                            })
+                          }
+                          className="mt-0.5 h-4 w-4"
+                        />
+                        <span>
+                          <strong className="block text-slate-900">
+                            Sincronizar también el nombre en los {linkedGroupsCount} grupo(s) ofertado(s) asociados
+                          </strong>
+                          <span className="mt-0.5 block text-slate-600">
+                            El cambio de código SIMAT siempre se propaga automáticamente. Marca esta casilla si también deseas aplicar este nombre a todos los grupos ofertados de este código.
+                          </span>
+                        </span>
+                      </label>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingGroupCatalogId(null);
+                        setGroupCatalogView('LIST');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <X className="h-4 w-4" />
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      <Save className="h-4 w-4" />
+                      {saving
+                        ? 'Guardando...'
+                        : editingGroupCatalogId
+                          ? 'Actualizar Grupo'
+                          : 'Guardar Grupo'}
+                    </button>
+                  </div>
+                </form>
+                );
+              })()}
+            </div>
+          )}
+
           {/* TAB 4: GRUPOS ACADÉMICOS, OFERTA MASIVA Y CUPOS */}
           {activeTab === 'GROUPS' && (
             <div className="space-y-5">
@@ -1977,22 +2752,25 @@ export function AcademicStructureManager({
                     </div>
                   </div>
 
-                  {/* Filtros en cascada: Año → Sede → Jornada → Grado */}
-                  <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2 lg:grid-cols-4">
+                  {/* Filtros dependientes en cascada: Año → Sede → Jornada → Grado + Estado */}
+                  <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2 lg:grid-cols-5">
                     <FormField label="Año Lectivo">
                       <SearchableSelect
                         value={groupYearFilter}
                         onChange={(e) => {
                           setGroupYearFilter(e.target.value);
+                          setGroupCampusFilter('');
+                          setGroupShiftFilter('');
+                          setGroupGradeFilter('');
                           setBulkEditMode(false);
                           setSelectedEmptyGroupIds([]);
                         }}
                         className={fieldInputClass(false)}
                       >
-                        <option value="">Todos los años</option>
-                        {years.map((y) => (
+                        <option value="">Todos los años activos</option>
+                        {openYears.map((y) => (
                           <option key={y.id} value={y.id}>
-                            {y.yearCode} — {y.name} {y.isCurrent ? '(Vigente)' : ''}
+                            {y.yearCode} — {y.name} ({getAcademicYearStatusLabel(resolveAcademicYearStatus(y))})
                           </option>
                         ))}
                       </SearchableSelect>
@@ -2002,13 +2780,15 @@ export function AcademicStructureManager({
                         value={groupCampusFilter}
                         onChange={(e) => {
                           setGroupCampusFilter(e.target.value);
+                          setGroupShiftFilter('');
+                          setGroupGradeFilter('');
                           setBulkEditMode(false);
                           setSelectedEmptyGroupIds([]);
                         }}
                         className={fieldInputClass(false)}
                       >
-                        <option value="">Todas las sedes</option>
-                        {campuses.map((c) => (
+                        <option value="">Todas las sedes activas</option>
+                        {groupFilterCascade.campuses.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name} ({c.code})
                           </option>
@@ -2020,13 +2800,14 @@ export function AcademicStructureManager({
                         value={groupShiftFilter}
                         onChange={(e) => {
                           setGroupShiftFilter(e.target.value);
+                          setGroupGradeFilter('');
                           setBulkEditMode(false);
                           setSelectedEmptyGroupIds([]);
                         }}
                         className={fieldInputClass(false)}
                       >
                         <option value="">Todas las jornadas</option>
-                        {shifts.map((s) => (
+                        {groupFilterCascade.shifts.map((s) => (
                           <option key={s.id} value={s.id}>
                             {s.name} ({s.code})
                           </option>
@@ -2044,11 +2825,26 @@ export function AcademicStructureManager({
                         className={fieldInputClass(false)}
                       >
                         <option value="">Todos los grados</option>
-                        {grades.map((g) => (
+                        {groupFilterCascade.grades.map((g) => (
                           <option key={g.id} value={g.id}>
                             {g.name} ({g.code})
                           </option>
                         ))}
+                      </SearchableSelect>
+                    </FormField>
+                    <FormField label="Estado">
+                      <SearchableSelect
+                        value={groupStatusFilter}
+                        onChange={(e) => {
+                          setGroupStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'INACTIVE');
+                          setBulkEditMode(false);
+                          setSelectedEmptyGroupIds([]);
+                        }}
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="ALL">Todos (Activos e Inactivos)</option>
+                        <option value="ACTIVE">Solo Activos</option>
+                        <option value="INACTIVE">Solo Inactivos</option>
                       </SearchableSelect>
                     </FormField>
                   </div>
@@ -2492,6 +3288,39 @@ export function AcademicStructureManager({
                             `${g.enrolledCount}/${g.maxCapacity} (${g.availableSeats} disponibles, ${g.inscribedCount ?? 0} inscritos)`,
                         },
                         {
+                          key: 'status',
+                          header: 'Estado',
+                          render: (g) => {
+                            const inactiveReasons: string[] = [];
+                            if (!g.isActive) inactiveReasons.push('Grupo inactivo');
+                            if (g.campus.isActive === false) inactiveReasons.push('Sede inactiva');
+                            if (g.shift.isActive === false) inactiveReasons.push('Jornada inactiva');
+                            if (g.gradeLevel.isActive === false) inactiveReasons.push('Grado inactivo');
+                            if (g.catalogActive === false) inactiveReasons.push('Catálogo inactivo');
+                            const isEffActive = inactiveReasons.length === 0;
+                            return (
+                              <div>
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                    isEffActive
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-slate-200 text-slate-600'
+                                  }`}
+                                >
+                                  {isEffActive ? 'Activo' : 'Inactivo'}
+                                </span>
+                                {!isEffActive && inactiveReasons.length > 0 && (
+                                  <p className="mt-0.5 text-[10px] text-amber-700">
+                                    {inactiveReasons.join(' · ')}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          },
+                          exportValue: (g) =>
+                            g.isEffectivelyActive !== false && g.isActive ? 'Activo' : 'Inactivo',
+                        },
+                        {
                           key: 'actions',
                           header: 'Acciones',
                           excludeFromExport: true,
@@ -2553,7 +3382,7 @@ export function AcademicStructureManager({
                     </p>
                   </div>
 
-                  <div className="grid gap-4 sm:grid-cols-3">
+                  <div className="grid gap-4 sm:grid-cols-2">
                     <FormField label="Año Lectivo Destino" required>
                       <SearchableSelect
                         value={bulkGenForm.academicYearId}
@@ -2573,21 +3402,6 @@ export function AcademicStructureManager({
                       </SearchableSelect>
                     </FormField>
 
-                    <FormField
-                      label="Códigos de Grupo (separados por coma)"
-                      required
-                      hint="Ejemplo: A, B o 01, 02, 03"
-                    >
-                      <input
-                        value={bulkGenForm.groupCodesText}
-                        onChange={(e) =>
-                          setBulkGenForm({ ...bulkGenForm, groupCodesText: e.target.value.toUpperCase() })
-                        }
-                        placeholder="A, B"
-                        className={fieldInputClass(false)}
-                      />
-                    </FormField>
-
                     <FormField label="Cupo Máximo Inicial por Grupo" required>
                       <input
                         type="number"
@@ -2602,17 +3416,17 @@ export function AcademicStructureManager({
                     </FormField>
                   </div>
 
-                  <div className="grid gap-4 lg:grid-cols-3">
-                    {/* Multi-select Sedes */}
+                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                    {/* Multi-select Sedes activas */}
                     <div className="rounded-xl border border-slate-200 p-3.5">
                       <div className="mb-2 flex items-center justify-between">
                         <span className="text-xs font-bold text-slate-900">
-                          Sedes ({bulkGenForm.campusIds.length}/{campuses.filter((c) => c.isActive).length})
+                          Sedes Activas ({bulkGenForm.campusIds.length}/{activeCampuses.length})
                         </span>
                         <button
                           type="button"
                           onClick={() => {
-                            const activeIds = campuses.filter((c) => c.isActive).map((c) => c.id);
+                            const activeIds = activeCampuses.map((c) => c.id);
                             setBulkGenForm({
                               ...bulkGenForm,
                               campusIds:
@@ -2621,46 +3435,44 @@ export function AcademicStructureManager({
                           }}
                           className="text-[11px] font-semibold text-blue-700 hover:underline"
                         >
-                          {bulkGenForm.campusIds.length === campuses.filter((c) => c.isActive).length
+                          {bulkGenForm.campusIds.length === activeCampuses.length
                             ? 'Ninguna'
                             : 'Todas'}
                         </button>
                       </div>
                       <div className="max-h-52 space-y-1.5 overflow-y-auto text-xs">
-                        {campuses
-                          .filter((c) => c.isActive)
-                          .map((c) => (
-                            <label key={c.id} className="flex items-center gap-2 rounded p-1 hover:bg-slate-50">
-                              <input
-                                type="checkbox"
-                                checked={bulkGenForm.campusIds.includes(c.id)}
-                                onChange={(e) =>
-                                  setBulkGenForm((prev) => ({
-                                    ...prev,
-                                    campusIds: e.target.checked
-                                      ? [...prev.campusIds, c.id]
-                                      : prev.campusIds.filter((id) => id !== c.id),
-                                  }))
-                                }
-                              />
-                              <span className="truncate font-medium text-slate-800">
-                                {c.name} <span className="text-slate-400">({c.code})</span>
-                              </span>
-                            </label>
-                          ))}
+                        {activeCampuses.map((c) => (
+                          <label key={c.id} className="flex items-center gap-2 rounded p-1 hover:bg-slate-50">
+                            <input
+                              type="checkbox"
+                              checked={bulkGenForm.campusIds.includes(c.id)}
+                              onChange={(e) =>
+                                setBulkGenForm((prev) => ({
+                                  ...prev,
+                                  campusIds: e.target.checked
+                                    ? [...prev.campusIds, c.id]
+                                    : prev.campusIds.filter((id) => id !== c.id),
+                                }))
+                              }
+                            />
+                            <span className="truncate font-medium text-slate-800">
+                              {c.name} <span className="text-slate-400">({c.code})</span>
+                            </span>
+                          </label>
+                        ))}
                       </div>
                     </div>
 
-                    {/* Multi-select Jornadas */}
+                    {/* Multi-select Jornadas activas */}
                     <div className="rounded-xl border border-slate-200 p-3.5">
                       <div className="mb-2 flex items-center justify-between">
                         <span className="text-xs font-bold text-slate-900">
-                          Jornadas ({bulkGenForm.shiftIds.length}/{shifts.filter((s) => s.isActive).length})
+                          Jornadas Activas ({bulkGenForm.shiftIds.length}/{activeShifts.length})
                         </span>
                         <button
                           type="button"
                           onClick={() => {
-                            const activeIds = shifts.filter((s) => s.isActive).map((s) => s.id);
+                            const activeIds = activeShifts.map((s) => s.id);
                             setBulkGenForm({
                               ...bulkGenForm,
                               shiftIds:
@@ -2669,46 +3481,44 @@ export function AcademicStructureManager({
                           }}
                           className="text-[11px] font-semibold text-blue-700 hover:underline"
                         >
-                          {bulkGenForm.shiftIds.length === shifts.filter((s) => s.isActive).length
+                          {bulkGenForm.shiftIds.length === activeShifts.length
                             ? 'Ninguna'
                             : 'Todas'}
                         </button>
                       </div>
                       <div className="max-h-52 space-y-1.5 overflow-y-auto text-xs">
-                        {shifts
-                          .filter((s) => s.isActive)
-                          .map((s) => (
-                            <label key={s.id} className="flex items-center gap-2 rounded p-1 hover:bg-slate-50">
-                              <input
-                                type="checkbox"
-                                checked={bulkGenForm.shiftIds.includes(s.id)}
-                                onChange={(e) =>
-                                  setBulkGenForm((prev) => ({
-                                    ...prev,
-                                    shiftIds: e.target.checked
-                                      ? [...prev.shiftIds, s.id]
-                                      : prev.shiftIds.filter((id) => id !== s.id),
-                                  }))
-                                }
-                              />
-                              <span className="truncate font-medium text-slate-800">
-                                {s.name} <span className="text-slate-400">({s.code})</span>
-                              </span>
-                            </label>
-                          ))}
+                        {activeShifts.map((s) => (
+                          <label key={s.id} className="flex items-center gap-2 rounded p-1 hover:bg-slate-50">
+                            <input
+                              type="checkbox"
+                              checked={bulkGenForm.shiftIds.includes(s.id)}
+                              onChange={(e) =>
+                                setBulkGenForm((prev) => ({
+                                  ...prev,
+                                  shiftIds: e.target.checked
+                                    ? [...prev.shiftIds, s.id]
+                                    : prev.shiftIds.filter((id) => id !== s.id),
+                                }))
+                              }
+                            />
+                            <span className="truncate font-medium text-slate-800">
+                              {s.name} <span className="text-slate-400">({s.code})</span>
+                            </span>
+                          </label>
+                        ))}
                       </div>
                     </div>
 
-                    {/* Multi-select Grados */}
+                    {/* Multi-select Grados activos */}
                     <div className="rounded-xl border border-slate-200 p-3.5">
                       <div className="mb-2 flex items-center justify-between">
                         <span className="text-xs font-bold text-slate-900">
-                          Grados ({bulkGenForm.gradeLevelIds.length}/{grades.filter((g) => g.isActive).length})
+                          Grados Activos ({bulkGenForm.gradeLevelIds.length}/{activeGrades.length})
                         </span>
                         <button
                           type="button"
                           onClick={() => {
-                            const activeIds = grades.filter((g) => g.isActive).map((g) => g.id);
+                            const activeIds = activeGrades.map((g) => g.id);
                             setBulkGenForm({
                               ...bulkGenForm,
                               gradeLevelIds:
@@ -2717,34 +3527,86 @@ export function AcademicStructureManager({
                           }}
                           className="text-[11px] font-semibold text-blue-700 hover:underline"
                         >
-                          {bulkGenForm.gradeLevelIds.length === grades.filter((g) => g.isActive).length
+                          {bulkGenForm.gradeLevelIds.length === activeGrades.length
                             ? 'Ninguno'
                             : 'Todos'}
                         </button>
                       </div>
                       <div className="max-h-52 space-y-1.5 overflow-y-auto text-xs">
-                        {grades
-                          .filter((g) => g.isActive)
-                          .map((g) => (
-                            <label key={g.id} className="flex items-center gap-2 rounded p-1 hover:bg-slate-50">
+                        {activeGrades.map((g) => (
+                          <label key={g.id} className="flex items-center gap-2 rounded p-1 hover:bg-slate-50">
+                            <input
+                              type="checkbox"
+                              checked={bulkGenForm.gradeLevelIds.includes(g.id)}
+                              onChange={(e) =>
+                                setBulkGenForm((prev) => ({
+                                  ...prev,
+                                  gradeLevelIds: e.target.checked
+                                    ? [...prev.gradeLevelIds, g.id]
+                                    : prev.gradeLevelIds.filter((id) => id !== g.id),
+                                }))
+                              }
+                            />
+                            <span className="truncate font-medium text-slate-800">
+                              {g.name} <span className="text-slate-400">({g.code})</span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Multi-select Grupos Activos del Catálogo */}
+                    <div className="rounded-xl border border-slate-200 p-3.5">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-xs font-bold text-slate-900">
+                          Grupos Activos ({bulkGenForm.groupCodes.length}/{activeGroupCatalog.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const activeCodes = activeGroupCatalog.map((gc) => gc.code);
+                            setBulkGenForm({
+                              ...bulkGenForm,
+                              groupCodes:
+                                bulkGenForm.groupCodes.length === activeCodes.length ? [] : activeCodes,
+                            });
+                          }}
+                          className="text-[11px] font-semibold text-blue-700 hover:underline"
+                        >
+                          {bulkGenForm.groupCodes.length === activeGroupCatalog.length
+                            ? 'Ninguno'
+                            : 'Todos'}
+                        </button>
+                      </div>
+                      {activeGroupCatalog.length === 0 ? (
+                        <p className="text-[11px] text-amber-800">
+                          No hay grupos activos en el catálogo. Créalos en{' '}
+                          <strong>Configuración → Grupos (Catálogo)</strong>.
+                        </p>
+                      ) : (
+                        <div className="max-h-52 space-y-1.5 overflow-y-auto text-xs">
+                          {activeGroupCatalog.map((gc) => (
+                            <label key={gc.id} className="flex items-center gap-2 rounded p-1 hover:bg-slate-50">
                               <input
                                 type="checkbox"
-                                checked={bulkGenForm.gradeLevelIds.includes(g.id)}
+                                checked={bulkGenForm.groupCodes.includes(gc.code)}
                                 onChange={(e) =>
                                   setBulkGenForm((prev) => ({
                                     ...prev,
-                                    gradeLevelIds: e.target.checked
-                                      ? [...prev.gradeLevelIds, g.id]
-                                      : prev.gradeLevelIds.filter((id) => id !== g.id),
+                                    groupCodes: e.target.checked
+                                      ? [...prev.groupCodes, gc.code]
+                                      : prev.groupCodes.filter((c) => c !== gc.code),
                                   }))
                                 }
                               />
                               <span className="truncate font-medium text-slate-800">
-                                {g.name} <span className="text-slate-400">({g.code})</span>
+                                <span className="font-mono font-bold">{gc.code}</span>
+                                {gc.name ? <span className="text-slate-500"> · {gc.name}</span> : null}
                               </span>
                             </label>
                           ))}
-                      </div>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -2830,10 +3692,10 @@ export function AcademicStructureManager({
 
                   <div className="rounded-xl border border-slate-200 p-3.5">
                     <p className="mb-2 text-xs font-bold text-slate-900">
-                      Filtrar sedes a clonar (opcional — vacío clona todas las sedes)
+                      Filtrar sedes activas a clonar (opcional — vacío clona todas las sedes activas)
                     </p>
                     <div className="flex flex-wrap gap-3 text-xs">
-                      {campuses.map((c) => (
+                      {activeCampuses.map((c) => (
                         <label
                           key={c.id}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5"
@@ -2935,10 +3797,10 @@ export function AcademicStructureManager({
                           }}
                           className={fieldInputClass(Boolean(groupErrors.academicYearId))}
                         >
-                          <option value="">Selecciona año...</option>
-                          {years.map((y) => (
+                          <option value="">Selecciona año activo...</option>
+                          {openYears.map((y) => (
                             <option key={y.id} value={y.id}>
-                              {y.yearCode} — {y.name}
+                              {y.yearCode} — {y.name} ({getAcademicYearStatusLabel(resolveAcademicYearStatus(y))})
                             </option>
                           ))}
                         </SearchableSelect>
@@ -2953,12 +3815,15 @@ export function AcademicStructureManager({
                           }}
                           className={fieldInputClass(Boolean(groupErrors.campusId))}
                         >
-                          <option value="">Selecciona sede...</option>
-                          {campuses.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name} ({c.code}) {c.isMain ? '★ Principal' : ''}
-                            </option>
-                          ))}
+                          <option value="">Selecciona sede activa...</option>
+                          {campuses
+                            .filter((c) => c.isActive || (editingGroupId && c.id === groupForm.campusId))
+                            .map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name} ({c.code}) {c.isMain ? '★ Principal' : ''}
+                                {!c.isActive ? ' [Inactiva]' : ''}
+                              </option>
+                            ))}
                         </SearchableSelect>
                       </FormField>
 
@@ -2971,12 +3836,15 @@ export function AcademicStructureManager({
                           }}
                           className={fieldInputClass(Boolean(groupErrors.shiftId))}
                         >
-                          <option value="">Selecciona jornada...</option>
-                          {shifts.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.name} ({s.code})
-                            </option>
-                          ))}
+                          <option value="">Selecciona jornada activa...</option>
+                          {shifts
+                            .filter((s) => s.isActive || (editingGroupId && s.id === groupForm.shiftId))
+                            .map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name} ({s.code})
+                                {!s.isActive ? ' [Inactiva]' : ''}
+                              </option>
+                            ))}
                         </SearchableSelect>
                       </FormField>
 
@@ -2989,25 +3857,73 @@ export function AcademicStructureManager({
                           }}
                           className={fieldInputClass(Boolean(groupErrors.gradeLevelId))}
                         >
-                          <option value="">Selecciona grado...</option>
-                          {grades.map((g) => (
-                            <option key={g.id} value={g.id}>
-                              {g.name} ({g.code})
-                            </option>
-                          ))}
+                          <option value="">Selecciona grado activo...</option>
+                          {grades
+                            .filter(
+                              (g) => g.isActive || (editingGroupId && g.id === groupForm.gradeLevelId),
+                            )
+                            .map((g) => (
+                              <option key={g.id} value={g.id}>
+                                {g.name} ({g.code})
+                                {!g.isActive ? ' [Inactivo]' : ''}
+                              </option>
+                            ))}
                         </SearchableSelect>
                       </FormField>
 
-                      <FormField label="Código de Grupo" required icon={Hash} error={groupErrors.code}>
-                        <input
+                      <FormField
+                        label="Grupo (Catálogo SIMAT Activo)"
+                        required
+                        icon={Hash}
+                        error={groupErrors.code}
+                        hint="Solo muestra grupos activos configurados en Configuración → Grupos (Catálogo)."
+                      >
+                        <SearchableSelect
                           value={groupForm.code}
                           onChange={(e) => {
-                            setGroupForm({ ...groupForm, code: e.target.value.toUpperCase() });
+                            const nextCode = e.target.value.toUpperCase();
+                            const prevCat = groupCatalog.find(
+                              (gc) => gc.code.toUpperCase() === groupForm.code.toUpperCase(),
+                            );
+                            const nextCat = groupCatalog.find(
+                              (gc) => gc.code.toUpperCase() === nextCode,
+                            );
+                            const shouldAdoptCatalogName =
+                              !groupForm.name.trim() ||
+                              (prevCat?.name &&
+                                groupForm.name.trim() === prevCat.name.trim());
+                            setGroupForm({
+                              ...groupForm,
+                              code: nextCode,
+                              name: shouldAdoptCatalogName
+                                ? nextCat?.name ?? ''
+                                : groupForm.name,
+                            });
                             setGroupErrors((p) => ({ ...p, code: '' }));
                           }}
-                          placeholder="601 o 10-A"
                           className={fieldInputClass(Boolean(groupErrors.code))}
-                        />
+                        >
+                          <option value="">Selecciona grupo del catálogo...</option>
+                          {groupCatalog
+                            .filter(
+                              (gc) =>
+                                gc.isActive ||
+                                (editingGroupId &&
+                                  gc.code.toUpperCase() === groupForm.code.toUpperCase()),
+                            )
+                            .map((gc) => (
+                              <option key={gc.id} value={gc.code}>
+                                {gc.code}
+                                {gc.name ? ` — ${gc.name}` : ''}
+                                {!gc.isActive ? ' [Inactivo]' : ''}
+                              </option>
+                            ))}
+                          {editingGroupId &&
+                            groupForm.code &&
+                            !groupCatalog.some(
+                              (gc) => gc.code.toUpperCase() === groupForm.code.toUpperCase(),
+                            ) && <option value={groupForm.code}>{groupForm.code}</option>}
+                        </SearchableSelect>
                       </FormField>
 
                       <FormField
@@ -3026,6 +3942,21 @@ export function AcademicStructureManager({
                           className={fieldInputClass(Boolean(groupErrors.name))}
                         />
                       </FormField>
+
+                      <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:col-span-2">
+                        <input
+                          type="checkbox"
+                          checked={groupForm.isActive}
+                          onChange={(e) => setGroupForm({ ...groupForm, isActive: e.target.checked })}
+                          className="mt-0.5 h-4 w-4"
+                        />
+                        <span>
+                          <strong className="block text-slate-900">Grupo Ofertado Activo</strong>
+                          <span className="mt-0.5 block text-slate-600">
+                            Solo los grupos activos se listan en inscripciones, matrículas, carga docente, planillas y boletines.
+                          </span>
+                        </span>
+                      </label>
                     </div>
                   )}
 
@@ -3068,21 +3999,6 @@ export function AcademicStructureManager({
                             ))}
                         </SearchableSelect>
                       </FormField>
-
-                      <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:col-span-2">
-                        <input
-                          type="checkbox"
-                          checked={groupForm.isActive}
-                          onChange={(e) => setGroupForm({ ...groupForm, isActive: e.target.checked })}
-                          className="mt-0.5 h-4 w-4"
-                        />
-                        <span>
-                          <strong className="block text-slate-900">Grupo Activo</strong>
-                          <span className="mt-0.5 block text-slate-600">
-                            Los grupos activos están habilitados para recibir matrículas y carga docente.
-                          </span>
-                        </span>
-                      </label>
                     </div>
                   )}
 
@@ -3114,6 +4030,130 @@ export function AcademicStructureManager({
           )}
         </>
       )}
+      {/* Modal de confirmación para Finalizar el Año Lectivo VIGENTE */}
+      {finalizeModalYear && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <div
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                    inscriptionYear && inscriptionYear.yearCode > finalizeModalYear.yearCode
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-indigo-100 text-indigo-800'
+                  }`}
+                >
+                  <Lock className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Finalizar Año Lectivo Vigente ({finalizeModalYear.yearCode})
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    {finalizeModalYear.name} · {finalizeModalYear._count?.groups ?? 0} grupos ·{' '}
+                    {finalizeModalYear._count?.enrollments ?? 0} matrículas
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={finalizingYear}
+                onClick={() => setFinalizeModalYear(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {inscriptionYear && inscriptionYear.yearCode > finalizeModalYear.yearCode ? (
+              <>
+                <div className="mt-4 space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-950">
+                  <p className="font-bold">Se ejecutará la transición atómica de vigencia:</p>
+                  <ul className="list-disc space-y-1 pl-4 text-amber-900">
+                    <li>
+                      <strong>
+                        {finalizeModalYear.name} ({finalizeModalYear.yearCode})
+                      </strong>{' '}
+                      pasará a estado <strong>FINALIZADO</strong> (solo consulta histórica; quedará oculto en
+                      inscripciones, notas y asistencia).
+                    </li>
+                    <li>
+                      <strong>
+                        {inscriptionYear.name} ({inscriptionYear.yearCode})
+                      </strong>{' '}
+                      pasará automáticamente de <strong>En Inscripción</strong> a{' '}
+                      <strong>VIGENTE</strong> (nuevo año lectivo en curso).
+                    </li>
+                  </ul>
+                </div>
+
+                <div className="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3.5">
+                  <button
+                    type="button"
+                    disabled={finalizingYear}
+                    onClick={() => setFinalizeModalYear(null)}
+                    className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={finalizingYear}
+                    onClick={confirmFinalizeYear}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    {finalizingYear
+                      ? 'Finalizando año...'
+                      : `Finalizar ${finalizeModalYear.yearCode} y activar ${inscriptionYear.yearCode}`}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="mt-4 space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5 text-xs text-indigo-950">
+                  <p className="font-bold">
+                    Primero debes aperturar el siguiente año lectivo ({finalizeModalYear.yearCode + 1})
+                  </p>
+                  <p className="text-indigo-900">
+                    Para evitar dejar la institución sin un año lectivo vigente activo, apertura primero el año{' '}
+                    <strong>{finalizeModalYear.yearCode + 1}</strong> en estado <strong>En Inscripción</strong>{' '}
+                    (puedes clonar automáticamente grupos y periodos). Luego podrás finalizar{' '}
+                    <strong>{finalizeModalYear.yearCode}</strong> y el nuevo año asumirá como vigente de inmediato.
+                  </p>
+                </div>
+
+                <div className="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3.5">
+                  <button
+                    type="button"
+                    onClick={() => setFinalizeModalYear(null)}
+                    className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Cerrar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFinalizeModalYear(null);
+                      openNewYear();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm"
+                    style={{ backgroundColor: 'var(--brand-primary)' }}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Aperturar Año {finalizeModalYear.yearCode + 1} Ahora
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {deleteConfirmGroups && deleteConfirmGroups.length > 0 && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"

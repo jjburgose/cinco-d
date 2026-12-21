@@ -1,9 +1,27 @@
+import type {
+  AcademicYearStatusCode,
+  EnrollmentOriginTypeCode,
+  EnrollmentStatusCode,
+  StudentConditionCode,
+} from '@cincod/shared-types';
+
+export interface EnrollmentStatusCatalogItem {
+  id: number;
+  code: EnrollmentStatusCode;
+  description: string;
+  certificateLabel: string;
+  isActive: boolean;
+  estado: 'Y' | 'N';
+  occupiesSeat: boolean;
+}
+
 export interface AcademicYearItem {
   id: string;
   yearCode: number;
   name: string;
   startsAt: string;
   endsAt: string;
+  status?: AcademicYearStatusCode;
   isCurrent: boolean;
   isClosed: boolean;
   _count?: {
@@ -37,6 +55,15 @@ export interface GradeLevelItem {
   sortOrder: number;
   isActive: boolean;
   _count?: { groups: number; curriculumPlans: number };
+}
+
+export interface GroupCatalogItem {
+  id: string;
+  code: string;
+  name: string | null;
+  sortOrder: number;
+  isActive: boolean;
+  _count?: { groups: number };
 }
 
 export interface TeacherProfileItem {
@@ -91,9 +118,11 @@ export interface AcademicGroupItem {
   availableSeats: number;
   occupancyPct: number;
   isActive: boolean;
+  catalogActive?: boolean;
+  isEffectivelyActive?: boolean;
   academicYear: { id: string; yearCode: number; name: string; isCurrent?: boolean; isClosed?: boolean };
-  campus: { id: string; code: string; name: string; isMain?: boolean };
-  shift: { id: string; code: string; name: string; simatCode?: string | null };
+  campus: { id: string; code: string; name: string; isMain?: boolean; isActive?: boolean };
+  shift: { id: string; code: string; name: string; simatCode?: string | null; isActive?: boolean };
   gradeLevel: {
     id: string;
     code: string;
@@ -102,6 +131,7 @@ export interface AcademicGroupItem {
     educationLevel?: string;
     educationMode?: string;
     sortOrder?: number;
+    isActive?: boolean;
   };
   homeroomTeacher?: {
     id: string;
@@ -307,16 +337,37 @@ export interface StudentItem {
     id: string;
     enrollmentCode: string;
     status: string;
-    academicYear: { id: string; yearCode: number; name: string; isCurrent: boolean };
+    academicYear: {
+      id: string;
+      yearCode: number;
+      name: string;
+      status?: AcademicYearStatusCode;
+      isCurrent: boolean;
+      isClosed?: boolean;
+    };
     academicGroup: {
       id: string;
       code: string;
       name: string | null;
+      campusId?: string;
+      shiftId?: string;
+      gradeLevelId?: string;
       campus: { id: string; code: string; name: string };
       gradeLevel: { id: string; code: string; name: string };
       shift: { id: string; code: string; name: string };
     };
   }>;
+  suggestedOffer?: {
+    sourceEnrollmentId: string;
+    sourceYearCode: number;
+    sourceStatus: string;
+    campusId: string;
+    shiftId: string;
+    gradeLevelId: string | null;
+    gradeName: string | null;
+    isRepeating: boolean;
+    isTerminalGrade: boolean;
+  } | null;
 }
 
 export interface WithdrawalCauseItem {
@@ -362,7 +413,25 @@ export interface EnrollmentItem {
   studentId: string;
   academicYearId: string;
   academicGroupId: string;
-  status: 'INSCRITO' | 'MATRICULADO' | 'RETIRADO' | 'GRADUADO' | 'PROMOVIDO';
+  status: EnrollmentStatusCode;
+  originType?: EnrollmentOriginTypeCode;
+  studentCondition?: StudentConditionCode;
+  previousEnrollmentId?: string | null;
+  previousEnrollment?: {
+    id: string;
+    enrollmentCode: string;
+    status: EnrollmentStatusCode;
+    academicYear: { id: string; yearCode: number; name: string };
+    academicGroup: {
+      id: string;
+      code: string;
+      name: string | null;
+      gradeLevel: { id: string; code: string; name: string };
+    };
+  } | null;
+  groupIsEffectivelyActive?: boolean;
+  canFormalize?: boolean;
+  formalizeBlockReason?: string | null;
   enrolledAt: string;
   withdrawnAt: string | null;
   withdrawalCauseId: string | null;
@@ -378,25 +447,215 @@ export interface EnrollmentItem {
   missingGuardianWarning?: boolean;
   primaryGuardian?: PrimaryGuardianSummary | null;
   student: StudentItem;
-  academicYear: { id: string; yearCode: number; name: string; isCurrent: boolean; isClosed: boolean };
+  academicYear: {
+    id: string;
+    yearCode: number;
+    name: string;
+    status?: AcademicYearStatusCode;
+    isCurrent: boolean;
+    isClosed: boolean;
+  };
   academicGroup: {
     id: string;
     code: string;
     name: string | null;
     maxCapacity: number;
     enrolledCount: number;
-    campus: { id: string; code: string; name: string };
-    shift: { id: string; code: string; name: string; simatCode?: string | null };
-    gradeLevel: { id: string; code: string; name: string; simatGradeCode?: string | null; sortOrder?: number };
+    isActive?: boolean;
+    campus: { id: string; code: string; name: string; isActive?: boolean };
+    shift: { id: string; code: string; name: string; simatCode?: string | null; isActive?: boolean };
+    gradeLevel: {
+      id: string;
+      code: string;
+      name: string;
+      simatGradeCode?: string | null;
+      sortOrder?: number;
+      isActive?: boolean;
+    };
   };
   withdrawalCause?: WithdrawalCauseItem | null;
   simpadeProfile?: SimpadeProfileSummary | null;
 }
 
+export interface BulkFormalizeResult {
+  formalizedCount: number;
+  skippedCount: number;
+  formalizedIds: string[];
+  skipped: Array<{
+    id: string;
+    enrollmentCode: string | null;
+    studentName: string;
+    reason: string;
+  }>;
+}
+
+export interface ContinuityTargetGroupOption {
+  id: string;
+  code: string;
+  name: string | null;
+  label: string;
+  campusId: string;
+  campusName: string;
+  shiftId: string;
+  shiftName: string;
+  gradeLevelId: string;
+  gradeName: string;
+  enrolledCount: number;
+  maxCapacity: number;
+}
+
+export interface ContinuityCandidateItem {
+  sourceEnrollmentId: string;
+  sourceEnrollmentCode: string;
+  sourceStatus: 'PROMOVIDO' | 'REPROBADO' | 'MATRICULADO';
+  isPrePromotion?: boolean;
+  originType: 'PROMOTION' | 'REPEAT';
+  studentCondition: 'ANTIGUO';
+  isRepeating: boolean;
+  student: {
+    id: string;
+    studentCode: string;
+    documentType: string;
+    documentNumber: string;
+    fullName: string;
+    hasPrimaryGuardian: boolean;
+    primaryGuardianName: string | null;
+  };
+  sourceGroup: {
+    id: string;
+    code: string;
+    name: string | null;
+    label: string;
+    campusId: string;
+    campusName: string;
+    shiftId: string;
+    shiftName: string;
+    gradeLevelId: string;
+    gradeName: string;
+  };
+  targetGrade: {
+    id: string;
+    code: string;
+    name: string;
+  } | null;
+  suggestedTargetGroupId: string | null;
+  isTerminalGrade: boolean;
+  canRegister: boolean;
+  blockReason: string | null;
+}
+
+export interface ContinuityCandidatesResponse {
+  sourceYear: { id: string; yearCode: number; name: string };
+  targetYear: { id: string; yearCode: number; name: string; isClosed: boolean };
+  candidates: ContinuityCandidateItem[];
+  targetGroupsByGrade: Record<string, ContinuityTargetGroupOption[]>;
+  summary: {
+    totalCandidates: number;
+    promotedCount: number;
+    repeatedCount: number;
+    enrolledPrePromoCount?: number;
+    readyCount: number;
+    terminalCount: number;
+    missingOfferCount: number;
+  };
+}
+
+export interface YearEndCandidateItem {
+  enrollmentId: string;
+  enrollmentCode: string;
+  currentStatus: EnrollmentStatusCode;
+  student: {
+    id: string;
+    documentType: string;
+    documentNumber: string;
+    fullName: string;
+  };
+  academicGroup: {
+    id: string;
+    code: string;
+    name: string | null;
+    label: string;
+    campusId: string;
+    campusName: string;
+    shiftId: string;
+    shiftName: string;
+    gradeLevelId: string;
+    gradeName: string;
+  };
+  isTerminalGrade: boolean;
+  nextGrade: { id: string; name: string } | null;
+  gradeDataSource: 'FINAL' | 'PERIOD_PARTIAL' | 'NONE';
+  finalSubjectsCount: number;
+  periodGradesCount: number;
+  failedSubjectsCount: number;
+  failedAreasCount: number;
+  averageScore: number | null;
+  suggestedStatus: 'PROMOVIDO' | 'REPROBADO' | 'GRADUADO';
+}
+
+export interface YearEndCandidatesResponse {
+  academicYear: {
+    id: string;
+    yearCode: number;
+    name: string;
+    status: AcademicYearStatusCode;
+    isClosed: boolean;
+    canApply: boolean;
+  };
+  scaleSummary: {
+    name: string;
+    passingScore: number;
+    maxFailedAreasToPromote: number;
+  };
+  activePromotionStatuses: {
+    PROMOVIDO: boolean;
+    REPROBADO: boolean;
+    GRADUADO: boolean;
+  };
+  candidates: YearEndCandidateItem[];
+  summary: {
+    total: number;
+    enrolledCount: number;
+    suggestedPromoted: number;
+    suggestedRepeated: number;
+    suggestedGraduated: number;
+    withFinalGrades: number;
+  };
+}
+
+export interface YearEndPromotionBatchResult {
+  updatedCount: number;
+  skippedCount: number;
+  countsByStatus: Record<'PROMOVIDO' | 'REPROBADO' | 'GRADUADO', number>;
+  updatedIds: string[];
+  skipped: Array<{
+    enrollmentId: string;
+    studentName: string;
+    reason: string;
+  }>;
+}
+
+export interface ContinuityBatchResult {
+  createdCount: number;
+  skippedCount: number;
+  createdIds: string[];
+  skipped: Array<{
+    sourceEnrollmentId: string;
+    studentName: string;
+    reason: string;
+  }>;
+}
+
 export interface PublicOfferData {
   available: boolean;
   admissionsEnabled: boolean;
-  academicYears: Array<{ id: string; yearCode: number; name: string; isCurrent: boolean }>;
+  academicYears: Array<{
+    id: string;
+    yearCode: number;
+    name: string;
+    status?: AcademicYearStatusCode;
+    isCurrent: boolean;
+  }>;
   campuses: Array<{
     id: string;
     code: string;

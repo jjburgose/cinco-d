@@ -93,7 +93,8 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 
 | Método | Ruta | Descripción |
 | --- | --- | --- |
-| `GET` | `/api/admin/dashboard` | Panel ejecutivo consolidado (matrícula, retiros SIMPADE, sedes, docentes, salud SIMAT y resumen por sede con ABAC-04) |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/admin/campuses` (`?onlyActive=true`) | Gestión de sedes educativas (`aca_sedes`); `?onlyActive=true` restringe el listado a sedes activas |
+| `GET` | `/api/admin/dashboard` | Panel ejecutivo consolidado (matrícula, retiros SIMPADE, sedes activas, docentes, salud SIMAT y resumen por sede con ABAC-04) |
 | `GET` / `PATCH` | `/api/admin/school-config` | Identidad White-Label, variables CSS `--brand-*`, DANE/NIT/ICFES opcionales y reglas normativas |
 | `GET` / `PATCH` | `/api/admin/institutional-settings` | Panel de Configuración Global de la institución (15 variables operativas: cupo como advertencia o bloqueo estricto, acudiente/grupo obligatorio, matrícula directa, prefijos de código, umbrales de asistencia/SIMPADE y longitud de justificación ABAC-03) |
 | `GET` / `PATCH` | `/api/admin/access-config` | Habilita/deshabilita registro público, roles permitidos, modo de aprobación y políticas OTP |
@@ -111,17 +112,20 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | Método | Ruta | Descripción |
 | --- | --- | --- |
 | `GET` | `/api/public/offer` | Oferta académica pública no sensible (Años abiertos, Sedes, Jornadas y Grados ordenados ascendentemente por código SIMAT numérico, y combinaciones con grupos activos; cero cupos ni datos personales) |
-| `GET` | `/api/academic/summary`, `/api/academic/campuses`, `/api/academic/offer-stats` | Resumen académico, sedes ABAC-04 e indicadores consolidados de matriculados/inscritos/cupos por grado y por grupo ordenados por código SIMAT numérico |
-| `CRUD` | `/api/academic/years` (`POST /:id/set-current`), `shifts`, `grades` | Años lectivos con vigencia atómica, jornadas y grados/CLEI compatibles SIMAT (ordenados de menor a mayor por código SIMAT numérico) |
-| `CRUD` | `/api/academic/groups` (`POST /:id/recalculate-capacity`) | Grupos académicos (`name` opcional/nullable; ordenados por grado SIMAT → jornada SIMAT → código) con control de cupo bajo `SELECT ... FOR UPDATE`; expone `canDelete` y `deleteBlockReason`; eliminación individual permitida solo con 0 estudiantes, 0 asistencias y 0 cargas docentes activas (`409` en caso contrario) |
+| `GET` | `/api/academic/summary`, `/api/academic/campuses`, `/api/academic/offer-stats` (`?onlyActive=true`) | Resumen académico, sedes activas ABAC-04 e indicadores consolidados de matriculados/inscritos/cupos por grado y por grupo ordenados por código SIMAT numérico |
+| `CRUD` | `/api/academic/years` (`?scope=ALL\|ACTIVE\|INSCRIPTION\|ENROLLMENT\|DIRECTORY\|OPERATION`, `POST /:id/set-inscription`, `POST /:id/set-current`, `POST /:id/finalize`), `shifts` (`?onlyActive=true`), `grades` (`?onlyActive=true`), `group-catalog` (`?onlyActive=true`) | Años lectivos con ciclo de vida de 3 estados (`INSCRIPCION` → `VIGENTE` → `FINALIZADO`): `INSCRIPCION` solo se permite sobre el mayor año lectivo (`set-inscription` sobre el mayor estando `VIGENTE` restaura el año anterior a `VIGENTE`); `set-current` permite reactivar cualquier año anterior pasando automáticamente el mayor año vigente a `INSCRIPCION`; `finalize` aplica únicamente al año `VIGENTE` y promueve el año `INSCRIPCION` a `VIGENTE`; al crear admite `cloneGroupsFromYearId`, `copyHomeroomTeachers` y `clonePeriodsFromYearId` |
+| `CRUD` | `/api/academic/groups` (`?onlyActive=true`, `POST /:id/recalculate-capacity`) | Grupos ofertados por año (`name` opcional/nullable; ordenados por grado SIMAT → jornada SIMAT → código) con control de cupo bajo `SELECT ... FOR UPDATE`, estado efectivo (`catalogActive`, `isEffectivelyActive`), validación estricta de jerarquía activa (`Sede => Jornada => Grado => Catálogo => Grupo`), `canDelete` y eliminación segura |
+| `GET` | `/api/enrollments/statuses` | Catálogo oficial de los 8 estados de matrícula (`est_estados_matricula`: `INSCRITO`, `MATRICULADO`, `PROMOVIDO`, `REPROBADO`, `RETIRADO`, `GRADUADO`, `SANCIONADO`, `CANCELADO`) con texto de certificado y bandera `estado` (`Y`/`N`) |
 | `POST` / `PATCH` | `/api/academic/groups/bulk-generate`, `clone-year`, `bulk-update`, `bulk-delete` | Generación matricial masiva (`Año × Sedes × Jornadas × Grados × Códigos`, creando grupos con `name: null`), clonación desde otro año, edición en lote de cupos (`FOR UPDATE`) y directores, y borrado masivo seguro hasta 500 grupos (`{ deletedCount, blockedCount, deletedIds, skipped }`) |
-| `GET` / `POST` / `DELETE` | `/api/admissions/inscriptions` (`/:id`) | Módulo `admissions` (`ABAC-08` `@RequireModule('admissions')`): inscripciones internas en 3 pasos (estado `INSCRITO`, sin descontar cupo final) y anulación |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/admissions/inscriptions` (`?status=INSCRITO\|ALL\|<estado>`, `PATCH /:id/group`, `DELETE /:id`) | Módulo `admissions` (`ABAC-08` `@RequireModule('admissions')`): listado por estado de matrícula (predeterminado `INSCRITO`, admite `ALL` o cualquier estado oficial), inscripciones internas (con clasificación automática `NUEVO` / `ANTIGUO` y `originType`), corrección de grupo activo previo a formalizar y anulación |
 | `CRUD` | `/api/academic/areas`, `subjects`, `curriculum-plans` (`POST /clone`) | Áreas fundamentales, asignaturas y malla curricular clonable entre años |
 | `CRUD` | `/api/academic/teachers`, `teacher-candidates`, `teacher-assignments` | Planta docente (`aca_docentes`) y carga académica (`aca_carga_docente`) con alertas SSE |
 | `GET` | `/api/academic/my-load` | Carga académica y direcciones de grupo del docente autenticado (`ABAC-01`) |
 | `CRUD` | `/api/students` (`GET /lookup`, `POST/DELETE /:id/guardians`, `PATCH /:id/guardians/:guardianId/primary`), `/api/guardians` | Ficha integral SIMAT/Decreto 1421, búsqueda por documento, actualización inline de contacto/residencia y regla estricta de único acudiente principal (con auto-promoción al desvincular) |
-| `GET` / `POST` / `PATCH` | `/api/enrollments` (`POST /:id/formalize`) | Matrícula directa (sin requerir inscripción previa) o formalización `INSCRITO → MATRICULADO` con `SELECT ... FOR UPDATE`, filtro `missingGuardian=true` y alerta no bloqueante si falta acudiente principal |
-| `PATCH` | `/api/enrollments/:id/transfer` | Traslado atómico entre grupos del mismo año con doble `SELECT ... FOR UPDATE` ordenado (sin deadlocks) |
+| `GET` / `POST` / `PATCH` | `/api/enrollments` (`POST /:id/formalize`, `POST /bulk-formalize`, `POST /:id/quick-guardian`) | Matrícula directa/express, formalización 1-clic (`INS-` → `MAT-`), asignación rápida de acudiente inline (`quick-guardian`) y matrícula masiva (`bulk-formalize` hasta 200 registros con `SELECT ... FOR UPDATE` ordenado; bloquea cambios de grado con `400`). `PATCH /:id` bloquea ediciones sobre años `FINALIZADO` y bloquea revertir `MATRICULADO → INSCRITO` si ya existen notas o asistencias |
+| `GET` / `POST` | `/api/enrollments/year-end-candidates`, `/api/enrollments/year-end-promotion` | Cierre y promoción académica masiva del año vigente (`MATRICULADO` → `PROMOVIDO` / `REPROBADO` / `GRADUADO`) con sugerencia automática desde definitivas 5D y ajuste atómico de cupos bajo `FOR UPDATE` |
+| `GET` / `POST` | `/api/enrollments/continuity-candidates`, `/api/enrollments/continuity-batch` | Continuidad/promoción del año lectivo anterior: consulta `PROMOVIDO` (grado siguiente SIMAT), `REPROBADO` (repitente) y opcionalmente `MATRICULADO` (`?includeEnrolled=true` / `allowEnrolledPrePromotion=true` para pre-promoción) y registra el lote seleccionado exclusivamente como `INSCRITO` (`ANTIGUO`) con `previousEnrollmentId` sin descontar cupo |
+| `PATCH` | `/api/enrollments/:id/transfer` | Traslado atómico entre grupos del mismo año con doble `SELECT ... FOR UPDATE` ordenado; bloquea cambio de grado por defecto salvo `allowGradeChange=true` con motivo obligatorio (`>= 5` caracteres) |
 | `PATCH` | `/api/enrollments/:id/withdraw` | Retiro oficial (`RETIRADO`) tipificado con `est_causas_retiro_simpade` y liberación atómica de cupo |
 | `PUT` / `POST` | `/api/enrollments/:id/simpade`, `/api/enrollments/:id/simpade/sensitive` | Perfil SIMPADE con cálculo automático de riesgo y cifrado/descifrado AES-256-GCM auditado (`aud_datos_sensibles`) |
 | `GET` / `POST` / `PATCH` | `/api/enrollments/withdrawal-causes` | Catálogo oficial de causas de retiro SIMPADE (`est_causas_retiro_simpade`) |
@@ -149,12 +153,27 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 
 ---
 
-## 8. Contratos Previstos para Fases 6–7 (Plantillas PDF + QR, Convivencia/PIAR y SIMAT/SIMPADE)
+## 8. Paquetes de Plantillas Documentales HTML/CSS → PDF + QR (`/api/templates`, `/api/documents`, `/api/public/verify-document`)
+
+> Implementado en Fase 6. Valida habilitación de paquetes por SuperAdmin (`db_cincod.ten_plantillas_habilitadas` → `cfg_plantillas`), hereda escudo, variables CSS `--brand-*` y firmas digitales (`rectorSignature`, `secretarySignature`), guarda checksum SHA-256 en `doc_archivos`, registra cada emisión en `doc_emitidos` con `verificationCode` QR y aplica `ABAC-01` (docentes limitados a planillas/listas de su carga) y `ABAC-04` (alcance por sede).
 
 | Método | Ruta | Descripción |
 | --- | --- | --- |
-| `GET` / `PUT` | `/api/templates/selection` | Selecciona paquete de plantillas PDF habilitado para el colegio (`ten_plantillas_habilitadas` → `cfg_plantillas`) |
-| `POST` | `/api/documents/generate` | Genera PDF (Boletín 5D, Certificado con QR, Planilla) heredando CSS y firmas del colegio (`doc_archivos`, `doc_emitidos`) |
+| `GET` / `PUT` | `/api/templates/selection` | Lista paquetes maestros (`tpl_paquetes`) con habilitación (`ten_plantillas_habilitadas`), estado de escudo/firmas y actualiza paquete seleccionado + preferencias (`cfg_plantillas`, `403 TEMPLATE_PACKAGE_NOT_ALLOWED` si el paquete no está habilitado) |
+| `GET` | `/api/documents/workspace` | Contexto de trabajo documental (años, periodos, grupos ordenados SIMAT, asignaturas, paquete activo y capacidades por rol) |
+| `GET` | `/api/documents/students` | Lista matrículas filtrables por año, grupo o texto para emisión de boletines individuales, certificados y fichas |
+| `POST` | `/api/documents/generate` | Genera PDF real vía HTML/CSS → Chromium (`FICHA_MATRICULA`, `BOLETIN_PERIODO`, `BOLETIN_ANUAL`, `CERTIFICADO_ESTUDIO`, `CERTIFICADO_NOTAS`, `CERTIFICADO_MATRICULA`, `PLANILLA_NOTAS`, `PLANILLA_ASISTENCIA`, `LISTA_ESTUDIANTES`), almacena binario y SHA-256 en `doc_archivos` y registra en `doc_emitidos` con código QR (`CD-YYYY-...`) |
+| `GET` | `/api/documents/issued` | Consulta historial de documentos emitidos (`doc_emitidos`) filtrable por tipo, año, estado y estudiante (`ABAC-01` / `ABAC-04`) |
+| `GET` | `/api/documents/:id/download` | Sirve el binario `application/pdf` (`attachment` o `?inline=1`) verificando integridad SHA-256 y cabeceras `X-Document-Verification-Code` / `X-Document-Sha256` |
+| `PATCH` | `/api/documents/:id/revoke` | Anula/revoca un documento oficial emitido con motivo obligatorio auditado en `aud_eventos` (el QR público pasa a reportar `REVOKED`) |
+| `GET` | `/api/public/verify-document/:code` | Endpoint público (sin autenticación) que valida autenticidad, vigencia (`VALID` / `REVOKED` / `NOT_FOUND`) e integridad SHA-256 de un documento por código QR con enmascaramiento de documento Ley 1581 |
+
+---
+
+## 9. Contratos Previstos para Fase 7 (Convivencia/PIAR y SIMAT/SIMPADE)
+
+| Método | Ruta | Descripción |
+| --- | --- | --- |
 | `CRUD` | `/api/observer/entries` | Anotaciones de convivencia Ley 1620 (cifrado AES-256-GCM en `is_confidential = true`) |
 | `CRUD` | `/api/piar-counseling/records` | Fichas PIAR/orientación 100% cifradas AES-256-GCM (`ABAC-06` + `aud_datos_sensibles`) |
 | `POST` / `GET` | `/api/simat-simpade/jobs` | Importación con pre-validación SIMAT, exportación CSV/XLSX SIMAT y alertas de deserción SIMPADE |

@@ -138,7 +138,7 @@ export class SchoolDashboardService {
         ? { campusId: { in: allowedCampuses } }
         : {};
 
-    const [groups, enrollments, curriculumPlans] = selectedYear
+    const [groups, enrollments, curriculumPlans, inactiveCatalogRows] = selectedYear
       ? await Promise.all([
           prisma.academicGroup.findMany({
             where: {
@@ -147,8 +147,8 @@ export class SchoolDashboardService {
               ...effectiveCampusWhere,
             },
             include: {
-              campus: { select: { id: true, code: true, name: true } },
-              shift: { select: { id: true, code: true, name: true, simatCode: true } },
+              campus: { select: { id: true, code: true, name: true, isActive: true } },
+              shift: { select: { id: true, code: true, name: true, simatCode: true, isActive: true } },
               gradeLevel: {
                 select: {
                   id: true,
@@ -157,6 +157,7 @@ export class SchoolDashboardService {
                   simatGradeCode: true,
                   educationLevel: true,
                   sortOrder: true,
+                  isActive: true,
                 },
               },
             },
@@ -203,10 +204,26 @@ export class SchoolDashboardService {
             where: { academicYearId: selectedYear.id },
             select: { gradeLevelId: true, subjectId: true },
           }),
+          prisma.groupCatalog.findMany({
+            where: { isActive: false },
+            select: { code: true },
+          }),
         ])
-      : [[], [], []];
+      : [[], [], [], []];
 
-    const activeGroups = groups.filter((g) => g.isActive).sort(compareSimatGroups);
+    const inactiveCatalogSet = new Set(
+      inactiveCatalogRows.map((c) => c.code.trim().toUpperCase()),
+    );
+    const activeGroups = groups
+      .filter(
+        (g) =>
+          g.isActive &&
+          g.campus.isActive &&
+          g.shift.isActive &&
+          g.gradeLevel.isActive &&
+          !inactiveCatalogSet.has(g.code.trim().toUpperCase()),
+      )
+      .sort(compareSimatGroups);
 
     // 1. KPIs de Matrícula, Cupo y Retiros (solo MATRICULADO ocupa cupo en aca_grupos)
     const enrolledActive = enrollments.filter((e) => e.status === 'MATRICULADO').length;
@@ -443,10 +460,10 @@ export class SchoolDashboardService {
         riskScore: Number(e.simpadeProfile!.riskScore),
       }));
 
-    // 8. Consolidado Ejecutivo por Sede (DataTable)
+    // 8. Consolidado Ejecutivo por Sede (DataTable — solo sedes activas)
     const campusesInTable = filters.campusId
-      ? campuses.filter((c) => c.id === filters.campusId)
-      : campuses;
+      ? activeCampuses.filter((c) => c.id === filters.campusId)
+      : activeCampuses;
 
     const campusesWithGroupsSet = new Set(activeGroups.map((g) => g.campusId));
 

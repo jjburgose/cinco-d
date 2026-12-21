@@ -10,7 +10,9 @@ import {
   Clock,
   FileCheck2,
   History,
+  Loader2,
   Pencil,
+  Printer,
   RefreshCw,
   Save,
   ShieldAlert,
@@ -23,6 +25,7 @@ import { DataTable } from '@/components/ui/data-table';
 import { FormField, fieldInputClass } from '@/components/ui/form-field';
 import { FormTabs } from '@/components/ui/form-tabs';
 import { useToast } from '@/components/ui/toast-provider';
+import { deriveAcademicCascade } from '@/lib/academic-cascade';
 import { apiFetch } from '@/lib/api';
 import type {
   AttendanceRecordHistoryItem,
@@ -32,6 +35,11 @@ import type {
   AttendanceWorkspaceResponse,
 } from './types';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import {
+  PdfPreviewModal,
+  type PdfPreviewTarget,
+} from '@/components/documents/pdf-preview-modal';
+import type { GeneratedDocumentResult } from '@/components/documents/types';
 
 interface AttendanceManagerProps {
   token: string;
@@ -82,11 +90,16 @@ export function AttendanceManager({
   const [loadingWorkspace, setLoadingWorkspace] = useState(true);
   const [loadingSheet, setLoadingSheet] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [generatingPdf, setGeneratingPdf] = useState(false);
+  const [pdfPreviewTarget, setPdfPreviewTarget] = useState<PdfPreviewTarget | null>(null);
 
   const [workspace, setWorkspace] = useState<AttendanceWorkspaceResponse | null>(null);
   const [activeTab, setActiveTab] = useState<'TAKE' | 'HISTORY' | 'SUMMARY'>('TAKE');
 
   const [selectedYearId, setSelectedYearId] = useState('');
+  const [selectedCampusId, setSelectedCampusId] = useState('');
+  const [selectedShiftId, setSelectedShiftId] = useState('');
+  const [selectedGradeId, setSelectedGradeId] = useState('');
   const [selectedGroupId, setSelectedGroupId] = useState(initialGroupId ?? '');
   const [selectedPeriodId, setSelectedPeriodId] = useState('');
   const [selectedSubjectId, setSelectedSubjectId] = useState(initialSubjectId ?? '');
@@ -118,6 +131,13 @@ export function AttendanceManager({
       setSelectedYearId(nextYearId);
 
       const yearGroups = ws.groups.filter((g) => !nextYearId || g.academicYearId === nextYearId);
+      const initMatch = initialGroupId ? ws.groups.find((g) => g.id === initialGroupId) : null;
+      if (initMatch) {
+        setSelectedYearId(initMatch.academicYearId);
+        setSelectedCampusId(initMatch.campus.id);
+        setSelectedShiftId(initMatch.shift.id);
+        setSelectedGradeId(initMatch.gradeLevel.id);
+      }
       const nextGroupId = initialGroupId || selectedGroupId || yearGroups[0]?.id || ws.groups[0]?.id || '';
       setSelectedGroupId(nextGroupId);
 
@@ -156,10 +176,22 @@ export function AttendanceManager({
     if (initialSubjectId !== undefined) setSelectedSubjectId(initialSubjectId);
   }, [initialGroupId, initialSubjectId]);
 
-  const filteredGroups = useMemo(
-    () => (workspace?.groups ?? []).filter((g) => !selectedYearId || g.academicYearId === selectedYearId),
-    [workspace, selectedYearId],
+  const cascade = useMemo(
+    () =>
+      deriveAcademicCascade(
+        workspace?.groups ?? [],
+        {
+          academicYearId: selectedYearId,
+          campusId: selectedCampusId,
+          shiftId: selectedShiftId,
+          gradeLevelId: selectedGradeId,
+        },
+        { onlyActive: true },
+      ),
+    [workspace, selectedYearId, selectedCampusId, selectedShiftId, selectedGradeId],
   );
+
+  const filteredGroups = cascade.groups;
 
   const filteredPeriods = useMemo(
     () => (workspace?.periods ?? []).filter((p) => !selectedYearId || p.academicYearId === selectedYearId),
@@ -188,7 +220,9 @@ export function AttendanceManager({
 
   useEffect(() => {
     if (!workspace) return;
-    if (filteredGroups.length > 0 && !filteredGroups.some((g) => g.id === selectedGroupId)) {
+    if (filteredGroups.length === 0) {
+      if (selectedGroupId) setSelectedGroupId('');
+    } else if (!filteredGroups.some((g) => g.id === selectedGroupId)) {
       setSelectedGroupId(filteredGroups[0].id);
     }
     if (filteredPeriods.length > 0 && !filteredPeriods.some((p) => p.id === selectedPeriodId)) {
@@ -379,88 +413,198 @@ export function AttendanceManager({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (activeTab === 'TAKE') void loadSheet();
-            else if (activeTab === 'HISTORY') void loadHistory();
-            else void loadSummary();
-          }}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loadingSheet ? 'animate-spin' : ''}`} />
-          Actualizar
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={generatingPdf || !selectedGroupId || !selectedPeriodId}
+            onClick={async () => {
+              setGeneratingPdf(true);
+              try {
+                const res = await apiFetch<GeneratedDocumentResult>('/api/documents/generate', {
+                  method: 'POST',
+                  token,
+                  body: {
+                    documentKind: 'PLANILLA_ASISTENCIA',
+                    academicGroupId: selectedGroupId,
+                    academicPeriodId: selectedPeriodId,
+                    ...(selectedSubjectId ? { subjectId: selectedSubjectId } : {}),
+                    includeBlankRows: 3,
+                  },
+                });
+                toast.success('Planilla de Asistencia PDF generada', `QR: ${res.verificationCode}`);
+                setPdfPreviewTarget({
+                  id: res.id,
+                  title: res.documentKindLabel,
+                  filename: res.filename,
+                  verificationCode: res.verificationCode,
+                  sha256Checksum: res.sha256Checksum,
+                  downloadUrl: res.downloadUrl,
+                  previewUrl: res.previewUrl,
+                  sizeBytes: res.sizeBytes,
+                });
+              } catch (err) {
+                toast.error(
+                  'No se pudo generar la Planilla PDF',
+                  err instanceof Error ? err.message : '',
+                );
+              } finally {
+                setGeneratingPdf(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50"
+          >
+            {generatingPdf ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Printer className="h-3.5 w-3.5" />
+            )}
+            {generatingPdf ? 'Generando PDF...' : 'Planilla PDF'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (activeTab === 'TAKE') void loadSheet();
+              else if (activeTab === 'HISTORY') void loadHistory();
+              else void loadSummary();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingSheet ? 'animate-spin' : ''}`} />
+            Actualizar
+          </button>
+        </div>
       </div>
 
-      {/* Filtros de contexto */}
-      <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-5">
-        <FormField label="Año Lectivo">
-          <SearchableSelect
-            value={selectedYearId}
-            onChange={(e) => setSelectedYearId(e.target.value)}
-            className={fieldInputClass(false)}
-          >
-            {(workspace?.years ?? []).map((y) => (
-              <option key={y.id} value={y.id}>
-                {y.name} ({y.yearCode})
-              </option>
-            ))}
-          </SearchableSelect>
-        </FormField>
+      {/* Filtros dependientes en cascada: Año → Sede → Jornada → Grado → Grupo + Periodo + Alcance + Fecha */}
+      <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <FormField label="Año Lectivo">
+            <SearchableSelect
+              value={selectedYearId}
+              onChange={(e) => {
+                setSelectedYearId(e.target.value);
+                setSelectedCampusId('');
+                setSelectedShiftId('');
+                setSelectedGradeId('');
+              }}
+              className={fieldInputClass(false)}
+            >
+              {(workspace?.years ?? []).map((y) => (
+                <option key={y.id} value={y.id}>
+                  {y.name} ({y.yearCode})
+                </option>
+              ))}
+            </SearchableSelect>
+          </FormField>
 
-        <FormField label="Grupo">
-          <SearchableSelect
-            value={selectedGroupId}
-            onChange={(e) => setSelectedGroupId(e.target.value)}
-            className={fieldInputClass(false)}
-          >
-            {filteredGroups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {formatAcademicGroupLabel(g)} · {g.campus.name}
-              </option>
-            ))}
-          </SearchableSelect>
-        </FormField>
+          <FormField label="Sede Educativa">
+            <SearchableSelect
+              value={selectedCampusId}
+              onChange={(e) => {
+                setSelectedCampusId(e.target.value);
+                setSelectedShiftId('');
+                setSelectedGradeId('');
+              }}
+              className={fieldInputClass(false)}
+            >
+              <option value="">Todas las sedes ({cascade.campuses.length})</option>
+              {cascade.campuses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.code})
+                </option>
+              ))}
+            </SearchableSelect>
+          </FormField>
 
-        <FormField label="Periodo">
-          <SearchableSelect
-            value={selectedPeriodId}
-            onChange={(e) => setSelectedPeriodId(e.target.value)}
-            className={fieldInputClass(false)}
-          >
-            {filteredPeriods.length === 0 && <option value="">— Sin periodos —</option>}
-            {filteredPeriods.map((p) => (
-              <option key={p.id} value={p.id}>
-                #{p.periodNumber} · {p.name}
-              </option>
-            ))}
-          </SearchableSelect>
-        </FormField>
+          <FormField label="Jornada">
+            <SearchableSelect
+              value={selectedShiftId}
+              onChange={(e) => {
+                setSelectedShiftId(e.target.value);
+                setSelectedGradeId('');
+              }}
+              className={fieldInputClass(false)}
+            >
+              <option value="">Todas las jornadas ({cascade.shifts.length})</option>
+              {cascade.shifts.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </SearchableSelect>
+          </FormField>
 
-        <FormField label="Alcance (Diaria / Clase)">
-          <SearchableSelect
-            value={selectedSubjectId}
-            onChange={(e) => setSelectedSubjectId(e.target.value)}
-            className={fieldInputClass(false)}
-          >
-            {canSelectDaily && <option value="">Asistencia Diaria General</option>}
-            {groupSubjects.map((s) => (
-              <option key={s.id} value={s.id}>
-                Clase: {s.name}
-              </option>
-            ))}
-          </SearchableSelect>
-        </FormField>
+          <FormField label="Grado / CLEI">
+            <SearchableSelect
+              value={selectedGradeId}
+              onChange={(e) => setSelectedGradeId(e.target.value)}
+              className={fieldInputClass(false)}
+            >
+              <option value="">Todos los grados ({cascade.grades.length})</option>
+              {cascade.grades.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </SearchableSelect>
+          </FormField>
+        </div>
 
-        <FormField label="Fecha">
-          <input
-            type="date"
-            value={attendanceDate}
-            onChange={(e) => setAttendanceDate(e.target.value)}
-            className={fieldInputClass(false)}
-          />
-        </FormField>
+        <div className="grid gap-3 border-t border-slate-200/80 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+          <FormField label="Grupo Académico">
+            <SearchableSelect
+              value={selectedGroupId}
+              onChange={(e) => setSelectedGroupId(e.target.value)}
+              className={fieldInputClass(false)}
+            >
+              {filteredGroups.length === 0 && <option value="">— Sin grupos —</option>}
+              {filteredGroups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {formatAcademicGroupLabel(g)} · {g.campus.name}
+                </option>
+              ))}
+            </SearchableSelect>
+          </FormField>
+
+          <FormField label="Periodo">
+            <SearchableSelect
+              value={selectedPeriodId}
+              onChange={(e) => setSelectedPeriodId(e.target.value)}
+              className={fieldInputClass(false)}
+            >
+              {filteredPeriods.length === 0 && <option value="">— Sin periodos —</option>}
+              {filteredPeriods.map((p) => (
+                <option key={p.id} value={p.id}>
+                  #{p.periodNumber} · {p.name}
+                </option>
+              ))}
+            </SearchableSelect>
+          </FormField>
+
+          <FormField label="Alcance (Diaria / Clase)">
+            <SearchableSelect
+              value={selectedSubjectId}
+              onChange={(e) => setSelectedSubjectId(e.target.value)}
+              className={fieldInputClass(false)}
+            >
+              {canSelectDaily && <option value="">Asistencia Diaria General</option>}
+              {groupSubjects.map((s) => (
+                <option key={s.id} value={s.id}>
+                  Clase: {s.name}
+                </option>
+              ))}
+            </SearchableSelect>
+          </FormField>
+
+          <FormField label="Fecha">
+            <input
+              type="date"
+              value={attendanceDate}
+              onChange={(e) => setAttendanceDate(e.target.value)}
+              className={fieldInputClass(false)}
+            />
+          </FormField>
+        </div>
       </div>
 
       <FormTabs
@@ -945,6 +1089,12 @@ export function AttendanceManager({
           />
         </div>
       )}
+
+      <PdfPreviewModal
+        target={pdfPreviewTarget}
+        token={token}
+        onClose={() => setPdfPreviewTarget(null)}
+      />
     </div>
   );
 }

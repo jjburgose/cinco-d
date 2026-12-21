@@ -1,15 +1,19 @@
 import { z } from 'zod';
 import {
   ACADEMIC_PERIOD_STATUSES,
+  ACADEMIC_YEAR_STATUSES,
   ATTENDANCE_STATUSES,
   BIOLOGICAL_SEX_VALUES,
+  DOCUMENT_KINDS,
   DOCUMENT_TYPES,
   EDUCATION_LEVELS,
+  ENROLLMENT_ORIGIN_TYPES,
   ENROLLMENT_STATUSES,
   GRADING_MODEL_TYPES,
   GUARDIAN_RELATIONSHIPS,
   MEDIA_CHARACTERS,
   NORMATIVE_PRESETS,
+  PDF_PAGE_FORMATS,
   ROUNDING_MODES,
   SELF_REGISTER_ALLOWED_ROLES,
   SIMAT_EDUCATION_MODES,
@@ -348,17 +352,21 @@ const academicYearBaseSchema = z.object({
   name: z.string().trim().min(3, 'El nombre debe tener al menos 3 caracteres').max(80),
   startsAt: dateStringSchema,
   endsAt: dateStringSchema,
-  isCurrent: z.boolean().optional().default(false),
-  isClosed: z.boolean().optional().default(false),
+  status: z.enum(ACADEMIC_YEAR_STATUSES).optional(),
+  isCurrent: z.boolean().optional(),
+  isClosed: z.boolean().optional(),
 });
 
-export const academicYearCreateSchema = academicYearBaseSchema.refine(
-  (data) => Date.parse(data.endsAt) > Date.parse(data.startsAt),
-  {
+export const academicYearCreateSchema = academicYearBaseSchema
+  .extend({
+    cloneGroupsFromYearId: z.string().uuid('Año origen para clonar grupos inválido').nullable().optional(),
+    copyHomeroomTeachers: z.boolean().optional().default(false),
+    clonePeriodsFromYearId: z.string().uuid('Año origen para clonar periodos inválido').nullable().optional(),
+  })
+  .refine((data) => Date.parse(data.endsAt) > Date.parse(data.startsAt), {
     message: 'La fecha de finalización debe ser posterior a la fecha de inicio',
     path: ['endsAt'],
-  },
-);
+  });
 export type AcademicYearCreateInput = z.infer<typeof academicYearCreateSchema>;
 
 export const academicYearUpdateSchema = academicYearBaseSchema.partial().refine(
@@ -406,6 +414,30 @@ export type GradeLevelCreateInput = z.infer<typeof gradeLevelCreateSchema>;
 
 export const gradeLevelUpdateSchema = gradeLevelCreateSchema.partial();
 export type GradeLevelUpdateInput = z.infer<typeof gradeLevelUpdateSchema>;
+
+// 3.5 Catálogo Maestro de Grupos (aca_catalogo_grupos — Códigos SIMAT 01, 02, 03...)
+export const simatGroupCodeSchema = z
+  .string()
+  .trim()
+  .transform((val) => (/^\d$/.test(val) ? val.padStart(2, '0') : val.toUpperCase()))
+  .refine((val) => /^\d{2,4}$/.test(val), {
+    message: 'El código SIMAT del grupo debe ser numérico de 2 a 4 dígitos (ej. 01, 02, 03).',
+  });
+
+export const groupCatalogCreateSchema = z.object({
+  code: simatGroupCodeSchema,
+  name: z
+    .union([z.string().trim().max(80, 'El nombre del grupo no debe superar 80 caracteres'), z.null()])
+    .optional(),
+  sortOrder: z.coerce.number().int().min(0).max(999).default(0),
+  isActive: z.boolean().optional().default(true),
+});
+export type GroupCatalogCreateInput = z.infer<typeof groupCatalogCreateSchema>;
+
+export const groupCatalogUpdateSchema = groupCatalogCreateSchema.partial().extend({
+  syncGroupNames: z.boolean().optional(),
+});
+export type GroupCatalogUpdateInput = z.infer<typeof groupCatalogUpdateSchema>;
 
 // 4. Grupos Académicos (aca_grupos)
 export const academicGroupCreateSchema = z.object({
@@ -748,6 +780,67 @@ export const enrollmentFormalizeSchema = z.object({
 });
 export type EnrollmentFormalizeInput = z.infer<typeof enrollmentFormalizeSchema>;
 
+export const inscriptionUpdateGroupSchema = z.object({
+  academicGroupId: z.string().uuid('Debe seleccionar un grupo académico válido'),
+  allowGradeChange: z.boolean().optional().default(false),
+});
+export type InscriptionUpdateGroupInput = z.infer<typeof inscriptionUpdateGroupSchema>;
+
+export const enrollmentQuickGuardianSchema = z.object({
+  guardian: studentGuardianInlineUpsertSchema,
+});
+export type EnrollmentQuickGuardianInput = z.infer<typeof enrollmentQuickGuardianSchema>;
+
+export const yearEndPromotionBatchSchema = z.object({
+  academicYearId: z.string().uuid('Debe seleccionar un año lectivo válido'),
+  items: z
+    .array(
+      z.object({
+        enrollmentId: z.string().uuid('ID de matrícula inválido'),
+        targetStatus: z.enum(['PROMOVIDO', 'REPROBADO', 'GRADUADO']),
+      }),
+    )
+    .min(1, 'Debe seleccionar al menos un estudiante')
+    .max(500, 'Máximo 500 estudiantes por lote de cierre/promoción'),
+});
+export type YearEndPromotionBatchInput = z.infer<typeof yearEndPromotionBatchSchema>;
+
+export const enrollmentBulkFormalizeSchema = z.object({
+  enrollmentIds: z
+    .array(z.string().uuid('ID de inscripción inválido'))
+    .min(1, 'Debe seleccionar al menos un estudiante inscrito')
+    .max(200, 'Máximo 200 estudiantes por lote de formalización'),
+  targetAcademicGroupId: z
+    .string()
+    .uuid('Debe seleccionar un grupo destino válido')
+    .nullable()
+    .optional(),
+});
+export type EnrollmentBulkFormalizeInput = z.infer<typeof enrollmentBulkFormalizeSchema>;
+
+export const enrollmentContinuityBatchSchema = z
+  .object({
+    sourceAcademicYearId: z.string().uuid('Debe seleccionar el año lectivo origen'),
+    targetAcademicYearId: z.string().uuid('Debe seleccionar el año lectivo destino'),
+    allowEnrolledPrePromotion: z.boolean().optional().default(false),
+    items: z
+      .array(
+        z.object({
+          sourceEnrollmentId: z.string().uuid('ID de matrícula origen inválido'),
+          targetAcademicGroupId: z.string().uuid('Debe seleccionar un grupo destino válido'),
+        }),
+      )
+      .min(1, 'Debe seleccionar al menos un estudiante para registrar como inscrito')
+      .max(300, 'Máximo 300 estudiantes por lote de continuidad'),
+  })
+  .refine((d) => d.sourceAcademicYearId !== d.targetAcademicYearId, {
+    message: 'El año lectivo destino debe ser diferente al año lectivo origen',
+    path: ['targetAcademicYearId'],
+  });
+export type EnrollmentContinuityBatchInput = z.infer<typeof enrollmentContinuityBatchSchema>;
+
+export const enrollmentOriginTypeSchema = z.enum(ENROLLMENT_ORIGIN_TYPES);
+
 // 12. Matrículas (est_matriculas — con control de cupos FOR UPDATE; directa o desde inscrito)
 export const enrollmentCreateSchema = z
   .object({
@@ -783,10 +876,16 @@ export const enrollmentUpdateSchema = z.object({
 });
 export type EnrollmentUpdateInput = z.infer<typeof enrollmentUpdateSchema>;
 
-export const enrollmentTransferSchema = z.object({
-  targetAcademicGroupId: z.string().uuid('Debe seleccionar el grupo destino'),
-  reason: z.string().trim().max(500).optional(),
-});
+export const enrollmentTransferSchema = z
+  .object({
+    targetAcademicGroupId: z.string().uuid('Debe seleccionar el grupo destino'),
+    reason: z.string().trim().max(500).optional(),
+    allowGradeChange: z.boolean().optional().default(false),
+  })
+  .refine((d) => !d.allowGradeChange || (d.reason?.trim().length ?? 0) >= 5, {
+    message: 'Para cambiar de grado durante un traslado debes indicar un motivo (mínimo 5 caracteres)',
+    path: ['reason'],
+  });
 export type EnrollmentTransferInput = z.infer<typeof enrollmentTransferSchema>;
 
 export const enrollmentWithdrawSchema = z.object({
@@ -807,6 +906,13 @@ export type WithdrawalCauseCreateInput = z.infer<typeof withdrawalCauseCreateSch
 
 export const withdrawalCauseUpdateSchema = withdrawalCauseCreateSchema.partial();
 export type WithdrawalCauseUpdateInput = z.infer<typeof withdrawalCauseUpdateSchema>;
+
+export const enrollmentStatusCatalogUpdateSchema = z.object({
+  description: z.string().trim().min(2, 'Descripción obligatoria').max(80).optional(),
+  certificateLabel: z.string().trim().min(2, 'Texto de certificado obligatorio').max(80).optional(),
+  isActive: z.boolean().optional(),
+});
+export type EnrollmentStatusCatalogUpdateInput = z.infer<typeof enrollmentStatusCatalogUpdateSchema>;
 
 // =============================================================================
 // FASE 5: MOTOR PARAMETRIZABLE DE CALIFICACIONES "5D" Y ASISTENCIA
@@ -1333,6 +1439,24 @@ export function compareSimatGroups(
   });
 }
 
+export function compareGroupCatalogItems(
+  a: { sortOrder?: number | null; code?: string | null; name?: string | null },
+  b: { sortOrder?: number | null; code?: string | null; name?: string | null },
+): number {
+  const sortA = a.sortOrder ?? Number.POSITIVE_INFINITY;
+  const sortB = b.sortOrder ?? Number.POSITIVE_INFINITY;
+  if (sortA !== sortB) return sortA - sortB;
+  const codeCmp = (a.code ?? '').localeCompare(b.code ?? '', 'es', {
+    numeric: true,
+    sensitivity: 'base',
+  });
+  if (codeCmp !== 0) return codeCmp;
+  return (a.name ?? '').localeCompare(b.name ?? '', 'es', {
+    numeric: true,
+    sensitivity: 'base',
+  });
+}
+
 // =============================================================================
 // ETIQUETAS CANÓNICAS DE GRUPOS ACADÉMICOS (NOMBRE OPCIONAL)
 // =============================================================================
@@ -1388,6 +1512,170 @@ export function formatAcademicGroupLabel(
 
   return formatAcademicGroupShortLabel({ code, name });
 }
+
+// =============================================================================
+// FASE 6: PAQUETES DE PLANTILLAS DOCUMENTALES (HTML/CSS -> PDF + QR)
+// =============================================================================
+
+export const templateOverridesSchema = z.object({
+  pageFormat: z.enum(PDF_PAGE_FORMATS).default('LETTER'),
+  showLogo: z.boolean().default(true),
+  showRectorSignature: z.boolean().default(true),
+  showSecretarySignature: z.boolean().default(true),
+  showIndicators: z.boolean().default(true),
+  showAbsences: z.boolean().default(true),
+  showAreaSummary: z.boolean().default(true),
+  showStudentRanking: z.boolean().default(true),
+  showQrCode: z.boolean().default(true),
+  cityExpedition: z.string().trim().max(120).nullable().optional(),
+  headerNote: z.string().trim().max(250).nullable().optional(),
+  footerNote: z.string().trim().max(400).nullable().optional(),
+  certificatePurposeDefault: z.string().trim().max(250).nullable().optional(),
+});
+export type TemplateOverridesConfig = z.infer<typeof templateOverridesSchema>;
+
+export const DEFAULT_TEMPLATE_OVERRIDES: TemplateOverridesConfig = templateOverridesSchema.parse({});
+
+export function resolveTemplateOverrides(raw: unknown): TemplateOverridesConfig {
+  const obj =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const parsed = templateOverridesSchema.safeParse(obj);
+  return parsed.success ? parsed.data : { ...DEFAULT_TEMPLATE_OVERRIDES };
+}
+
+export const templateSelectionUpdateSchema = z.object({
+  masterPackageId: z.string().uuid('Debe seleccionar un paquete de plantillas válido'),
+  reportCardTemplateKey: z.string().trim().min(2).max(80).optional(),
+  certificateTemplateKey: z.string().trim().min(2).max(80).optional(),
+  rosterTemplateKey: z.string().trim().min(2).max(80).optional(),
+  overridesJson: templateOverridesSchema.partial().optional(),
+});
+export type TemplateSelectionUpdateInput = z.infer<typeof templateSelectionUpdateSchema>;
+
+export const generateDocumentSchema = z
+  .object({
+    documentKind: z.enum(DOCUMENT_KINDS, {
+      errorMap: () => ({ message: 'Tipo de documento PDF inválido' }),
+    }),
+    enrollmentId: z.string().uuid('Matrícula inválida').optional(),
+    studentId: z.string().uuid('Estudiante inválido').optional(),
+    academicYearId: z.string().uuid('Año lectivo inválido').optional(),
+    academicGroupId: z.string().uuid('Grupo académico inválido').optional(),
+    academicPeriodId: z.string().uuid('Periodo académico inválido').optional(),
+    subjectId: z.string().uuid('Asignatura inválida').optional(),
+    packageCode: z.string().trim().min(2).max(64).optional(),
+    purpose: z.string().trim().max(300, 'El propósito no debe superar 300 caracteres').nullable().optional(),
+    observations: z
+      .string()
+      .trim()
+      .max(1000, 'Las observaciones no deben superar 1000 caracteres')
+      .nullable()
+      .optional(),
+    includeBlankRows: z.coerce.number().int().min(0).max(20).optional().default(0),
+    showIndicators: z.boolean().optional(),
+    showSignatures: z.boolean().optional(),
+  })
+  .superRefine((d, ctx) => {
+    if (d.documentKind === 'FICHA_MATRICULA' && !d.enrollmentId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Debe seleccionar una matrícula para generar la Ficha de Matrícula.',
+        path: ['enrollmentId'],
+      });
+    }
+    if (d.documentKind === 'BOLETIN_PERIODO') {
+      if (!d.academicPeriodId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Debe seleccionar un periodo académico para el boletín.',
+          path: ['academicPeriodId'],
+        });
+      }
+      if (!d.enrollmentId && !d.academicGroupId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Debe seleccionar un estudiante (matrícula) o un grupo académico.',
+          path: ['academicGroupId'],
+        });
+      }
+    }
+    if (d.documentKind === 'BOLETIN_ANUAL' && !d.enrollmentId && !d.academicGroupId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Debe seleccionar un estudiante (matrícula) o un grupo académico.',
+        path: ['academicGroupId'],
+      });
+    }
+    if (
+      (d.documentKind === 'CERTIFICADO_ESTUDIO' ||
+        d.documentKind === 'CERTIFICADO_NOTAS' ||
+        d.documentKind === 'CERTIFICADO_MATRICULA') &&
+      !d.enrollmentId &&
+      !d.studentId
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Debe seleccionar un estudiante o matrícula para emitir el certificado.',
+        path: ['enrollmentId'],
+      });
+    }
+    if (d.documentKind === 'PLANILLA_NOTAS') {
+      if (!d.academicGroupId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Debe seleccionar un grupo académico para la planilla de notas.',
+          path: ['academicGroupId'],
+        });
+      }
+      if (!d.subjectId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Debe seleccionar una asignatura para la planilla de notas.',
+          path: ['subjectId'],
+        });
+      }
+      if (!d.academicPeriodId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Debe seleccionar un periodo académico para la planilla de notas.',
+          path: ['academicPeriodId'],
+        });
+      }
+    }
+    if (d.documentKind === 'PLANILLA_ASISTENCIA') {
+      if (!d.academicGroupId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Debe seleccionar un grupo académico para la planilla de asistencia.',
+          path: ['academicGroupId'],
+        });
+      }
+      if (!d.academicPeriodId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Debe seleccionar un periodo académico para la planilla de asistencia.',
+          path: ['academicPeriodId'],
+        });
+      }
+    }
+    if (d.documentKind === 'LISTA_ESTUDIANTES' && !d.academicGroupId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Debe seleccionar un grupo académico para la lista de estudiantes.',
+        path: ['academicGroupId'],
+      });
+    }
+  });
+export type GenerateDocumentInput = z.infer<typeof generateDocumentSchema>;
+
+export const revokeDocumentSchema = z.object({
+  reason: z
+    .string()
+    .trim()
+    .min(5, 'El motivo de anulación debe tener al menos 5 caracteres')
+    .max(500, 'El motivo no debe superar 500 caracteres'),
+});
+export type RevokeDocumentInput = z.infer<typeof revokeDocumentSchema>;
 
 
 

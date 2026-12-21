@@ -164,10 +164,9 @@ export default function PublicRegisterPage() {
     : allowedRoles[0] || 'ASPIRANT';
   const isGuardianRole = effectiveRole === 'GUARDIAN';
 
-  // Filtros en cascada sobre offerCombinations (solo estructura no sensible)
+  // Filtros dependientes en cascada sobre offerCombinations (Año => Sede => Jornada => Grado)
   const availableCampuses = useMemo(() => {
-    if (!offer) return [];
-    if (!form.desiredAcademicYearId || offer.offerCombinations.length === 0) return offer.campuses;
+    if (!offer || !form.desiredAcademicYearId) return [];
     const validIds = new Set(
       offer.offerCombinations
         .filter((c) => c.academicYearId === form.desiredAcademicYearId)
@@ -177,35 +176,32 @@ export default function PublicRegisterPage() {
   }, [offer, form.desiredAcademicYearId]);
 
   const availableShifts = useMemo(() => {
-    if (!offer) return [];
-    const base = !form.desiredCampusId
-      ? offer.shifts
-      : offer.shifts.filter((s) =>
-          offer.offerCombinations.some(
-            (c) =>
-              (!form.desiredAcademicYearId || c.academicYearId === form.desiredAcademicYearId) &&
-              c.campusId === form.desiredCampusId &&
-              c.shiftId === s.id,
-          ),
-        );
-    return [...base].sort(compareSimatShifts);
+    if (!offer || !form.desiredAcademicYearId) return [];
+    const validIds = new Set(
+      offer.offerCombinations
+        .filter(
+          (c) =>
+            c.academicYearId === form.desiredAcademicYearId &&
+            (!form.desiredCampusId || c.campusId === form.desiredCampusId),
+        )
+        .map((c) => c.shiftId),
+    );
+    return offer.shifts.filter((s) => validIds.has(s.id)).sort(compareSimatShifts);
   }, [offer, form.desiredAcademicYearId, form.desiredCampusId]);
 
   const availableGrades = useMemo(() => {
-    if (!offer) return [];
-    const base =
-      !form.desiredCampusId || !form.desiredShiftId
-        ? offer.grades
-        : offer.grades.filter((g) =>
-            offer.offerCombinations.some(
-              (c) =>
-                (!form.desiredAcademicYearId || c.academicYearId === form.desiredAcademicYearId) &&
-                c.campusId === form.desiredCampusId &&
-                c.shiftId === form.desiredShiftId &&
-                c.gradeLevelId === g.id,
-            ),
-          );
-    return [...base].sort(compareSimatGrades);
+    if (!offer || !form.desiredAcademicYearId) return [];
+    const validIds = new Set(
+      offer.offerCombinations
+        .filter(
+          (c) =>
+            c.academicYearId === form.desiredAcademicYearId &&
+            (!form.desiredCampusId || c.campusId === form.desiredCampusId) &&
+            (!form.desiredShiftId || c.shiftId === form.desiredShiftId),
+        )
+        .map((c) => c.gradeLevelId),
+    );
+    return offer.grades.filter((g) => validIds.has(g.id)).sort(compareSimatGrades);
   }, [offer, form.desiredAcademicYearId, form.desiredCampusId, form.desiredShiftId]);
 
   if (isLoading) {

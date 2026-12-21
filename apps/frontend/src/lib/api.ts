@@ -64,3 +64,47 @@ export async function apiFetch<T>(
 
   return json.data;
 }
+
+export async function apiDownloadBlob(
+  path: string,
+  options: { token?: string | null } = {},
+): Promise<{
+  blob: Blob;
+  filename: string;
+  verificationCode: string | null;
+  sha256: string | null;
+}> {
+  const headers: Record<string, string> = {};
+  if (options.token) {
+    headers.Authorization = `Bearer ${options.token}`;
+  }
+
+  const res = await fetch(path, {
+    method: 'GET',
+    headers,
+    credentials: 'include',
+    cache: 'no-store',
+  });
+
+  if (!res.ok) {
+    const json = (await res.json().catch(() => null)) as ApiErrorResponse | null;
+    const errObj = json && !json.success ? json.error : null;
+    throw new ApiClientError(
+      errObj?.code ?? 'HTTP_ERROR',
+      errObj?.message ?? `Error HTTP ${res.status}`,
+      res.status,
+      errObj?.details,
+    );
+  }
+
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  const filename = match?.[1] || 'documento.pdf';
+
+  return {
+    blob: await res.blob(),
+    filename,
+    verificationCode: res.headers.get('x-document-verification-code'),
+    sha256: res.headers.get('x-document-sha256'),
+  };
+}

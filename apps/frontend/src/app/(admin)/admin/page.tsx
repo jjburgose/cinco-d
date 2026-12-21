@@ -86,6 +86,10 @@ import { AttendanceManager } from '@/components/grading/attendance-manager';
 import { GradebookManager } from '@/components/grading/gradebook-manager';
 import { GradingPeriodsManager } from '@/components/grading/grading-periods-manager';
 import { GradingScaleManager } from '@/components/grading/grading-scale-manager';
+import {
+  DocumentsPdfManager,
+  type DocumentsTabKey,
+} from '@/components/documents/documents-pdf-manager';
 import { applyBrandCssVariables, useBrand } from '@/components/branding/brand-provider';
 import { HeroBannerAdminEditor } from '@/components/landing/hero-banner-admin-editor';
 import type { HeroCarouselConfig } from '@/components/landing/hero-carousel';
@@ -261,6 +265,7 @@ type AdminSection =
   | 'ACADEMIC_YEARS'
   | 'ACADEMIC_SHIFTS'
   | 'ACADEMIC_GRADES'
+  | 'ACADEMIC_GROUP_CATALOG'
   | 'ACADEMIC_GROUPS'
   | 'ENROLLMENT_INSCRIPTIONS'
   | 'ENROLLMENT_STUDENTS'
@@ -276,6 +281,7 @@ type AdminSection =
   | 'GRADING_PERIODS'
   | 'GRADING_GRADEBOOK'
   | 'ATTENDANCE_CONTROL'
+  | 'DOCUMENTS_PDF'
   | 'WEB_DESIGN'
   | 'LANDING_HERO'
   | 'LANDING_POSTS'
@@ -293,6 +299,7 @@ export default function SchoolAdminDashboardPage() {
   const { tenantToken, tenantUser, setTenantSession, clearTenantSession } = useAuthStore();
 
   const [section, setSection] = useState<AdminSection>('DASHBOARD');
+  const [documentsTab, setDocumentsTab] = useState<DocumentsTabKey>('REPORT_CARDS');
   const [institutionTab, setInstitutionTab] = useState<'GENERAL' | 'GOVERNANCE' | 'LOGO'>('GENERAL');
   const [webDesignTab, setWebDesignTab] = useState<'COLORS' | 'FOOTER'>('COLORS');
   const [footerConfig, setFooterConfig] = useState<Required<FooterConfigData>>(() =>
@@ -425,6 +432,7 @@ export default function SchoolAdminDashboardPage() {
         } else if (rawSec === 'ACADEMIC_STRUCTURE') {
           if (tab === 'SHIFTS') sec = 'ACADEMIC_SHIFTS';
           else if (tab === 'GRADES') sec = 'ACADEMIC_GRADES';
+          else if (tab === 'GROUP_CATALOG') sec = 'ACADEMIC_GROUP_CATALOG';
           else if (tab === 'GROUPS') sec = 'ACADEMIC_GROUPS';
           else sec = 'ACADEMIC_YEARS';
         } else if (rawSec === 'ACADEMIC_CURRICULUM' && tab) {
@@ -453,6 +461,7 @@ export default function SchoolAdminDashboardPage() {
             'ACADEMIC_YEARS',
             'ACADEMIC_SHIFTS',
             'ACADEMIC_GRADES',
+            'ACADEMIC_GROUP_CATALOG',
             'ACADEMIC_GROUPS',
             'ENROLLMENT_INSCRIPTIONS',
             'ENROLLMENT_STUDENTS',
@@ -468,6 +477,7 @@ export default function SchoolAdminDashboardPage() {
             'GRADING_PERIODS',
             'GRADING_GRADEBOOK',
             'ATTENDANCE_CONTROL',
+            'DOCUMENTS_PDF',
             'WEB_DESIGN',
             'LANDING_HERO',
             'LANDING_POSTS',
@@ -499,6 +509,11 @@ export default function SchoolAdminDashboardPage() {
             setHeroTab(tab as 'CAROUSEL' | 'SECTIONS');
           } else if (sec === 'ACCESS' && ['REGISTRATION', 'AUTH_METHODS'].includes(tab)) {
             setAccessTab(tab as 'REGISTRATION' | 'AUTH_METHODS');
+          } else if (
+            sec === 'DOCUMENTS_PDF' &&
+            ['REPORT_CARDS', 'CERTIFICATES', 'ROSTERS', 'HISTORY', 'TEMPLATES'].includes(tab)
+          ) {
+            setDocumentsTab(tab as DocumentsTabKey);
           }
         }
         if (tenantToken) {
@@ -1083,7 +1098,8 @@ export default function SchoolAdminDashboardPage() {
   const pendingRegistrationsCount = registrations.filter((r) => r.status === 'PENDING').length;
   const openPqrsCount = pqrsList.filter((p) => p.status === 'OPEN').length;
   const activeUsers = users.filter((u) => u.status === 'ACTIVE');
-  const mainCampus = campuses.find((c) => c.isMain) ?? campuses[0] ?? null;
+  const activeCampuses = campuses.filter((c) => c.isActive);
+  const mainCampus = activeCampuses.find((c) => c.isMain) ?? activeCampuses[0] ?? null;
   const admissionsEnabled = Boolean(
     modules.find((m) => m.moduleCode === 'admissions')?.isEnabled,
   );
@@ -1114,11 +1130,12 @@ export default function SchoolAdminDashboardPage() {
           id: 'CAMPUSES',
           label: 'Sedes Educativas',
           icon: MapPin,
-          badgeCount: campuses.length,
+          badgeCount: activeCampuses.length,
         },
         { id: 'ACADEMIC_YEARS', label: 'Años Lectivos', icon: Calendar },
         { id: 'ACADEMIC_SHIFTS', label: 'Jornadas', icon: Clock },
         { id: 'ACADEMIC_GRADES', label: 'Grados y CLEI', icon: BookOpen },
+        { id: 'ACADEMIC_GROUP_CATALOG', label: 'Grupos (Catálogo)', icon: LayoutList },
         { id: 'ACADEMIC_GROUPS', label: 'Grupos y Cupos', icon: Users },
       ],
     },
@@ -1152,7 +1169,7 @@ export default function SchoolAdminDashboardPage() {
         { id: 'GRADING_PERIODS', label: 'Periodos y Ventanas ABAC', icon: CalendarClock },
         { id: 'GRADING_GRADEBOOK', label: 'Planillas y Consolidado 5D', icon: Award },
         { id: 'ATTENDANCE_CONTROL', label: 'Control de Asistencia', icon: CalendarCheck },
-        { id: 'f6', label: 'Boletines PDF', icon: FileSpreadsheet, disabled: true, disabledLabel: 'Fase 6' },
+        { id: 'DOCUMENTS_PDF', label: 'Boletines, Certificados y PDF', icon: FileSpreadsheet },
       ],
     },
     {
@@ -1199,9 +1216,11 @@ export default function SchoolAdminDashboardPage() {
         ? 'SHIFTS'
         : section === 'ACADEMIC_GRADES'
           ? 'GRADES'
-          : section === 'ACADEMIC_GROUPS'
-            ? 'GROUPS'
-            : null;
+          : section === 'ACADEMIC_GROUP_CATALOG'
+            ? 'GROUP_CATALOG'
+            : section === 'ACADEMIC_GROUPS'
+              ? 'GROUPS'
+              : null;
 
   const activeCurriculumTab: CurriculumTabKey | null =
     section === 'ACADEMIC_AREAS'
@@ -3560,12 +3579,13 @@ export default function SchoolAdminDashboardPage() {
         <InscriptionsManager
           token={tenantToken}
           schoolName={schoolConfig?.officialName}
-          campuses={campuses}
+          campuses={activeCampuses}
           institutionalSettings={schoolConfig?.institutionalSettings}
           onFormalizeInscription={(ins) => {
             setPendingFormalizeEnrollment(ins);
             setSection('ENROLLMENT_MATRICULAS');
           }}
+          onGoToGroupsConfig={() => setSection('ACADEMIC_GROUPS')}
         />
       )}
 
@@ -3580,6 +3600,9 @@ export default function SchoolAdminDashboardPage() {
             activeEnrollmentTab === 'ENROLLMENTS' ? pendingFormalizeEnrollment : null
           }
           onClearFormalizeEnrollment={() => setPendingFormalizeEnrollment(null)}
+          onReturnToInscriptions={
+            admissionsEnabled ? () => setSection('ENROLLMENT_INSCRIPTIONS') : undefined
+          }
         />
       )}
 
@@ -3602,6 +3625,20 @@ export default function SchoolAdminDashboardPage() {
           token={tenantToken}
           schoolName={schoolConfig?.officialName}
           roleMode="ADMIN"
+        />
+      )}
+
+      {/* FASE 6: PAQUETES DE PLANTILLAS DOCUMENTALES (HTML/CSS -> PDF + QR) */}
+      {section === 'DOCUMENTS_PDF' && tenantToken && (
+        <DocumentsPdfManager
+          token={tenantToken}
+          schoolName={schoolConfig?.officialName}
+          roleMode="ADMIN"
+          initialTab={documentsTab}
+          onNavigateToInstitution={() => {
+            setSection('INSTITUTION');
+            setInstitutionTab('GOVERNANCE');
+          }}
         />
       )}
     </AccordionSidebarShell>

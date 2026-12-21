@@ -9,6 +9,9 @@ import { PrismaClient as TenantPrismaClient } from '../apps/backend/node_modules
 import { COLOMBIA_MEN_PRESET } from '../apps/backend/prisma/tenant/presets/colombia-men.preset';
 import { GENERIC_LATAM_PRESET } from '../apps/backend/prisma/tenant/presets/generic-latam.preset';
 import { encryptCompactSecret } from './lib/crypto-helper';
+import { syncTenantAcademicYearStatuses } from './lib/sync-academic-year-statuses';
+import { syncTenantDefaultEnrollmentStatuses } from './lib/default-enrollment-statuses';
+import { syncTenantDefaultGroupCatalog } from './lib/default-group-catalog';
 import { syncTenantDefaultRbac } from './lib/default-rbac';
 import { hashPasswordForRuntime } from './lib/password-helper';
 
@@ -454,6 +457,10 @@ async function main(): Promise<void> {
         create: cause,
       });
     }
+
+    await syncTenantDefaultEnrollmentStatuses(tenantPrisma);
+    await syncTenantDefaultGroupCatalog(tenantPrisma);
+    await syncTenantAcademicYearStatuses(tenantPrisma);
 
     // 6. Marcar colegio como ACTIVE y auditar en db_cincod
     await masterPrisma.tenant.update({

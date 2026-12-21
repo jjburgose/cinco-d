@@ -10,6 +10,10 @@ import { AcademicController } from './modules/academic/academic.controller';
 import { AcademicService } from './modules/academic/academic.service';
 import { AttendanceController } from './modules/attendance/attendance.controller';
 import { AttendanceService } from './modules/attendance/attendance.service';
+import { DocumentsPdfController } from './modules/documents-pdf/documents-pdf.controller';
+import { DocumentsPdfService } from './modules/documents-pdf/documents-pdf.service';
+import { PdfRendererService } from './modules/documents-pdf/pdf-renderer.service';
+import { TemplatesController } from './modules/documents-pdf/templates.controller';
 import { SuperAdminAuthController } from './modules/auth/superadmin-auth.controller';
 import { SuperAdminAuthService } from './modules/auth/superadmin-auth.service';
 import { TenantAuthController } from './modules/auth/tenant-auth.controller';
@@ -91,6 +95,8 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
     AdmissionsController,
     Grading5dController,
     AttendanceController,
+    TemplatesController,
+    DocumentsPdfController,
   ],
   providers: [
     AbacService,
@@ -104,6 +110,8 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
     EnrollmentsService,
     Grading5dService,
     AttendanceService,
+    PdfRendererService,
+    DocumentsPdfService,
   ],
 })
 export class AppModule implements NestModule {

@@ -3,14 +3,18 @@ import {
   Controller,
   Delete,
   Get,
+  HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { inscriptionCreateSchema } from '@cincod/shared-validation';
+import { ENROLLMENT_STATUSES, ErrorCode } from '@cincod/shared-types';
+import { inscriptionCreateSchema, inscriptionUpdateGroupSchema } from '@cincod/shared-validation';
+import { DomainException } from '../../core/exceptions/domain.exception';
 import { parseWithZod } from '../../core/pipes/zod-validation.pipe';
 import { TenantRequiredGuard } from '../../core/tenancy/tenant.decorators';
 import type { AuthenticatedTenantRequest, TenantAccessJwtPayload } from '../rbac/auth.types';
@@ -42,7 +46,8 @@ export class AdmissionsController {
   @Get('inscriptions')
   @RequirePermissions('enrollments:read')
   @ApiOperation({
-    summary: 'Lista inscripciones (estado INSCRITO) filtrables por año, sede, jornada, grado, grupo y búsqueda',
+    summary:
+      'Lista inscripciones/matrículas en admisiones filtrables por estado (predeterminado INSCRITO; admite ALL o cualquier código de est_estados_matricula), año, sede, jornada, grado, grupo, condición (Nuevo/Antiguo), origen y búsqueda',
   })
   listInscriptions(
     @Query('academicYearId') academicYearId: string | undefined,
@@ -50,10 +55,28 @@ export class AdmissionsController {
     @Query('shiftId') shiftId: string | undefined,
     @Query('gradeLevelId') gradeLevelId: string | undefined,
     @Query('academicGroupId') academicGroupId: string | undefined,
+    @Query('status') status: string | undefined,
+    @Query('studentCondition') studentCondition: string | undefined,
+    @Query('originType') originType: string | undefined,
     @Query('missingGuardian') missingGuardian: string | undefined,
     @Query('search') search: string | undefined,
     @CurrentUser() actor: TenantAccessJwtPayload,
   ) {
+    const normalizedStatus = status?.trim().toUpperCase();
+    let effectiveStatus: string | undefined = 'INSCRITO';
+    if (normalizedStatus === 'ALL') {
+      effectiveStatus = undefined;
+    } else if (normalizedStatus) {
+      if (!(ENROLLMENT_STATUSES as readonly string[]).includes(normalizedStatus)) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `Estado de matrícula inválido: "${status}".`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      effectiveStatus = normalizedStatus;
+    }
+
     return this.enrollmentsService.listEnrollments(
       {
         academicYearId,
@@ -61,7 +84,9 @@ export class AdmissionsController {
         shiftId,
         gradeLevelId,
         academicGroupId,
-        status: 'INSCRITO',
+        status: effectiveStatus,
+        studentCondition,
+        originType,
         missingGuardian: missingGuardian === 'true',
         search,
       },
@@ -82,6 +107,21 @@ export class AdmissionsController {
   ) {
     const dto = parseWithZod(inscriptionCreateSchema, body);
     return this.enrollmentsService.createInscription(dto, actor, extractMeta(req));
+  }
+
+  @Patch('inscriptions/:id/group')
+  @RequirePermissions('enrollments:manage')
+  @ApiOperation({
+    summary: 'Asigna o corrige el grupo académico activo de una inscripción pendiente antes de formalizar',
+  })
+  updateInscriptionGroup(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(inscriptionUpdateGroupSchema, body);
+    return this.enrollmentsService.updateInscriptionGroup(id, dto, actor, extractMeta(req));
   }
 
   @Delete('inscriptions/:id')
