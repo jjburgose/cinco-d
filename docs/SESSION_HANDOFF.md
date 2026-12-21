@@ -168,7 +168,7 @@
   - `est_matriculas.origin_type` y `est_matriculas.previous_enrollment_id` (clasificación `NUEVO` / `ANTIGUO` y continuidad).
   - `aca_anios_lectivos.status` (`ENUM('INSCRIPCION','VIGENTE','FINALIZADO')` + índice y sincronización idempotente).
   - `db_cincod.tpl_plantillas` (3 paquetes y 9 plantillas sincronizadas con `pnpm run db:seed:master`).
-- **Despliegue en producción (`185.240.88.10`):** automatizado mediante script de actualización en el servidor (pull en `main`, `pnpm install`, build `@cincod/shared-types` / `@cincod/shared-validation`, `prisma:generate`, `db:seed:master`, `tenant:migrate:all`, build backend/frontend y reinicio de servicios con verificación de salud).
+- **Despliegue en producción (`185.240.88.10`):** automatizado mediante `/usr/local/bin/update-cinco-d.sh` (versionado en `scripts/deploy-update.sh`, ejecuta respaldo SQL automático de `db_cincod*`, `git pull --ff-only`, `pnpm install`, build `@cincod/shared-types` / `@cincod/shared-validation`, `prisma:generate`, `prisma db push` maestro + `db:seed:master`, `tenant:migrate:all`, build backend/frontend, reinicio selectivo de `cincod-*` en PM2 y verificación HTTP).
 
 ---
 
