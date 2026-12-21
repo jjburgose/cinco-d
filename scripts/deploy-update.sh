@@ -224,12 +224,12 @@ if [[ "$PREV_COMMIT" != "$NEW_COMMIT" ]]; then
   git log --oneline "${PREV_COMMIT}..${NEW_COMMIT}"
 fi
 
-# 3. Instalar dependencias
+# 3. Instalar dependencias (incluyendo devDependencies requeridas para compilar TypeScript/Nest/Next)
 if [[ "$SKIP_INSTALL" -eq 0 ]]; then
   log_step "3/10 Instalando dependencias con pnpm"
-  if ! pnpm install --frozen-lockfile; then
+  if ! NODE_ENV=development CI=true pnpm install --prod=false --config.confirmModulesPurge=false --frozen-lockfile; then
     echo "Aviso: --frozen-lockfile falló (posible diferencia menor de versión de pnpm); reintentando con --no-frozen-lockfile y restaurando pnpm-lock.yaml..."
-    pnpm install --no-frozen-lockfile
+    NODE_ENV=development CI=true pnpm install --prod=false --config.confirmModulesPurge=false --no-frozen-lockfile
     git checkout -- pnpm-lock.yaml 2>/dev/null || true
   fi
 else
