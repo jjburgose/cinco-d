@@ -126,6 +126,14 @@ function formatTeacherFullName(
   return `${user.firstName} ${user.lastName}`.trim();
 }
 
+function normalizeSearchText(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
 function resolveDefaultYearId(years: AcademicYearItem[]): string {
   const openYears = years.filter((y) => resolveAcademicYearStatus(y) !== 'FINALIZADO');
   const current =
@@ -360,46 +368,37 @@ export function TeacherLoadBoard({
     return Array.from(map.values()).sort(compareSimatGrades);
   }, [levelGroups]);
 
-  const filteredGroups = useMemo(() => {
-    const base = gradeId ? levelGroups.filter((g) => g.gradeLevelId === gradeId) : levelGroups;
-    const q = boardSearch.trim().toLowerCase();
-    if (!q) return base;
-    return base.filter((g) => {
-      const grpLabel = formatAcademicGroupLabel(g).toLowerCase();
-      if (grpLabel.includes(q)) return true;
-      if (g.campus.name.toLowerCase().includes(q) || g.shift.name.toLowerCase().includes(q)) {
-        return true;
-      }
-      if (
-        g.homeroomTeacher &&
-        formatTeacherFullName(g.homeroomTeacher.user).toLowerCase().includes(q)
-      ) {
-        return true;
-      }
-      const gradePlans = plansByYearAndGrade.get(`${g.academicYearId}:${g.gradeLevelId}`) ?? [];
-      for (const p of gradePlans) {
-        if (p.subject.name.toLowerCase().includes(q)) return true;
-        const asg = activeAssignmentBySlot.get(`${g.id}:${p.subjectId}`);
-        if (asg && formatTeacherFullName(asg.teacher.user).toLowerCase().includes(q)) return true;
-      }
-      return false;
-    });
-  }, [levelGroups, gradeId, boardSearch, plansByYearAndGrade, activeAssignmentBySlot]);
+  const baseFilteredGroups = useMemo(
+    () => (gradeId ? levelGroups.filter((g) => g.gradeLevelId === gradeId) : levelGroups),
+    [levelGroups, gradeId],
+  );
 
-  // Filas estrictamente desde la Malla Curricular de (group.academicYearId, group.gradeLevelId), sin duplicados
-  const rowsByGroupId = useMemo(() => {
-    const result = new Map<string, BoardSubjectRow[]>();
-    for (const group of filteredGroups) {
+  const searchTokens = useMemo(
+    () => normalizeSearchText(boardSearch).split(/\s+/).filter(Boolean),
+    [boardSearch],
+  );
+
+  // Tarjetas y filas filtradas combinando filtros estructurales + búsqueda de texto + filtro de estado
+  const displayedCards = useMemo(() => {
+    const hasSearch = searchTokens.length > 0;
+    const cards: Array<{
+      group: AcademicGroupItem;
+      allRows: BoardSubjectRow[];
+      visibleRows: BoardSubjectRow[];
+      homeroomMatchesSearch: boolean;
+    }> = [];
+
+    for (const group of baseFilteredGroups) {
       const planKey = `${group.academicYearId}:${group.gradeLevelId}`;
       const gradePlans = plansByYearAndGrade.get(planKey) ?? [];
       const seenSubjects = new Set<string>();
-      const rows: BoardSubjectRow[] = [];
+      const allRows: BoardSubjectRow[] = [];
 
       for (const plan of gradePlans) {
         if (seenSubjects.has(plan.subjectId)) continue;
         seenSubjects.add(plan.subjectId);
         const current = activeAssignmentBySlot.get(`${group.id}:${plan.subjectId}`) ?? null;
-        rows.push({
+        allRows.push({
           subjectId: plan.subjectId,
           subjectName: plan.subject.name,
           subjectCode: plan.subject.code,
@@ -409,10 +408,100 @@ export function TeacherLoadBoard({
         });
       }
 
-      result.set(group.id, rows);
+      const groupIdentityHaystack = normalizeSearchText(
+        `${formatAcademicGroupLabel(group)} ${group.campus.name} ${group.campus.code} ${group.shift.name}`,
+      );
+      const groupIdentityMatches =
+        hasSearch && searchTokens.every((tok) => groupIdentityHaystack.includes(tok));
+
+      const hasPendingHomeroom = Object.prototype.hasOwnProperty.call(pendingHomerooms, group.id);
+      const pendingHomeroomId = pendingHomerooms[group.id];
+      const pendingHomeroomUser =
+        hasPendingHomeroom && pendingHomeroomId
+          ? teacherById.get(pendingHomeroomId)?.user ?? null
+          : null;
+      const homeroomHaystack = normalizeSearchText(
+        `${group.homeroomTeacher ? formatTeacherFullName(group.homeroomTeacher.user) : ''} ${
+          pendingHomeroomUser ? formatTeacherFullName(pendingHomeroomUser) : ''
+        }`,
+      );
+      const homeroomMatchesSearch =
+        hasSearch &&
+        homeroomHaystack.length > 0 &&
+        searchTokens.every((tok) => homeroomHaystack.includes(tok));
+
+      const visibleRows = allRows.filter((row) => {
+        const slotKey = `${group.id}:${row.subjectId}`;
+        const pending = pendingAssignments[slotKey];
+
+        // 1. Filtro de estado (Todas / Sin asignar / Del docente / Pendientes)
+        if (rowFilter === 'UNASSIGNED') {
+          if (row.currentAssignment && pending?.targetTeacherId !== null) return false;
+        } else if (rowFilter === 'SELECTED_TEACHER' && selectedTeacherId) {
+          const matchesSelected =
+            row.currentAssignment?.teacherId === selectedTeacherId ||
+            pending?.targetTeacherId === selectedTeacherId;
+          if (!matchesSelected) return false;
+        } else if (rowFilter === 'PENDING') {
+          if (!pending) return false;
+        }
+
+        // 2. Búsqueda de texto: si coincide el nombre del grupo se muestran sus materias;
+        //    si se busca una asignatura o un docente, se muestran SOLO las materias que coinciden
+        if (hasSearch && !groupIdentityMatches) {
+          const pendingTeacherUser =
+            pending && pending.targetTeacherId
+              ? teacherById.get(pending.targetTeacherId)?.user ?? null
+              : null;
+          const rowHaystack = normalizeSearchText(
+            `${row.subjectName} ${row.subjectCode} ${row.areaName} ${
+              row.currentAssignment ? formatTeacherFullName(row.currentAssignment.teacher.user) : ''
+            } ${pendingTeacherUser ? formatTeacherFullName(pendingTeacherUser) : ''}`,
+          );
+          if (!searchTokens.every((tok) => rowHaystack.includes(tok))) {
+            return false;
+          }
+        }
+
+        return true;
+      });
+
+      const includeCard =
+        (!hasSearch && rowFilter === 'ALL') ||
+        visibleRows.length > 0 ||
+        (hasSearch && groupIdentityMatches && rowFilter === 'ALL') ||
+        (hasSearch && homeroomMatchesSearch && rowFilter === 'ALL') ||
+        (rowFilter === 'SELECTED_TEACHER' &&
+          Boolean(selectedTeacherId) &&
+          (group.homeroomTeacherId === selectedTeacherId ||
+            pendingHomeroomId === selectedTeacherId) &&
+          (!hasSearch || homeroomMatchesSearch || groupIdentityMatches)) ||
+        (rowFilter === 'PENDING' &&
+          hasPendingHomeroom &&
+          (!hasSearch || homeroomMatchesSearch || groupIdentityMatches));
+
+      if (includeCard) {
+        cards.push({ group, allRows, visibleRows, homeroomMatchesSearch });
+      }
     }
-    return result;
-  }, [filteredGroups, plansByYearAndGrade, activeAssignmentBySlot]);
+
+    return cards;
+  }, [
+    baseFilteredGroups,
+    plansByYearAndGrade,
+    activeAssignmentBySlot,
+    searchTokens,
+    pendingAssignments,
+    pendingHomerooms,
+    teacherById,
+    rowFilter,
+    selectedTeacherId,
+  ]);
+
+  const totalVisibleSubjects = useMemo(
+    () => displayedCards.reduce((acc, c) => acc + c.visibleRows.length, 0),
+    [displayedCards],
+  );
 
   // Opciones directas tipadas para cada SearchableSelect (evita re-parsear JSX hijos)
   const yearSelectOptions = useMemo<SearchableSelectOption[]>(
@@ -1095,46 +1184,31 @@ export function TeacherLoadBoard({
             </span>
           )}
           <span className="text-[11px] font-medium text-slate-400">
-            {filteredGroups.length} grupo(s)
+            {displayedCards.length} grupo(s)
+            {(searchTokens.length > 0 || rowFilter !== 'ALL') &&
+              ` · ${totalVisibleSubjects} materia(s)`}
           </span>
         </div>
       </div>
 
       {/* Grilla de tarjetas por grupo */}
-      {filteredGroups.length === 0 ? (
+      {displayedCards.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50/50 py-14 text-center">
           <Users className="mb-3 h-10 w-10 text-slate-300" />
           <p className="text-sm font-semibold text-slate-700">
-            No hay grupos activos para los filtros seleccionados
+            {searchTokens.length > 0 || rowFilter !== 'ALL'
+              ? 'No hay coincidencias para la búsqueda o filtro aplicado'
+              : 'No hay grupos activos para los filtros seleccionados'}
           </p>
           <p className="mt-1 max-w-md text-xs text-slate-500">
-            Ajusta el año lectivo, sede, jornada, nivel o grado, o verifica que existan grupos
-            ofertados en Estructura Académica.
+            {searchTokens.length > 0 || rowFilter !== 'ALL'
+              ? 'Prueba con otro término de búsqueda o cambia los filtros superiores.'
+              : 'Ajusta el año lectivo, sede, jornada, nivel o grado, o verifica que existan grupos ofertados en Estructura Académica.'}
           </p>
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {filteredGroups.map((group) => {
-            const allRows = rowsByGroupId.get(group.id) ?? [];
-
-            const visibleRows = allRows.filter((row) => {
-              const slotKey = `${group.id}:${row.subjectId}`;
-              const pending = pendingAssignments[slotKey];
-              if (rowFilter === 'UNASSIGNED') {
-                return !row.currentAssignment || pending?.targetTeacherId === null;
-              }
-              if (rowFilter === 'SELECTED_TEACHER' && selectedTeacherId) {
-                return (
-                  row.currentAssignment?.teacherId === selectedTeacherId ||
-                  pending?.targetTeacherId === selectedTeacherId
-                );
-              }
-              if (rowFilter === 'PENDING') {
-                return Boolean(pending);
-              }
-              return true;
-            });
-
+          {displayedCards.map(({ group, allRows, visibleRows, homeroomMatchesSearch }) => {
             const assignedRowsCount = allRows.filter((r) => Boolean(r.currentAssignment)).length;
             const assignedHours = allRows.reduce(
               (acc, r) => acc + (r.currentAssignment ? r.weeklyHours : 0),
@@ -1166,8 +1240,8 @@ export function TeacherLoadBoard({
                 ? teacherById.get(pendingHomeroomId) ?? null
                 : null;
 
-            // Estado del checkbox maestro de la tarjeta
-            const eligibleRows = allRows.filter((r) => {
+            // Estado del checkbox maestro de la tarjeta (actúa SOLO sobre las materias visibles)
+            const eligibleRows = visibleRows.filter((r) => {
               const slotKey = `${group.id}:${r.subjectId}`;
               const p = pendingAssignments[slotKey];
               if (selectedTeacherId && p?.targetTeacherId === selectedTeacherId) return true;
@@ -1345,8 +1419,10 @@ export function TeacherLoadBoard({
                     </p>
                   </div>
                 ) : visibleRows.length === 0 ? (
-                  <div className="flex flex-1 items-center justify-center px-3 py-6 text-center text-[11px] text-slate-400">
-                    Sin asignaturas que coincidan con el filtro seleccionado.
+                  <div className="flex flex-1 items-center justify-center px-3 py-5 text-center text-[11px] text-slate-400">
+                    {homeroomMatchesSearch
+                      ? 'Coincide el director de grupo; sin asignaturas para esta búsqueda.'
+                      : 'Sin asignaturas que coincidan con el filtro seleccionado.'}
                   </div>
                 ) : (
                   <div className="flex-1 overflow-x-auto">
@@ -1359,11 +1435,11 @@ export function TeacherLoadBoard({
                               type="checkbox"
                               checked={allGroupEligibleChecked}
                               disabled={isReadOnlyYear || eligibleRows.length === 0}
-                              onChange={() => toggleGroupAllSubjects(group, allRows)}
+                              onChange={() => toggleGroupAllSubjects(group, visibleRows)}
                               title={
                                 selectedTeacher
-                                  ? `Marcar o desmarcar todas las asignaturas disponibles de ${groupTitle} para ${formatTeacherFullName(selectedTeacher.user)}`
-                                  : 'Selecciona un docente arriba para marcar todo el grupo'
+                                  ? `Marcar o desmarcar las asignaturas visibles de ${groupTitle} para ${formatTeacherFullName(selectedTeacher.user)}`
+                                  : 'Selecciona un docente arriba para marcar las asignaturas visibles'
                               }
                               className="h-3.5 w-3.5 cursor-pointer rounded border-slate-300 accent-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
                             />
