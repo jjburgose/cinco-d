@@ -13,6 +13,7 @@ import {
   Database,
   ExternalLink,
   FileCode2,
+  FileSpreadsheet,
   HardDrive,
   History,
   KeyRound,
@@ -41,11 +42,13 @@ import {
   type SidebarAccordionGroup,
 } from '@/components/layout/accordion-sidebar-shell';
 import { TenantManagePanel } from '@/components/superadmin/tenant-manage-panel';
+import { GlobalReportsManager } from '@/components/superadmin/global-reports-manager';
 import { buildTenantPortalUrl } from '@/lib/tenant-url';
 import {
   PLAN_LABELS,
   PLAN_RANK,
   type GlobalModuleItem,
+  type GlobalReportItem,
   type MasterAuditItem,
   type MigrationRunItem,
   type SubscriptionPlanCode,
@@ -72,6 +75,7 @@ type SuperAdminSection =
   | 'TENANTS'
   | 'PROVISION'
   | 'MODULES'
+  | 'REPORTS'
   | 'TEMPLATES'
   | 'MIGRATIONS'
   | 'AUDIT'
@@ -92,6 +96,7 @@ export default function SuperAdminConsolePage() {
   const [overview, setOverview] = useState<SuperAdminOverview | null>(null);
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [modules, setModules] = useState<GlobalModuleItem[]>([]);
+  const [reports, setReports] = useState<GlobalReportItem[]>([]);
   const [templates, setTemplates] = useState<TemplatePkgItem[]>([]);
   const [migrations, setMigrations] = useState<MigrationRunItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<MasterAuditItem[]>([]);
@@ -139,10 +144,11 @@ export default function SuperAdminConsolePage() {
   const isRoot = superAdmin?.role === 'ROOT_SUPER_ADMIN';
 
   const loadData = useCallback(async (token: string) => {
-    const [ov, t, m, tp, mig, aud, adm] = await Promise.all([
+    const [ov, t, m, rep, tp, mig, aud, adm] = await Promise.all([
       apiFetch<SuperAdminOverview>('/api/superadmin/overview', { token }),
       apiFetch<TenantItem[]>('/api/superadmin/tenants', { token }),
       apiFetch<GlobalModuleItem[]>('/api/superadmin/modules', { token }),
+      apiFetch<GlobalReportItem[]>('/api/superadmin/reports', { token }),
       apiFetch<TemplatePkgItem[]>('/api/superadmin/templates', { token }),
       apiFetch<MigrationRunItem[]>('/api/superadmin/migrations', { token }),
       apiFetch<MasterAuditItem[]>('/api/superadmin/audit', { token }),
@@ -151,6 +157,7 @@ export default function SuperAdminConsolePage() {
     setOverview(ov);
     setTenants(t);
     setModules(m);
+    setReports(rep);
     setTemplates(tp);
     setMigrations(mig);
     setAuditLogs(aud);
@@ -448,6 +455,7 @@ export default function SuperAdminConsolePage() {
       defaultOpen: false,
       items: [
         { id: 'MODULES', label: 'Módulos de Plataforma', icon: Blocks, badgeCount: modules.length },
+        { id: 'REPORTS', label: 'Catálogo de Informes', icon: FileSpreadsheet, badgeCount: reports.length },
         { id: 'TEMPLATES', label: 'Paquetes de Plantillas PDF', icon: FileCode2, badgeCount: templates.length },
       ],
     },
@@ -1250,6 +1258,17 @@ export default function SuperAdminConsolePage() {
             </form>
           )}
         </div>
+      )}
+
+      {/* 4B. CATÁLOGO GLOBAL DE INFORMES */}
+      {section === 'REPORTS' && superAdminToken && (
+        <GlobalReportsManager
+          token={superAdminToken}
+          canOperate={canOperate}
+          reports={reports}
+          modules={modules}
+          onReload={() => loadData(superAdminToken)}
+        />
       )}
 
       {/* 5. PAQUETES DE PLANTILLAS PDF */}

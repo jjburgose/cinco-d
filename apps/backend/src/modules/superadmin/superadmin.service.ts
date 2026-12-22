@@ -2,10 +2,17 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { execFile } from 'child_process';
 import * as path from 'path';
 import { promisify } from 'util';
-import { ErrorCode, type ResolvedTenantContext } from '@cincod/shared-types';
+import {
+  DEFAULT_GLOBAL_REPORTS,
+  ErrorCode,
+  getReportCategoryLabel,
+  type ResolvedTenantContext,
+} from '@cincod/shared-types';
 import type {
   CreateSuperAdminInput,
   GlobalModuleUpdateInput,
+  GlobalReportCreateInput,
+  GlobalReportUpdateInput,
   ProvisionTenantInput,
   TenantEntitlementsUpdateInput,
   TenantSubscriptionUpdateInput,
@@ -744,6 +751,197 @@ export class SuperAdminService {
       slug: tenant.slug,
       refreshed: true,
       activePoolSize: this.tenantPrismaManager.getActivePoolSize(),
+    };
+  }
+
+  private async ensureDefaultGlobalReports(): Promise<void> {
+    const count = await this.masterPrisma.globalReport.count();
+    if (count > 0) return;
+
+    const existingModules = await this.masterPrisma.globalModule.findMany({
+      select: { code: true },
+    });
+    const modCodeSet = new Set(existingModules.map((m) => m.code));
+
+    for (const rep of DEFAULT_GLOBAL_REPORTS) {
+      await this.masterPrisma.globalReport.upsert({
+        where: { code: rep.code },
+        update: {},
+        create: {
+          code: rep.code,
+          name: rep.name,
+          category: rep.category,
+          moduleCode: rep.moduleCode && modCodeSet.has(rep.moduleCode) ? rep.moduleCode : null,
+          systemDescription: rep.systemDescription,
+          documentKind: rep.documentKind,
+          targetTab: rep.targetTab,
+          isImplemented: rep.isImplemented,
+          isActive: true,
+          defaultVisible: rep.defaultVisible,
+          sortOrder: rep.sortOrder,
+        },
+      });
+    }
+  }
+
+  async listGlobalReports() {
+    await this.ensureDefaultGlobalReports();
+    const rows = await this.masterPrisma.globalReport.findMany({
+      include: {
+        module: {
+          select: { code: true, name: true, category: true, isCore: true, minPlan: true },
+        },
+      },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+    });
+    return rows.map((r) => ({
+      ...r,
+      categoryLabel: getReportCategoryLabel(r.category),
+    }));
+  }
+
+  async createGlobalReport(dto: GlobalReportCreateInput, actor: SuperAdminActor) {
+    this.assertCanOperate(actor);
+
+    const existing = await this.masterPrisma.globalReport.findUnique({
+      where: { code: dto.code },
+    });
+    if (existing) {
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        `Ya existe un informe global con el código "${dto.code}".`,
+        HttpStatus.CONFLICT,
+        [{ field: 'code', message: 'Este código de informe ya está registrado.' }],
+      );
+    }
+
+    let resolvedModuleCode: string | null = dto.moduleCode?.trim() || null;
+    if (resolvedModuleCode) {
+      const mod = await this.masterPrisma.globalModule.findUnique({
+        where: { code: resolvedModuleCode },
+      });
+      if (!mod) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `El módulo "${resolvedModuleCode}" no existe en el catálogo global.`,
+          HttpStatus.BAD_REQUEST,
+          [{ field: 'moduleCode', message: 'Selecciona un módulo global válido.' }],
+        );
+      }
+      resolvedModuleCode = mod.code;
+    }
+
+    let sortOrder = dto.sortOrder;
+    if (sortOrder === 0) {
+      const last = await this.masterPrisma.globalReport.findFirst({
+        orderBy: { sortOrder: 'desc' },
+        select: { sortOrder: true },
+      });
+      sortOrder = (last?.sortOrder ?? 0) + 1;
+    }
+
+    const created = await this.masterPrisma.globalReport.create({
+      data: {
+        code: dto.code,
+        name: dto.name,
+        category: dto.category,
+        moduleCode: resolvedModuleCode,
+        systemDescription: dto.systemDescription,
+        documentKind: null,
+        targetTab: null,
+        isImplemented: false,
+        isActive: dto.isActive,
+        defaultVisible: dto.defaultVisible,
+        sortOrder,
+      },
+      include: {
+        module: {
+          select: { code: true, name: true, category: true, isCore: true, minPlan: true },
+        },
+      },
+    });
+
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'SUPERADMIN_CREATE_GLOBAL_REPORT',
+      entityType: 'GLOBAL_REPORT',
+      entityId: created.id,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      after: created,
+    });
+
+    return {
+      ...created,
+      categoryLabel: getReportCategoryLabel(created.category),
+    };
+  }
+
+  async updateGlobalReport(code: string, dto: GlobalReportUpdateInput, actor: SuperAdminActor) {
+    this.assertCanOperate(actor);
+
+    const existing = await this.masterPrisma.globalReport.findUnique({ where: { code } });
+    if (!existing) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        `Informe global "${code}" no encontrado.`,
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    let nextModuleCode: string | null | undefined = undefined;
+    if (dto.moduleCode !== undefined) {
+      const cleaned = dto.moduleCode?.trim() || null;
+      if (cleaned) {
+        const mod = await this.masterPrisma.globalModule.findUnique({ where: { code: cleaned } });
+        if (!mod) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            `El módulo "${cleaned}" no existe en el catálogo global.`,
+            HttpStatus.BAD_REQUEST,
+            [{ field: 'moduleCode', message: 'Selecciona un módulo global válido.' }],
+          );
+        }
+        nextModuleCode = mod.code;
+      } else {
+        nextModuleCode = null;
+      }
+    }
+
+    const updated = await this.masterPrisma.globalReport.update({
+      where: { code },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.category !== undefined ? { category: dto.category } : {}),
+        ...(nextModuleCode !== undefined ? { moduleCode: nextModuleCode } : {}),
+        ...(dto.systemDescription !== undefined ? { systemDescription: dto.systemDescription } : {}),
+        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        ...(dto.defaultVisible !== undefined ? { defaultVisible: dto.defaultVisible } : {}),
+        ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+      },
+      include: {
+        module: {
+          select: { code: true, name: true, category: true, isCore: true, minPlan: true },
+        },
+      },
+    });
+
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'SUPERADMIN_UPDATE_GLOBAL_REPORT',
+      entityType: 'GLOBAL_REPORT',
+      entityId: updated.id,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      before: existing,
+      after: updated,
+    });
+
+    return {
+      ...updated,
+      categoryLabel: getReportCategoryLabel(updated.category),
     };
   }
 

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, KeyRound, LogIn, Mail, MailCheck, Send, ShieldCheck } from 'lucide-react';
+import { AuthBackgroundShell } from '@/components/auth/auth-background-shell';
 import {
   FormField,
   extractFieldErrors,
@@ -111,8 +112,8 @@ export default function SuperAdminLoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-950 px-6 text-white">
-      <div className="w-full max-w-md rounded-2xl border border-white/10 bg-slate-900 p-8 shadow-xl">
+    <AuthBackgroundShell variant="dark">
+      <div className="w-full rounded-2xl border border-white/15 bg-slate-900/90 p-8 shadow-2xl backdrop-blur-md">
         <div className="flex items-center gap-2 text-blue-400">
           <ShieldCheck className="h-6 w-6" />
           <span className="text-xs font-bold uppercase tracking-wider">CINCO D · Nivel Plataforma</span>
@@ -232,6 +233,6 @@ export default function SuperAdminLoginPage() {
           </Link>
         </div>
       </div>
-    </main>
+    </AuthBackgroundShell>
   );
 }

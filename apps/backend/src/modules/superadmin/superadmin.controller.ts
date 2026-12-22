@@ -4,6 +4,8 @@ import { z } from 'zod';
 import {
   createSuperAdminSchema,
   globalModuleUpdateSchema,
+  globalReportCreateSchema,
+  globalReportUpdateSchema,
   provisionTenantSchema,
   tenantEntitlementsUpdateSchema,
   tenantSubscriptionUpdateSchema,
@@ -139,6 +141,35 @@ export class SuperAdminController {
   ) {
     const dto = parseWithZod(globalModuleUpdateSchema, body);
     return this.service.updateGlobalModule(code, dto, this.actor(admin, req));
+  }
+
+  @Get('reports')
+  @ApiOperation({ summary: 'Lista catálogo global de informes vinculados a módulos (mod_catalogo_informes)' })
+  listReports() {
+    return this.service.listGlobalReports();
+  }
+
+  @Post('reports')
+  @ApiOperation({ summary: 'Registra un nuevo informe en el catálogo global de plataforma' })
+  createReport(
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(globalReportCreateSchema, body);
+    return this.service.createGlobalReport(dto, this.actor(admin, req));
+  }
+
+  @Patch('reports/:code')
+  @ApiOperation({ summary: 'Actualiza nombre, módulo vinculante, descripción del sistema o estado global de un informe' })
+  updateReport(
+    @Param('code') code: string,
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(globalReportUpdateSchema, body);
+    return this.service.updateGlobalReport(code, dto, this.actor(admin, req));
   }
 
   @Get('templates')

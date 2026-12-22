@@ -250,9 +250,10 @@ model SchoolConfig {
   brandHeaderTextHex  String   @default("#FFFFFF") @map("brand_header_text_hex") @db.VarChar(9)
   customCssTokensJson Json?    @map("custom_css_tokens_json")
 
-  logoFileId          String?  @map("logo_file_id") @db.Char(36)
-  bannerFileId        String?  @map("banner_file_id") @db.Char(36)
-  rectorUserId        String?  @map("rector_user_id") @db.Char(36)
+  logoFileId            String?  @map("logo_file_id") @db.Char(36)
+  bannerFileId          String?  @map("banner_file_id") @db.Char(36)
+  loginBackgroundFileId String?  @map("login_background_file_id") @db.Char(36)
+  rectorUserId          String?  @map("rector_user_id") @db.Char(36)
   secretaryUserId     String?  @map("secretary_user_id") @db.Char(36)
   rectorSignatureId   String?  @map("rector_signature_id") @db.Char(36)
   secretarySignatureId String? @map("secretary_signature_id") @db.Char(36)
@@ -272,9 +273,10 @@ model SchoolConfig {
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
 
-  logoFile           StoredFile? @relation("SchoolLogoFile", fields: [logoFileId], references: [id], onDelete: SetNull)
-  bannerFile         StoredFile? @relation("SchoolBannerFile", fields: [bannerFileId], references: [id], onDelete: SetNull)
-  rectorUser         User?       @relation("SchoolRectorUser", fields: [rectorUserId], references: [id], onDelete: SetNull)
+  logoFile            StoredFile? @relation("SchoolLogoFile", fields: [logoFileId], references: [id], onDelete: SetNull)
+  bannerFile          StoredFile? @relation("SchoolBannerFile", fields: [bannerFileId], references: [id], onDelete: SetNull)
+  loginBackgroundFile StoredFile? @relation("SchoolLoginBackgroundFile", fields: [loginBackgroundFileId], references: [id], onDelete: SetNull)
+  rectorUser          User?       @relation("SchoolRectorUser", fields: [rectorUserId], references: [id], onDelete: SetNull)
   secretaryUser      User?       @relation("SchoolSecretaryUser", fields: [secretaryUserId], references: [id], onDelete: SetNull)
   rectorSignature    StoredFile? @relation("RectorSignatureFile", fields: [rectorSignatureId], references: [id], onDelete: SetNull)
   secretarySignature StoredFile? @relation("SecretarySignatureFile", fields: [secretarySignatureId], references: [id], onDelete: SetNull)
@@ -315,6 +317,19 @@ model TenantModule {
   updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
 
   @@map("cfg_modulos")
+}
+
+model TenantReportConfig {
+  id                String  @id @default(uuid()) @db.Char(36)
+  reportCode        String  @unique @map("report_code") @db.VarChar(64)
+  isEnabled         Boolean @default(true) @map("is_enabled")
+  customDescription String? @map("custom_description") @db.Text
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([isEnabled])
+  @@map("cfg_informes")
 }
 
 // -----------------------------------------------------------------------------
@@ -1007,23 +1022,26 @@ model Enrollment {
   simatExternalId      String?              @map("simat_external_id") @db.VarChar(64)
 
   // Variables SIMAT / SIMPADE por matrícula anual
-  isRepeating         Boolean @default(false) @map("is_repeating")
-  isOverAge           Boolean @default(false) @map("is_over_age")
-  receivesPae         Boolean @default(false) @map("receives_pae")
-  usesSchoolTransport Boolean @default(false) @map("uses_school_transport")
-  previousInstitution String? @map("previous_institution") @db.VarChar(180)
+  isRepeating          Boolean @default(false) @map("is_repeating")
+  isOverAge            Boolean @default(false) @map("is_over_age")
+  receivesPae          Boolean @default(false) @map("receives_pae")
+  usesSchoolTransport  Boolean @default(false) @map("uses_school_transport")
+  previousInstitution  String? @map("previous_institution") @db.VarChar(180)
+  observations         String? @map("observations") @db.Text
+  requirementsCategory String? @map("requirements_category") @db.VarChar(48)
 
   createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
   deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
 
-  student            Student                 @relation(fields: [studentId], references: [id], onDelete: Restrict)
-  academicYear       AcademicYear            @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  academicGroup      AcademicGroup           @relation(fields: [academicGroupId], references: [id], onDelete: Restrict)
-  withdrawalCause    WithdrawalCauseCatalog? @relation(fields: [withdrawalCauseId], references: [id], onDelete: SetNull)
-  previousEnrollment Enrollment?             @relation("EnrollmentContinuity", fields: [previousEnrollmentId], references: [id], onDelete: SetNull)
-  nextEnrollments    Enrollment[]            @relation("EnrollmentContinuity")
+  student            Student                      @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  academicYear       AcademicYear                 @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  academicGroup      AcademicGroup                @relation(fields: [academicGroupId], references: [id], onDelete: Restrict)
+  withdrawalCause    WithdrawalCauseCatalog?      @relation(fields: [withdrawalCauseId], references: [id], onDelete: SetNull)
+  previousEnrollment Enrollment?                  @relation("EnrollmentContinuity", fields: [previousEnrollmentId], references: [id], onDelete: SetNull)
+  nextEnrollments    Enrollment[]                 @relation("EnrollmentContinuity")
   simpadeProfile     SimpadeProfile?
+  requirementChecks  EnrollmentRequirementCheck[]
   activityScores     ActivityScore[]
   periodGrades       PeriodSubjectGrade[]
   finalGrades        FinalSubjectGrade[]
@@ -1036,6 +1054,40 @@ model Enrollment {
   @@index([previousEnrollmentId])
   @@index([withdrawalCauseId])
   @@map("est_matriculas")
+}
+
+model EnrollmentRequirement {
+  id                 String    @id @default(uuid()) @db.Char(36)
+  educationLevel     String    @map("education_level") @db.VarChar(48) // PREESCOLAR, BASICA_PRIMARIA, BASICA_SECUNDARIA, MEDIA, CLEI, NO_APLICA, TODOS
+  description        String    @db.VarChar(500)
+  sortOrder          Int       @default(0) @map("sort_order")
+  isActive           Boolean   @default(true) @map("is_active")
+  showOnPublicPortal Boolean   @default(true) @map("show_on_public_portal")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt          DateTime? @map("deleted_at") @db.DateTime(3)
+
+  checks EnrollmentRequirementCheck[]
+
+  @@index([educationLevel, isActive, sortOrder])
+  @@map("est_requisitos_matricula")
+}
+
+model EnrollmentRequirementCheck {
+  id            String    @id @default(uuid()) @db.Char(36)
+  enrollmentId  String    @map("enrollment_id") @db.Char(36)
+  requirementId String    @map("requirement_id") @db.Char(36)
+  isSubmitted   Boolean   @default(true) @map("is_submitted")
+  checkedAt     DateTime  @default(now()) @map("checked_at") @db.DateTime(3)
+  checkedById   String?   @map("checked_by_id") @db.Char(36)
+
+  enrollment  Enrollment            @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  requirement EnrollmentRequirement @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+
+  @@unique([enrollmentId, requirementId])
+  @@index([enrollmentId, isSubmitted])
+  @@index([requirementId])
+  @@map("est_matricula_requisitos")
 }
 
 model SimpadeProfile {
@@ -1540,9 +1592,10 @@ model StoredFile {
   deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
 
   uploadedBy         User?                   @relation("StoredFileUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
-  schoolLogos        SchoolConfig[]          @relation("SchoolLogoFile")
-  schoolBanners      SchoolConfig[]          @relation("SchoolBannerFile")
-  rectorSignatures   SchoolConfig[]          @relation("RectorSignatureFile")
+  schoolLogos            SchoolConfig[]          @relation("SchoolLogoFile")
+  schoolBanners          SchoolConfig[]          @relation("SchoolBannerFile")
+  schoolLoginBackgrounds SchoolConfig[]          @relation("SchoolLoginBackgroundFile")
+  rectorSignatures       SchoolConfig[]          @relation("RectorSignatureFile")
   secretarySignatures SchoolConfig[]         @relation("SecretarySignatureFile")
   landingCovers      LandingPost[]           @relation("LandingPostCover")
   institutionalDocs  InstitutionalDocument[] @relation("InstitutionalDocFile")

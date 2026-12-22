@@ -442,6 +442,11 @@ export interface EnrollmentItem {
   receivesPae: boolean;
   usesSchoolTransport: boolean;
   previousInstitution: string | null;
+  observations?: string | null;
+  requirementsCategory?: string | null;
+  pendingRequirementsCount?: number;
+  hasPendingRequirements?: boolean;
+  pendingRequirements?: Array<{ id: string; description: string; educationLevel: string }>;
   guardiansCount?: number;
   hasPrimaryGuardian?: boolean;
   missingGuardianWarning?: boolean;
@@ -768,4 +773,197 @@ export interface AcademicSummaryData {
     availableSeats: number;
     occupancyPct: number;
   };
+}
+
+export interface PromotionTargetGroupOption {
+  id: string;
+  code: string;
+  name: string | null;
+  label: string;
+  campusId: string;
+  campusName: string;
+  shiftId: string;
+  shiftName: string;
+  gradeLevelId: string;
+  gradeName: string;
+  enrolledCount: number;
+  maxCapacity: number;
+}
+
+export interface PromotionWorkspaceCandidate {
+  enrollmentId: string;
+  enrollmentCode: string;
+  currentStatus: string;
+  isAlreadyProcessed: boolean;
+  student: {
+    id: string;
+    studentCode: string;
+    documentType: string;
+    documentNumber: string;
+    fullName: string;
+  };
+  sourceGroup: {
+    id: string;
+    code: string;
+    name: string | null;
+    label: string;
+    campusId: string;
+    campusName: string;
+    shiftId: string;
+    shiftName: string;
+    gradeLevelId: string;
+    gradeName: string;
+  };
+  isTerminalGrade: boolean;
+  promotionTargetGrade: { id: string; code: string; name: string } | null;
+  repeatTargetGrade: { id: string; code: string; name: string } | null;
+  suggestedPromotionGroupId: string | null;
+  suggestedRepeatGroupId: string | null;
+  targetEnrollment: {
+    id: string;
+    enrollmentCode: string;
+    status: string;
+    academicGroupId: string;
+    academicGroupLabel: string;
+    gradeLevelId: string;
+    gradeName: string;
+  } | null;
+  hasRequiredGrades: boolean;
+  gradeBlockReason: string | null;
+  gradeDataSource: 'INFORME_FINAL' | 'PROMEDIO_PERIODOS' | 'NONE';
+  evaluatedSubjectsCount: number;
+  evaluatedAreasCount: number;
+  periodGradesCount: number;
+  finalGradesCount: number;
+  averageScore: number | null;
+  failedSubjectsCount: number;
+  failedSubjectNames: string[];
+  failedAreasCount: number;
+  failedAreaNames: string[];
+  calculationReason: string;
+  suggestedDecision: 'PROMOVIDO' | 'REPROBADO' | 'GRADUADO' | null;
+  canProcess: boolean;
+  processBlockReason: string | null;
+}
+
+export interface PromotionWorkspaceResponse {
+  preconditions: {
+    hasCurrentYear: boolean;
+    hasInscriptionYear: boolean;
+    hasTargetGroups: boolean;
+    readyToExecute: boolean;
+    missingReasons: string[];
+  };
+  sourceYear: { id: string; yearCode: number; name: string; status: string } | null;
+  targetYear: { id: string; yearCode: number; name: string; status: string } | null;
+  ruleConfig: {
+    promotionRuleType: string;
+    ruleLabel: string;
+    ruleShortLabel: string;
+    ruleDescription: string;
+    ruleSource: 'PROMEDIO' | 'INFORME_FINAL';
+    ruleUnit: 'ASIGNATURA' | 'AREA';
+    usesThreshold: boolean;
+    ruleSummaryText: string;
+    failSubjectsThreshold: number;
+    failAreasThreshold: number;
+    requireGeneralAverage: boolean;
+    passingScore: number;
+    decimalPlaces: number;
+    roundingMode: string;
+    scaleName: string;
+  };
+  graduadoActive: boolean;
+  sourceGroups: Array<{
+    id: string;
+    code: string;
+    name: string | null;
+    label: string;
+    campusId: string;
+    campusName: string;
+    campusCode: string;
+    shiftId: string;
+    shiftName: string;
+    shiftSimatCode: string | null;
+    gradeLevelId: string;
+    gradeName: string;
+    gradeSimatCode: string | null;
+    gradeSortOrder: number;
+  }>;
+  targetGroupsByGrade: Record<string, PromotionTargetGroupOption[]>;
+  summary: {
+    totalStudents: number;
+    pendingCount: number;
+    readyToProcessCount: number;
+    suggestedPromotedCount: number;
+    suggestedFailedCount: number;
+    suggestedGraduatedCount: number;
+    blockedNoGradesCount: number;
+    alreadyProcessedCount: number;
+  };
+  candidates: PromotionWorkspaceCandidate[];
+}
+
+export interface PromotionExecuteBatchResult {
+  processedCount: number;
+  countsByDecision: Record<'PROMOVIDO' | 'REPROBADO' | 'GRADUADO', number>;
+  targetInscriptionsCreated: number;
+  targetInscriptionsUpdated: number;
+  graduatedOrSkippedTargetCount: number;
+  skippedCount: number;
+  skipped: Array<{ enrollmentId: string; studentName: string; reason: string }>;
+  notes: Array<{ enrollmentId: string; studentName: string; note: string }>;
+}
+
+export interface EnrollmentRequirementItem {
+  id: string;
+  educationLevel: string;
+  educationLevelLabel: string;
+  description: string;
+  sortOrder: number;
+  isActive: boolean;
+  showOnPublicPortal: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EnrollmentRequirementsChecklistResponse {
+  enrollment: {
+    id: string;
+    enrollmentCode: string;
+    status: string;
+    observations: string;
+    requirementsCategory: string | null;
+    isReadOnly: boolean;
+    academicYear: { id: string; yearCode: number; name: string; status: string; isClosed: boolean };
+    studentName: string;
+    studentDocument: string;
+    gradeName: string;
+    gradeEducationLevel: string;
+    gradeEducationLevelLabel: string;
+  };
+  resolvedCategory: string;
+  resolvedCategoryLabel: string;
+  usedFallbackFromLevel: string | null;
+  usedFallbackFromLevelLabel: string | null;
+  availableCategories: Array<{
+    code: string;
+    label: string;
+    shortLabel: string;
+    count: number;
+  }>;
+  summary: {
+    total: number;
+    submittedCount: number;
+    pendingCount: number;
+  };
+  items: Array<{
+    requirementId: string;
+    educationLevel: string;
+    educationLevelLabel: string;
+    description: string;
+    sortOrder: number;
+    isSubmitted: boolean;
+    checkedAt: string | null;
+  }>;
 }

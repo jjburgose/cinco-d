@@ -29,6 +29,17 @@ export interface PublicCampusItem {
   coordinatorEmail?: string | null;
 }
 
+export interface PublicEnrollmentRequirementGroup {
+  educationLevel: string;
+  label: string;
+  sortOrder: number;
+  items: Array<{
+    id: string;
+    description: string;
+    sortOrder: number;
+  }>;
+}
+
 export interface PublicBootstrapData {
   tenant: {
     id: string;
@@ -56,6 +67,8 @@ export interface PublicBootstrapData {
     brandHeaderTextHex: string;
     logoUrl?: string | null;
     bannerUrl?: string | null;
+    loginBackgroundUrl?: string | null;
+    customCssTokensJson?: Record<string, unknown> | null;
     rectorName?: string | null;
     rectorEmail?: string | null;
     secretaryName?: string | null;
@@ -117,6 +130,7 @@ export interface PublicBootstrapData {
     validYear?: number | null;
     downloadUrl: string;
   }>;
+  enrollmentRequirements?: PublicEnrollmentRequirementGroup[];
 }
 
 interface BrandContextValue {

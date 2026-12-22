@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, KeyRound, Mail, Save, Send, ShieldCheck } from 'lucide-react';
+import { AuthBackgroundShell } from '@/components/auth/auth-background-shell';
+import { useBrand } from '@/components/branding/brand-provider';
 import {
   FormField,
   extractFieldErrors,
@@ -14,6 +16,7 @@ import { apiFetch } from '@/lib/api';
 
 export default function SetupPasswordPage() {
   const toast = useToast();
+  const { bootstrap } = useBrand();
   const [step, setStep] = useState<'REQUEST' | 'SETUP' | 'DONE'>('REQUEST');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -82,10 +85,26 @@ export default function SetupPasswordPage() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6">
-      <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-        <h1 className="text-xl font-bold text-slate-900">Definir o Restablecer Contraseña</h1>
-        <p className="mt-1 text-xs text-slate-500">
+    <AuthBackgroundShell>
+      <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-8 shadow-2xl backdrop-blur-md">
+        <div className="flex items-center gap-3">
+          {bootstrap?.schoolConfig?.logoUrl && (
+            <img
+              src={bootstrap.schoolConfig.logoUrl}
+              alt={bootstrap.schoolConfig.officialName}
+              className="h-11 w-11 shrink-0 rounded-xl border border-slate-200 bg-white object-contain p-1 shadow-sm"
+            />
+          )}
+          <div className="min-w-0">
+            {bootstrap?.schoolConfig?.officialName && (
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                {bootstrap.schoolConfig.officialName}
+              </p>
+            )}
+            <h1 className="text-xl font-bold text-slate-900">Definir o Restablecer Contraseña</h1>
+          </div>
+        </div>
+        <p className="mt-2 text-xs text-slate-500">
           Validaremos tu correo registrado mediante un código OTP de 6 dígitos.
         </p>
 
@@ -185,6 +204,6 @@ export default function SetupPasswordPage() {
           </Link>
         </div>
       </div>
-    </main>
+    </AuthBackgroundShell>
   );
 }

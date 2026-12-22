@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -18,10 +19,14 @@ import {
   enrollmentCreateSchema,
   enrollmentFormalizeSchema,
   enrollmentQuickGuardianSchema,
+  enrollmentRequirementCreateSchema,
+  enrollmentRequirementsCheckUpsertSchema,
+  enrollmentRequirementUpdateSchema,
   enrollmentStatusCatalogUpdateSchema,
   enrollmentTransferSchema,
   enrollmentUpdateSchema,
   enrollmentWithdrawSchema,
+  promotionExecuteBatchSchema,
   simpadeProfileUpsertSchema,
   withdrawalCauseCreateSchema,
   withdrawalCauseUpdateSchema,
@@ -95,6 +100,75 @@ export class EnrollmentsController {
   }
 
   // ---------------------------------------------------------------------------
+  // CATÁLOGO DE REQUISITOS DE MATRÍCULA (est_requisitos_matricula)
+  // ---------------------------------------------------------------------------
+
+  @Get('requirements')
+  @RequirePermissions('enrollments:read')
+  @ApiOperation({
+    summary:
+      'Lista los requisitos de matrícula configurados por nivel educativo (Preescolar, Básica Primaria, Secundaria, Media, CLEI, No Aplica/Extranjeros, Todos)',
+  })
+  listEnrollmentRequirements(
+    @Query('educationLevel') educationLevel: string | undefined,
+    @Query('onlyActive') onlyActive: string | undefined,
+  ) {
+    return this.enrollmentsService.listEnrollmentRequirements({
+      educationLevel,
+      onlyActive: onlyActive === 'true',
+    });
+  }
+
+  @Post('requirements')
+  @RequirePermissions('enrollments:manage')
+  @ApiOperation({ summary: 'Crea un requisito de matrícula para un nivel educativo' })
+  createEnrollmentRequirement(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(enrollmentRequirementCreateSchema, body);
+    return this.enrollmentsService.createEnrollmentRequirement(dto, actor, extractMeta(req));
+  }
+
+  @Post('requirements/seed-defaults')
+  @RequirePermissions('enrollments:manage')
+  @ApiOperation({
+    summary:
+      'Carga los requisitos base sugeridos (Preescolar, Básica Primaria y No Aplica/Extranjeros) sin duplicar existentes',
+  })
+  seedDefaultEnrollmentRequirements(
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.enrollmentsService.seedDefaultEnrollmentRequirements(actor, extractMeta(req));
+  }
+
+  @Patch('requirements/:reqId')
+  @RequirePermissions('enrollments:manage')
+  @ApiOperation({ summary: 'Actualiza un requisito de matrícula existente' })
+  updateEnrollmentRequirement(
+    @Param('reqId') reqId: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(enrollmentRequirementUpdateSchema, body);
+    return this.enrollmentsService.updateEnrollmentRequirement(reqId, dto, actor, extractMeta(req));
+  }
+
+  @Delete('requirements/:reqId')
+  @RequirePermissions('enrollments:manage')
+  @ApiOperation({ summary: 'Elimina lógicamente un requisito de matrícula del catálogo' })
+  deleteEnrollmentRequirement(
+    @Param('reqId') reqId: string,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.enrollmentsService.deleteEnrollmentRequirement(reqId, actor, extractMeta(req));
+  }
+
+  // ---------------------------------------------------------------------------
   // CATÁLOGO DE CAUSAS DE RETIRO SIMPADE (est_causas_retiro_simpade)
   // (Rutas estáticas primero para evitar colisión con :id)
   // ---------------------------------------------------------------------------
@@ -129,6 +203,53 @@ export class EnrollmentsController {
   ) {
     const dto = parseWithZod(withdrawalCauseUpdateSchema, body);
     return this.enrollmentsService.updateWithdrawalCause(id, dto, actor, extractMeta(req));
+  }
+
+  // ---------------------------------------------------------------------------
+  // PROMOCIÓN Y REPROBACIÓN UNIFICADA (AÑO VIGENTE -> AÑO EN INSCRIPCIÓN)
+  // ---------------------------------------------------------------------------
+
+  @Get('promotion-workspace')
+  @RequirePermissions('enrollments:read')
+  @ApiOperation({
+    summary:
+      'Consulta el espacio unificado de Promoción y Reprobación: valida precondición Año VIGENTE → Año INSCRIPCIÓN, aplica la regla institucional configurada y bloquea estudiantes sin notas',
+  })
+  getPromotionWorkspace(
+    @Query('campusId') campusId: string | undefined,
+    @Query('shiftId') shiftId: string | undefined,
+    @Query('gradeLevelId') gradeLevelId: string | undefined,
+    @Query('academicGroupId') academicGroupId: string | undefined,
+    @Query('filterMode') filterMode: string | undefined,
+    @Query('search') search: string | undefined,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+  ) {
+    return this.enrollmentsService.getPromotionWorkspace(
+      {
+        campusId,
+        shiftId,
+        gradeLevelId,
+        academicGroupId,
+        filterMode,
+        search,
+      },
+      actor,
+    );
+  }
+
+  @Post('promotion-execute')
+  @RequirePermissions('enrollments:manage')
+  @ApiOperation({
+    summary:
+      'Ejecuta en lote el proceso unificado de Promoción y Reprobación: actualiza el año VIGENTE (PROMOVIDO/REPROBADO/GRADUADO bajo FOR UPDATE), bloquea estudiantes sin notas y crea/actualiza INSCRITO (Antiguo) en el año INSCRIPCIÓN',
+  })
+  executePromotionBatch(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(promotionExecuteBatchSchema, body);
+    return this.enrollmentsService.executePromotionBatch(dto, actor, extractMeta(req));
   }
 
   // ---------------------------------------------------------------------------
@@ -316,6 +437,41 @@ export class EnrollmentsController {
   ) {
     const dto = parseWithZod(enrollmentFormalizeSchema, body ?? {});
     return this.enrollmentsService.formalizeEnrollment(id, dto, actor, extractMeta(req));
+  }
+
+  @Get(':id/requirements')
+  @RequirePermissions('enrollments:read')
+  @ApiOperation({
+    summary:
+      'Obtiene la lista de chequeo de requisitos de matrícula y las observaciones del estudiante (por defecto todos marcados como presentados si no se han desmarcado)',
+  })
+  getEnrollmentRequirementsChecklist(
+    @Param('id') id: string,
+    @Query('category') category: string | undefined,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+  ) {
+    return this.enrollmentsService.getEnrollmentRequirementsChecklist(id, category, actor);
+  }
+
+  @Put(':id/requirements')
+  @RequirePermissions('enrollments:manage')
+  @ApiOperation({
+    summary:
+      'Guarda el estado de requisitos presentados/pendientes (checks) y las observaciones de la matrícula',
+  })
+  saveEnrollmentRequirementsChecklist(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(enrollmentRequirementsCheckUpsertSchema, body);
+    return this.enrollmentsService.saveEnrollmentRequirementsChecklist(
+      id,
+      dto,
+      actor,
+      extractMeta(req),
+    );
   }
 
   @Post(':id/quick-guardian')

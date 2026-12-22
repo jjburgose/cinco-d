@@ -167,6 +167,11 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | `GET` | `/api/documents/:id/download` | Sirve el binario `application/pdf` (`attachment` o `?inline=1`) verificando integridad SHA-256 y cabeceras `X-Document-Verification-Code` / `X-Document-Sha256` |
 | `PATCH` | `/api/documents/:id/revoke` | Anula/revoca un documento oficial emitido con motivo obligatorio auditado en `aud_eventos` (el QR público pasa a reportar `REVOKED`) |
 | `GET` | `/api/public/verify-document/:code` | Endpoint público (sin autenticación) que valida autenticidad, vigencia (`VALID` / `REVOKED` / `NOT_FOUND`) e integridad SHA-256 de un documento por código QR con enmascaramiento de documento Ley 1581 |
+| `GET` / `POST` / `PATCH` | `/api/superadmin/reports`, `/api/superadmin/reports/:code` | Catálogo global de informes (`db_cincod.mod_catalogo_informes`) vinculados a módulos de plataforma (`mod_catalogo_global`), con descripción del sistema y estado global |
+| `GET` / `PATCH` | `/api/admin/reports`, `/api/admin/reports/:code` | Lista informes autorizados al colegio según módulos aprobados por SuperAdmin y guarda estado local (`isEnabled`) + descripción institucional propia (`cfg_informes`) |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/enrollments/requirements`, `/seed-defaults`, `/:reqId` | Catálogo CRUD de requisitos de matrícula por nivel educativo (`est_requisitos_matricula`) con semilla de 33 ítems base y visibilidad condicional en portal público |
+| `GET` / `PUT` | `/api/enrollments/:id/requirements` | Checklist de requisitos aplicables al nivel del estudiante (`est_matricula_requisitos`, chequeados por defecto; desmarcar = pendiente) y `observations` de matrícula |
+| `GET` / `POST` | `/api/enrollments/promotion-workspace`, `/promotion-execute` | Espacio unificado de **Promoción y Reprobación** (año origen `VIGENTE` → destino `INSCRIPCION`) aplicando las 6 reglas SIEE configurables y bloqueando estudiantes sin notas |
 
 ---
 

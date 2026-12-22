@@ -3,7 +3,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   CalendarCheck,
+  GraduationCap,
   Hash,
+  HelpCircle,
   RotateCcw,
   Save,
   ShieldAlert,
@@ -11,29 +13,46 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  PROMOTION_RULE_CATALOG,
+  formatPromotionRuleSummary,
+  getPromotionRuleMeta,
+  type PromotionRuleTypeCode,
+} from '@cincod/shared-types';
+import {
   DEFAULT_INSTITUTIONAL_SETTINGS,
   type InstitutionalSettings,
 } from '@cincod/shared-validation';
 import { FormField, fieldInputClass } from '@/components/ui/form-field';
 import { FormTabs } from '@/components/ui/form-tabs';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+
+export type InstitutionalSettingsTab =
+  | 'ADMISSIONS'
+  | 'PROMOTION'
+  | 'ATTENDANCE_SIMPADE'
+  | 'EVALUATION_CODES';
 
 interface InstitutionalSettingsManagerProps {
   token: string;
   initialSettings?: InstitutionalSettings | null;
+  initialTab?: InstitutionalSettingsTab;
   onUpdated?: (next: InstitutionalSettings) => void;
 }
 
 export function InstitutionalSettingsManager({
   token,
   initialSettings,
+  initialTab = 'ADMISSIONS',
   onUpdated,
 }: InstitutionalSettingsManagerProps) {
   const toast = useToast();
-  const [tab, setTab] = useState<'ADMISSIONS' | 'ATTENDANCE_SIMPADE' | 'EVALUATION_CODES'>(
-    'ADMISSIONS',
-  );
+  const [tab, setTab] = useState<InstitutionalSettingsTab>(initialTab);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
   const [loading, setLoading] = useState(!initialSettings);
   const [saving, setSaving] = useState(false);
   const [settings, setSettings] = useState<InstitutionalSettings>(
@@ -144,11 +163,12 @@ export function InstitutionalSettingsManager({
 
       <FormTabs
         activeTab={tab}
-        onChange={(id) => setTab(id as typeof tab)}
+        onChange={(id) => setTab(id as InstitutionalSettingsTab)}
         tabs={[
           { id: 'ADMISSIONS', label: 'Inscripciones, Matrículas y Cupos', icon: Users },
+          { id: 'PROMOTION', label: 'Promoción y Reprobación', icon: GraduationCap },
           { id: 'ATTENDANCE_SIMPADE', label: 'Asistencia, SIMAT y SIMPADE', icon: CalendarCheck },
-          { id: 'EVALUATION_CODES', label: 'Evaluación 5D, Auditoría y Códigos', icon: Hash },
+          { id: 'EVALUATION_CODES', label: 'Evaluación 5D, Informes y Códigos', icon: Hash },
         ]}
       />
 
@@ -291,6 +311,191 @@ export function InstitutionalSettingsManager({
         </div>
       )}
 
+      {tab === 'PROMOTION' && (() => {
+        const selectedRuleMeta = getPromotionRuleMeta(settings.promotionRuleType);
+        const usesSubjectsThreshold =
+          selectedRuleMeta.usesThreshold && selectedRuleMeta.unit === 'ASIGNATURA';
+        const usesAreasThreshold =
+          selectedRuleMeta.usesThreshold && selectedRuleMeta.unit === 'AREA';
+        const previewSummary = formatPromotionRuleSummary({
+          ruleType: settings.promotionRuleType,
+          failSubjectsThreshold: settings.promotionFailSubjectsThreshold,
+          failAreasThreshold: settings.promotionFailAreasThreshold,
+          passingScore: 3.0,
+          requireGeneralAverage: settings.promotionRequireGeneralAverage,
+        });
+
+        return (
+          <div className="space-y-4">
+            <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+              <div className="grid gap-4 md:grid-cols-3">
+                <FormField
+                  label="Criterio de Promoción y Reprobación"
+                  className="md:col-span-3"
+                  hint="Define cómo calcula el sistema si un estudiante aprueba (PROMOVIDO) o pierde (REPROBADO) el año lectivo vigente."
+                >
+                  <SearchableSelect
+                    value={settings.promotionRuleType}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        promotionRuleType: e.target.value as PromotionRuleTypeCode,
+                      })
+                    }
+                    className={fieldInputClass(false)}
+                  >
+                    {PROMOTION_RULE_CATALOG.map((rule) => (
+                      <option key={rule.code} value={rule.code}>
+                        {rule.label}
+                      </option>
+                    ))}
+                  </SearchableSelect>
+                </FormField>
+
+                <FormField
+                  label="Asignaturas reprobadas para perder el año"
+                  hint={
+                    usesSubjectsThreshold
+                      ? 'A partir de esta cantidad de asignaturas perdidas el estudiante reprueba el año (1–20).'
+                      : 'Solo aplica cuando el criterio seleccionado incluye "+ Asignaturas".'
+                  }
+                >
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    disabled={!usesSubjectsThreshold}
+                    value={settings.promotionFailSubjectsThreshold}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        promotionFailSubjectsThreshold: Math.max(1, Math.min(20, Number(e.target.value) || 3)),
+                      })
+                    }
+                    className={`${fieldInputClass(false)} disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400`}
+                  />
+                </FormField>
+
+                <FormField
+                  label="Áreas reprobadas para perder el año (Decreto 1290)"
+                  hint={
+                    usesAreasThreshold
+                      ? 'A partir de esta cantidad de áreas fundamentales perdidas el estudiante reprueba (1–20).'
+                      : 'Solo aplica cuando el criterio seleccionado incluye "+ Áreas".'
+                  }
+                >
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    disabled={!usesAreasThreshold}
+                    value={settings.promotionFailAreasThreshold}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        promotionFailAreasThreshold: Math.max(1, Math.min(20, Number(e.target.value) || 3)),
+                      })
+                    }
+                    className={`${fieldInputClass(false)} disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400`}
+                  />
+                </FormField>
+
+                <div className="flex items-center rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 text-xs text-indigo-950">
+                  <div>
+                    <p className="font-bold">Regla activa (referencia nota mín. Escala 5D)</p>
+                    <p className="mt-1 text-[11px] text-indigo-900">{previewSummary}</p>
+                  </div>
+                </div>
+              </div>
+
+              {selectedRuleMeta.usesThreshold && (
+                <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={settings.promotionRequireGeneralAverage}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        promotionRequireGeneralAverage: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 h-4 w-4"
+                  />
+                  <span>
+                    <strong className="block text-slate-900">
+                      Exigir también que el promedio general sea mayor o igual a la nota mínima aprobatoria
+                    </strong>
+                    <span className="mt-0.5 block text-slate-600">
+                      Si se activa, además del límite de{' '}
+                      {selectedRuleMeta.unit === 'AREA' ? 'áreas' : 'asignaturas'} perdidas, un estudiante cuyo promedio general quede por debajo de la nota mínima de la Escala 5D también será marcado como <strong>REPROBADO</strong>.
+                    </span>
+                  </span>
+                </label>
+              )}
+            </div>
+
+            {/* Cuadro de ayuda descriptivo de cada opción de Promoción y Reprobación */}
+            <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/50 p-4 text-xs text-slate-800">
+              <div className="flex items-start gap-2.5">
+                <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" />
+                <div>
+                  <p className="font-bold text-blue-950">
+                    Guía de ayuda: ¿Cómo funciona cada opción de Promoción y Reprobación?
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-blue-900">
+                    La nota mínima aprobatoria se toma automáticamente de la <strong>Escala 5D activa</strong>.
+                    Todo estudiante <strong>sin notas registradas</strong> para la fuente elegida queda bloqueado hasta cargar o consolidar calificaciones, y al promocionar/reprobar pasa al año en inscripción siempre en estado <strong>INSCRITO (Antiguo)</strong>.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid gap-2.5 md:grid-cols-2">
+                {PROMOTION_RULE_CATALOG.map((rule) => {
+                  const isCurrent = rule.code === settings.promotionRuleType;
+                  return (
+                    <div
+                      key={rule.code}
+                      className={`rounded-lg border p-3 transition ${
+                        isCurrent
+                          ? 'border-blue-500 bg-white shadow-sm ring-1 ring-blue-200'
+                          : 'border-blue-200/70 bg-white/80'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <p className="font-bold text-slate-900">{rule.label}</p>
+                        {isCurrent && (
+                          <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                            Criterio activo
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                        {rule.description}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] font-semibold">
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700">
+                          Fuente: {rule.source === 'INFORME_FINAL' ? 'Informe Final (con nivelaciones)' : 'Promedio de Periodos'}
+                        </span>
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700">
+                          Unidad: {rule.unit === 'AREA' ? 'Áreas (Decreto 1290)' : 'Asignaturas'}
+                        </span>
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-900">
+                          {rule.usesThreshold
+                            ? rule.unit === 'AREA'
+                              ? `Pierde desde ${settings.promotionFailAreasThreshold} área(s)`
+                              : `Pierde desde ${settings.promotionFailSubjectsThreshold} asignatura(s)`
+                            : 'Pierde desde 1 asignatura'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {tab === 'ATTENDANCE_SIMPADE' && (
         <div className="space-y-4">
           <div className="grid gap-3.5 md:grid-cols-2">
@@ -421,7 +626,26 @@ export function InstitutionalSettingsManager({
       )}
 
       {tab === 'EVALUATION_CODES' && (
-        <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-3">
+        <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <FormField
+            label="Informes por página en menú"
+            hint="Cantidad de informes mostrados por página en la categoría Informes del menú lateral (3–25, predeterminado: 5)."
+          >
+            <input
+              type="number"
+              min={3}
+              max={25}
+              value={settings.reportsPerPage ?? 5}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  reportsPerPage: Math.max(3, Math.min(25, Number(e.target.value) || 5)),
+                })
+              }
+              className={fieldInputClass(false)}
+            />
+          </FormField>
+
           <FormField
             label="Mínimo caracteres justificación periodo cerrado (ABAC-03)"
             hint="Longitud mínima obligatoria al modificar notas en periodos cerrados (5–100)."

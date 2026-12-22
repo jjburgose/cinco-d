@@ -26,6 +26,29 @@ export interface GlobalModuleItem {
   sortOrder: number;
 }
 
+export interface GlobalReportItem {
+  id: string;
+  code: string;
+  name: string;
+  category: string;
+  categoryLabel: string;
+  moduleCode: string | null;
+  systemDescription: string;
+  documentKind: string | null;
+  targetTab: string | null;
+  isImplemented: boolean;
+  isActive: boolean;
+  defaultVisible: boolean;
+  sortOrder: number;
+  module?: {
+    code: string;
+    name: string;
+    category: string;
+    isCore: boolean;
+    minPlan: SubscriptionPlanCode;
+  } | null;
+}
+
 export interface TemplatePkgItem {
   id: string;
   code: string;

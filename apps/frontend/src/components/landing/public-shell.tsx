@@ -7,6 +7,7 @@ import {
   BookOpen,
   Building2,
   Calendar,
+  ClipboardCheck,
   Clock,
   ExternalLink,
   FileText,
@@ -58,14 +59,23 @@ const DEFAULT_SCHEDULE_LINES = [
   'Atención a Familias: con cita previa o buzón PQRS.',
 ];
 
-const SECTION_NAV_MAP: Record<string, { href: string; label: string; icon: typeof Home }> = {
-  ABOUT: { href: '/acerca', label: 'Acerca', icon: Building2 },
-  NEWS_EVENTS: { href: '/#noticias', label: 'Noticias', icon: Calendar },
-  MEMORIES: { href: '/memorias', label: 'Memorias', icon: History },
-  ACADEMIC_OFFER: { href: '/#oferta', label: 'Oferta', icon: BookOpen },
-  INSTITUTIONAL_DOCS: { href: '/documentos', label: 'Documentos', icon: FileText },
-  ADMISSIONS_REGISTER: { href: '/#admisiones', label: 'Admisiones', icon: UserPlus },
-  CONTACT_PQRS: { href: '/contacto', label: 'Contacto y PQRS', icon: MessageSquare },
+const SECTION_NAV_MAP: Record<
+  string,
+  { href: string; label: string; icon: typeof Home; order: number }
+> = {
+  NEWS_EVENTS: { href: '/#noticias', label: 'Noticias', icon: Calendar, order: 1 },
+  ACADEMIC_OFFER: { href: '/#oferta', label: 'Oferta', icon: BookOpen, order: 2 },
+  ENROLLMENT_REQUIREMENTS: {
+    href: '/#requisitos-matricula',
+    label: 'Requisitos',
+    icon: ClipboardCheck,
+    order: 3,
+  },
+  ADMISSIONS_REGISTER: { href: '/#admisiones', label: 'Admisiones', icon: UserPlus, order: 4 },
+  INSTITUTIONAL_DOCS: { href: '/documentos', label: 'Documentos', icon: FileText, order: 5 },
+  MEMORIES: { href: '/memorias', label: 'Memorias', icon: History, order: 6 },
+  CONTACT_PQRS: { href: '/contacto', label: 'Contacto y PQRS', icon: MessageSquare, order: 7 },
+  ABOUT: { href: '/acerca', label: 'Acerca de', icon: Building2, order: 8 },
 };
 
 export function extractFooterConfig(
@@ -109,14 +119,18 @@ export function PublicShell({ children }: { children: ReactNode }) {
   const allowRegister = Boolean(bootstrap.accessConfig?.allowPublicRegistration);
   const footer = extractFooterConfig(school);
 
-  const navItems = bootstrap.landingModules
-    .filter((m) => m.moduleKey !== 'HERO' && SECTION_NAV_MAP[m.moduleKey])
-    .map((m) => ({
-      key: m.moduleKey,
-      href: SECTION_NAV_MAP[m.moduleKey].href,
-      label: SECTION_NAV_MAP[m.moduleKey].label,
-      icon: SECTION_NAV_MAP[m.moduleKey].icon,
-    }));
+  const hasPublicRequirements = (bootstrap.enrollmentRequirements?.length ?? 0) > 0;
+  const navItems = [
+    ...bootstrap.landingModules
+      .filter((m) => m.moduleKey !== 'HERO' && SECTION_NAV_MAP[m.moduleKey])
+      .map((m) => ({
+        key: m.moduleKey,
+        ...SECTION_NAV_MAP[m.moduleKey],
+      })),
+    ...(hasPublicRequirements
+      ? [{ key: 'ENROLLMENT_REQUIREMENTS', ...SECTION_NAV_MAP.ENROLLMENT_REQUIREMENTS }]
+      : []),
+  ].sort((a, b) => a.order - b.order);
 
   const hasSocials = Boolean(
     footer.facebookUrl || footer.instagramUrl || footer.youtubeUrl || footer.whatsappNumber,
@@ -124,7 +138,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
-      {/* Menú Superior White-Label */}
+      {/* Menú Superior White-Label en 2 franjas: Identidad/Acceso + Navegación */}
       <header
         className="sticky top-0 z-30 border-b border-white/10 shadow-sm"
         style={{
@@ -132,34 +146,71 @@ export function PublicShell({ children }: { children: ReactNode }) {
           color: 'var(--brand-header-text)',
         }}
       >
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-3.5">
-          <Link href="/" className="flex shrink-0 items-center gap-3">
+        {/* Franja 1: Logo, nombre institucional y botones de acceso */}
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-3">
+          <Link href="/" className="flex min-w-0 items-center gap-3">
             {school?.logoUrl ? (
               <img
                 src={school.logoUrl}
                 alt={school.officialName}
-                className="h-10 w-10 rounded-lg bg-white object-contain p-1"
+                className="h-11 w-11 shrink-0 rounded-lg bg-white object-contain p-1"
               />
             ) : (
               <div
-                className="flex h-10 w-10 items-center justify-center rounded-lg font-bold text-white"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg font-bold text-white"
                 style={{ backgroundColor: 'var(--brand-primary)' }}
               >
                 5D
               </div>
             )}
-            <div>
-              <p className="text-sm font-bold leading-tight sm:text-base">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold leading-tight sm:text-base lg:text-lg">
                 {school?.officialName ?? bootstrap.tenant.name}
               </p>
-              {school?.slogan && <p className="hidden text-xs opacity-80 sm:block">{school.slogan}</p>}
+              {school?.slogan && (
+                <p className="hidden truncate text-xs opacity-80 sm:block">{school.slogan}</p>
+              )}
             </div>
           </Link>
 
-          <nav aria-label="Menú principal" className="hidden items-center gap-1 lg:flex">
+          <div className="flex shrink-0 items-center gap-2">
+            {allowRegister && (
+              <Link
+                href="/registro"
+                className="hidden items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/30 px-3.5 py-2 text-xs font-medium transition hover:bg-white/10 sm:inline-flex"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                Registro
+              </Link>
+            )}
+            <Link
+              href="/login"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 sm:text-sm"
+              style={{ backgroundColor: 'var(--brand-accent)' }}
+            >
+              <LogIn className="h-4 w-4 shrink-0" />
+              Iniciar sesión
+            </Link>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Abrir menú"
+              className="rounded-lg border border-white/25 p-2 lg:hidden"
+            >
+              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Franja 2: Barra de navegación horizontal dedicada (escritorio) */}
+        <div className="hidden border-t border-white/10 bg-black/15 lg:block">
+          <nav
+            aria-label="Menú principal"
+            className="mx-auto flex max-w-6xl flex-wrap items-center gap-1 px-6 py-2"
+          >
             <Link
               href="/"
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition hover:bg-white/15 ${
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition hover:bg-white/15 ${
                 pathname === '/' ? 'bg-white/15 font-semibold' : ''
               }`}
             >
@@ -173,7 +224,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
                 <Link
                   key={item.key}
                   href={item.href}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition hover:bg-white/15 ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition hover:bg-white/15 ${
                     isActive ? 'bg-white/15 font-semibold' : ''
                   }`}
                 >
@@ -183,34 +234,6 @@ export function PublicShell({ children }: { children: ReactNode }) {
               );
             })}
           </nav>
-
-          <div className="flex items-center gap-2">
-            {allowRegister && (
-              <Link
-                href="/registro"
-                className="hidden items-center gap-1.5 rounded-lg border border-white/30 px-3 py-1.5 text-xs font-medium transition hover:bg-white/10 sm:inline-flex"
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                Registro
-              </Link>
-            )}
-            <Link
-              href="/login"
-              className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 sm:text-sm"
-              style={{ backgroundColor: 'var(--brand-accent)' }}
-            >
-              <LogIn className="h-4 w-4" />
-              Iniciar sesión
-            </Link>
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              aria-label="Abrir menú"
-              className="rounded-lg border border-white/25 p-2 lg:hidden"
-            >
-              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
-            </button>
-          </div>
         </div>
 
         {mobileMenuOpen && (

@@ -17,7 +17,11 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Prisma as TenantPrisma } from '@prisma/client-tenant';
 import { z } from 'zod';
-import { ErrorCode } from '@cincod/shared-types';
+import {
+  DEFAULT_GLOBAL_REPORTS,
+  ErrorCode,
+  getReportCategoryLabel,
+} from '@cincod/shared-types';
 import {
   accessConfigUpdateSchema,
   approveRegistrationOptionsSchema,
@@ -28,6 +32,7 @@ import {
   resolveInstitutionalSettings,
   schoolConfigUpdateSchema,
   strongPasswordSchema,
+  tenantReportConfigUpdateSchema,
 } from '@cincod/shared-validation';
 import { AuditService } from '../../core/audit/audit.service';
 import { PasswordService } from '../../core/crypto/password.service';
@@ -109,6 +114,7 @@ export class SchoolAdminController {
     T extends {
       logoFileId: string | null;
       bannerFileId: string | null;
+      loginBackgroundFileId?: string | null;
       rectorSignatureId: string | null;
       secretarySignatureId: string | null;
       rectorName: string | null;
@@ -134,6 +140,9 @@ export class SchoolAdminController {
         : cfg.secretaryName,
       logoUrl: cfg.logoFileId ? `/api/public/assets/${cfg.logoFileId}` : null,
       bannerUrl: cfg.bannerFileId ? `/api/public/assets/${cfg.bannerFileId}` : null,
+      loginBackgroundUrl: cfg.loginBackgroundFileId
+        ? `/api/public/assets/${cfg.loginBackgroundFileId}`
+        : null,
       rectorSignatureUrl: cfg.rectorSignatureId ? `/api/public/assets/${cfg.rectorSignatureId}` : null,
       secretarySignatureUrl: cfg.secretarySignatureId
         ? `/api/public/assets/${cfg.secretarySignatureId}`
@@ -171,9 +180,11 @@ export class SchoolAdminController {
       .object({
         logoFileId: z.string().uuid().nullable().optional(),
         bannerFileId: z.string().uuid().nullable().optional(),
+        loginBackgroundFileId: z.string().uuid().nullable().optional(),
         rectorSignatureId: z.string().uuid().nullable().optional(),
         secretarySignatureId: z.string().uuid().nullable().optional(),
         socialLinksJson: z.record(z.unknown()).nullable().optional(),
+        customCssTokensJson: z.record(z.unknown()).nullable().optional(),
       })
       .merge(schoolConfigUpdateSchema);
 
@@ -219,7 +230,7 @@ export class SchoolAdminController {
       }
     }
 
-    const { normativeRulesJson, socialLinksJson, ...scalarFields } = dto;
+    const { normativeRulesJson, socialLinksJson, customCssTokensJson, ...scalarFields } = dto;
     const updated = await prisma.schoolConfig.update({
       where: { id: current.id },
       data: {
@@ -235,6 +246,14 @@ export class SchoolAdminController {
                 socialLinksJson === null
                   ? undefined
                   : (socialLinksJson as TenantPrisma.InputJsonValue),
+            }
+          : {}),
+        ...(customCssTokensJson !== undefined
+          ? {
+              customCssTokensJson:
+                customCssTokensJson === null
+                  ? undefined
+                  : (customCssTokensJson as TenantPrisma.InputJsonValue),
             }
           : {}),
       },
@@ -796,6 +815,218 @@ export class SchoolAdminController {
         };
       })
       .sort((a, b) => a.sortOrder - b.sortOrder);
+  }
+
+  // ---------------------------------------------------------------------------
+  // INFORMES DISPONIBLES POR MÓDULOS APROBADOS + CONFIGURACIÓN LOCAL (cfg_informes)
+  // ---------------------------------------------------------------------------
+
+  private async ensureMasterReportsSeeded() {
+    const count = await this.masterPrisma.globalReport.count();
+    if (count > 0) return;
+    const mods = await this.masterPrisma.globalModule.findMany({ select: { code: true } });
+    const modSet = new Set(mods.map((m) => m.code));
+    for (const rep of DEFAULT_GLOBAL_REPORTS) {
+      await this.masterPrisma.globalReport.upsert({
+        where: { code: rep.code },
+        update: {},
+        create: {
+          code: rep.code,
+          name: rep.name,
+          category: rep.category,
+          moduleCode: rep.moduleCode && modSet.has(rep.moduleCode) ? rep.moduleCode : null,
+          systemDescription: rep.systemDescription,
+          documentKind: rep.documentKind,
+          targetTab: rep.targetTab,
+          isImplemented: rep.isImplemented,
+          isActive: true,
+          defaultVisible: rep.defaultVisible,
+          sortOrder: rep.sortOrder,
+        },
+      });
+    }
+  }
+
+  @Get('reports')
+  @RequirePermissions('school_config:read')
+  @ApiOperation({
+    summary:
+      'Lista los informes autorizados para el colegio según sus módulos aprobados por SuperAdmin junto con estado y descripción propia (cfg_informes)',
+  })
+  async listTenantReports() {
+    const tenant = this.tenantContextStorage.getTenantOrThrow();
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+
+    await this.ensureMasterReportsSeeded();
+
+    const [globalReports, entitlements, tenantModules, localConfigs] = await Promise.all([
+      this.masterPrisma.globalReport.findMany({
+        where: { isActive: true },
+        include: {
+          module: { select: { code: true, name: true, category: true, isCore: true } },
+        },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      }),
+      this.masterPrisma.tenantModuleEntitlement.findMany({
+        where: { tenantId: tenant.id },
+        include: { module: { select: { code: true, name: true, isCore: true } } },
+      }),
+      prisma.tenantModule.findMany({ select: { moduleCode: true, name: true, isEnabled: true } }),
+      prisma.tenantReportConfig.findMany(),
+    ]);
+
+    const entitlementByCode = new Map(entitlements.map((e) => [e.module.code, e]));
+    const tenantModByCode = new Map(tenantModules.map((m) => [m.moduleCode, m]));
+    const localByCode = new Map(localConfigs.map((c) => [c.reportCode, c]));
+
+    return globalReports
+      .filter((rep) => {
+        if (!rep.moduleCode) return true;
+        const ent = entitlementByCode.get(rep.moduleCode);
+        if (ent) return ent.isAllowed;
+        return Boolean(rep.module?.isCore);
+      })
+      .map((rep) => {
+        const local = localByCode.get(rep.code);
+        const tm = rep.moduleCode ? tenantModByCode.get(rep.moduleCode) : null;
+        const moduleEnabledInTenant = rep.moduleCode ? (tm ? tm.isEnabled : true) : true;
+        const isEnabled = local ? local.isEnabled : rep.defaultVisible;
+
+        return {
+          code: rep.code,
+          name: rep.name,
+          category: rep.category,
+          categoryLabel: getReportCategoryLabel(rep.category),
+          moduleCode: rep.moduleCode,
+          moduleName: rep.module?.name ?? (rep.moduleCode ? tm?.name ?? rep.moduleCode : 'Núcleo Institucional'),
+          moduleEnabledInTenant,
+          systemDescription: rep.systemDescription,
+          customDescription: local?.customDescription ?? null,
+          documentKind: rep.documentKind,
+          targetTab: rep.targetTab,
+          isImplemented: rep.isImplemented,
+          isEnabled,
+          effectivelyVisible: isEnabled && moduleEnabledInTenant,
+          sortOrder: rep.sortOrder,
+        };
+      });
+  }
+
+  @Patch('reports/:code')
+  @RequirePermissions('school_config:update')
+  @ApiOperation({
+    summary:
+      'Activa/desactiva un informe autorizado para el colegio y actualiza su descripción institucional propia (cfg_informes)',
+  })
+  async updateTenantReportConfig(
+    @Param('code') code: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(tenantReportConfigUpdateSchema, body);
+    const tenant = this.tenantContextStorage.getTenantOrThrow();
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+
+    await this.ensureMasterReportsSeeded();
+
+    const report = await this.masterPrisma.globalReport.findUnique({
+      where: { code },
+      include: { module: { select: { code: true, name: true, isCore: true } } },
+    });
+    if (!report || !report.isActive) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'Informe no encontrado o inactivo en el catálogo global.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    if (report.moduleCode) {
+      const ent = await this.masterPrisma.tenantModuleEntitlement.findFirst({
+        where: { tenantId: tenant.id, module: { code: report.moduleCode } },
+      });
+      const allowedBySuperAdmin = ent ? ent.isAllowed : Boolean(report.module?.isCore);
+      if (!allowedBySuperAdmin) {
+        throw new DomainException(
+          ErrorCode.MODULE_DISABLED,
+          `Este informe pertenece al módulo "${report.module?.name ?? report.moduleCode}", el cual no está habilitado en el plan de la institución.`,
+          HttpStatus.FORBIDDEN,
+        );
+      }
+
+      if (dto.isEnabled === true) {
+        const tm = await prisma.tenantModule.findUnique({
+          where: { moduleCode: report.moduleCode },
+        });
+        if (tm && !tm.isEnabled) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            `Primero debes activar el módulo "${tm.name}" en Seguridad → Módulos del Sistema para habilitar este informe.`,
+            HttpStatus.BAD_REQUEST,
+          );
+        }
+      }
+    }
+
+    const before = await prisma.tenantReportConfig.findUnique({
+      where: { reportCode: code },
+    });
+
+    const nextEnabled =
+      dto.isEnabled !== undefined ? dto.isEnabled : (before?.isEnabled ?? report.defaultVisible);
+    const nextCustomDescription =
+      dto.customDescription !== undefined
+        ? dto.customDescription?.trim() || null
+        : (before?.customDescription ?? null);
+
+    const saved = await prisma.tenantReportConfig.upsert({
+      where: { reportCode: code },
+      create: {
+        reportCode: code,
+        isEnabled: nextEnabled,
+        customDescription: nextCustomDescription,
+      },
+      update: {
+        isEnabled: nextEnabled,
+        customDescription: nextCustomDescription,
+      },
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'TENANT_REPORT_CONFIG_UPDATED',
+      entityType: 'TENANT_REPORT_CONFIG',
+      entityId: saved.id,
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+      before,
+      after: saved,
+    });
+
+    const tm = report.moduleCode
+      ? await prisma.tenantModule.findUnique({ where: { moduleCode: report.moduleCode } })
+      : null;
+    const moduleEnabledInTenant = report.moduleCode ? (tm ? tm.isEnabled : true) : true;
+
+    return {
+      code: report.code,
+      name: report.name,
+      category: report.category,
+      categoryLabel: getReportCategoryLabel(report.category),
+      moduleCode: report.moduleCode,
+      moduleName: report.module?.name ?? (report.moduleCode ? tm?.name ?? report.moduleCode : 'Núcleo Institucional'),
+      moduleEnabledInTenant,
+      systemDescription: report.systemDescription,
+      customDescription: saved.customDescription,
+      documentKind: report.documentKind,
+      targetTab: report.targetTab,
+      isImplemented: report.isImplemented,
+      isEnabled: saved.isEnabled,
+      effectivelyVisible: saved.isEnabled && moduleEnabledInTenant,
+      sortOrder: report.sortOrder,
+    };
   }
 
   @Patch('modules/:moduleCode')

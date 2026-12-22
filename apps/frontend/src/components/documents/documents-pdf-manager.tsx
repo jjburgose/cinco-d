@@ -73,6 +73,9 @@ interface DocumentsPdfManagerProps {
   schoolName?: string;
   roleMode: 'ADMIN' | 'TEACHER';
   initialTab?: DocumentsTabKey;
+  initialDocumentKind?: DocumentKindCode | null;
+  singleView?: boolean;
+  hideHeader?: boolean;
   initialGroupId?: string;
   initialSubjectId?: string;
   onNavigateToInstitution?: () => void;
@@ -96,6 +99,9 @@ export function DocumentsPdfManager({
   schoolName,
   roleMode,
   initialTab,
+  initialDocumentKind = null,
+  singleView = false,
+  hideHeader = false,
   initialGroupId,
   initialSubjectId,
   onNavigateToInstitution,
@@ -135,9 +141,9 @@ export function DocumentsPdfManager({
   const [reportShowSignatures, setReportShowSignatures] = useState(true);
   const [reportObservations, setReportObservations] = useState('');
 
-  // Formulario Certificados QR
+  // Formulario Certificados QR / Documentos de Estudiante
   const [certKind, setCertKind] = useState<
-    'CERTIFICADO_ESTUDIO' | 'CERTIFICADO_NOTAS' | 'CERTIFICADO_MATRICULA'
+    'CERTIFICADO_ESTUDIO' | 'CERTIFICADO_NOTAS' | 'CERTIFICADO_MATRICULA' | 'FICHA_MATRICULA'
   >('CERTIFICADO_ESTUDIO');
   const [certEnrollmentId, setCertEnrollmentId] = useState('');
   const [certPurpose, setCertPurpose] = useState('');
@@ -148,6 +154,29 @@ export function DocumentsPdfManager({
     'PLANILLA_NOTAS' | 'PLANILLA_ASISTENCIA' | 'LISTA_ESTUDIANTES'
   >('PLANILLA_NOTAS');
   const [rosterBlankRows, setRosterBlankRows] = useState('3');
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+      setFormErrors({});
+    }
+    if (initialDocumentKind === 'BOLETIN_PERIODO' || initialDocumentKind === 'BOLETIN_ANUAL') {
+      setReportKind(initialDocumentKind);
+    } else if (
+      initialDocumentKind === 'CERTIFICADO_ESTUDIO' ||
+      initialDocumentKind === 'CERTIFICADO_NOTAS' ||
+      initialDocumentKind === 'CERTIFICADO_MATRICULA' ||
+      initialDocumentKind === 'FICHA_MATRICULA'
+    ) {
+      setCertKind(initialDocumentKind);
+    } else if (
+      initialDocumentKind === 'PLANILLA_NOTAS' ||
+      initialDocumentKind === 'PLANILLA_ASISTENCIA' ||
+      initialDocumentKind === 'LISTA_ESTUDIANTES'
+    ) {
+      setRosterKind(initialDocumentKind);
+    }
+  }, [initialTab, initialDocumentKind]);
 
   // Generación y visor PDF
   const [generating, setGenerating] = useState(false);
@@ -641,54 +670,62 @@ export function DocumentsPdfManager({
   return (
     <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
       {/* Cabecera */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="flex items-center gap-2 text-lg font-bold text-slate-900">
-            <FileSpreadsheet className="h-5 w-5 text-blue-700" />
-            {roleMode === 'TEACHER'
-              ? 'Planillas y Listas Oficiales PDF (ABAC-01)'
-              : 'Boletines 5D, Certificados QR y Plantillas Documentales'}
-          </h1>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Motor HTML/CSS → PDF con herencia de escudo, paleta <code>--brand-*</code>, firmas
-            digitales, huella SHA-256 en <code>doc_archivos</code> y verificación pública QR en{' '}
-            <code>doc_emitidos</code>.
-          </p>
-        </div>
+      {!hideHeader && (
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="flex items-center gap-2 text-lg font-bold text-slate-900">
+              <FileSpreadsheet className="h-5 w-5 text-blue-700" />
+              {roleMode === 'TEACHER'
+                ? 'Planillas y Listas Oficiales PDF (ABAC-01)'
+                : singleView && activeTab === 'HISTORY'
+                  ? 'Historial de Documentos e Informes Emitidos (QR)'
+                  : singleView && activeTab === 'TEMPLATES'
+                    ? 'Paquetes de Plantillas Documentales PDF'
+                    : 'Boletines 5D, Certificados QR y Plantillas Documentales'}
+            </h1>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Motor HTML/CSS → PDF con herencia de escudo, paleta <code>--brand-*</code>, firmas
+              digitales, huella SHA-256 en <code>doc_archivos</code> y verificación pública QR en{' '}
+              <code>doc_emitidos</code>.
+            </p>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href="/verificar"
-            target="_blank"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <QrCode className="h-3.5 w-3.5 text-blue-700" />
-            Portal /verificar
-            <ExternalLink className="h-3 w-3 opacity-70" />
-          </Link>
-          <button
-            type="button"
-            onClick={() => {
-              void loadWorkspace();
-              void loadHistory();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Actualizar
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/verificar"
+              target="_blank"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <QrCode className="h-3.5 w-3.5 text-blue-700" />
+              Portal /verificar
+              <ExternalLink className="h-3 w-3 opacity-70" />
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                void loadWorkspace();
+                void loadHistory();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Actualizar
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Pestañas funcionales (FormTabs) */}
-      <FormTabs
-        activeTab={activeTab}
-        onChange={(id) => {
-          setActiveTab(id as DocumentsTabKey);
-          setFormErrors({});
-        }}
-        tabs={tabs}
-      />
+      {!singleView && (
+        <FormTabs
+          activeTab={activeTab}
+          onChange={(id) => {
+            setActiveTab(id as DocumentsTabKey);
+            setFormErrors({});
+          }}
+          tabs={tabs}
+        />
+      )}
 
       {/* Tarjeta de último PDF generado */}
       {lastGenerated && activeTab !== 'HISTORY' && activeTab !== 'TEMPLATES' && (
@@ -1017,7 +1054,7 @@ export function DocumentsPdfManager({
       {activeTab === 'CERTIFICATES' && roleMode === 'ADMIN' && (
         <form onSubmit={handleGenerateCertificate} className="space-y-5">
           <div className="grid gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
-            <FormField label="Tipo de Certificado Oficial" required icon={FileBadge2}>
+            <FormField label="Tipo de Documento / Certificado Oficial" required icon={FileBadge2}>
               <SearchableSelect
                 value={certKind}
                 onChange={(e) =>
@@ -1025,7 +1062,8 @@ export function DocumentsPdfManager({
                     e.target.value as
                       | 'CERTIFICADO_ESTUDIO'
                       | 'CERTIFICADO_NOTAS'
-                      | 'CERTIFICADO_MATRICULA',
+                      | 'CERTIFICADO_MATRICULA'
+                      | 'FICHA_MATRICULA',
                   )
                 }
                 className={fieldInputClass(false)}
@@ -1033,6 +1071,7 @@ export function DocumentsPdfManager({
                 <option value="CERTIFICADO_ESTUDIO">Certificado de Estudio</option>
                 <option value="CERTIFICADO_NOTAS">Certificado Oficial de Calificaciones</option>
                 <option value="CERTIFICADO_MATRICULA">Constancia Oficial de Matrícula</option>
+                <option value="FICHA_MATRICULA">Ficha Oficial de Matrícula (SIMAT)</option>
               </SearchableSelect>
             </FormField>
 

@@ -3,6 +3,7 @@ import { execSync } from 'child_process';
 import mysql from 'mysql2/promise';
 import * as path from 'path';
 import { PrismaClient as MasterPrismaClient } from '../apps/backend/node_modules/@prisma/client-master';
+import { DEFAULT_GLOBAL_REPORTS } from '../packages/shared-types/src/index';
 import { hashPasswordForRuntime } from './lib/password-helper';
 import { PACKAGE_TEMPLATE_CSS_BY_CODE } from '../apps/backend/src/modules/documents-pdf/document-templates.themes';
 
@@ -112,6 +113,33 @@ async function main(): Promise<void> {
       });
     }
     console.log(`[seed-master] ${GLOBAL_MODULES_SEED.length} módulos globales asegurados en mod_catalogo_global.`);
+
+    for (const rep of DEFAULT_GLOBAL_REPORTS) {
+      await prisma.globalReport.upsert({
+        where: { code: rep.code },
+        update: {
+          documentKind: rep.documentKind,
+          targetTab: rep.targetTab,
+          isImplemented: rep.isImplemented,
+        },
+        create: {
+          code: rep.code,
+          name: rep.name,
+          category: rep.category,
+          moduleCode: rep.moduleCode,
+          systemDescription: rep.systemDescription,
+          documentKind: rep.documentKind,
+          targetTab: rep.targetTab,
+          isImplemented: rep.isImplemented,
+          isActive: true,
+          defaultVisible: rep.defaultVisible,
+          sortOrder: rep.sortOrder,
+        },
+      });
+    }
+    console.log(
+      `[seed-master] ${DEFAULT_GLOBAL_REPORTS.length} informes globales asegurados en mod_catalogo_informes.`,
+    );
 
     for (const pkg of TEMPLATE_PACKAGES_SEED) {
       const savedPkg = await prisma.templatePackage.upsert({

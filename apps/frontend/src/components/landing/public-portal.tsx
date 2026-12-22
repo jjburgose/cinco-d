@@ -6,6 +6,8 @@ import {
   BookOpen,
   Building2,
   Calendar,
+  CheckCircle2,
+  ClipboardCheck,
   GraduationCap,
   LogIn,
   ShieldCheck,
@@ -41,6 +43,7 @@ export function PublicPortal() {
   const { bootstrap, isPlatformRoot, isLoading, error } = useBrand();
   const [newsPage, setNewsPage] = useState(1);
   const [postsState, setPostsState] = useState<PaginatedPostsResponse | null>(null);
+  const [selectedReqLevel, setSelectedReqLevel] = useState('');
 
   const newsSection = bootstrap?.landingModules.find((m) => m.moduleKey === 'NEWS_EVENTS');
   const newsPageSize = Math.max(
@@ -157,6 +160,120 @@ export function PublicPortal() {
     ? postsState.totalPages
     : Math.max(1, Math.ceil(totalPosts / newsPageSize));
 
+  const requirementGroups = bootstrap.enrollmentRequirements ?? [];
+  const activeReqGroup =
+    requirementGroups.find((g) => g.educationLevel === selectedReqLevel) ??
+    requirementGroups[0] ??
+    null;
+
+  const hasAdmissionsModule = bootstrap.landingModules.some(
+    (m) => m.moduleKey === 'ADMISSIONS_REGISTER',
+  );
+  const hasAcademicOfferModule = bootstrap.landingModules.some(
+    (m) => m.moduleKey === 'ACADEMIC_OFFER',
+  );
+
+  const requirementsSection =
+    requirementGroups.length > 0 && activeReqGroup ? (
+      <section
+        key="enrollment-requirements-section"
+        id="requisitos-matricula"
+        className="scroll-mt-28 border-y border-slate-200 bg-slate-50 py-14"
+      >
+        <div className="mx-auto max-w-6xl px-6">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <ClipboardCheck
+                  className="h-5 w-5"
+                  style={{ color: 'var(--brand-secondary)' }}
+                />
+                <h2 className="text-2xl font-bold" style={{ color: 'var(--brand-primary)' }}>
+                  Requisitos de Matrícula
+                </h2>
+              </div>
+              <p className="mt-2 max-w-3xl text-sm text-slate-600">
+                Consulta los documentos y requisitos vigentes para formalizar la matrícula según el
+                nivel educativo o condición del estudiante.
+              </p>
+            </div>
+            {allowRegister && (
+              <Link
+                href="/registro"
+                className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
+                style={{ backgroundColor: 'var(--brand-primary)' }}
+              >
+                <UserPlus className="h-4 w-4" />
+                Iniciar inscripción en línea
+              </Link>
+            )}
+          </div>
+
+          {/* Selector de nivel / categoría */}
+          <div className="mt-6 flex flex-wrap gap-2">
+            {requirementGroups.map((group) => {
+              const isSelected = group.educationLevel === activeReqGroup.educationLevel;
+              return (
+                <button
+                  key={group.educationLevel}
+                  type="button"
+                  onClick={() => setSelectedReqLevel(group.educationLevel)}
+                  className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold transition ${
+                    isSelected
+                      ? 'border-transparent text-white shadow-sm'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-100'
+                  }`}
+                  style={isSelected ? { backgroundColor: 'var(--brand-primary)' } : undefined}
+                >
+                  <span>{group.label}</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {group.items.length}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Listado de requisitos del nivel seleccionado */}
+          <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900">{activeReqGroup.label}</h3>
+              <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
+                {activeReqGroup.items.length} requisito(s)
+              </span>
+            </div>
+
+            <ul className="grid gap-3 sm:grid-cols-2">
+              {activeReqGroup.items.map((item, idx) => (
+                <li
+                  key={item.id}
+                  className="flex items-start gap-3 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 text-sm text-slate-800"
+                >
+                  <span
+                    className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
+                    style={{ backgroundColor: 'var(--brand-secondary)' }}
+                  >
+                    {idx + 1}
+                  </span>
+                  <div className="flex flex-1 items-start justify-between gap-2">
+                    <span className="leading-relaxed">{item.description}</span>
+                    <CheckCircle2
+                      className="mt-0.5 h-4 w-4 shrink-0 opacity-75"
+                      style={{ color: 'var(--brand-secondary)' }}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </section>
+    ) : null;
+
   return (
     <PublicShell>
       {bootstrap.landingModules.map((section) => {
@@ -179,7 +296,7 @@ export function PublicPortal() {
 
         if (section.moduleKey === 'NEWS_EVENTS') {
           return (
-            <section key={section.id} id="noticias" className="scroll-mt-16 bg-white py-14">
+            <section key={section.id} id="noticias" className="scroll-mt-28 bg-white py-14">
               <div className="mx-auto max-w-6xl px-6">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -242,53 +359,60 @@ export function PublicPortal() {
 
         if (section.moduleKey === 'ACADEMIC_OFFER') {
           return (
-            <section key={section.id} id="oferta" className="scroll-mt-16 mx-auto max-w-6xl px-6 py-14">
-              <div className="flex items-center gap-2">
-                <BookOpen className="h-5 w-5" style={{ color: 'var(--brand-primary)' }} />
-                <h2 className="text-2xl font-bold" style={{ color: 'var(--brand-primary)' }}>
-                  {section.title}
-                </h2>
-              </div>
-              <p className="mt-2 max-w-3xl text-sm text-slate-600">
-                {String(
-                  cfg.description ||
-                    'Niveles educativos desde Preescolar, Básica Primaria, Secundaria, Media Académica/Técnica y programas flexibles según la configuración institucional.',
-                )}
-              </p>
-            </section>
+            <div key={section.id}>
+              <section id="oferta" className="scroll-mt-28 mx-auto max-w-6xl px-6 py-14">
+                <div className="flex items-center gap-2">
+                  <BookOpen className="h-5 w-5" style={{ color: 'var(--brand-primary)' }} />
+                  <h2 className="text-2xl font-bold" style={{ color: 'var(--brand-primary)' }}>
+                    {section.title}
+                  </h2>
+                </div>
+                <p className="mt-2 max-w-3xl text-sm text-slate-600">
+                  {String(
+                    cfg.description ||
+                      'Niveles educativos desde Preescolar, Básica Primaria, Secundaria, Media Académica/Técnica y programas flexibles según la configuración institucional.',
+                  )}
+                </p>
+              </section>
+              {!hasAdmissionsModule && requirementsSection}
+            </div>
           );
         }
 
         if (section.moduleKey === 'ADMISSIONS_REGISTER') {
           return (
-            <section key={section.id} id="admisiones" className="scroll-mt-16 bg-slate-900 py-12 text-white">
-              <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-6 px-6">
-                <div>
-                  <h2 className="text-2xl font-bold">{section.title}</h2>
-                  <p className="mt-2 max-w-xl text-sm text-slate-300">
-                    {section.subtitle ||
-                      (allowRegister
-                        ? 'El proceso de registro en línea está habilitado para nuevos aspirantes y familias.'
-                        : 'Actualmente el acceso se realiza por asignación institucional de secretaría.')}
-                  </p>
+            <div key={section.id}>
+              {requirementsSection}
+              <section id="admisiones" className="scroll-mt-28 bg-slate-900 py-12 text-white">
+                <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-6 px-6">
+                  <div>
+                    <h2 className="text-2xl font-bold">{section.title}</h2>
+                    <p className="mt-2 max-w-xl text-sm text-slate-300">
+                      {section.subtitle ||
+                        (allowRegister
+                          ? 'El proceso de registro en línea está habilitado para nuevos aspirantes y familias.'
+                          : 'Actualmente el acceso se realiza por asignación institucional de secretaría.')}
+                    </p>
+                  </div>
+                  {allowRegister && (
+                    <Link
+                      href="/registro"
+                      className="inline-flex items-center gap-2 rounded-lg px-5 py-3 text-sm font-semibold text-white"
+                      style={{ backgroundColor: 'var(--brand-accent)' }}
+                    >
+                      <UserPlus className="h-4 w-4" />
+                      Ir al formulario de registro
+                    </Link>
+                  )}
                 </div>
-                {allowRegister && (
-                  <Link
-                    href="/registro"
-                    className="inline-flex items-center gap-2 rounded-lg px-5 py-3 text-sm font-semibold text-white"
-                    style={{ backgroundColor: 'var(--brand-accent)' }}
-                  >
-                    <UserPlus className="h-4 w-4" />
-                    Ir al formulario de registro
-                  </Link>
-                )}
-              </div>
-            </section>
+              </section>
+            </div>
           );
         }
 
         return null;
       })}
+      {!hasAdmissionsModule && !hasAcademicOfferModule && requirementsSection}
     </PublicShell>
   );
 }

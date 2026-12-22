@@ -25,7 +25,7 @@ Este documento describe la arquitectura de persistencia multi-tenant sobre **Mar
 | :---: | --- | --- |
 | `adm_` | Administración de Plataforma (SuperAdmins y Auth) | `adm_super_admins`, `adm_refresh_tokens`, `adm_codigos_otp` |
 | `ten_` | Tenants / Colegios y Entitlements | `ten_colegios`, `ten_modulos_habilitados`, `ten_plantillas_habilitadas` |
-| `mod_` | Catálogo Global de Módulos | `mod_catalogo_global` |
+| `mod_` | Catálogo Global de Módulos e Informes | `mod_catalogo_global`, `mod_catalogo_informes` |
 | `tpl_` | Catálogo Global de Paquetes de Plantillas PDF | `tpl_paquetes`, `tpl_plantillas` |
 | `mig_` | Migraciones en Bucle Multi-Tenant | `mig_ejecuciones`, `mig_resultados_colegio` |
 | `aud_` | Auditoría Maestra Inmutable | `aud_plataforma` |
@@ -33,11 +33,11 @@ Este documento describe la arquitectura de persistencia multi-tenant sobre **Mar
 #### Base por Colegio (`db_cincod_template` / `db_cincod_{slug}`)
 | Prefijo | Función / Dominio | Tablas |
 | :---: | --- | --- |
-| `cfg_` | Configuración White-Label, Acceso, Feature Flags y Plantillas | `cfg_colegio`, `cfg_acceso`, `cfg_modulos`, `cfg_plantillas` |
+| `cfg_` | Configuración White-Label, Acceso, Feature Flags, Plantillas e Informes | `cfg_colegio`, `cfg_acceso`, `cfg_modulos`, `cfg_informes`, `cfg_plantillas` |
 | `web_` | Portal Público Modular y PQRS | `web_landing_modulos`, `web_publicaciones`, `web_memorias`, `web_documentos_publicos`, `web_pqrs` |
 | `seg_` | Seguridad, Usuarios, Auth Dual, Registro Público y RBAC | `seg_usuarios`, `seg_roles`, `seg_permisos`, `seg_rol_permisos`, `seg_usuario_roles`, `seg_refresh_tokens`, `seg_codigos_otp`, `seg_solicitudes_registro` |
-| `aca_` | Estructura Académica y Carga Docente | `aca_anios_lectivos`, `aca_sedes`, `aca_jornadas`, `aca_grados`, `aca_grupos`, `aca_areas`, `aca_asignaturas`, `aca_mallas_curriculares`, `aca_docentes`, `aca_carga_docente` |
-| `est_` | Estudiantes, Acudientes, Matrículas (SIMAT) y SIMPADE | `est_estudiantes`, `est_acudientes`, `est_estudiante_acudientes`, `est_causas_retiro_simpade`, `est_matriculas`, `est_perfiles_simpade` |
+| `aca_` | Estructura Académica y Carga Docente | `aca_anios_lectivos`, `aca_sedes`, `aca_jornadas`, `aca_grados`, `aca_catalogo_grupos`, `aca_grupos`, `aca_areas`, `aca_asignaturas`, `aca_mallas_curriculares`, `aca_docentes`, `aca_carga_docente` |
+| `est_` | Estudiantes, Acudientes, Matrículas (SIMAT), Requisitos y SIMPADE | `est_estudiantes`, `est_acudientes`, `est_estudiante_acudientes`, `est_estados_matricula`, `est_requisitos_matricula`, `est_matricula_requisitos`, `est_causas_retiro_simpade`, `est_matriculas`, `est_perfiles_simpade` |
 | `eva_` | Motor Evaluativo 5D | `eva_escalas_5d`, `eva_desempenos_5d`, `eva_componentes_5d`, `eva_periodos`, `eva_logros`, `eva_actividades`, `eva_notas_actividades`, `eva_calificaciones_periodo`, `eva_calificaciones_finales` |
 | `asi_` | Asistencia Escolar | `asi_asistencias` |
 | `cnv_` | Convivencia (Ley 1620) y Orientación / PIAR (Decreto 1421) | `cnv_observador`, `cnv_fichas_orientacion_piar` |
@@ -65,6 +65,7 @@ erDiagram
 
     TEN_COLEGIOS ||--o{ TEN_MODULOS_HABILITADOS : "habilita plan"
     MOD_CATALOGO_GLOBAL ||--o{ TEN_MODULOS_HABILITADOS : "asigna"
+    MOD_CATALOGO_GLOBAL ||--o{ MOD_CATALOGO_INFORMES : "condiciona"
 
     TEN_COLEGIOS ||--o{ TEN_PLANTILLAS_HABILITADAS : "autoriza"
     TPL_PAQUETES ||--o{ TEN_PLANTILLAS_HABILITADAS : "pertenece"

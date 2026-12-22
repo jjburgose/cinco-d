@@ -10,6 +10,7 @@ import { COLOMBIA_MEN_PRESET } from '../apps/backend/prisma/tenant/presets/colom
 import { GENERIC_LATAM_PRESET } from '../apps/backend/prisma/tenant/presets/generic-latam.preset';
 import { encryptCompactSecret } from './lib/crypto-helper';
 import { syncTenantAcademicYearStatuses } from './lib/sync-academic-year-statuses';
+import { syncTenantDefaultEnrollmentRequirements } from './lib/default-enrollment-requirements';
 import { syncTenantDefaultEnrollmentStatuses } from './lib/default-enrollment-statuses';
 import { syncTenantDefaultGroupCatalog } from './lib/default-group-catalog';
 import { syncTenantDefaultRbac } from './lib/default-rbac';
@@ -459,6 +460,7 @@ async function main(): Promise<void> {
     }
 
     await syncTenantDefaultEnrollmentStatuses(tenantPrisma);
+    await syncTenantDefaultEnrollmentRequirements(tenantPrisma);
     await syncTenantDefaultGroupCatalog(tenantPrisma);
     await syncTenantAcademicYearStatuses(tenantPrisma);
 

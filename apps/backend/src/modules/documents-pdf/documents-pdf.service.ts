@@ -1252,7 +1252,9 @@ export class DocumentsPdfService {
           phone: l.guardian.phone,
           canPickUp: l.canPickUp,
         })),
-        observations: dto.observations ?? null,
+        observations:
+          [enrollment.observations?.trim(), dto.observations?.trim()].filter(Boolean).join(' · ') ||
+          null,
       },
       stamp,
     );

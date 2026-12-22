@@ -1,8 +1,8 @@
 # SESSION HANDOFF — CINCO D (5D)
 
-> **Última actualización:** 2026-12-21 (cierre Fase 6 + Matrículas Ágiles, Catálogo SIMAT de Grupos, Ciclo de Vida de Años Lectivos y despliegue a producción)  
+> **Última actualización:** 2026-12-22 (cierre de sesión: Promoción/Reprobación unificada, Requisitos de Matrícula y Observaciones, Portal Público 2 franjas, Fondo/Layout de Login, Reorganización del Menú Admin y Catálogo de Informes condicionado por módulos)  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git:** Fases 1–6 + Consola SuperAdmin SaaS + mejoras operativas de Inscripciones/Promoción/Matrículas/Años Lectivos sincronizadas en `origin/main` y listas para despliegue en producción (`185.240.88.10`).
+> **Estado Git:** Fases 1–6 + Consola SuperAdmin SaaS + refinamientos operativos de Inscripciones/Promoción/Requisitos/Portal/Login/Catálogo de Informes sincronizados en `origin/main` y listos para despliegue en producción (`185.240.88.10`, `/usr/local/bin/update-cinco-d.sh`).
 
 ---
 
@@ -158,6 +158,34 @@
 
 ---
 
+## 2.8 Cierre de Sesión (2026-12-22): Inscripciones/Promoción Unificada, Requisitos de Matrícula, Portal 2 Franjas, Fondo de Login y Catálogo de Informes
+
+- **Inscripciones y Matrículas simplificadas (`inscriptions-manager.tsx`, `enrollments-manager.tsx`, `admissions.controller.ts`, `enrollments.service.ts`):**
+  - Eliminado el filtro duplicado *Condición (Nuevo / Antiguo)* en ambas vistas, consolidado en **Origen de Inscripción / Matrícula** con `Antiguo · Todos` y conteos dinámicos.
+  - Estados filtrables en **Inscripciones** acotados a `Todos`, `1. INSCRITO`, `2. MATRICULADO` y `8. CANCELADO`; en **Matrículas** se ocultan estados exclusivos de inscripciones cuando `admissions` está activo y los estados inactivos sin registros.
+  - Cancelación lógica (`CANCELADO` vía `DELETE /api/admissions/inscriptions/:id`) habilitada tanto para `INSCRITO` como para `MATRICULADO` (con bloqueo `409` si existen notas/asistencias y liberación atómica de cupo `FOR UPDATE` en caso contrario), reactivación sin colisión de clave única y selector de estado inicial (`INSCRITO` por defecto o `MATRICULADO`) en Paso 1 de Nueva Inscripción.
+  - El flujo **Formalizar** desde Inscripciones retorna nuevamente a **Bandeja de Inscritos** con banner `Ver Ficha PDF`, y la pestaña **Matrícula Masiva** (`bulk-enrollment-panel.tsx`) se movió de Matrículas hacia Inscripciones.
+- **Módulo unificado `Promoción y Reprobación` (`promotion-manager.tsx`, `institutional-settings-manager.tsx`):**
+  - Nueva entrada bajo *Inscripción y Matrícula* (reemplazando las pestañas antiguas de Promoción y Cierre de Año en Inscripciones).
+  - Precondición obligatoria: año origen `VIGENTE` + año destino en `INSCRIPCION`; bloqueo estricto en backend y UI para estudiantes sin calificaciones registradas.
+  - 6 reglas parametrizables en **Configuración Global → Promoción y Reprobación** con guía de ayuda descriptiva (`PROMEDIO_SOLO`, `PROMEDIO_Y_ASIGNATURAS`, `INFORME_FINAL_SOLO`, `INFORME_FINAL_Y_ASIGNATURAS`, `PROMEDIO_Y_AREAS`, `INFORME_FINAL_Y_AREAS`, más umbrales de asignaturas/áreas reprobadas y promedio general mínimo opcional).
+  - Endpoints `GET /api/enrollments/promotion-workspace` y `POST /api/enrollments/promotion-execute` generando automáticamente inscripciones `INSCRITO (Antiguo)` en el año destino.
+- **Requisitos de Matrícula, Observaciones y Portal Público (`est_requisitos_matricula`, `est_matricula_requisitos`):**
+  - Semilla idempotente de 33 requisitos iniciales (`scripts/lib/default-enrollment-requirements.ts`) conectada a `migrate-all-tenants.ts` y `provision-tenant.ts`.
+  - Gestor CRUD **Configuración → Requisitos de Matrícula** (`enrollment-requirements-manager.tsx`) con regla de dependencia en UI y backend: desactivar *Requisito activo* apaga/bloquea automáticamente *Mostrar en página principal*; estando activo, la visibilidad pública es independiente.
+  - Modal **Requisitos y Observaciones** (`enrollment-requirements-modal.tsx`) en filas de Inscripciones y Matrículas: aplica estrictamente los requisitos del `educationLevel` del grado del estudiante (sin selector de cambio de nivel y aviso limpio cuando el nivel no tiene requisitos configurados), todos marcados por defecto (desmarcar = **Pendiente**), campo **Observaciones de la Matrícula** impreso automáticamente en la **Ficha de Matrícula PDF** y filtro **Pendientes de requisitos (N)** en ambas vistas.
+  - Sección **Requisitos de Matrícula** publicada en la página principal (`public-portal.tsx`, `/api/public/bootstrap`), agrupada por nivel educativo.
+- **Portal Público y Pantallas de Login (`public-shell.tsx`, `auth-background-shell.tsx`, `admin/page.tsx`):**
+  - Encabezado público White-Label reorganizado en **2 franjas horizontales** (Identidad/Acceso + barra de navegación dedicada) en orden: *Inicio, Noticias, Oferta, Requisitos, (Admisiones), Documentos, Memorias, Contacto y PQRS, Acerca de*.
+  - Configuración **Diseño Web y Pie de Página → Fondo de Login** (`cfg_colegio.login_background_file_id` + `customCssTokensJson`): carga/eliminación de imagen de fondo a ventana completa (`cover`), control de oscurecimiento (`0%–80%`), posición del formulario (**Izquierda**, **Centro** o **Derecha**), título/subtítulo opcional sobre el fondo (centrado en el espacio libre en Izquierda/Derecha y en la **esquina inferior derecha** cuando el login está en el Centro) y vista previa en vivo, aplicado a `/login`, `/setup-password` y `/superadmin-login`.
+- **Reorganización del Menú Admin y Catálogo Global/Local de Informes (`mod_catalogo_informes`, `cfg_informes`):**
+  - Menú lateral (`admin/page.tsx` + `accordion-sidebar-shell.tsx`): **Dashboard** como acceso directo (sin sub-entrada *Panel Ejecutivo*), resaltado visual claro de la categoría activa, grupo **Configuración** ordenado por prioridad operativa (incluyendo Áreas, Asignaturas, Malla Curricular e Informes), nueva categoría secuencial **Año Lectivo** (*Años Lectivos → Grupos y Cupos → Escala y Componentes 5D → Periodos y Ventanas ABAC → Carga Académica*) y nueva categoría **Informes**.
+  - **Catálogo Global de Informes** en BD maestra (`db_cincod.mod_catalogo_informes`, 20 informes sembrados: 9 PDF funcionales + 11 informes de ejemplo en hoja de ruta vinculados a módulos globales) administrable en **SuperAdmin → Catálogos Globales → Catálogo de Informes** (`global-reports-manager.tsx`, `GET/POST/PATCH /api/superadmin/reports*`).
+  - **Configuración → Informes** en `/admin` (`tenant-reports-config-manager.tsx`, `GET/PATCH /api/admin/reports*`): hereda automáticamente los informes de los módulos aprobados por SuperAdmin, respeta el estado de `cfg_modulos`, permite activar/desactivar cada informe y agregar una **descripción institucional propia**.
+  - **Categoría `Informes`** en el menú lateral: buscador superior en vivo, lista paginada según **Configuración Global → Informes por página** (`reportsPerPage`, predeterminado `5`), subdivisión **Historial y Plantillas** (*Historial de Emitidos* y *Plantillas PDF*) y vista de informe (`report-workspace-view.tsx`) que muestra **ambas descripciones** (sistema + institución) sobre el generador PDF dedicado.
+
+---
+
 ## 3. Estado de Base de Datos y Multi-Tenancy
 
 - **BD Maestra:** `db_cincod` (MariaDB 11 en `localhost:3306`).
@@ -167,7 +195,10 @@
   - `aca_catalogo_grupos` (catálogo SIMAT de grupos `01, 02, 03` + `is_active`).
   - `est_matriculas.origin_type` y `est_matriculas.previous_enrollment_id` (clasificación `NUEVO` / `ANTIGUO` y continuidad).
   - `aca_anios_lectivos.status` (`ENUM('INSCRIPCION','VIGENTE','FINALIZADO')` + índice y sincronización idempotente).
-  - `db_cincod.tpl_plantillas` (3 paquetes y 9 plantillas sincronizadas con `pnpm run db:seed:master`).
+  - `est_requisitos_matricula`, `est_matricula_requisitos`, `est_matriculas.observations` y `est_matriculas.requirements_category` (catálogo de requisitos por nivel con 33 ítems base sembrados automáticamente, checklist y observaciones en Ficha PDF).
+  - `cfg_colegio.login_background_file_id` (imagen de fondo de pantalla completa para pantallas de login).
+  - `cfg_informes` (estado local `is_enabled` y `custom_description` por informe autorizado en el colegio).
+  - `db_cincod.tpl_plantillas` (3 paquetes y 9 plantillas) y `db_cincod.mod_catalogo_informes` (20 informes globales vinculados a módulos, sincronizados con `pnpm run db:seed:master`).
 - **Despliegue en producción (`185.240.88.10`):** automatizado mediante `/usr/local/bin/update-cinco-d.sh` (versionado en `scripts/deploy-update.sh`, ejecuta respaldo SQL automático de `db_cincod*`, `git pull --ff-only`, `pnpm install`, build `@cincod/shared-types` / `@cincod/shared-validation`, `prisma:generate`, `prisma db push` maestro + `db:seed:master`, `tenant:migrate:all`, build backend/frontend, reinicio selectivo de `cincod-*` en PM2 y verificación HTTP).
 
 ---
@@ -182,7 +213,11 @@
 
 ## 5. Siguiente Paso Exacto
 
-Iniciar la **Fase 7 de 9 — Convivencia (Ley 1620), PIAR Cifrado (Decreto 1421), Interoperabilidad SIMAT/SIMPADE y Portal Familias**:
+### 5.1 Mejoras rápidas pendientes (Multi-Tenant Módulos — SuperAdmin & Migraciones)
+1. **Visibilidad real de `cfg_modulos` en `/superadmin`:** extender `GET /api/superadmin/tenants/:id` (o endpoint dedicado en `apps/backend/src/modules/superadmin/`) y `apps/frontend/src/components/superadmin/tenant-manage-panel.tsx` (*Módulos Permitidos*) para mostrar junto al permiso del plan (`ten_modulos_habilitados.is_allowed`) el estado real del interruptor interno en `cfg_modulos.is_enabled` de la BD del colegio (ej. badge *"Permitido por plan · Apagado en el colegio"* vs *"Activo en el colegio"*), eliminando la confusión entre ambos candados.
+2. **Sincronización idempotente de módulos nuevos en `scripts/migrate-all-tenants.ts`:** al correr `pnpm run tenant:migrate:all`, crear automáticamente en `cfg_modulos` cualquier módulo presente en `db_cincod.mod_catalogo_global` que todavía no exista en colegios ya aprovisionados (respetando `ten_modulos_habilitados.is_allowed` y `defaultOn` solo al insertar la fila por primera vez, sin sobrescribir cambios manuales de módulos existentes).
+
+### 5.2 Fase 7 de 9 — Convivencia (Ley 1620), PIAR Cifrado (Decreto 1421), Interoperabilidad SIMAT/SIMPADE y Portal Familias
 1. Módulo backend de Observador del Estudiante (`cnv_observador`, cifrado AES-256-GCM en `is_confidential = true`) y Fichas de Orientación/PIAR (`cnv_fichas_orientacion_piar`, 100% cifrado con `ABAC-06` y auditoría obligatoria de lectura en `aud_datos_sensibles`).
 2. Módulo de interoperabilidad SIMAT/SIMPADE (`syn_simat_simpade_trabajos`) con pre-validación, importación y exportación CSV/XLSX.
 3. Portal funcional `/familia` para estudiantes y acudientes (boletines/certificados propios vía `documents:read_own`, asistencia, observador no confidencial y alertas SSE).

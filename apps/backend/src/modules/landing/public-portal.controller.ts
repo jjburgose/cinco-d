@@ -11,7 +11,11 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { ErrorCode } from '@cincod/shared-types';
+import {
+  ENROLLMENT_REQUIREMENT_LEVELS,
+  ErrorCode,
+  getEnrollmentRequirementLevelLabel,
+} from '@cincod/shared-types';
 import {
   compareSimatGrades,
   compareSimatShifts,
@@ -51,6 +55,7 @@ export class PublicPortalController {
       recentPosts,
       memories,
       documents,
+      enrollmentRequirements,
     ] = await Promise.all([
       prisma.schoolConfig.findFirst({
         include: {
@@ -104,6 +109,16 @@ export class PublicPortalController {
         where: { isPublished: true, deletedAt: null },
         orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
         take: 20,
+      }),
+      prisma.enrollmentRequirement.findMany({
+        where: { isActive: true, showOnPublicPortal: true, deletedAt: null },
+        orderBy: [{ sortOrder: 'asc' }, { description: 'asc' }],
+        select: {
+          id: true,
+          educationLevel: true,
+          description: true,
+          sortOrder: true,
+        },
       }),
     ]);
 
@@ -160,6 +175,9 @@ export class PublicPortalController {
             publicEmail: mainCampus?.email || schoolConfig.publicEmail,
             logoUrl: schoolConfig.logoFileId ? `/api/public/assets/${schoolConfig.logoFileId}` : null,
             bannerUrl: schoolConfig.bannerFileId ? `/api/public/assets/${schoolConfig.bannerFileId}` : null,
+            loginBackgroundUrl: schoolConfig.loginBackgroundFileId
+              ? `/api/public/assets/${schoolConfig.loginBackgroundFileId}`
+              : null,
           }
         : null,
       mainCampus,
@@ -179,6 +197,37 @@ export class PublicPortalController {
         ...d,
         downloadUrl: `/api/public/assets/${d.fileId}`,
       })),
+      enrollmentRequirements: (() => {
+        const orderMap = new Map<string, number>(
+          ENROLLMENT_REQUIREMENT_LEVELS.map((l) => [l.code, l.sortOrder]),
+        );
+        const byLevel = new Map<
+          string,
+          {
+            educationLevel: string;
+            label: string;
+            sortOrder: number;
+            items: Array<{ id: string; description: string; sortOrder: number }>;
+          }
+        >();
+        for (const req of enrollmentRequirements) {
+          const entry = byLevel.get(req.educationLevel) ?? {
+            educationLevel: req.educationLevel,
+            label: getEnrollmentRequirementLevelLabel(req.educationLevel),
+            sortOrder: orderMap.get(req.educationLevel) ?? 99,
+            items: [],
+          };
+          entry.items.push({
+            id: req.id,
+            description: req.description,
+            sortOrder: req.sortOrder,
+          });
+          byLevel.set(req.educationLevel, entry);
+        }
+        return Array.from(byLevel.values()).sort(
+          (a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label),
+        );
+      })(),
     };
   }
 

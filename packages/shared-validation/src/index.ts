@@ -760,6 +760,7 @@ export const inscriptionCreateSchema = z
     student: basicStudentInlineSchema.nullable().optional(),
     guardian: studentGuardianInlineUpsertSchema.nullable().optional(),
     previousInstitution: z.string().trim().max(180).nullable().optional(),
+    status: z.enum(['INSCRITO', 'MATRICULADO']).default('INSCRITO'),
   })
   .refine((d) => Boolean(d.existingStudentId) || Boolean(d.student), {
     message: 'Debe seleccionar un estudiante existente o ingresar los datos básicos del documento',
@@ -804,6 +805,65 @@ export const yearEndPromotionBatchSchema = z.object({
     .max(500, 'Máximo 500 estudiantes por lote de cierre/promoción'),
 });
 export type YearEndPromotionBatchInput = z.infer<typeof yearEndPromotionBatchSchema>;
+
+export const promotionExecuteBatchSchema = z.object({
+  sourceAcademicYearId: z.string().uuid('Debe indicar el año lectivo vigente (origen)'),
+  targetAcademicYearId: z.string().uuid('Debe indicar el año lectivo en inscripción (destino)'),
+  items: z
+    .array(
+      z.object({
+        enrollmentId: z.string().uuid('ID de matrícula inválido'),
+        decision: z.enum(['PROMOVIDO', 'REPROBADO', 'GRADUADO']),
+        targetAcademicGroupId: z.string().uuid('Grupo destino inválido').nullable().optional(),
+        skipNextYearInscription: z.boolean().optional().default(false),
+      }),
+    )
+    .min(1, 'Debe seleccionar al menos un estudiante')
+    .max(500, 'Máximo 500 estudiantes por lote de promoción'),
+});
+export type PromotionExecuteBatchInput = z.infer<typeof promotionExecuteBatchSchema>;
+
+export const enrollmentRequirementLevelEnum = z.enum([
+  'PREESCOLAR',
+  'BASICA_PRIMARIA',
+  'BASICA_SECUNDARIA',
+  'MEDIA',
+  'CLEI',
+  'NO_APLICA',
+  'TODOS',
+]);
+
+export const enrollmentRequirementCreateSchema = z.object({
+  educationLevel: enrollmentRequirementLevelEnum,
+  description: z
+    .string()
+    .trim()
+    .min(3, 'La descripción del requisito debe tener al menos 3 caracteres')
+    .max(500, 'Máximo 500 caracteres'),
+  sortOrder: z.coerce.number().int().min(0).max(999).default(0),
+  isActive: z.boolean().default(true),
+  showOnPublicPortal: z.boolean().default(true),
+});
+export type EnrollmentRequirementCreateInput = z.infer<typeof enrollmentRequirementCreateSchema>;
+
+export const enrollmentRequirementUpdateSchema = enrollmentRequirementCreateSchema.partial();
+export type EnrollmentRequirementUpdateInput = z.infer<typeof enrollmentRequirementUpdateSchema>;
+
+export const enrollmentRequirementsCheckUpsertSchema = z.object({
+  requirementsCategory: enrollmentRequirementLevelEnum.nullable().optional(),
+  observations: z.string().trim().max(4000, 'Máximo 4000 caracteres').nullable().optional(),
+  checks: z
+    .array(
+      z.object({
+        requirementId: z.string().uuid('ID de requisito inválido'),
+        isSubmitted: z.boolean(),
+      }),
+    )
+    .max(200),
+});
+export type EnrollmentRequirementsCheckUpsertInput = z.infer<
+  typeof enrollmentRequirementsCheckUpsertSchema
+>;
 
 export const enrollmentBulkFormalizeSchema = z.object({
   enrollmentIds: z
@@ -1266,6 +1326,24 @@ export const institutionalSettingsSchema = z.object({
     .max(10, 'Máximo 10 caracteres')
     .regex(/^[A-Z0-9_-]+$/, 'Solo letras mayúsculas, números o guion')
     .default('INS'),
+
+  // 4. Reglas de Promoción y Reprobación Escolar
+  promotionRuleType: z
+    .enum([
+      'PROMEDIO_SOLO',
+      'PROMEDIO_Y_ASIGNATURAS',
+      'INFORME_FINAL_SOLO',
+      'INFORME_FINAL_Y_ASIGNATURAS',
+      'PROMEDIO_Y_AREAS',
+      'INFORME_FINAL_Y_AREAS',
+    ])
+    .default('INFORME_FINAL_Y_ASIGNATURAS'),
+  promotionFailSubjectsThreshold: z.coerce.number().int().min(1).max(20).default(3),
+  promotionFailAreasThreshold: z.coerce.number().int().min(1).max(20).default(3),
+  promotionRequireGeneralAverage: z.boolean().default(false),
+
+  // 5. Informes y Presentación en Menú
+  reportsPerPage: z.coerce.number().int().min(3).max(25).default(5),
 });
 
 export type InstitutionalSettings = z.infer<typeof institutionalSettingsSchema>;
@@ -1676,6 +1754,69 @@ export const revokeDocumentSchema = z.object({
     .max(500, 'El motivo no debe superar 500 caracteres'),
 });
 export type RevokeDocumentInput = z.infer<typeof revokeDocumentSchema>;
+
+// =============================================================================
+// CATÁLOGO GLOBAL DE INFORMES (SuperAdmin) Y CONFIGURACIÓN POR COLEGIO (Admin)
+// =============================================================================
+
+export const reportCategoryEnum = z.enum([
+  'BOLETINES',
+  'CERTIFICADOS',
+  'PLANILLAS',
+  'MATRICULAS',
+  'ACADEMICO',
+  'ASISTENCIA',
+  'BIENESTAR',
+  'FINANZAS',
+]);
+
+export const globalReportCreateSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .min(3, 'El código debe tener al menos 3 caracteres')
+    .max(64, 'Máximo 64 caracteres')
+    .regex(/^[A-Z0-9_]+$/, 'Solo letras mayúsculas, números y guion bajo'),
+  name: z
+    .string()
+    .trim()
+    .min(3, 'El nombre debe tener al menos 3 caracteres')
+    .max(140, 'Máximo 140 caracteres'),
+  category: reportCategoryEnum,
+  moduleCode: z.string().trim().min(2).max(64).nullable().optional(),
+  systemDescription: z
+    .string()
+    .trim()
+    .min(5, 'La descripción del sistema debe tener al menos 5 caracteres')
+    .max(2000, 'Máximo 2000 caracteres'),
+  isActive: z.boolean().default(true),
+  defaultVisible: z.boolean().default(true),
+  sortOrder: z.coerce.number().int().min(0).max(999).default(0),
+});
+export type GlobalReportCreateInput = z.infer<typeof globalReportCreateSchema>;
+
+export const globalReportUpdateSchema = z.object({
+  name: z.string().trim().min(3).max(140).optional(),
+  category: reportCategoryEnum.optional(),
+  moduleCode: z.string().trim().min(2).max(64).nullable().optional(),
+  systemDescription: z.string().trim().min(5).max(2000).optional(),
+  isActive: z.boolean().optional(),
+  defaultVisible: z.boolean().optional(),
+  sortOrder: z.coerce.number().int().min(0).max(999).optional(),
+});
+export type GlobalReportUpdateInput = z.infer<typeof globalReportUpdateSchema>;
+
+export const tenantReportConfigUpdateSchema = z.object({
+  isEnabled: z.boolean().optional(),
+  customDescription: z
+    .string()
+    .trim()
+    .max(2000, 'La descripción propia no debe superar 2000 caracteres')
+    .nullable()
+    .optional(),
+});
+export type TenantReportConfigUpdateInput = z.infer<typeof tenantReportConfigUpdateSchema>;
 
 
 

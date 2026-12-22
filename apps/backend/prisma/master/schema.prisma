@@ -206,6 +206,7 @@ model GlobalModule {
   updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
 
   tenantEntitlements TenantModuleEntitlement[]
+  reports            GlobalReport[]
 
   @@map("mod_catalogo_global")
 }
@@ -226,6 +227,34 @@ model TenantModuleEntitlement {
   @@unique([tenantId, moduleId])
   @@index([moduleId])
   @@map("ten_modulos_habilitados")
+}
+
+// -----------------------------------------------------------------------------
+// CATÁLOGO GLOBAL DE INFORMES (CONDICIONADOS POR MÓDULOS APROBADOS AL COLEGIO)
+// -----------------------------------------------------------------------------
+
+model GlobalReport {
+  id                String   @id @default(uuid()) @db.Char(36)
+  code              String   @unique @db.VarChar(64)
+  name              String   @db.VarChar(140)
+  category          String   @db.VarChar(64)
+  moduleCode        String?  @map("module_code") @db.VarChar(64)
+  systemDescription String   @map("system_description") @db.Text
+  documentKind      String?  @map("document_kind") @db.VarChar(64)
+  targetTab         String?  @map("target_tab") @db.VarChar(32)
+  isImplemented     Boolean  @default(false) @map("is_implemented")
+  isActive          Boolean  @default(true) @map("is_active")
+  defaultVisible    Boolean  @default(true) @map("default_visible")
+  sortOrder         Int      @default(0) @map("sort_order")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  module GlobalModule? @relation(fields: [moduleCode], references: [code], onDelete: SetNull)
+
+  @@index([moduleCode])
+  @@index([category, isActive])
+  @@map("mod_catalogo_informes")
 }
 
 // -----------------------------------------------------------------------------

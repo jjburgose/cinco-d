@@ -98,7 +98,7 @@ export class AdmissionsController {
   @RequirePermissions('enrollments:manage')
   @ApiOperation({
     summary:
-      'Registra una inscripción interna en 3 pasos (Oferta → Datos básicos estudiante → Acudiente opcional) sin descontar cupo final',
+      'Registra una inscripción interna en 3 pasos (Oferta → Datos básicos estudiante → Acudiente opcional) con estado inicial INSCRITO (por defecto) o MATRICULADO (formalización inmediata con FOR UPDATE)',
   })
   createInscription(
     @Body() body: unknown,
@@ -126,7 +126,10 @@ export class AdmissionsController {
 
   @Delete('inscriptions/:id')
   @RequirePermissions('enrollments:manage')
-  @ApiOperation({ summary: 'Anula una inscripción pendiente (INSCRITO)' })
+  @ApiOperation({
+    summary:
+      'Cancela una inscripción o matrícula sin notas/asistencias (INSCRITO / MATRICULADO → CANCELADO), liberando cupo bajo FOR UPDATE cuando aplica',
+  })
   cancelInscription(
     @Param('id') id: string,
     @CurrentUser() actor: TenantAccessJwtPayload,

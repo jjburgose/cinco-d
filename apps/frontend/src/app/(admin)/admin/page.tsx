@@ -13,6 +13,8 @@ import {
   CalendarCheck,
   CalendarClock,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   ClipboardList,
   Clock,
@@ -24,6 +26,7 @@ import {
   Globe,
   GraduationCap,
   History,
+  Image as ImageIcon,
   KeyRound,
   Landmark,
   Layers,
@@ -44,6 +47,7 @@ import {
   Plus,
   Power,
   Save,
+  Search,
   Send,
   Settings,
   Shield,
@@ -59,8 +63,17 @@ import {
   XCircle,
 } from 'lucide-react';
 import { CampusesManager, type AdminCampusItem } from '@/components/admin/campuses-manager';
-import { InstitutionalSettingsManager } from '@/components/admin/institutional-settings-manager';
+import { EnrollmentRequirementsManager } from '@/components/admin/enrollment-requirements-manager';
+import {
+  InstitutionalSettingsManager,
+  type InstitutionalSettingsTab,
+} from '@/components/admin/institutional-settings-manager';
+import { ReportWorkspaceView } from '@/components/admin/report-workspace-view';
 import { SchoolExecutiveDashboard } from '@/components/admin/school-executive-dashboard';
+import {
+  TenantReportsConfigManager,
+  type TenantReportItem,
+} from '@/components/admin/tenant-reports-config-manager';
 import {
   formatAcademicGroupShortLabel,
   type InstitutionalSettings,
@@ -78,6 +91,7 @@ import {
   type EnrollmentsTabKey,
 } from '@/components/admin/academic/enrollments-manager';
 import { InscriptionsManager } from '@/components/admin/academic/inscriptions-manager';
+import { PromotionManager } from '@/components/admin/academic/promotion-manager';
 import type {
   EnrollmentItem,
   RegistrationReconciliationData,
@@ -91,6 +105,12 @@ import {
   type DocumentsTabKey,
 } from '@/components/documents/documents-pdf-manager';
 import { applyBrandCssVariables, useBrand } from '@/components/branding/brand-provider';
+import {
+  DEFAULT_LOGIN_BG_OVERLAY,
+  DEFAULT_LOGIN_CARD_POSITION,
+  resolveLoginAppearance,
+  type LoginCardPosition,
+} from '@/components/auth/auth-background-shell';
 import { HeroBannerAdminEditor } from '@/components/landing/hero-banner-admin-editor';
 import type { HeroCarouselConfig } from '@/components/landing/hero-carousel';
 import {
@@ -153,6 +173,9 @@ interface SchoolConfigModel {
   publicEmail: string | null;
   logoFileId: string | null;
   logoUrl?: string | null;
+  loginBackgroundFileId?: string | null;
+  loginBackgroundUrl?: string | null;
+  customCssTokensJson?: Record<string, unknown> | null;
   rectorSignatureId?: string | null;
   rectorSignatureUrl?: string | null;
   secretarySignatureId?: string | null;
@@ -267,10 +290,13 @@ type AdminSection =
   | 'ACADEMIC_GRADES'
   | 'ACADEMIC_GROUP_CATALOG'
   | 'ACADEMIC_GROUPS'
+  | 'ENROLLMENT_REQUIREMENTS'
+  | 'CONFIG_REPORTS'
   | 'ENROLLMENT_INSCRIPTIONS'
   | 'ENROLLMENT_STUDENTS'
   | 'ENROLLMENT_GUARDIANS'
   | 'ENROLLMENT_MATRICULAS'
+  | 'ENROLLMENT_PROMOTION'
   | 'ENROLLMENT_CAUSES'
   | 'ACADEMIC_AREAS'
   | 'ACADEMIC_SUBJECTS'
@@ -281,6 +307,9 @@ type AdminSection =
   | 'GRADING_PERIODS'
   | 'GRADING_GRADEBOOK'
   | 'ATTENDANCE_CONTROL'
+  | 'REPORT_DETAIL'
+  | 'REPORTS_HISTORY'
+  | 'REPORTS_TEMPLATES'
   | 'DOCUMENTS_PDF'
   | 'WEB_DESIGN'
   | 'LANDING_HERO'
@@ -301,7 +330,14 @@ export default function SchoolAdminDashboardPage() {
   const [section, setSection] = useState<AdminSection>('DASHBOARD');
   const [documentsTab, setDocumentsTab] = useState<DocumentsTabKey>('REPORT_CARDS');
   const [institutionTab, setInstitutionTab] = useState<'GENERAL' | 'GOVERNANCE' | 'LOGO'>('GENERAL');
-  const [webDesignTab, setWebDesignTab] = useState<'COLORS' | 'FOOTER'>('COLORS');
+  const [webDesignTab, setWebDesignTab] = useState<'COLORS' | 'FOOTER' | 'LOGIN_BG'>('COLORS');
+  const [loginBgOverlay, setLoginBgOverlay] = useState<number>(DEFAULT_LOGIN_BG_OVERLAY);
+  const [loginCardPosition, setLoginCardPosition] = useState<LoginCardPosition>(
+    DEFAULT_LOGIN_CARD_POSITION,
+  );
+  const [loginBgTitle, setLoginBgTitle] = useState('');
+  const [loginBgSubtitle, setLoginBgSubtitle] = useState('');
+  const [uploadingLoginBg, setUploadingLoginBg] = useState(false);
   const [footerConfig, setFooterConfig] = useState<Required<FooterConfigData>>(() =>
     extractFooterConfig(null),
   );
@@ -326,6 +362,10 @@ export default function SchoolAdminDashboardPage() {
   const [accessErrors, setAccessErrors] = useState<FieldErrors>({});
 
   const [modules, setModules] = useState<TenantModuleItem[]>([]);
+  const [tenantReports, setTenantReports] = useState<TenantReportItem[]>([]);
+  const [selectedReportCode, setSelectedReportCode] = useState<string | null>(null);
+  const [reportSearch, setReportSearch] = useState('');
+  const [reportsPage, setReportsPage] = useState(1);
   const [landingModules, setLandingModules] = useState<LandingModuleItem[]>([]);
   const [posts, setPosts] = useState<PostItem[]>([]);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
@@ -335,6 +375,11 @@ export default function SchoolAdminDashboardPage() {
   const [registrations, setRegistrations] = useState<RegistrationItem[]>([]);
   const [pendingFormalizeEnrollment, setPendingFormalizeEnrollment] =
     useState<EnrollmentItem | null>(null);
+  const [recentFormalizedInscriptionId, setRecentFormalizedInscriptionId] = useState<string | null>(
+    null,
+  );
+  const [globalSettingsTab, setGlobalSettingsTab] =
+    useState<InstitutionalSettingsTab>('ADMISSIONS');
   const [reviewingRegistration, setReviewingRegistration] = useState<RegistrationItem | null>(null);
   const [approvalOptions, setApprovalOptions] = useState({
     updateExistingGuardianContact: true,
@@ -384,12 +429,15 @@ export default function SchoolAdminDashboardPage() {
   const [uploadingDoc, setUploadingDoc] = useState(false);
 
   const loadAll = useCallback(async (token: string) => {
-    const [cfg, campusList, acc, mods, lMods, lPosts, lMems, lDocs, lPqrs, uList, regs] =
+    const [cfg, campusList, acc, mods, repList, lMods, lPosts, lMems, lDocs, lPqrs, uList, regs] =
       await Promise.all([
         apiFetch<SchoolConfigModel>('/api/admin/school-config', { token }),
         apiFetch<AdminCampusItem[]>('/api/admin/campuses', { token }),
         apiFetch<AccessConfigModel>('/api/admin/access-config', { token }),
         apiFetch<TenantModuleItem[]>('/api/admin/modules', { token }),
+        apiFetch<TenantReportItem[]>('/api/admin/reports', { token }).catch(
+          (): TenantReportItem[] => [],
+        ),
         apiFetch<LandingModuleItem[]>('/api/admin/landing/modules', { token }),
         apiFetch<PostItem[]>('/api/admin/landing/posts', { token }),
         apiFetch<MemoryItem[]>('/api/admin/landing/memories', { token }),
@@ -399,6 +447,11 @@ export default function SchoolAdminDashboardPage() {
         apiFetch<RegistrationItem[]>('/api/admin/registrations', { token }),
       ]);
     setSchoolConfig(cfg);
+    const loginAppearance = resolveLoginAppearance(cfg.customCssTokensJson);
+    setLoginBgOverlay(loginAppearance.overlay);
+    setLoginCardPosition(loginAppearance.position);
+    setLoginBgTitle(loginAppearance.title);
+    setLoginBgSubtitle(loginAppearance.subtitle);
     setCampuses(campusList);
     setFooterConfig(
       extractFooterConfig({
@@ -409,6 +462,7 @@ export default function SchoolAdminDashboardPage() {
     );
     setAccessConfig(acc);
     setModules(mods);
+    setTenantReports(repList);
     setLandingModules(lMods);
     setPosts(lPosts);
     setMemories(lMems);
@@ -428,7 +482,10 @@ export default function SchoolAdminDashboardPage() {
         // Compatibilidad con enlaces históricos y notificaciones SSE
         let sec: AdminSection | null = null;
         if (rawSec === 'BRANDING') {
-          sec = tab === 'COLORS' || tab === 'FOOTER' ? 'WEB_DESIGN' : 'INSTITUTION';
+          sec =
+            tab === 'COLORS' || tab === 'FOOTER' || tab === 'LOGIN_BG'
+              ? 'WEB_DESIGN'
+              : 'INSTITUTION';
         } else if (rawSec === 'ACADEMIC_STRUCTURE') {
           if (tab === 'SHIFTS') sec = 'ACADEMIC_SHIFTS';
           else if (tab === 'GRADES') sec = 'ACADEMIC_GRADES';
@@ -463,10 +520,13 @@ export default function SchoolAdminDashboardPage() {
             'ACADEMIC_GRADES',
             'ACADEMIC_GROUP_CATALOG',
             'ACADEMIC_GROUPS',
+            'ENROLLMENT_REQUIREMENTS',
+            'CONFIG_REPORTS',
             'ENROLLMENT_INSCRIPTIONS',
             'ENROLLMENT_STUDENTS',
             'ENROLLMENT_GUARDIANS',
             'ENROLLMENT_MATRICULAS',
+            'ENROLLMENT_PROMOTION',
             'ENROLLMENT_CAUSES',
             'ACADEMIC_AREAS',
             'ACADEMIC_SUBJECTS',
@@ -477,6 +537,9 @@ export default function SchoolAdminDashboardPage() {
             'GRADING_PERIODS',
             'GRADING_GRADEBOOK',
             'ATTENDANCE_CONTROL',
+            'REPORT_DETAIL',
+            'REPORTS_HISTORY',
+            'REPORTS_TEMPLATES',
             'DOCUMENTS_PDF',
             'WEB_DESIGN',
             'LANDING_HERO',
@@ -503,8 +566,8 @@ export default function SchoolAdminDashboardPage() {
             setUsersTab(tab as 'DIRECTORY' | 'CREATE' | 'REQUESTS');
           } else if (sec === 'INSTITUTION' && ['GENERAL', 'GOVERNANCE', 'LOGO'].includes(tab)) {
             setInstitutionTab(tab as 'GENERAL' | 'GOVERNANCE' | 'LOGO');
-          } else if (sec === 'WEB_DESIGN' && ['COLORS', 'FOOTER'].includes(tab)) {
-            setWebDesignTab(tab as 'COLORS' | 'FOOTER');
+          } else if (sec === 'WEB_DESIGN' && ['COLORS', 'FOOTER', 'LOGIN_BG'].includes(tab)) {
+            setWebDesignTab(tab as 'COLORS' | 'FOOTER' | 'LOGIN_BG');
           } else if (sec === 'LANDING_HERO' && ['CAROUSEL', 'SECTIONS'].includes(tab)) {
             setHeroTab(tab as 'CAROUSEL' | 'SECTIONS');
           } else if (sec === 'ACCESS' && ['REGISTRATION', 'AUTH_METHODS'].includes(tab)) {
@@ -622,6 +685,13 @@ export default function SchoolAdminDashboardPage() {
               brandHeaderBgHex: schoolConfig.brandHeaderBgHex,
               brandHeaderTextHex: schoolConfig.brandHeaderTextHex,
               socialLinksJson: footerConfig,
+              customCssTokensJson: {
+                ...(schoolConfig.customCssTokensJson ?? {}),
+                loginBackgroundOverlay: loginBgOverlay,
+                loginCardPosition,
+                loginBackgroundTitle: loginBgTitle.trim(),
+                loginBackgroundSubtitle: loginBgSubtitle.trim(),
+              },
             };
 
       const updated = await apiFetch<SchoolConfigModel>('/api/admin/school-config', {
@@ -654,11 +724,12 @@ export default function SchoolAdminDashboardPage() {
 
   async function handleBrandAssetUpload(
     e: ChangeEvent<HTMLInputElement>,
-    field: 'logoFileId' | 'rectorSignatureId' | 'secretarySignatureId',
+    field: 'logoFileId' | 'loginBackgroundFileId' | 'rectorSignatureId' | 'secretarySignatureId',
     label: string,
   ) {
     const file = e.target.files?.[0];
     if (!file || !tenantToken) return;
+    if (field === 'loginBackgroundFileId') setUploadingLoginBg(true);
     const formData = new FormData();
     formData.append('file', file);
     try {
@@ -677,7 +748,27 @@ export default function SchoolAdminDashboardPage() {
     } catch (err) {
       toast.error(`Error subiendo ${label.toLowerCase()}`, err instanceof Error ? err.message : 'Archivo inválido.');
     } finally {
+      if (field === 'loginBackgroundFileId') setUploadingLoginBg(false);
       e.target.value = '';
+    }
+  }
+
+  async function handleRemoveLoginBackground() {
+    if (!tenantToken || !schoolConfig) return;
+    setUploadingLoginBg(true);
+    try {
+      const updated = await apiFetch<SchoolConfigModel>('/api/admin/school-config', {
+        method: 'PATCH',
+        token: tenantToken,
+        body: { loginBackgroundFileId: null },
+      });
+      setSchoolConfig(updated);
+      await refreshBootstrap();
+      toast.info('Imagen de fondo removida', 'Los accesos volverán al fondo predeterminado.');
+    } catch (err) {
+      toast.error('No se pudo quitar la imagen de fondo', err instanceof Error ? err.message : '');
+    } finally {
+      setUploadingLoginBg(false);
     }
   }
 
@@ -1104,19 +1195,48 @@ export default function SchoolAdminDashboardPage() {
     modules.find((m) => m.moduleCode === 'admissions')?.isEnabled,
   );
 
+  const visibleReports = tenantReports.filter((r) => r.effectivelyVisible);
+  const normalizedReportSearch = reportSearch.trim().toLowerCase();
+  const filteredVisibleReports = normalizedReportSearch
+    ? visibleReports.filter((r) =>
+        [
+          r.name,
+          r.code,
+          r.categoryLabel,
+          r.moduleName,
+          r.systemDescription,
+          r.customDescription ?? '',
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(normalizedReportSearch),
+      )
+    : visibleReports;
+  const reportsPageSize = Math.max(
+    3,
+    Math.min(25, schoolConfig?.institutionalSettings?.reportsPerPage ?? 5),
+  );
+  const totalReportsPages = Math.max(1, Math.ceil(filteredVisibleReports.length / reportsPageSize));
+  const safeReportsPage = Math.min(reportsPage, totalReportsPages);
+  const pagedVisibleReports = filteredVisibleReports.slice(
+    (safeReportsPage - 1) * reportsPageSize,
+    safeReportsPage * reportsPageSize,
+  );
+  const selectedReport =
+    (selectedReportCode
+      ? visibleReports.find((r) => r.code === selectedReportCode) ??
+        tenantReports.find((r) => r.code === selectedReportCode)
+      : null) ??
+    visibleReports[0] ??
+    null;
+
   const sidebarGroups: SidebarAccordionGroup[] = [
     {
       id: 'overview',
       label: 'Dashboard',
       icon: LayoutDashboard,
-      defaultOpen: true,
-      items: [
-        {
-          id: 'DASHBOARD',
-          label: 'Panel Ejecutivo',
-          icon: LayoutDashboard,
-        },
-      ],
+      directItemId: 'DASHBOARD',
+      items: [],
     },
     {
       id: 'configuration',
@@ -1125,18 +1245,34 @@ export default function SchoolAdminDashboardPage() {
       defaultOpen: false,
       items: [
         { id: 'INSTITUTION', label: 'Datos de la Institución', icon: Landmark },
-        { id: 'GLOBAL_SETTINGS', label: 'Configuración Global', icon: SlidersHorizontal },
         {
           id: 'CAMPUSES',
           label: 'Sedes Educativas',
           icon: MapPin,
           badgeCount: activeCampuses.length,
         },
-        { id: 'ACADEMIC_YEARS', label: 'Años Lectivos', icon: Calendar },
         { id: 'ACADEMIC_SHIFTS', label: 'Jornadas', icon: Clock },
         { id: 'ACADEMIC_GRADES', label: 'Grados y CLEI', icon: BookOpen },
         { id: 'ACADEMIC_GROUP_CATALOG', label: 'Grupos (Catálogo)', icon: LayoutList },
+        { id: 'ENROLLMENT_REQUIREMENTS', label: 'Requisitos de Matrícula', icon: ClipboardCheck },
+        { id: 'ACADEMIC_AREAS', label: 'Áreas Académicas', icon: Layers },
+        { id: 'ACADEMIC_SUBJECTS', label: 'Asignaturas', icon: BookMarked },
+        { id: 'ACADEMIC_CURRICULUM', label: 'Malla Curricular', icon: TableProperties },
+        { id: 'CONFIG_REPORTS', label: 'Informes', icon: FileSpreadsheet },
+        { id: 'GLOBAL_SETTINGS', label: 'Configuración Global', icon: SlidersHorizontal },
+      ],
+    },
+    {
+      id: 'academic_year',
+      label: 'Año Lectivo',
+      icon: Calendar,
+      defaultOpen: false,
+      items: [
+        { id: 'ACADEMIC_YEARS', label: 'Años Lectivos', icon: Calendar },
         { id: 'ACADEMIC_GROUPS', label: 'Grupos y Cupos', icon: Users },
+        { id: 'GRADING_SCALE', label: 'Escala y Componentes 5D', icon: SlidersHorizontal },
+        { id: 'GRADING_PERIODS', label: 'Periodos y Ventanas ABAC', icon: CalendarClock },
+        { id: 'ACADEMIC_ASSIGNMENTS', label: 'Carga Académica', icon: ClipboardList },
       ],
     },
     {
@@ -1149,6 +1285,7 @@ export default function SchoolAdminDashboardPage() {
           ? [{ id: 'ENROLLMENT_INSCRIPTIONS', label: 'Inscripciones', icon: ClipboardCheck }]
           : []),
         { id: 'ENROLLMENT_MATRICULAS', label: 'Matrículas y Novedades', icon: FileCheck2 },
+        { id: 'ENROLLMENT_PROMOTION', label: 'Promoción y Reprobación', icon: GraduationCap },
         { id: 'ENROLLMENT_STUDENTS', label: 'Estudiantes', icon: Contact },
         { id: 'ENROLLMENT_GUARDIANS', label: 'Acudientes', icon: Users },
         { id: 'ENROLLMENT_CAUSES', label: 'Causales de Retiro', icon: AlertTriangle },
@@ -1160,16 +1297,98 @@ export default function SchoolAdminDashboardPage() {
       icon: GraduationCap,
       defaultOpen: true,
       items: [
-        { id: 'ACADEMIC_AREAS', label: 'Áreas Académicas', icon: Layers },
-        { id: 'ACADEMIC_SUBJECTS', label: 'Asignaturas', icon: BookMarked },
-        { id: 'ACADEMIC_CURRICULUM', label: 'Malla Curricular', icon: TableProperties },
         { id: 'ACADEMIC_TEACHERS', label: 'Docentes', icon: UserCheck },
-        { id: 'ACADEMIC_ASSIGNMENTS', label: 'Carga Académica', icon: ClipboardList },
-        { id: 'GRADING_SCALE', label: 'Escala y Componentes 5D', icon: SlidersHorizontal },
-        { id: 'GRADING_PERIODS', label: 'Periodos y Ventanas ABAC', icon: CalendarClock },
         { id: 'GRADING_GRADEBOOK', label: 'Planillas y Consolidado 5D', icon: Award },
         { id: 'ATTENDANCE_CONTROL', label: 'Control de Asistencia', icon: CalendarCheck },
-        { id: 'DOCUMENTS_PDF', label: 'Boletines, Certificados y PDF', icon: FileSpreadsheet },
+      ],
+    },
+    {
+      id: 'reports',
+      label: 'Informes',
+      icon: FileSpreadsheet,
+      defaultOpen: true,
+      isActiveOverride:
+        section === 'REPORT_DETAIL' ||
+        section === 'REPORTS_HISTORY' ||
+        section === 'REPORTS_TEMPLATES',
+      activeItemLabelOverride:
+        section === 'REPORT_DETAIL' && selectedReport ? selectedReport.name : undefined,
+      badgeCountOverride: visibleReports.length,
+      headerContent: (
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={reportSearch}
+            onChange={(e) => {
+              setReportSearch(e.target.value);
+              setReportsPage(1);
+            }}
+            placeholder="Buscar informe..."
+            aria-label="Buscar informe"
+            className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-7 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+          {reportSearch && (
+            <button
+              type="button"
+              onClick={() => {
+                setReportSearch('');
+                setReportsPage(1);
+              }}
+              aria-label="Limpiar búsqueda de informes"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+      ),
+      items: pagedVisibleReports.map((rep) => ({
+        id: `REPORT:${rep.code}`,
+        label: rep.name,
+        icon: rep.isImplemented ? FileText : Clock,
+      })),
+      middleContent:
+        filteredVisibleReports.length === 0 ? (
+          <p className="px-3 py-1.5 text-[11px] italic text-slate-400">
+            {normalizedReportSearch
+              ? 'No se encontraron informes.'
+              : 'Sin informes activos en Configuración.'}
+          </p>
+        ) : totalReportsPages > 1 ? (
+          <div className="flex items-center justify-between gap-1 rounded-lg border border-slate-200/80 bg-white px-2 py-1 text-[10px] font-semibold text-slate-600">
+            <button
+              type="button"
+              disabled={safeReportsPage <= 1}
+              onClick={() => setReportsPage((p) => Math.max(1, p - 1))}
+              aria-label="Página anterior de informes"
+              className="rounded p-0.5 text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+            <span>
+              {safeReportsPage} / {totalReportsPages}{' '}
+              <span className="font-normal text-slate-400">({filteredVisibleReports.length})</span>
+            </span>
+            <button
+              type="button"
+              disabled={safeReportsPage >= totalReportsPages}
+              onClick={() => setReportsPage((p) => Math.min(totalReportsPages, p + 1))}
+              aria-label="Página siguiente de informes"
+              className="rounded p-0.5 text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : (
+          <p className="px-3 pt-0.5 text-[10px] text-slate-400">
+            {filteredVisibleReports.length} informe(s) disponible(s)
+          </p>
+        ),
+      subSectionLabel: 'Historial y Plantillas',
+      subItems: [
+        { id: 'REPORTS_HISTORY', label: 'Historial de Emitidos', icon: History },
+        { id: 'REPORTS_TEMPLATES', label: 'Plantillas PDF', icon: Palette },
       ],
     },
     {
@@ -1274,8 +1493,15 @@ export default function SchoolAdminDashboardPage() {
       brandSubtitle={`${tenantUser?.email ?? ''} · SCHOOL_ADMIN`}
       brandLogoUrl={bootstrap?.schoolConfig?.logoUrl}
       groups={sidebarGroups}
-      activeItemId={section}
+      activeItemId={
+        section === 'REPORT_DETAIL' && selectedReport ? `REPORT:${selectedReport.code}` : section
+      }
       onSelectItem={(id) => {
+        if (id.startsWith('REPORT:')) {
+          setSelectedReportCode(id.slice(7));
+          setSection('REPORT_DETAIL');
+          return;
+        }
         setSection(id as AdminSection);
         setPostsView('LIST');
         setMemoriesView('LIST');
@@ -1669,7 +1895,7 @@ export default function SchoolAdminDashboardPage() {
             <div>
               <h1 className="text-lg font-bold text-slate-900">Diseño Web y Pie de Página</h1>
               <p className="text-xs text-slate-500">
-                Personaliza la paleta de colores CSS White-Label y las 3 columnas del pie de página del portal público.
+                Personaliza la paleta de colores CSS White-Label, las 3 columnas del pie de página y la imagen de fondo de las pantallas de inicio de sesión.
               </p>
             </div>
             <button
@@ -1696,6 +1922,11 @@ export default function SchoolAdminDashboardPage() {
                 id: 'FOOTER',
                 label: 'Pie de Página (3 Secciones)',
                 icon: Link2,
+              },
+              {
+                id: 'LOGIN_BG',
+                label: 'Fondo de Login',
+                icon: ImageIcon,
               },
             ]}
           />
@@ -1973,6 +2204,416 @@ export default function SchoolAdminDashboardPage() {
                       className={fieldInputClass(false)}
                     />
                   </FormField>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {webDesignTab === 'LOGIN_BG' && (
+            <div className="space-y-5">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-5">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="max-w-2xl">
+                    <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                      <ImageIcon className="h-4 w-4 text-blue-600" />
+                      Imagen de Fondo de Pantalla Completa para Login
+                    </h3>
+                    <p className="mt-1 text-xs text-slate-600">
+                      Se muestra cubriendo toda la ventana (<code>cover</code> centrado) en las
+                      pantallas de <strong>Iniciar Sesión</strong> (<code>/login</code>),{' '}
+                      <strong>Definir / Restablecer Contraseña</strong> (<code>/setup-password</code>) y
+                      el acceso administrativo del subdominio. Se recomienda una foto horizontal de alta
+                      resolución (ej. <code>1920×1080</code> en PNG, JPEG o WEBP).
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-semibold text-slate-800 shadow-sm ring-1 ring-slate-200 transition hover:bg-slate-100">
+                      <Upload className="h-4 w-4 text-blue-600" />
+                      {uploadingLoginBg
+                        ? 'Subiendo imagen...'
+                        : schoolConfig.loginBackgroundUrl
+                          ? 'Cambiar imagen de fondo'
+                          : 'Subir imagen de fondo'}
+                      <input
+                        type="file"
+                        disabled={uploadingLoginBg}
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) =>
+                          handleBrandAssetUpload(
+                            e,
+                            'loginBackgroundFileId',
+                            'Imagen de fondo de login',
+                          )
+                        }
+                        className="hidden"
+                      />
+                    </label>
+
+                    {schoolConfig.loginBackgroundUrl && (
+                      <button
+                        type="button"
+                        disabled={uploadingLoginBg}
+                        onClick={() => void handleRemoveLoginBackground()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Quitar fondo
+                      </button>
+                    )}
+
+                    <a
+                      href="/login"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Ver /login
+                    </a>
+                  </div>
+                </div>
+
+                {/* Posición del login + texto sobre la imagen + control de contraste */}
+                <div className="mt-5 grid gap-4 lg:grid-cols-2">
+                  {/* Posición del formulario de login */}
+                  <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+                    <div>
+                      <p className="text-xs font-bold text-slate-900">
+                        Posición del formulario de login (escritorio)
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Ubica la tarjeta de acceso para dar mayor protagonismo a la fotografía de fondo.
+                        En móvil siempre se centra automáticamente.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2.5">
+                      {(
+                        [
+                          {
+                            id: 'LEFT',
+                            label: 'Izquierda',
+                            hint: 'Texto al centro-derecha',
+                          },
+                          {
+                            id: 'CENTER',
+                            label: 'Centro',
+                            hint: 'Texto abajo a la derecha',
+                          },
+                          {
+                            id: 'RIGHT',
+                            label: 'Derecha',
+                            hint: 'Texto al centro-izquierda',
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const selected = loginCardPosition === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setLoginCardPosition(opt.id)}
+                            className={`flex flex-col items-center gap-2 rounded-xl border p-3 text-center transition ${
+                              selected
+                                ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-600'
+                                : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 hover:bg-slate-100/70'
+                            }`}
+                          >
+                            {/* Mini diagrama visual de distribución */}
+                            <div
+                              className={`relative flex h-11 w-full items-center rounded-md border p-1.5 ${
+                                selected
+                                  ? 'border-blue-300 bg-slate-800'
+                                  : 'border-slate-300 bg-slate-700/80'
+                              } ${
+                                opt.id === 'LEFT'
+                                  ? 'justify-start'
+                                  : opt.id === 'RIGHT'
+                                    ? 'justify-end'
+                                    : 'justify-center'
+                              }`}
+                            >
+                              <div className="h-7 w-7 rounded-sm bg-white shadow-sm" />
+                              {opt.id === 'LEFT' && (
+                                <div className="ml-2 flex flex-1 flex-col items-center gap-0.5">
+                                  <span className="h-1 w-8 rounded bg-white/80" />
+                                  <span className="h-0.5 w-6 rounded bg-white/50" />
+                                </div>
+                              )}
+                              {opt.id === 'RIGHT' && (
+                                <div className="order-first mr-2 flex flex-1 flex-col items-center gap-0.5">
+                                  <span className="h-1 w-8 rounded bg-white/80" />
+                                  <span className="h-0.5 w-6 rounded bg-white/50" />
+                                </div>
+                              )}
+                              {opt.id === 'CENTER' && (
+                                <div className="absolute bottom-1 right-1 flex flex-col items-end gap-0.5">
+                                  <span className="h-0.5 w-5 rounded bg-white/85" />
+                                  <span className="h-0.5 w-3.5 rounded bg-white/55" />
+                                </div>
+                              )}
+                            </div>
+                            <div>
+                              <p
+                                className={`text-xs font-bold ${
+                                  selected ? 'text-blue-900' : 'text-slate-800'
+                                }`}
+                              >
+                                {opt.label}
+                              </p>
+                              <p className="text-[10px] leading-tight text-slate-500">{opt.hint}</p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Control de contraste / oscurecimiento */}
+                    <div className="border-t border-slate-100 pt-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor="login-bg-overlay-range"
+                          className="text-xs font-semibold text-slate-800"
+                        >
+                          Oscurecimiento del fondo: <strong>{loginBgOverlay}%</strong>
+                        </label>
+                      </div>
+                      <input
+                        id="login-bg-overlay-range"
+                        type="range"
+                        min={0}
+                        max={80}
+                        step={5}
+                        value={loginBgOverlay}
+                        onChange={(e) => setLoginBgOverlay(Number(e.target.value))}
+                        className="mt-2 w-full accent-blue-700"
+                      />
+                      <div className="mt-1 flex justify-between text-[10px] text-slate-400">
+                        <span>0% (original)</span>
+                        <span>45% (recomendado)</span>
+                        <span>80% (alto contraste)</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Texto sobre la imagen de fondo */}
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+                    <div>
+                      <p className="text-xs font-bold text-slate-900">
+                        Texto sobre la imagen de fondo (opcional)
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Si el login está a la izquierda o derecha, el texto se centra en el espacio
+                        libre. Si está en el centro, aparece en la esquina inferior derecha.
+                      </p>
+                    </div>
+
+                    <FormField
+                      label="Título principal (opcional)"
+                      hint="Máximo 140 caracteres. Déjalo vacío si no deseas texto sobre el fondo."
+                    >
+                      <input
+                        type="text"
+                        maxLength={140}
+                        value={loginBgTitle}
+                        onChange={(e) => setLoginBgTitle(e.target.value)}
+                        placeholder="Ej. Bienvenidos a nuestra comunidad educativa"
+                        className={fieldInputClass(false)}
+                      />
+                    </FormField>
+
+                    <FormField
+                      label="Subtítulo o lema institucional (opcional)"
+                      hint="Máximo 280 caracteres. Recuerda hacer clic en Guardar Diseño Web para aplicar."
+                    >
+                      <textarea
+                        rows={2}
+                        maxLength={280}
+                        value={loginBgSubtitle}
+                        onChange={(e) => setLoginBgSubtitle(e.target.value)}
+                        placeholder="Ej. Formando ciudadanos íntegros con excelencia académica · Plataforma 5D"
+                        className={fieldInputClass(false)}
+                      />
+                    </FormField>
+                  </div>
+                </div>
+
+                {/* Vista previa en vivo del login sobre pantalla completa */}
+                <div className="mt-5">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-slate-700">
+                      Vista previa en vivo de la ventana de login
+                    </p>
+                    <span className="text-[11px] text-slate-500">
+                      Guarda con <strong>Guardar Diseño Web</strong> para aplicar posición, texto y contraste.
+                    </span>
+                  </div>
+                  <div
+                    className={`relative flex min-h-[300px] w-full items-center overflow-hidden rounded-2xl border border-slate-300 bg-slate-200 p-6 shadow-inner ${
+                      loginCardPosition === 'LEFT'
+                        ? 'justify-start'
+                        : loginCardPosition === 'RIGHT'
+                          ? 'justify-end'
+                          : 'justify-center'
+                    }`}
+                    style={
+                      schoolConfig.loginBackgroundUrl
+                        ? {
+                            backgroundImage: `url("${schoolConfig.loginBackgroundUrl}")`,
+                            backgroundSize: 'cover',
+                            backgroundPosition: 'center',
+                          }
+                        : undefined
+                    }
+                  >
+                    {schoolConfig.loginBackgroundUrl && (
+                      <div
+                        className="absolute inset-0"
+                        style={{ backgroundColor: `rgba(15, 23, 42, ${loginBgOverlay / 100})` }}
+                      />
+                    )}
+
+                    {/* Texto en vista previa cuando login está a la DERECHA */}
+                    {loginCardPosition === 'RIGHT' &&
+                      (loginBgTitle.trim() || loginBgSubtitle.trim()) && (
+                        <div
+                          className={`relative z-10 mr-6 flex flex-1 flex-col items-center justify-center px-4 text-center ${
+                            schoolConfig.loginBackgroundUrl ? 'text-white' : 'text-slate-800'
+                          }`}
+                        >
+                          <div
+                            className="mb-2 h-1 w-10 rounded-full"
+                            style={{ backgroundColor: schoolConfig.brandAccentHex }}
+                          />
+                          {loginBgTitle.trim() && (
+                            <p
+                              className={`max-w-sm text-base font-extrabold leading-tight ${
+                                schoolConfig.loginBackgroundUrl
+                                  ? 'drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)]'
+                                  : ''
+                              }`}
+                            >
+                              {loginBgTitle.trim()}
+                            </p>
+                          )}
+                          {loginBgSubtitle.trim() && (
+                            <p
+                              className={`mt-1.5 max-w-sm text-[11px] leading-relaxed ${
+                                schoolConfig.loginBackgroundUrl
+                                  ? 'text-white/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              {loginBgSubtitle.trim()}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                    {/* Mini tarjeta de login */}
+                    <div className="relative z-10 w-full max-w-[230px] shrink-0 rounded-2xl border border-slate-200/80 bg-white/95 p-4 shadow-2xl backdrop-blur-md">
+                      <div className="flex items-center gap-2">
+                        {schoolConfig.logoUrl && (
+                          <img
+                            src={schoolConfig.logoUrl}
+                            alt={schoolConfig.officialName}
+                            className="h-8 w-8 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="truncate text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                            {schoolConfig.officialName}
+                          </p>
+                          <p className="text-xs font-bold text-slate-900">Iniciar Sesión</p>
+                        </div>
+                      </div>
+                      <div className="mt-3 space-y-1.5">
+                        <div className="h-6 rounded-md border border-slate-200 bg-slate-50" />
+                        <div className="h-6 rounded-md border border-slate-200 bg-slate-50" />
+                        <div
+                          className="flex h-7 items-center justify-center rounded-md text-[11px] font-semibold text-white"
+                          style={{ backgroundColor: schoolConfig.brandPrimaryHex }}
+                        >
+                          Ingresar
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Texto en vista previa cuando login está a la IZQUIERDA */}
+                    {loginCardPosition === 'LEFT' &&
+                      (loginBgTitle.trim() || loginBgSubtitle.trim()) && (
+                        <div
+                          className={`relative z-10 ml-6 flex flex-1 flex-col items-center justify-center px-4 text-center ${
+                            schoolConfig.loginBackgroundUrl ? 'text-white' : 'text-slate-800'
+                          }`}
+                        >
+                          <div
+                            className="mb-2 h-1 w-10 rounded-full"
+                            style={{ backgroundColor: schoolConfig.brandAccentHex }}
+                          />
+                          {loginBgTitle.trim() && (
+                            <p
+                              className={`max-w-sm text-base font-extrabold leading-tight ${
+                                schoolConfig.loginBackgroundUrl
+                                  ? 'drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)]'
+                                  : ''
+                              }`}
+                            >
+                              {loginBgTitle.trim()}
+                            </p>
+                          )}
+                          {loginBgSubtitle.trim() && (
+                            <p
+                              className={`mt-1.5 max-w-sm text-[11px] leading-relaxed ${
+                                schoolConfig.loginBackgroundUrl
+                                  ? 'text-white/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              {loginBgSubtitle.trim()}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                    {/* Texto en vista previa cuando login está en el CENTRO → esquina inferior derecha */}
+                    {loginCardPosition === 'CENTER' &&
+                      (loginBgTitle.trim() || loginBgSubtitle.trim()) && (
+                        <div
+                          className={`absolute bottom-4 right-5 z-10 max-w-[230px] text-right ${
+                            schoolConfig.loginBackgroundUrl ? 'text-white' : 'text-slate-800'
+                          }`}
+                        >
+                          <div
+                            className="mb-1.5 ml-auto h-0.5 w-8 rounded-full"
+                            style={{ backgroundColor: schoolConfig.brandAccentHex }}
+                          />
+                          {loginBgTitle.trim() && (
+                            <p
+                              className={`text-xs font-extrabold leading-snug ${
+                                schoolConfig.loginBackgroundUrl
+                                  ? 'drop-shadow-[0_2px_6px_rgba(0,0,0,0.7)]'
+                                  : ''
+                              }`}
+                            >
+                              {loginBgTitle.trim()}
+                            </p>
+                          )}
+                          {loginBgSubtitle.trim() && (
+                            <p
+                              className={`mt-0.5 text-[10px] leading-snug ${
+                                schoolConfig.loginBackgroundUrl
+                                  ? 'text-white/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              {loginBgSubtitle.trim()}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                  </div>
                 </div>
               </div>
             </div>
@@ -3546,6 +4187,7 @@ export default function SchoolAdminDashboardPage() {
         <InstitutionalSettingsManager
           token={tenantToken}
           initialSettings={schoolConfig?.institutionalSettings}
+          initialTab={globalSettingsTab}
           onUpdated={(next) =>
             setSchoolConfig((prev) => (prev ? { ...prev, institutionalSettings: next } : prev))
           }
@@ -3574,6 +4216,22 @@ export default function SchoolAdminDashboardPage() {
         />
       )}
 
+      {section === 'ENROLLMENT_REQUIREMENTS' && tenantToken && (
+        <EnrollmentRequirementsManager
+          token={tenantToken}
+          schoolName={schoolConfig?.officialName}
+        />
+      )}
+
+      {section === 'CONFIG_REPORTS' && tenantToken && (
+        <TenantReportsConfigManager
+          token={tenantToken}
+          schoolName={schoolConfig?.officialName}
+          reports={tenantReports}
+          onUpdated={() => loadAll(tenantToken)}
+        />
+      )}
+
       {/* INSCRIPCIÓN Y MATRÍCULA: INSCRIPCIONES (MÓDULO admissions), MATRÍCULAS, ESTUDIANTES, ACUDIENTES Y CAUSALES */}
       {section === 'ENROLLMENT_INSCRIPTIONS' && admissionsEnabled && tenantToken && (
         <InscriptionsManager
@@ -3585,7 +4243,26 @@ export default function SchoolAdminDashboardPage() {
             setPendingFormalizeEnrollment(ins);
             setSection('ENROLLMENT_MATRICULAS');
           }}
+          initialRecentlyFormalizedId={recentFormalizedInscriptionId}
+          onClearInitialRecentlyFormalized={() => setRecentFormalizedInscriptionId(null)}
           onGoToGroupsConfig={() => setSection('ACADEMIC_GROUPS')}
+        />
+      )}
+
+      {section === 'ENROLLMENT_PROMOTION' && tenantToken && (
+        <PromotionManager
+          token={tenantToken}
+          admissionsEnabled={admissionsEnabled}
+          onGoToYears={() => setSection('ACADEMIC_YEARS')}
+          onGoToGroups={() => setSection('ACADEMIC_GROUPS')}
+          onGoToPromotionSettings={() => {
+            setGlobalSettingsTab('PROMOTION');
+            setSection('GLOBAL_SETTINGS');
+          }}
+          onGoToGradebook={() => setSection('GRADING_GRADEBOOK')}
+          onGoToInscriptions={
+            admissionsEnabled ? () => setSection('ENROLLMENT_INSCRIPTIONS') : undefined
+          }
         />
       )}
 
@@ -3601,7 +4278,14 @@ export default function SchoolAdminDashboardPage() {
           }
           onClearFormalizeEnrollment={() => setPendingFormalizeEnrollment(null)}
           onReturnToInscriptions={
-            admissionsEnabled ? () => setSection('ENROLLMENT_INSCRIPTIONS') : undefined
+            admissionsEnabled
+              ? (formalizedId?: string) => {
+                  if (formalizedId) {
+                    setRecentFormalizedInscriptionId(formalizedId);
+                  }
+                  setSection('ENROLLMENT_INSCRIPTIONS');
+                }
+              : undefined
           }
         />
       )}
@@ -3628,7 +4312,49 @@ export default function SchoolAdminDashboardPage() {
         />
       )}
 
-      {/* FASE 6: PAQUETES DE PLANTILLAS DOCUMENTALES (HTML/CSS -> PDF + QR) */}
+      {/* CATEGORÍA INFORMES: INFORME SELECCIONADO, HISTORIAL Y PLANTILLAS */}
+      {section === 'REPORT_DETAIL' && tenantToken && selectedReport && (
+        <ReportWorkspaceView
+          token={tenantToken}
+          schoolName={schoolConfig?.officialName}
+          report={selectedReport}
+          onNavigateToInstitution={() => {
+            setSection('INSTITUTION');
+            setInstitutionTab('GOVERNANCE');
+          }}
+          onNavigateToReportsConfig={() => setSection('CONFIG_REPORTS')}
+        />
+      )}
+
+      {section === 'REPORTS_HISTORY' && tenantToken && (
+        <DocumentsPdfManager
+          token={tenantToken}
+          schoolName={schoolConfig?.officialName}
+          roleMode="ADMIN"
+          singleView
+          initialTab="HISTORY"
+          onNavigateToInstitution={() => {
+            setSection('INSTITUTION');
+            setInstitutionTab('GOVERNANCE');
+          }}
+        />
+      )}
+
+      {section === 'REPORTS_TEMPLATES' && tenantToken && (
+        <DocumentsPdfManager
+          token={tenantToken}
+          schoolName={schoolConfig?.officialName}
+          roleMode="ADMIN"
+          singleView
+          initialTab="TEMPLATES"
+          onNavigateToInstitution={() => {
+            setSection('INSTITUTION');
+            setInstitutionTab('GOVERNANCE');
+          }}
+        />
+      )}
+
+      {/* Compatibilidad histórica para enlaces profundos a DOCUMENTS_PDF */}
       {section === 'DOCUMENTS_PDF' && tenantToken && (
         <DocumentsPdfManager
           token={tenantToken}

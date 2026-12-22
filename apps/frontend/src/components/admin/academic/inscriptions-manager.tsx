@@ -5,19 +5,20 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  Award,
+  Ban,
   CheckCircle2,
+  ClipboardCheck,
   ClipboardList,
   FileCheck2,
   FileText,
-  GraduationCap,
+  Layers,
   Loader2,
   Lock,
   Pencil,
   RefreshCw,
+  RotateCcw,
   Search,
   Star,
-  Trash2,
   UserCheck,
   UserPlus,
   Users,
@@ -45,6 +46,8 @@ import { FormTabs } from '@/components/ui/form-tabs';
 import { useToast } from '@/components/ui/toast-provider';
 import { deriveAcademicCascade } from '@/lib/academic-cascade';
 import { apiFetch } from '@/lib/api';
+import { BulkEnrollmentPanel } from './bulk-enrollment-panel';
+import { EnrollmentRequirementsModal } from './enrollment-requirements-modal';
 import { EnrollmentSheetPreviewModal } from './enrollment-sheet-preview-modal';
 import {
   EMPTY_INLINE_GUARDIAN_DRAFT,
@@ -58,16 +61,12 @@ import type {
   AcademicGroupItem,
   AcademicYearItem,
   BulkFormalizeResult,
-  ContinuityBatchResult,
-  ContinuityCandidatesResponse,
   EnrollmentItem,
   EnrollmentStatusCatalogItem,
   GradeLevelItem,
   GuardianItem,
   ShiftItem,
   StudentItem,
-  YearEndCandidatesResponse,
-  YearEndPromotionBatchResult,
 } from './types';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 
@@ -84,12 +83,16 @@ const ENROLLMENT_STATUS_BADGE: Record<string, string> = {
   CANCELADO: 'bg-slate-200 text-slate-700',
 };
 
+const INSCRIPTION_ALLOWED_STATUSES = new Set(['INSCRITO', 'MATRICULADO', 'CANCELADO']);
+
 interface InscriptionsManagerProps {
   token: string;
   schoolName?: string;
   campuses: AdminCampusItem[];
   institutionalSettings?: InstitutionalSettings;
   onFormalizeInscription: (inscription: EnrollmentItem) => void;
+  initialRecentlyFormalizedId?: string | null;
+  onClearInitialRecentlyFormalized?: () => void;
   onGoToGroupsConfig?: () => void;
 }
 
@@ -99,10 +102,12 @@ export function InscriptionsManager({
   campuses,
   institutionalSettings,
   onFormalizeInscription,
+  initialRecentlyFormalizedId = null,
+  onClearInitialRecentlyFormalized,
   onGoToGroupsConfig,
 }: InscriptionsManagerProps) {
   const toast = useToast();
-  const [view, setView] = useState<'LIST' | 'WIZARD' | 'PROMOTION' | 'YEAR_END'>('LIST');
+  const [view, setView] = useState<'LIST' | 'WIZARD' | 'BULK_ENROLL'>('LIST');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -123,9 +128,9 @@ export function InscriptionsManager({
   const [gradeFilter, setGradeFilter] = useState('');
   const [groupFilter, setGroupFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('INSCRITO');
-  const [conditionFilter, setConditionFilter] = useState<'' | 'NUEVO' | 'ANTIGUO'>('');
   const [originFilter, setOriginFilter] = useState('');
   const [onlyMissingGuardian, setOnlyMissingGuardian] = useState(false);
+  const [onlyPendingRequirements, setOnlyPendingRequirements] = useState(false);
 
   // Matrícula directa 1-clic con permanencia en lista + toggle reversible, masiva por checkboxes y corrección rápida de grupo
   const [formalizingRowId, setFormalizingRowId] = useState<string | null>(null);
@@ -135,6 +140,7 @@ export function InscriptionsManager({
   const [lastBulkResult, setLastBulkResult] = useState<BulkFormalizeResult | null>(null);
   const [recentlyFormalized, setRecentlyFormalized] = useState<EnrollmentItem | null>(null);
   const [previewSheetItem, setPreviewSheetItem] = useState<EnrollmentItem | null>(null);
+  const [requirementsTarget, setRequirementsTarget] = useState<EnrollmentItem | null>(null);
   const [quickGuardianTarget, setQuickGuardianTarget] = useState<EnrollmentItem | null>(null);
   const [fixGroupTarget, setFixGroupTarget] = useState<EnrollmentItem | null>(null);
   const [fixGroupForm, setFixGroupForm] = useState({
@@ -146,41 +152,6 @@ export function InscriptionsManager({
   const [fixAllowGradeChange, setFixAllowGradeChange] = useState(false);
   const [fixingGroup, setFixingGroup] = useState(false);
 
-  // Pestaña Promoción Año Anterior (siempre registra como INSCRITO / Antiguo)
-  const [promoSourceYearId, setPromoSourceYearId] = useState('');
-  const [promoTargetYearId, setPromoTargetYearId] = useState('');
-  const [promoCampusFilter, setPromoCampusFilter] = useState('');
-  const [promoShiftFilter, setPromoShiftFilter] = useState('');
-  const [promoGradeFilter, setPromoGradeFilter] = useState('');
-  const [promoGroupFilter, setPromoGroupFilter] = useState('');
-  const [promoStatusFilter, setPromoStatusFilter] = useState<'ALL' | 'PROMOVIDO' | 'REPROBADO' | 'MATRICULADO'>('ALL');
-  const [promoIncludeEnrolled, setPromoIncludeEnrolled] = useState(false);
-  const [promoSearch, setPromoSearch] = useState('');
-  const [promoLoading, setPromoLoading] = useState(false);
-  const [promoData, setPromoData] = useState<ContinuityCandidatesResponse | null>(null);
-  const [promoSelectedIds, setPromoSelectedIds] = useState<string[]>([]);
-  const [promoGroupOverrides, setPromoGroupOverrides] = useState<Record<string, string>>({});
-  const [promoBulkTargetGroupId, setPromoBulkTargetGroupId] = useState('');
-  const [promoSubmitting, setPromoSubmitting] = useState(false);
-  const [lastPromoResult, setLastPromoResult] = useState<ContinuityBatchResult | null>(null);
-
-  // Pestaña Cierre / Promoción Académica Masiva del Año Vigente
-  const [yearEndYearId, setYearEndYearId] = useState('');
-  const [yearEndCampusFilter, setYearEndCampusFilter] = useState('');
-  const [yearEndShiftFilter, setYearEndShiftFilter] = useState('');
-  const [yearEndGradeFilter, setYearEndGradeFilter] = useState('');
-  const [yearEndGroupFilter, setYearEndGroupFilter] = useState('');
-  const [yearEndStatusFilter, setYearEndStatusFilter] = useState<'MATRICULADO' | 'ALL'>('MATRICULADO');
-  const [yearEndSearch, setYearEndSearch] = useState('');
-  const [yearEndLoading, setYearEndLoading] = useState(false);
-  const [yearEndData, setYearEndData] = useState<YearEndCandidatesResponse | null>(null);
-  const [yearEndSelectedIds, setYearEndSelectedIds] = useState<string[]>([]);
-  const [yearEndStatusOverrides, setYearEndStatusOverrides] = useState<
-    Record<string, 'PROMOVIDO' | 'REPROBADO' | 'GRADUADO'>
-  >({});
-  const [yearEndSubmitting, setYearEndSubmitting] = useState(false);
-  const [lastYearEndResult, setLastYearEndResult] = useState<YearEndPromotionBatchResult | null>(null);
-
   // Asistente 3 pasos (Paso 1: Oferta → Paso 2: Datos básicos estudiante → Paso 3: Acudiente opcional)
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [offerForm, setOfferForm] = useState({
@@ -190,6 +161,7 @@ export function InscriptionsManager({
     gradeLevelId: '',
     academicGroupId: '',
     previousInstitution: '',
+    status: 'INSCRITO' as 'INSCRITO' | 'MATRICULADO',
   });
   const [studentLookupLoading, setStudentLookupLoading] = useState(false);
   const [matchedStudent, setMatchedStudent] = useState<StudentItem | null>(null);
@@ -242,23 +214,6 @@ export function InscriptionsManager({
       if (targetInsYear) {
         setYearFilter(targetInsYear.id);
       }
-      const sortedYearsDesc = [...yList].sort((a, b) => b.yearCode - a.yearCode);
-      const defaultTarget = targetInsYear ?? sortedYearsDesc.find((y) => !y.isClosed) ?? sortedYearsDesc[0];
-      const defaultSource =
-        (inscriptionYear && currentYear ? currentYear : null) ??
-        sortedYearsDesc.find((y) => defaultTarget && y.yearCode < defaultTarget.yearCode) ??
-        sortedYearsDesc.find((y) => y.id !== defaultTarget?.id);
-      if (defaultTarget) {
-        setPromoTargetYearId(defaultTarget.id);
-      }
-      if (defaultSource) {
-        setPromoSourceYearId((prev) =>
-          prev && prev !== defaultTarget?.id ? prev : defaultSource.id,
-        );
-      }
-      if (currentYear) {
-        setYearEndYearId((prev) => prev || currentYear.id);
-      }
     } catch (err) {
       toast.error(
         'Error cargando inscripciones',
@@ -272,6 +227,19 @@ export function InscriptionsManager({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    if (!initialRecentlyFormalizedId || loading) return;
+    const matched = inscriptions.find((i) => i.id === initialRecentlyFormalizedId);
+    if (matched) {
+      setRecentlyFormalized(matched);
+      if (matched.status === 'MATRICULADO') {
+        setSessionEnrolledIds((prev) => (prev.includes(matched.id) ? prev : [...prev, matched.id]));
+      }
+      setView('LIST');
+    }
+    onClearInitialRecentlyFormalized?.();
+  }, [initialRecentlyFormalizedId, loading, inscriptions, onClearInitialRecentlyFormalized]);
 
   function openWizard() {
     const allowedYear =
@@ -313,6 +281,7 @@ export function InscriptionsManager({
       gradeLevelId: validGradeId,
       academicGroupId: '',
       previousInstitution: '',
+      status: 'INSCRITO',
     });
     setMatchedStudent(null);
     setStudentForm({
@@ -364,16 +333,50 @@ export function InscriptionsManager({
   }
 
   async function handleCancelInscription(ins: EnrollmentItem) {
+    const wasEnrolled = ins.status === 'MATRICULADO';
+    setFormalizingRowId(ins.id);
     try {
       await apiFetch(`/api/admissions/inscriptions/${ins.id}`, {
         method: 'DELETE',
         token,
       });
-      toast.info('Inscripción anulada', `${ins.enrollmentCode} fue eliminada.`);
+      toast.info(
+        wasEnrolled ? 'Matrícula cancelada' : 'Inscripción cancelada',
+        wasEnrolled
+          ? `${ins.enrollmentCode} cambió a estado CANCELADO y se liberó el cupo. Puedes consultarla o reactivarla desde el filtro Cancelado.`
+          : `${ins.enrollmentCode} cambió a estado CANCELADO. Puedes consultarla o reactivarla desde el filtro Cancelado.`,
+      );
       setSelectedInscriptionIds((prev) => prev.filter((id) => id !== ins.id));
+      setSessionEnrolledIds((prev) => prev.filter((id) => id !== ins.id));
+      setRecentlyFormalized((prev) => (prev?.id === ins.id ? null : prev));
       await loadAll();
     } catch (err) {
-      toast.error('No se pudo anular la inscripción', err instanceof Error ? err.message : '');
+      toast.error(
+        wasEnrolled ? 'No se pudo cancelar la matrícula' : 'No se pudo cancelar la inscripción',
+        err instanceof Error ? err.message : '',
+      );
+    } finally {
+      setFormalizingRowId(null);
+    }
+  }
+
+  async function handleReactivateInscription(ins: EnrollmentItem) {
+    setFormalizingRowId(ins.id);
+    try {
+      await apiFetch(`/api/enrollments/${ins.id}`, {
+        method: 'PATCH',
+        token,
+        body: { status: 'INSCRITO' },
+      });
+      toast.success(
+        'Inscripción reactivada',
+        `${ins.student.fullName} regresó a estado INSCRITO (${ins.enrollmentCode}).`,
+      );
+      await loadAll();
+    } catch (err) {
+      toast.error('No se pudo reactivar la inscripción', err instanceof Error ? err.message : '');
+    } finally {
+      setFormalizingRowId(null);
     }
   }
 
@@ -592,203 +595,6 @@ export function InscriptionsManager({
     }
   }
 
-  // Cargar candidatos de Promoción Año Anterior (siempre registra como INSCRITO / Antiguo)
-  const loadContinuityCandidates = useCallback(async () => {
-    if (!promoSourceYearId || !promoTargetYearId || promoSourceYearId === promoTargetYearId) {
-      setPromoData(null);
-      return;
-    }
-    setPromoLoading(true);
-    try {
-      const qs = new URLSearchParams({
-        sourceAcademicYearId: promoSourceYearId,
-        targetAcademicYearId: promoTargetYearId,
-      });
-      if (promoCampusFilter) qs.set('campusId', promoCampusFilter);
-      if (promoShiftFilter) qs.set('shiftId', promoShiftFilter);
-      if (promoGradeFilter) qs.set('gradeLevelId', promoGradeFilter);
-      if (promoGroupFilter) qs.set('academicGroupId', promoGroupFilter);
-      if (promoStatusFilter !== 'ALL') qs.set('sourceStatus', promoStatusFilter);
-      if (promoIncludeEnrolled) qs.set('includeEnrolled', 'true');
-      if (promoSearch.trim()) qs.set('search', promoSearch.trim());
-
-      const res = await apiFetch<ContinuityCandidatesResponse>(
-        `/api/enrollments/continuity-candidates?${qs.toString()}`,
-        { token },
-      );
-      setPromoData(res);
-      const defaults: Record<string, string> = {};
-      for (const c of res.candidates) {
-        if (c.suggestedTargetGroupId) defaults[c.sourceEnrollmentId] = c.suggestedTargetGroupId;
-      }
-      setPromoGroupOverrides(defaults);
-      setPromoSelectedIds([]);
-      setPromoBulkTargetGroupId('');
-    } catch (err) {
-      toast.error(
-        'Error consultando promovidos/repitentes',
-        err instanceof Error ? err.message : '',
-      );
-      setPromoData(null);
-    } finally {
-      setPromoLoading(false);
-    }
-  }, [
-    token,
-    promoSourceYearId,
-    promoTargetYearId,
-    promoCampusFilter,
-    promoShiftFilter,
-    promoGradeFilter,
-    promoGroupFilter,
-    promoStatusFilter,
-    promoIncludeEnrolled,
-    promoSearch,
-    toast,
-  ]);
-
-  useEffect(() => {
-    if (view === 'PROMOTION') {
-      void loadContinuityCandidates();
-    }
-  }, [view, loadContinuityCandidates]);
-
-  // Cargar candidatos de Cierre / Promoción Académica Masiva del Año Vigente
-  const loadYearEndCandidates = useCallback(async () => {
-    if (!yearEndYearId) {
-      setYearEndData(null);
-      return;
-    }
-    setYearEndLoading(true);
-    try {
-      const qs = new URLSearchParams({ academicYearId: yearEndYearId });
-      if (yearEndCampusFilter) qs.set('campusId', yearEndCampusFilter);
-      if (yearEndShiftFilter) qs.set('shiftId', yearEndShiftFilter);
-      if (yearEndGradeFilter) qs.set('gradeLevelId', yearEndGradeFilter);
-      if (yearEndGroupFilter) qs.set('academicGroupId', yearEndGroupFilter);
-      if (yearEndStatusFilter) qs.set('statusFilter', yearEndStatusFilter);
-      if (yearEndSearch.trim()) qs.set('search', yearEndSearch.trim());
-
-      const res = await apiFetch<YearEndCandidatesResponse>(
-        `/api/enrollments/year-end-candidates?${qs.toString()}`,
-        { token },
-      );
-      setYearEndData(res);
-      const defaults: Record<string, 'PROMOVIDO' | 'REPROBADO' | 'GRADUADO'> = {};
-      for (const c of res.candidates) {
-        defaults[c.enrollmentId] = c.suggestedStatus;
-      }
-      setYearEndStatusOverrides(defaults);
-      setYearEndSelectedIds([]);
-    } catch (err) {
-      toast.error('Error consultando cierre académico', err instanceof Error ? err.message : '');
-      setYearEndData(null);
-    } finally {
-      setYearEndLoading(false);
-    }
-  }, [
-    token,
-    yearEndYearId,
-    yearEndCampusFilter,
-    yearEndShiftFilter,
-    yearEndGradeFilter,
-    yearEndGroupFilter,
-    yearEndStatusFilter,
-    yearEndSearch,
-    toast,
-  ]);
-
-  useEffect(() => {
-    if (view === 'YEAR_END') {
-      void loadYearEndCandidates();
-    }
-  }, [view, loadYearEndCandidates]);
-
-  async function handleSubmitYearEndBatch() {
-    if (!yearEndData || yearEndSelectedIds.length === 0) return;
-    const items = yearEndSelectedIds
-      .map((id) => ({
-        enrollmentId: id,
-        targetStatus: yearEndStatusOverrides[id] ?? 'PROMOVIDO',
-      }))
-      .filter((i) => Boolean(i.targetStatus));
-
-    if (items.length === 0) return;
-    setYearEndSubmitting(true);
-    setLastYearEndResult(null);
-    try {
-      const res = await apiFetch<YearEndPromotionBatchResult>('/api/enrollments/year-end-promotion', {
-        method: 'POST',
-        token,
-        body: { academicYearId: yearEndYearId, items },
-      });
-      setLastYearEndResult(res);
-      if (res.updatedCount > 0) {
-        toast.success(
-          'Cierre / Promoción aplicado',
-          `${res.updatedCount} estudiante(s) actualizados (${res.countsByStatus.PROMOVIDO} promovidos · ${res.countsByStatus.REPROBADO} reprobados · ${res.countsByStatus.GRADUADO} graduados).`,
-        );
-      } else {
-        toast.warning('Sin cambios aplicados', res.skipped[0]?.reason ?? 'Revisa las observaciones.');
-      }
-      await Promise.all([loadAll(), loadYearEndCandidates()]);
-    } catch (err) {
-      toast.error('No se pudo aplicar el cierre masivo', err instanceof Error ? err.message : '');
-    } finally {
-      setYearEndSubmitting(false);
-    }
-  }
-
-  async function handleSubmitContinuityBatch() {
-    if (!promoData || promoSelectedIds.length === 0) return;
-    const items = promoSelectedIds
-      .map((srcId) => ({
-        sourceEnrollmentId: srcId,
-        targetAcademicGroupId: promoGroupOverrides[srcId] ?? '',
-      }))
-      .filter((i) => Boolean(i.targetAcademicGroupId));
-
-    if (items.length === 0) {
-      toast.warning(
-        'Sin grupos destino asignados',
-        'Verifica que los candidatos seleccionados tengan un grupo destino activo en el año lectivo destino.',
-      );
-      return;
-    }
-
-    setPromoSubmitting(true);
-    setLastPromoResult(null);
-    try {
-      const res = await apiFetch<ContinuityBatchResult>('/api/enrollments/continuity-batch', {
-        method: 'POST',
-        token,
-        body: {
-          sourceAcademicYearId: promoSourceYearId,
-          targetAcademicYearId: promoTargetYearId,
-          allowEnrolledPrePromotion: promoIncludeEnrolled,
-          items,
-        },
-      });
-      setLastPromoResult(res);
-      if (res.createdCount > 0) {
-        toast.success(
-          'Inscritos (Antiguos) registrados',
-          `${res.createdCount} estudiante(s) pasaron al listado de inscritos para el año ${promoData.targetYear.yearCode}.`,
-        );
-      } else {
-        toast.warning(
-          'Ningún registro creado',
-          res.skipped[0]?.reason ?? 'Revisa las observaciones del lote.',
-        );
-      }
-      await Promise.all([loadAll(), loadContinuityCandidates()]);
-    } catch (err) {
-      toast.error('Error registrando continuidad', err instanceof Error ? err.message : '');
-    } finally {
-      setPromoSubmitting(false);
-    }
-  }
-
   // Cascada dependiente para Bandeja de Inscritos (Año => Sede => Jornada => Grado => Grupo)
   const listCascade = useMemo(
     () =>
@@ -843,9 +649,14 @@ export function InscriptionsManager({
       );
       return;
     }
-    if (institutionalSettings?.requireGroupOnInscription && !offerForm.academicGroupId) {
+    if (
+      (institutionalSettings?.requireGroupOnInscription || offerForm.status === 'MATRICULADO') &&
+      !offerForm.academicGroupId
+    ) {
       toast.warning(
-        'Grupo obligatorio según Configuración Global',
+        offerForm.status === 'MATRICULADO'
+          ? 'Grupo obligatorio para matricular'
+          : 'Grupo obligatorio según Configuración Global',
         'Selecciona un grupo académico antes de continuar al siguiente paso.',
       );
       return;
@@ -861,7 +672,7 @@ export function InscriptionsManager({
   }, [matchedStudent, offerForm.academicYearId]);
 
   function goToStep3() {
-    if (matchedExistingInTargetYear) {
+    if (matchedExistingInTargetYear && matchedExistingInTargetYear.status !== 'CANCELADO') {
       toast.warning(
         'Estudiante ya registrado en este año',
         `${matchedStudent?.fullName ?? 'El estudiante'} ya tiene registro ${matchedExistingInTargetYear.enrollmentCode} (${matchedExistingInTargetYear.status}) en ${matchedExistingInTargetYear.academicYear.yearCode}.`,
@@ -923,6 +734,7 @@ export function InscriptionsManager({
         gradeLevelId: offerForm.gradeLevelId,
         academicGroupId: offerForm.academicGroupId || null,
         previousInstitution: offerForm.previousInstitution.trim() || null,
+        status: offerForm.status,
         ...(matchedStudent
           ? { existingStudentId: matchedStudent.id }
           : {
@@ -942,22 +754,38 @@ export function InscriptionsManager({
         guardian: toInlineGuardianPayload(guardianDraft),
       };
 
-      const created = await apiFetch<{ enrollmentCode: string; missingGuardianWarning?: boolean }>(
+      const created = await apiFetch<EnrollmentItem & { missingGuardianWarning?: boolean }>(
         '/api/admissions/inscriptions',
         { method: 'POST', token, body: payload },
       );
 
+      const isEnrolledDirect = offerForm.status === 'MATRICULADO';
       toast.success(
-        'Inscripción registrada',
-        created.missingGuardianWarning
-          ? `${created.enrollmentCode} registrada (sin acudiente asignado todavía; podrás agregarlo al formalizar la matrícula).`
-          : `${created.enrollmentCode} lista para formalizar matrícula.`,
+        isEnrolledDirect ? 'Matrícula registrada' : 'Inscripción registrada',
+        isEnrolledDirect
+          ? created.missingGuardianWarning
+            ? `${created.enrollmentCode} registrada en estado MATRICULADO (sin acudiente asignado todavía).`
+            : `${created.enrollmentCode} registrada directamente en estado MATRICULADO.`
+          : created.missingGuardianWarning
+            ? `${created.enrollmentCode} registrada (sin acudiente asignado todavía; podrás agregarlo al formalizar la matrícula).`
+            : `${created.enrollmentCode} lista para formalizar matrícula.`,
       );
+      if (isEnrolledDirect) {
+        setRecentlyFormalized(created);
+      }
       await loadAll();
-      setStatusFilter((prev) => (prev === '' || prev === 'INSCRITO' ? prev : 'INSCRITO'));
+      setStatusFilter((prev) => {
+        if (prev === '') return prev;
+        return isEnrolledDirect ? 'MATRICULADO' : 'INSCRITO';
+      });
       setView('LIST');
     } catch (err) {
-      toast.error('No se pudo registrar la inscripción', err instanceof Error ? err.message : '');
+      toast.error(
+        offerForm.status === 'MATRICULADO'
+          ? 'No se pudo registrar la matrícula'
+          : 'No se pudo registrar la inscripción',
+        err instanceof Error ? err.message : '',
+      );
     } finally {
       setSaving(false);
     }
@@ -985,7 +813,23 @@ export function InscriptionsManager({
 
   const sessionEnrolledSet = useMemo(() => new Set(sessionEnrolledIds), [sessionEnrolledIds]);
 
-  const baseFilteredWithoutStatus = inscriptions.filter((ins) => {
+  const matchesStatusFilter = useCallback(
+    (ins: EnrollmentItem) => {
+      if (!statusFilter) return true;
+      if (ins.status === statusFilter) return true;
+      if (statusFilter === 'INSCRITO' && sessionEnrolledSet.has(ins.id)) return true;
+      return false;
+    },
+    [statusFilter, sessionEnrolledSet],
+  );
+
+  const inscriptionStatusOptions = useMemo(
+    () => statusCatalog.filter((st) => INSCRIPTION_ALLOWED_STATUSES.has(st.code)),
+    [statusCatalog],
+  );
+
+  const baseFilteredCore = inscriptions.filter((ins) => {
+    if (!INSCRIPTION_ALLOWED_STATUSES.has(ins.status)) return false;
     if (allowedInscriptionYearIds.size > 0 && !allowedInscriptionYearIds.has(ins.academicYearId)) {
       return false;
     }
@@ -994,13 +838,18 @@ export function InscriptionsManager({
     if (shiftFilter && ins.academicGroup.shift.id !== shiftFilter) return false;
     if (gradeFilter && ins.academicGroup.gradeLevel.id !== gradeFilter) return false;
     if (groupFilter && ins.academicGroupId !== groupFilter) return false;
+    if (onlyMissingGuardian && !ins.missingGuardianWarning) return false;
+    if (onlyPendingRequirements && !ins.hasPendingRequirements) return false;
+    return true;
+  });
+
+  const baseFilteredWithoutStatus = baseFilteredCore.filter((ins) => {
+    if (!originFilter) return true;
     const cond =
       ins.studentCondition ??
       getStudentConditionFromOrigin(ins.originType, Boolean(ins.previousEnrollmentId));
-    if (conditionFilter && cond !== conditionFilter) return false;
-    if (originFilter && (ins.originType ?? 'NEW_ADMISSION') !== originFilter) return false;
-    if (onlyMissingGuardian && !ins.missingGuardianWarning) return false;
-    return true;
+    if (originFilter === 'ANTIGUO') return cond === 'ANTIGUO';
+    return (ins.originType ?? 'NEW_ADMISSION') === originFilter;
   });
 
   const statusCountsByCode = useMemo(() => {
@@ -1011,12 +860,32 @@ export function InscriptionsManager({
     return counts;
   }, [baseFilteredWithoutStatus]);
 
-  const filteredInscriptions = baseFilteredWithoutStatus.filter((ins) => {
-    if (!statusFilter) return true;
-    if (ins.status === statusFilter) return true;
-    if (statusFilter === 'INSCRITO' && sessionEnrolledSet.has(ins.id)) return true;
-    return false;
-  });
+  const filteredInscriptions = baseFilteredWithoutStatus.filter(matchesStatusFilter);
+
+  const originCounts = useMemo(() => {
+    const counts = {
+      total: 0,
+      NEW_ADMISSION: 0,
+      ANTIGUO: 0,
+      PROMOTION: 0,
+      REPEAT: 0,
+      REENTRY: 0,
+    };
+    for (const row of baseFilteredCore) {
+      if (!matchesStatusFilter(row)) continue;
+      counts.total += 1;
+      const origin = row.originType ?? 'NEW_ADMISSION';
+      const cond =
+        row.studentCondition ??
+        getStudentConditionFromOrigin(row.originType, Boolean(row.previousEnrollmentId));
+      if (origin === 'NEW_ADMISSION') counts.NEW_ADMISSION += 1;
+      if (cond === 'ANTIGUO') counts.ANTIGUO += 1;
+      if (origin === 'PROMOTION') counts.PROMOTION += 1;
+      if (origin === 'REPEAT') counts.REPEAT += 1;
+      if (origin === 'REENTRY') counts.REENTRY += 1;
+    }
+    return counts;
+  }, [baseFilteredCore, matchesStatusFilter]);
 
   const readyToFormalizeVisible = filteredInscriptions.filter(
     (i) => i.status === 'INSCRITO' && i.canFormalize !== false,
@@ -1030,12 +899,9 @@ export function InscriptionsManager({
     readyToFormalizeVisible.length > 0 && activeSelectedIds.length === readyToFormalizeVisible.length;
 
   const missingGuardianTotal = filteredInscriptions.filter((i) => i.missingGuardianWarning).length;
-  const newCountVisible = filteredInscriptions.filter(
-    (i) =>
-      (i.studentCondition ??
-        getStudentConditionFromOrigin(i.originType, Boolean(i.previousEnrollmentId))) === 'NUEVO',
+  const pendingRequirementsTotal = filteredInscriptions.filter(
+    (i) => i.hasPendingRequirements,
   ).length;
-  const oldCountVisible = filteredInscriptions.length - newCountVisible;
   const activeStatusMeta = statusCatalog.find((s) => s.code === statusFilter) ?? null;
 
   const fixGroupCascade = useMemo(
@@ -1053,76 +919,9 @@ export function InscriptionsManager({
     [groups, fixGroupTarget, fixGroupForm.campusId, fixGroupForm.shiftId, fixGroupForm.gradeLevelId],
   );
 
-  const promoSourceCascade = useMemo(
-    () =>
-      deriveAcademicCascade(
-        groups,
-        {
-          academicYearId: promoSourceYearId,
-          campusId: promoCampusFilter,
-          shiftId: promoShiftFilter,
-          gradeLevelId: promoGradeFilter,
-        },
-        { onlyActive: true },
-      ),
-    [groups, promoSourceYearId, promoCampusFilter, promoShiftFilter, promoGradeFilter],
-  );
-
-  const yearEndCascade = useMemo(
-    () =>
-      deriveAcademicCascade(
-        groups,
-        {
-          academicYearId: yearEndYearId,
-          campusId: yearEndCampusFilter,
-          shiftId: yearEndShiftFilter,
-          gradeLevelId: yearEndGradeFilter,
-        },
-        { onlyActive: true },
-      ),
-    [groups, yearEndYearId, yearEndCampusFilter, yearEndShiftFilter, yearEndGradeFilter],
-  );
-
-  const readyPromoCandidates = (promoData?.candidates ?? []).filter(
-    (c) => c.canRegister && Boolean(promoGroupOverrides[c.sourceEnrollmentId]),
-  );
-  const readyPromoIdSet = new Set(readyPromoCandidates.map((c) => c.sourceEnrollmentId));
-  const activePromoSelectedIds = promoSelectedIds.filter((id) => readyPromoIdSet.has(id));
-  const allPromoSelected =
-    readyPromoCandidates.length > 0 && activePromoSelectedIds.length === readyPromoCandidates.length;
-
-  // Para asignación masiva de grupo destino en Promoción: detecta si los seleccionados comparten 1 único grado destino
-  const selectedPromoTargetGradeInfo = useMemo(() => {
-    const selectedItems = (promoData?.candidates ?? []).filter((c) =>
-      activePromoSelectedIds.includes(c.sourceEnrollmentId),
-    );
-    const gradeIds = Array.from(
-      new Set(selectedItems.map((c) => c.targetGrade?.id).filter((id): id is string => Boolean(id))),
-    );
-    if (gradeIds.length !== 1) return null;
-    const gradeId = gradeIds[0];
-    const gradeName =
-      selectedItems.find((c) => c.targetGrade?.id === gradeId)?.targetGrade?.name ?? '';
-    const options = promoData?.targetGroupsByGrade[gradeId] ?? [];
-    return { gradeId, gradeName, options };
-  }, [promoData, activePromoSelectedIds]);
-
-  const promoSourceYearObj = useMemo(
-    () => years.find((y) => y.id === promoSourceYearId) ?? null,
-    [years, promoSourceYearId],
-  );
-  const promoSourceIsOpen = Boolean(
-    promoSourceYearObj && resolveAcademicYearStatus(promoSourceYearObj) !== 'FINALIZADO',
-  );
-
   const activeGroupsCountForYearFilter = useMemo(
     () => (yearFilter ? groups.filter((g) => g.academicYearId === yearFilter).length : 0),
     [groups, yearFilter],
-  );
-  const activeGroupsCountForPromoTarget = useMemo(
-    () =>
-      promoTargetYearId ? groups.filter((g) => g.academicYearId === promoTargetYearId).length : 0,
-    [groups, promoTargetYearId],
   );
 
   const fixTargetIsReturning = Boolean(
@@ -1133,12 +932,6 @@ export function InscriptionsManager({
           Boolean(fixGroupTarget.previousEnrollmentId),
         )) === 'ANTIGUO',
   );
-
-  const yearEndCandidates = yearEndData?.candidates ?? [];
-  const yearEndCandidateIdSet = new Set(yearEndCandidates.map((c) => c.enrollmentId));
-  const activeYearEndSelectedIds = yearEndSelectedIds.filter((id) => yearEndCandidateIdSet.has(id));
-  const allYearEndSelected =
-    yearEndCandidates.length > 0 && activeYearEndSelectedIds.length === yearEndCandidates.length;
 
   const selectedWizardGroup = useMemo(
     () => groups.find((g) => g.id === offerForm.academicGroupId) ?? null,
@@ -1152,7 +945,7 @@ export function InscriptionsManager({
       <div>
         <h1 className="text-lg font-bold text-slate-900">Inscripciones y Admisiones</h1>
         <p className="text-xs text-slate-500">
-          Registra aspirantes nuevos o trae promovidos/repitentes del año anterior como inscritos (Antiguos).
+          Registra aspirantes nuevos y gestiona los inscritos (nuevos o antiguos provenientes de Promoción y Reprobación).
           Matricula directamente en <strong>1 clic</strong> (reversible en la misma lista) o masivamente por selección.
         </p>
       </div>
@@ -1160,7 +953,7 @@ export function InscriptionsManager({
       <FormTabs
         activeTab={view}
         onChange={(id) => {
-          const next = id as 'LIST' | 'WIZARD' | 'PROMOTION' | 'YEAR_END';
+          const next = id as 'LIST' | 'WIZARD' | 'BULK_ENROLL';
           clearSessionEnrolledFromList();
           if (next === 'WIZARD') openWizard();
           else setView(next);
@@ -1178,16 +971,13 @@ export function InscriptionsManager({
             icon: UserPlus,
           },
           {
-            id: 'PROMOTION',
-            label: 'Promoción Año Anterior',
-            icon: GraduationCap,
-            badgeCount: promoData?.summary.readyCount,
-          },
-          {
-            id: 'YEAR_END',
-            label: 'Cierre / Promoción de Año',
-            icon: Award,
-            badgeCount: yearEndData?.summary.enrolledCount,
+            id: 'BULK_ENROLL',
+            label: 'Matrícula Masiva',
+            icon: Layers,
+            badgeCount: inscriptions.filter(
+              (i) =>
+                i.status === 'INSCRITO' && resolveAcademicYearStatus(i.academicYear) !== 'FINALIZADO',
+            ).length,
           },
         ]}
       />
@@ -1281,7 +1071,7 @@ export function InscriptionsManager({
             </div>
           )}
 
-          {/* Filtros dependientes en cascada: Año → Sede → Jornada → Grado → Grupo + Condición Nuevo/Antiguo */}
+          {/* Filtros dependientes en cascada: Año → Sede → Jornada → Grado → Grupo + Estado y Origen */}
           <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <FormField label="Año Lectivo (Inscripciones)">
@@ -1373,7 +1163,7 @@ export function InscriptionsManager({
               </FormField>
             </div>
 
-            <div className="grid gap-3 border-t border-slate-200/80 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-3 border-t border-slate-200/80 pt-3 sm:grid-cols-2 lg:grid-cols-3">
               <FormField label="Grupo Académico">
                 <SearchableSelect
                   value={groupFilter}
@@ -1403,29 +1193,13 @@ export function InscriptionsManager({
                   }}
                   className={fieldInputClass(false)}
                 >
-                  <option value="">Todos los estados ({baseFilteredWithoutStatus.length})</option>
-                  {statusCatalog.map((st) => (
+                  <option value="">Todos ({baseFilteredWithoutStatus.length})</option>
+                  {inscriptionStatusOptions.map((st) => (
                     <option key={st.code} value={st.code}>
                       {st.id}. {st.description} ({statusCountsByCode[st.code] ?? 0})
                       {!st.isActive ? ' · Inactivo' : ''}
                     </option>
                   ))}
-                </SearchableSelect>
-              </FormField>
-
-              <FormField label="Condición (Nuevo / Antiguo)">
-                <SearchableSelect
-                  value={conditionFilter}
-                  onChange={(e) => {
-                    clearSessionEnrolledFromList();
-                    setConditionFilter(e.target.value as '' | 'NUEVO' | 'ANTIGUO');
-                    setSelectedInscriptionIds([]);
-                  }}
-                  className={fieldInputClass(false)}
-                >
-                  <option value="">Todos ({filteredInscriptions.length})</option>
-                  <option value="NUEVO">Solo Nuevos ({newCountVisible})</option>
-                  <option value="ANTIGUO">Solo Antiguos ({oldCountVisible})</option>
                 </SearchableSelect>
               </FormField>
 
@@ -1439,27 +1213,49 @@ export function InscriptionsManager({
                   }}
                   className={fieldInputClass(false)}
                 >
-                  <option value="">Todos los orígenes</option>
-                  <option value="NEW_ADMISSION">Nuevo (Admisión)</option>
-                  <option value="PROMOTION">Antiguo · Promovido</option>
-                  <option value="REPEAT">Antiguo · Repitente</option>
-                  <option value="REENTRY">Antiguo · Reingreso</option>
+                  <option value="">Todos los orígenes ({originCounts.total})</option>
+                  <option value="NEW_ADMISSION">Nuevo (Admisión) ({originCounts.NEW_ADMISSION})</option>
+                  <option value="ANTIGUO">Antiguo · Todos ({originCounts.ANTIGUO})</option>
+                  <option value="PROMOTION">Antiguo · Promovido ({originCounts.PROMOTION})</option>
+                  <option value="REPEAT">Antiguo · Repitente ({originCounts.REPEAT})</option>
+                  <option value="REENTRY">Antiguo · Reingreso ({originCounts.REENTRY})</option>
                 </SearchableSelect>
               </FormField>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 pt-3">
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-1.5 text-xs font-semibold text-amber-900">
-                <input
-                  type="checkbox"
-                  checked={onlyMissingGuardian}
-                  onChange={(e) => {
-                    clearSessionEnrolledFromList();
-                    setOnlyMissingGuardian(e.target.checked);
-                  }}
-                />
-                Sin acudiente ({missingGuardianTotal})
-              </label>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-1.5 text-xs font-semibold text-amber-900">
+                  <input
+                    type="checkbox"
+                    checked={onlyMissingGuardian}
+                    onChange={(e) => {
+                      clearSessionEnrolledFromList();
+                      setOnlyMissingGuardian(e.target.checked);
+                    }}
+                  />
+                  Sin acudiente ({missingGuardianTotal})
+                </label>
+
+                <label
+                  className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                    onlyPendingRequirements || pendingRequirementsTotal > 0
+                      ? 'border-rose-200 bg-rose-50/80 text-rose-900'
+                      : 'border-slate-200 bg-white text-slate-700'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={onlyPendingRequirements}
+                    onChange={(e) => {
+                      clearSessionEnrolledFromList();
+                      setOnlyPendingRequirements(e.target.checked);
+                      setSelectedInscriptionIds([]);
+                    }}
+                  />
+                  Pendientes de requisitos ({pendingRequirementsTotal})
+                </label>
+              </div>
 
               <button
                 type="button"
@@ -1604,6 +1400,27 @@ export function InscriptionsManager({
                     <p className="text-[11px] text-slate-500">
                       {r.academicYear.yearCode} · {r.enrolledAt.slice(0, 10)}
                     </p>
+                    {(r.pendingRequirementsCount ?? 0) > 0 && (
+                      <span
+                        title={
+                          (r.pendingRequirements ?? []).length > 0
+                            ? `Requisitos pendientes: ${(r.pendingRequirements ?? []).map((p) => p.description).join(' • ')}`
+                            : `${r.pendingRequirementsCount} requisito(s) pendiente(s)`
+                        }
+                        className="mt-1 inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-800"
+                      >
+                        <AlertTriangle className="h-3 w-3 shrink-0" />
+                        {r.pendingRequirementsCount} req. pend.
+                      </span>
+                    )}
+                    {r.observations && r.observations.trim() && (
+                      <p
+                        title={r.observations}
+                        className="mt-0.5 max-w-[210px] truncate text-[10px] italic text-slate-500"
+                      >
+                        Obs: {r.observations}
+                      </p>
+                    )}
                   </div>
                 ),
                 exportValue: (r) => `${r.enrollmentCode} [${r.status}] (${r.academicYear.yearCode})`,
@@ -1730,6 +1547,26 @@ export function InscriptionsManager({
                   const isBusy = formalizingRowId === r.id;
 
                   if (!isInscribed && !isEnrolledNow) {
+                    if (r.status === 'CANCELADO') {
+                      return (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleReactivateInscription(r)}
+                            title="Reactivar inscripción cancelada (devuelve a estado INSCRITO)"
+                            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50"
+                          >
+                            {isBusy ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <RotateCcw className="h-3 w-3" />
+                            )}
+                            {isBusy ? 'Reactivando...' : 'Reactivar'}
+                          </button>
+                        </div>
+                      );
+                    }
                     return (
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
@@ -1782,16 +1619,55 @@ export function InscriptionsManager({
                             : 'Matricular'}
                       </button>
 
+                      <button
+                        type="button"
+                        onClick={() => setRequirementsTarget(r)}
+                        title={
+                          (r.pendingRequirementsCount ?? 0) > 0
+                            ? `${r.pendingRequirementsCount} requisito(s) pendiente(s) — clic para revisar checklist y observaciones`
+                            : 'Revisar checklist de requisitos presentados y observaciones de la matrícula'
+                        }
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                          (r.pendingRequirementsCount ?? 0) > 0
+                            ? 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                            : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                        }`}
+                      >
+                        <ClipboardCheck className="h-3 w-3" />
+                        Requisitos
+                        {(r.pendingRequirementsCount ?? 0) > 0 && (
+                          <span className="ml-0.5 rounded-full bg-rose-600 px-1.5 text-[9px] font-bold text-white">
+                            {r.pendingRequirementsCount}
+                          </span>
+                        )}
+                      </button>
+
                       {isEnrolledNow ? (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewSheetItem(r)}
-                          title="Abrir o descargar Ficha Oficial de Matrícula (PDF + QR)"
-                          className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
-                        >
-                          <FileText className="h-3 w-3" />
-                          Ficha PDF
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewSheetItem(r)}
+                            title="Abrir o descargar Ficha Oficial de Matrícula (PDF + QR)"
+                            className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2 py-1 text-[11px] font-semibold text-white hover:bg-slate-800"
+                          >
+                            <FileText className="h-3 w-3" />
+                            Ficha PDF
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleCancelInscription(r)}
+                            title="Cancelar matrícula directamente (cambia estado a CANCELADO y libera cupo si no tiene notas ni asistencias)"
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                          >
+                            {isBusy ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Ban className="h-3 w-3" />
+                            )}
+                            Cancelar
+                          </button>
+                        </>
                       ) : (
                         <>
                           <button
@@ -1818,11 +1694,17 @@ export function InscriptionsManager({
                           </button>
                           <button
                             type="button"
+                            disabled={isBusy}
                             onClick={() => handleCancelInscription(r)}
-                            title="Anular inscripción pendiente"
-                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                            title="Cancelar inscripción pendiente (cambia estado a CANCELADO)"
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
                           >
-                            <Trash2 className="h-3 w-3" />
+                            {isBusy ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Ban className="h-3 w-3" />
+                            )}
+                            Cancelar
                           </button>
                         </>
                       )}
@@ -1833,975 +1715,17 @@ export function InscriptionsManager({
             ]}
           />
         </div>
-      ) : view === 'PROMOTION' ? (
-        /* PESTAÑA PROMOCIÓN AÑO ANTERIOR -> SIEMPRE CREA INSCRITOS (ANTIGUOS) */
-        <div className="space-y-4">
-          {promoTargetYearId && activeGroupsCountForPromoTarget === 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                <div>
-                  <p className="font-bold">
-                    El año destino {years.find((y) => y.id === promoTargetYearId)?.yearCode ?? ''} tiene 0 grupos activos
-                  </p>
-                  <p className="mt-0.5 text-amber-900">
-                    Clona primero la oferta académica de grupos hacia este año para asignar grupos destino automáticamente.
-                  </p>
-                </div>
-              </div>
-              {onGoToGroupsConfig && (
-                <button
-                  type="button"
-                  onClick={onGoToGroupsConfig}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-800"
-                >
-                  Ir a Grupos y Cupos
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-          )}
-
-          <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 text-xs text-indigo-950">
-            <p className="font-bold">Continuidad / Promoción desde Año Anterior hacia Bandeja de Inscritos</p>
-            <p className="mt-1 text-indigo-800">
-              Trae estudiantes en estado <strong>PROMOVIDO</strong> (sugiriendo automáticamente el{' '}
-              <strong>grado siguiente SIMAT</strong>) o <strong>REPROBADO</strong> (mismo grado como repitente)
-              y los registra en estado <strong>INSCRITO (Antiguo)</strong> en el año destino, sin consumir cupo
-              definitivo hasta que confirmen y formalices su matrícula. Si aún no has ejecutado el cierre del año vigente,
-              usa la pestaña <strong>Cierre / Promoción de Año</strong> o habilita abajo el modo <strong>Pre-promoción (MATRICULADO)</strong>.
-            </p>
-          </div>
-
-          {lastPromoResult && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-950">
-              <div>
-                <p className="font-bold">
-                  Continuidad procesada: {lastPromoResult.createdCount} inscrito(s) Antiguo(s) creado(s)
-                  {lastPromoResult.skippedCount > 0
-                    ? ` · ${lastPromoResult.skippedCount} omitido(s)`
-                    : ''}
-                </p>
-                {lastPromoResult.skipped.length > 0 && (
-                  <p className="mt-1 text-[11px] text-amber-900">
-                    Omitidos: {lastPromoResult.skipped.slice(0, 3).map((s) => `${s.studentName} (${s.reason})`).join(' · ')}
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setYearFilter(promoTargetYearId);
-                    setStatusFilter('INSCRITO');
-                    setConditionFilter('ANTIGUO');
-                    setView('LIST');
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800"
-                >
-                  Ver en Bandeja de Inscritos
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLastPromoResult(null)}
-                  className="rounded p-1 text-emerald-700 hover:bg-emerald-100"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Filtros Año Origen => Año Destino + Cascada Origen */}
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <FormField label="Año Lectivo Origen" required>
-                <SearchableSelect
-                  value={promoSourceYearId}
-                  onChange={(e) => {
-                    setPromoSourceYearId(e.target.value);
-                    setPromoCampusFilter('');
-                    setPromoShiftFilter('');
-                    setPromoGradeFilter('');
-                    setPromoGroupFilter('');
-                  }}
-                  className={fieldInputClass(false)}
-                >
-                  <option value="">Selecciona año origen...</option>
-                  {years
-                    .filter((y) => y.id !== promoTargetYearId)
-                    .map((y) => (
-                      <option key={y.id} value={y.id}>
-                        {y.yearCode} — {y.name} ({getAcademicYearStatusLabel(resolveAcademicYearStatus(y))})
-                      </option>
-                    ))}
-                </SearchableSelect>
-              </FormField>
-
-              <FormField label="Año Lectivo Destino (Inscripción)" required>
-                <SearchableSelect
-                  value={promoTargetYearId}
-                  onChange={(e) => setPromoTargetYearId(e.target.value)}
-                  className={fieldInputClass(false)}
-                >
-                  {inscriptionAllowedYears.length === 0 && (
-                    <option value="">Sin año habilitado para inscripción</option>
-                  )}
-                  {inscriptionAllowedYears.map((y) => (
-                    <option key={y.id} value={y.id}>
-                      {y.yearCode} — {y.name} ({getAcademicYearStatusLabel(resolveAcademicYearStatus(y))})
-                    </option>
-                  ))}
-                </SearchableSelect>
-              </FormField>
-
-              <FormField label="Resultado Año Origen">
-                <SearchableSelect
-                  value={promoStatusFilter}
-                  onChange={(e) =>
-                    setPromoStatusFilter(
-                      e.target.value as 'ALL' | 'PROMOVIDO' | 'REPROBADO' | 'MATRICULADO',
-                    )
-                  }
-                  className={fieldInputClass(false)}
-                >
-                  <option value="ALL">
-                    {promoIncludeEnrolled
-                      ? 'Promovidos, Reprobados y Matriculados'
-                      : 'Promovidos y Reprobados'}
-                  </option>
-                  <option value="PROMOVIDO">Solo Promovidos (grado siguiente)</option>
-                  <option value="REPROBADO">Solo Reprobados (repitentes)</option>
-                  {promoIncludeEnrolled && (
-                    <option value="MATRICULADO">Solo Matriculados (Pre-promoción)</option>
-                  )}
-                </SearchableSelect>
-              </FormField>
-
-              <FormField label="Buscar estudiante">
-                <input
-                  value={promoSearch}
-                  onChange={(e) => setPromoSearch(e.target.value)}
-                  placeholder="Nombre o documento..."
-                  className={fieldInputClass(false)}
-                />
-              </FormField>
-            </div>
-
-            <div className="grid gap-3 border-t border-slate-200/80 pt-3 sm:grid-cols-2 lg:grid-cols-4">
-              <FormField label="Sede Origen">
-                <SearchableSelect
-                  value={promoCampusFilter}
-                  onChange={(e) => {
-                    setPromoCampusFilter(e.target.value);
-                    setPromoShiftFilter('');
-                    setPromoGradeFilter('');
-                    setPromoGroupFilter('');
-                  }}
-                  className={fieldInputClass(false)}
-                >
-                  <option value="">Todas ({promoSourceCascade.campuses.length})</option>
-                  {promoSourceCascade.campuses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </SearchableSelect>
-              </FormField>
-
-              <FormField label="Jornada Origen">
-                <SearchableSelect
-                  value={promoShiftFilter}
-                  onChange={(e) => {
-                    setPromoShiftFilter(e.target.value);
-                    setPromoGradeFilter('');
-                    setPromoGroupFilter('');
-                  }}
-                  className={fieldInputClass(false)}
-                >
-                  <option value="">Todas ({promoSourceCascade.shifts.length})</option>
-                  {promoSourceCascade.shifts.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </SearchableSelect>
-              </FormField>
-
-              <FormField label="Grado Origen">
-                <SearchableSelect
-                  value={promoGradeFilter}
-                  onChange={(e) => {
-                    setPromoGradeFilter(e.target.value);
-                    setPromoGroupFilter('');
-                  }}
-                  className={fieldInputClass(false)}
-                >
-                  <option value="">Todos ({promoSourceCascade.grades.length})</option>
-                  {promoSourceCascade.grades.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name}
-                    </option>
-                  ))}
-                </SearchableSelect>
-              </FormField>
-
-              <FormField label="Grupo Origen">
-                <SearchableSelect
-                  value={promoGroupFilter}
-                  onChange={(e) => setPromoGroupFilter(e.target.value)}
-                  className={fieldInputClass(false)}
-                >
-                  <option value="">Todos ({promoSourceCascade.groups.length})</option>
-                  {promoSourceCascade.groups.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {formatAcademicGroupLabel(g)}
-                    </option>
-                  ))}
-                </SearchableSelect>
-              </FormField>
-            </div>
-
-            {promoSourceIsOpen && (
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 pt-3">
-                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-xs font-semibold text-blue-950">
-                  <input
-                    type="checkbox"
-                    checked={promoIncludeEnrolled}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setPromoIncludeEnrolled(next);
-                      if (!next && promoStatusFilter === 'MATRICULADO') {
-                        setPromoStatusFilter('ALL');
-                      }
-                    }}
-                  />
-                  Incluir estudiantes aún MATRICULADOS en {promoSourceYearObj?.yearCode} (Pre-promoción / Reserva de cupo)
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setView('YEAR_END')}
-                  className="text-xs font-semibold text-indigo-700 hover:underline"
-                >
-                  ¿Ya cerró el año {promoSourceYearObj?.yearCode}? Ir a Cierre / Promoción Masiva →
-                </button>
-              </div>
-            )}
-          </div>
-
-          {promoSourceYearId && promoSourceYearId === promoTargetYearId ? (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
-              Selecciona un <strong>Año Lectivo Destino</strong> diferente al Año Lectivo Origen para consultar
-              candidatos de continuidad.
-            </div>
-          ) : promoLoading ? (
-            <div className="flex items-center justify-center gap-2 py-10 text-xs text-slate-500">
-              <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
-              Consultando candidatos de continuidad...
-            </div>
-          ) : (
-            <>
-              {promoData && (
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                    <p className="text-[11px] text-slate-500">Candidatos disponibles</p>
-                    <p className="text-lg font-bold text-slate-900">{promoData.summary.totalCandidates}</p>
-                  </div>
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
-                    <p className="text-[11px] text-emerald-700">Promovidos (grado +1)</p>
-                    <p className="text-lg font-bold text-emerald-900">{promoData.summary.promotedCount}</p>
-                  </div>
-                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
-                    <p className="text-[11px] text-amber-700">Reprobados (repitentes)</p>
-                    <p className="text-lg font-bold text-amber-900">{promoData.summary.repeatedCount}</p>
-                  </div>
-                  <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3">
-                    <p className="text-[11px] text-blue-700">Listos para inscribir</p>
-                    <p className="text-lg font-bold text-blue-900">{promoData.summary.readyCount}</p>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 bg-white p-3">
-                    <p className="text-[11px] text-slate-500">Egreso / Sin oferta</p>
-                    <p className="text-lg font-bold text-slate-700">
-                      {promoData.summary.terminalCount + promoData.summary.missingOfferCount}
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
-                <span className="text-slate-700">
-                  <strong>{activePromoSelectedIds.length}</strong> candidato(s) seleccionado(s) de{' '}
-                  {readyPromoCandidates.length} listo(s). Se crearán en estado <strong>INSCRITO (Antiguo)</strong>.
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  {selectedPromoTargetGradeInfo && selectedPromoTargetGradeInfo.options.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1">
-                      <span className="text-[11px] font-semibold text-indigo-900">
-                        Grupo masivo ({selectedPromoTargetGradeInfo.gradeName}):
-                      </span>
-                      <SearchableSelect
-                        value={promoBulkTargetGroupId}
-                        onChange={(e) => setPromoBulkTargetGroupId(e.target.value)}
-                        className="w-56 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px]"
-                      >
-                        <option value="">Elegir grupo destino...</option>
-                        {selectedPromoTargetGradeInfo.options.map((opt) => (
-                          <option key={opt.id} value={opt.id}>
-                            {opt.label} · {opt.campusName} ({opt.shiftName})
-                          </option>
-                        ))}
-                      </SearchableSelect>
-                      <button
-                        type="button"
-                        disabled={!promoBulkTargetGroupId}
-                        onClick={() => {
-                          if (!promoBulkTargetGroupId) return;
-                          setPromoGroupOverrides((prev) => {
-                            const next = { ...prev };
-                            for (const sid of activePromoSelectedIds) {
-                              next[sid] = promoBulkTargetGroupId;
-                            }
-                            return next;
-                          });
-                          toast.success(
-                            'Grupo destino aplicado en lote',
-                            `Se asignó el grupo seleccionado a ${activePromoSelectedIds.length} estudiante(s).`,
-                          );
-                        }}
-                        className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-                      >
-                        Aplicar ({activePromoSelectedIds.length})
-                      </button>
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void loadContinuityCandidates()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Recargar
-                  </button>
-                  <button
-                    type="button"
-                    disabled={promoSubmitting || activePromoSelectedIds.length === 0}
-                    onClick={handleSubmitContinuityBatch}
-                    className="inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-[11px] font-semibold text-white shadow-sm disabled:opacity-50"
-                    style={{ backgroundColor: 'var(--brand-primary)' }}
-                  >
-                    {promoSubmitting ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <UserPlus className="h-3.5 w-3.5" />
-                    )}
-                    {promoSubmitting
-                      ? 'Registrando inscritos...'
-                      : `Registrar Seleccionados como Inscritos (${activePromoSelectedIds.length})`}
-                  </button>
-                </div>
-              </div>
-
-              <DataTable
-                title="Candidatos Promovidos / Repitentes del Año Anterior"
-                exportFilename="candidatos_promocion_inscritos"
-                schoolName={schoolName}
-                data={promoData?.candidates ?? []}
-                getRowKey={(c) => c.sourceEnrollmentId}
-                searchPlaceholder="Filtrar en tabla por nombre, documento o grado..."
-                emptyMessage="No hay estudiantes promovidos o reprobados pendientes por inscribir en el año destino."
-                columns={[
-                  {
-                    key: 'select',
-                    header: 'Sel.',
-                    headerRender: () => (
-                      <input
-                        type="checkbox"
-                        aria-label="Seleccionar todos los candidatos listos"
-                        checked={allPromoSelected}
-                        disabled={readyPromoCandidates.length === 0}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setPromoSelectedIds(readyPromoCandidates.map((c) => c.sourceEnrollmentId));
-                          } else {
-                            setPromoSelectedIds([]);
-                          }
-                        }}
-                      />
-                    ),
-                    excludeFromExport: true,
-                    render: (c) => {
-                      const canCheck = c.canRegister && Boolean(promoGroupOverrides[c.sourceEnrollmentId]);
-                      return (
-                        <input
-                          type="checkbox"
-                          disabled={!canCheck}
-                          checked={activePromoSelectedIds.includes(c.sourceEnrollmentId)}
-                          onChange={(e) => {
-                            setPromoSelectedIds((prev) =>
-                              e.target.checked
-                                ? Array.from(new Set([...prev, c.sourceEnrollmentId]))
-                                : prev.filter((id) => id !== c.sourceEnrollmentId),
-                            );
-                          }}
-                        />
-                      );
-                    },
-                  },
-                  {
-                    key: 'student',
-                    header: 'Estudiante (Antiguo)',
-                    render: (c) => (
-                      <div>
-                        <p className="font-semibold text-slate-900">{c.student.fullName}</p>
-                        <p className="font-mono text-[11px] text-slate-500">
-                          {c.student.documentType} {c.student.documentNumber}
-                        </p>
-                      </div>
-                    ),
-                    exportValue: (c) => `${c.student.fullName} (${c.student.documentNumber})`,
-                  },
-                  {
-                    key: 'origin',
-                    header: 'Resultado Origen',
-                    render: (c) => (
-                      <div>
-                        <span
-                          className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                            c.sourceStatus === 'PROMOVIDO'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : c.sourceStatus === 'MATRICULADO'
-                                ? 'bg-blue-100 text-blue-800'
-                                : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {c.sourceStatus === 'MATRICULADO' ? 'PRE-PROMOCIÓN' : c.sourceStatus}
-                        </span>
-                        <p className="mt-0.5 text-[11px] text-slate-500">
-                          {c.sourceGroup.label} · {c.sourceGroup.campusName}
-                        </p>
-                      </div>
-                    ),
-                    exportValue: (c) => `${c.sourceStatus} - ${c.sourceGroup.label}`,
-                  },
-                  {
-                    key: 'targetGrade',
-                    header: 'Grado Destino (Obligatorio)',
-                    render: (c) =>
-                      c.targetGrade ? (
-                        <div>
-                          <p className="font-semibold text-slate-900">{c.targetGrade.name}</p>
-                          <p className="text-[11px] text-slate-500">
-                            {c.isRepeating ? 'Repitente (mismo grado)' : 'Promoción grado siguiente'}
-                          </p>
-                        </div>
-                      ) : (
-                        <span className="text-[11px] font-semibold text-slate-500">
-                          Egreso / Último grado
-                        </span>
-                      ),
-                    exportValue: (c) => c.targetGrade?.name ?? 'Egreso',
-                  },
-                  {
-                    key: 'targetGroup',
-                    header: 'Grupo Destino (Año Destino)',
-                    excludeFromExport: true,
-                    render: (c) => {
-                      if (!c.targetGrade || !c.canRegister) {
-                        return (
-                          <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
-                            <AlertTriangle className="h-3 w-3 shrink-0" />
-                            {c.blockReason ?? 'No disponible'}
-                          </span>
-                        );
-                      }
-                      const options = promoData?.targetGroupsByGrade[c.targetGrade.id] ?? [];
-                      return (
-                        <SearchableSelect
-                          value={promoGroupOverrides[c.sourceEnrollmentId] ?? ''}
-                          onChange={(e) =>
-                            setPromoGroupOverrides((prev) => ({
-                              ...prev,
-                              [c.sourceEnrollmentId]: e.target.value,
-                            }))
-                          }
-                          className="w-60 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
-                        >
-                          {options.map((opt) => (
-                            <option key={opt.id} value={opt.id}>
-                              {opt.label} · {opt.campusName} ({opt.shiftName}) [{opt.enrolledCount}/{opt.maxCapacity}]
-                            </option>
-                          ))}
-                        </SearchableSelect>
-                      );
-                    },
-                  },
-                ]}
-              />
-            </>
-          )}
-        </div>
-      ) : view === 'YEAR_END' ? (
-        /* PESTAÑA CIERRE / PROMOCIÓN ACADÉMICA MASIVA DEL AÑO VIGENTE */
-        <div className="space-y-4">
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs text-emerald-950">
-            <p className="font-bold">Cierre y Promoción Académica Masiva del Año Vigente</p>
-            <p className="mt-1 text-emerald-900">
-              Define en lote el resultado académico final de tus estudiantes matriculados (<strong>PROMOVIDO</strong>,{' '}
-              <strong>REPROBADO</strong> o <strong>GRADUADO</strong> en el último grado). Cuando existen definitivas 5D
-              calculadas, el sistema sugiere automáticamente el resultado según la escala institucional
-              {yearEndData?.scaleSummary
-                ? ` (nota aprobatoria ${yearEndData.scaleSummary.passingScore}, máx. ${yearEndData.scaleSummary.maxFailedAreasToPromote} área(s) perdida(s) para promover)`
-                : ''}
-              . Luego podrás pasarlos a <strong>Promoción Año Anterior</strong> para inscribirlos en el siguiente año.
-            </p>
-          </div>
-
-          {lastYearEndResult && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 p-3.5 text-xs text-blue-950">
-              <div>
-                <p className="font-bold">
-                  Cierre procesado: {lastYearEndResult.updatedCount} estudiante(s) actualizados (
-                  {lastYearEndResult.countsByStatus.PROMOVIDO} Promovidos ·{' '}
-                  {lastYearEndResult.countsByStatus.REPROBADO} Reprobados ·{' '}
-                  {lastYearEndResult.countsByStatus.GRADUADO} Graduados)
-                  {lastYearEndResult.skippedCount > 0
-                    ? ` · ${lastYearEndResult.skippedCount} omitido(s)`
-                    : ''}
-                </p>
-                {lastYearEndResult.skipped.length > 0 && (
-                  <p className="mt-1 text-[11px] text-amber-900">
-                    Omitidos:{' '}
-                    {lastYearEndResult.skipped
-                      .slice(0, 3)
-                      .map((s) => `${s.studentName} (${s.reason})`)
-                      .join(' · ')}
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (yearEndYearId) setPromoSourceYearId(yearEndYearId);
-                    setPromoIncludeEnrolled(false);
-                    setView('PROMOTION');
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-blue-800"
-                >
-                  Ir a Promoción Año Anterior
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLastYearEndResult(null)}
-                  className="rounded p-1 text-blue-700 hover:bg-blue-100"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Filtros cascada para Cierre Masivo */}
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <FormField label="Año Lectivo Vigente" required>
-                <SearchableSelect
-                  value={yearEndYearId}
-                  onChange={(e) => {
-                    setYearEndYearId(e.target.value);
-                    setYearEndCampusFilter('');
-                    setYearEndShiftFilter('');
-                    setYearEndGradeFilter('');
-                    setYearEndGroupFilter('');
-                  }}
-                  className={fieldInputClass(false)}
-                >
-                  {!currentActiveYear && <option value="">Sin año vigente activo</option>}
-                  {years
-                    .filter((y) => resolveAcademicYearStatus(y) === 'VIGENTE')
-                    .map((y) => (
-                      <option key={y.id} value={y.id}>
-                        {y.yearCode} — {y.name} (Vigente)
-                      </option>
-                    ))}
-                </SearchableSelect>
-              </FormField>
-
-              <FormField label="Estado Actual">
-                <SearchableSelect
-                  value={yearEndStatusFilter}
-                  onChange={(e) =>
-                    setYearEndStatusFilter(e.target.value as 'MATRICULADO' | 'ALL')
-                  }
-                  className={fieldInputClass(false)}
-                >
-                  <option value="MATRICULADO">Pendientes de cierre (MATRICULADO)</option>
-                  <option value="ALL">Todos (Matriculados y ya cerrados)</option>
-                </SearchableSelect>
-              </FormField>
-
-              <FormField label="Sede">
-                <SearchableSelect
-                  value={yearEndCampusFilter}
-                  onChange={(e) => {
-                    setYearEndCampusFilter(e.target.value);
-                    setYearEndShiftFilter('');
-                    setYearEndGradeFilter('');
-                    setYearEndGroupFilter('');
-                  }}
-                  className={fieldInputClass(false)}
-                >
-                  <option value="">Todas ({yearEndCascade.campuses.length})</option>
-                  {yearEndCascade.campuses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </SearchableSelect>
-              </FormField>
-
-              <FormField label="Jornada">
-                <SearchableSelect
-                  value={yearEndShiftFilter}
-                  onChange={(e) => {
-                    setYearEndShiftFilter(e.target.value);
-                    setYearEndGradeFilter('');
-                    setYearEndGroupFilter('');
-                  }}
-                  className={fieldInputClass(false)}
-                >
-                  <option value="">Todas ({yearEndCascade.shifts.length})</option>
-                  {yearEndCascade.shifts.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </SearchableSelect>
-              </FormField>
-            </div>
-
-            <div className="grid gap-3 border-t border-slate-200/80 pt-3 sm:grid-cols-2 lg:grid-cols-3">
-              <FormField label="Grado">
-                <SearchableSelect
-                  value={yearEndGradeFilter}
-                  onChange={(e) => {
-                    setYearEndGradeFilter(e.target.value);
-                    setYearEndGroupFilter('');
-                  }}
-                  className={fieldInputClass(false)}
-                >
-                  <option value="">Todos ({yearEndCascade.grades.length})</option>
-                  {yearEndCascade.grades.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name}
-                    </option>
-                  ))}
-                </SearchableSelect>
-              </FormField>
-
-              <FormField label="Grupo">
-                <SearchableSelect
-                  value={yearEndGroupFilter}
-                  onChange={(e) => setYearEndGroupFilter(e.target.value)}
-                  className={fieldInputClass(false)}
-                >
-                  <option value="">Todos ({yearEndCascade.groups.length})</option>
-                  {yearEndCascade.groups.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {formatAcademicGroupLabel(g)}
-                    </option>
-                  ))}
-                </SearchableSelect>
-              </FormField>
-
-              <FormField label="Buscar estudiante">
-                <input
-                  value={yearEndSearch}
-                  onChange={(e) => setYearEndSearch(e.target.value)}
-                  placeholder="Nombre, documento o código..."
-                  className={fieldInputClass(false)}
-                />
-              </FormField>
-            </div>
-          </div>
-
-          {yearEndLoading ? (
-            <div className="flex items-center justify-center gap-2 py-10 text-xs text-slate-500">
-              <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
-              Analizando matrículas y definitivas 5D...
-            </div>
-          ) : (
-            <>
-              {yearEndData && (
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                    <p className="text-[11px] text-slate-500">Estudiantes en lista</p>
-                    <p className="text-lg font-bold text-slate-900">{yearEndData.summary.total}</p>
-                  </div>
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
-                    <p className="text-[11px] text-emerald-700">Sugeridos PROMOVIDO</p>
-                    <p className="text-lg font-bold text-emerald-900">
-                      {yearEndData.summary.suggestedPromoted}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3">
-                    <p className="text-[11px] text-rose-700">Sugeridos REPROBADO</p>
-                    <p className="text-lg font-bold text-rose-900">
-                      {yearEndData.summary.suggestedRepeated}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-purple-200 bg-purple-50/70 p-3">
-                    <p className="text-[11px] text-purple-700">Sugeridos GRADUADO</p>
-                    <p className="text-lg font-bold text-purple-900">
-                      {yearEndData.summary.suggestedGraduated}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3">
-                    <p className="text-[11px] text-blue-700">Con definitivas 5D</p>
-                    <p className="text-lg font-bold text-blue-900">
-                      {yearEndData.summary.withFinalGrades}
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-slate-700">
-                    <strong>{activeYearEndSelectedIds.length}</strong> seleccionado(s) de{' '}
-                    {yearEndCandidates.length}
-                  </span>
-                  {activeYearEndSelectedIds.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 border-l border-slate-300 pl-2">
-                      <span className="text-[11px] font-semibold text-slate-600">Marcar lote:</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setYearEndStatusOverrides((prev) => {
-                            const next = { ...prev };
-                            for (const id of activeYearEndSelectedIds) next[id] = 'PROMOVIDO';
-                            return next;
-                          })
-                        }
-                        className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
-                      >
-                        PROMOVIDO
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setYearEndStatusOverrides((prev) => {
-                            const next = { ...prev };
-                            for (const id of activeYearEndSelectedIds) next[id] = 'REPROBADO';
-                            return next;
-                          })
-                        }
-                        className="rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
-                      >
-                        REPROBADO
-                      </button>
-                      {yearEndData?.activePromotionStatuses.GRADUADO && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setYearEndStatusOverrides((prev) => {
-                              const next = { ...prev };
-                              for (const id of activeYearEndSelectedIds) next[id] = 'GRADUADO';
-                              return next;
-                            })
-                          }
-                          className="rounded border border-purple-300 bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-800 hover:bg-purple-100"
-                        >
-                          GRADUADO
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void loadYearEndCandidates()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Recargar
-                  </button>
-                  <button
-                    type="button"
-                    disabled={
-                      yearEndSubmitting ||
-                      activeYearEndSelectedIds.length === 0 ||
-                      !yearEndData?.academicYear.canApply
-                    }
-                    onClick={handleSubmitYearEndBatch}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-[11px] font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    {yearEndSubmitting ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Award className="h-3.5 w-3.5" />
-                    )}
-                    {yearEndSubmitting
-                      ? 'Aplicando cierre...'
-                      : `Aplicar Cierre a Seleccionados (${activeYearEndSelectedIds.length})`}
-                  </button>
-                </div>
-              </div>
-
-              <DataTable
-                title="Estudiantes para Cierre y Promoción de Año"
-                exportFilename="cierre_promocion_anio"
-                schoolName={schoolName}
-                data={yearEndCandidates}
-                getRowKey={(c) => c.enrollmentId}
-                searchPlaceholder="Filtrar en tabla por nombre, documento o grupo..."
-                emptyMessage="No hay estudiantes en este filtro para cierre/promoción."
-                columns={[
-                  {
-                    key: 'select',
-                    header: 'Sel.',
-                    headerRender: () => (
-                      <input
-                        type="checkbox"
-                        aria-label="Seleccionar todos para cierre"
-                        checked={allYearEndSelected}
-                        disabled={yearEndCandidates.length === 0}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setYearEndSelectedIds(yearEndCandidates.map((c) => c.enrollmentId));
-                          } else {
-                            setYearEndSelectedIds([]);
-                          }
-                        }}
-                      />
-                    ),
-                    excludeFromExport: true,
-                    render: (c) => (
-                      <input
-                        type="checkbox"
-                        checked={activeYearEndSelectedIds.includes(c.enrollmentId)}
-                        onChange={(e) => {
-                          setYearEndSelectedIds((prev) =>
-                            e.target.checked
-                              ? Array.from(new Set([...prev, c.enrollmentId]))
-                              : prev.filter((id) => id !== c.enrollmentId),
-                          );
-                        }}
-                      />
-                    ),
-                  },
-                  {
-                    key: 'student',
-                    header: 'Estudiante / Estado Actual',
-                    render: (c) => (
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="font-semibold text-slate-900">{c.student.fullName}</p>
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                              ENROLLMENT_STATUS_BADGE[c.currentStatus] ?? 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            {c.currentStatus}
-                          </span>
-                        </div>
-                        <p className="font-mono text-[11px] text-slate-500">
-                          {c.student.documentType} {c.student.documentNumber} · {c.enrollmentCode}
-                        </p>
-                      </div>
-                    ),
-                    exportValue: (c) =>
-                      `${c.student.fullName} (${c.student.documentNumber}) [${c.currentStatus}]`,
-                  },
-                  {
-                    key: 'group',
-                    header: 'Grupo Actual',
-                    render: (c) => (
-                      <div>
-                        <p className="font-medium text-slate-900">{c.academicGroup.label}</p>
-                        <p className="text-[11px] text-slate-500">
-                          {c.academicGroup.campusName} · {c.academicGroup.shiftName}
-                          {c.isTerminalGrade ? ' · Último grado' : ''}
-                        </p>
-                      </div>
-                    ),
-                    exportValue: (c) => `${c.academicGroup.label} - ${c.academicGroup.campusName}`,
-                  },
-                  {
-                    key: 'grades5d',
-                    header: 'Desempeño 5D',
-                    render: (c) =>
-                      c.gradeDataSource === 'FINAL' ? (
-                        <div className="text-xs">
-                          <p className="font-semibold text-slate-900">
-                            Prom: {c.averageScore ?? '—'} · {c.finalSubjectsCount} asig.
-                          </p>
-                          <p
-                            className={`text-[11px] ${
-                              c.failedAreasCount > 0 ? 'font-semibold text-rose-700' : 'text-emerald-700'
-                            }`}
-                          >
-                            {c.failedAreasCount > 0
-                              ? `${c.failedAreasCount} área(s) / ${c.failedSubjectsCount} asig. perdida(s)`
-                              : 'Sin áreas perdidas'}
-                          </p>
-                        </div>
-                      ) : c.gradeDataSource === 'PERIOD_PARTIAL' ? (
-                        <div className="text-xs text-slate-600">
-                          <p>Parcial periodos (Prom: {c.averageScore ?? '—'})</p>
-                          <p className="text-[11px] text-amber-700">Sin definitivas anuales aún</p>
-                        </div>
-                      ) : (
-                        <span className="text-[11px] text-slate-400">Sin notas 5D registradas</span>
-                      ),
-                    exportValue: (c) =>
-                      c.gradeDataSource === 'FINAL'
-                        ? `Prom ${c.averageScore} (${c.failedAreasCount} áreas perdidas)`
-                        : 'Sin definitivas',
-                  },
-                  {
-                    key: 'targetStatus',
-                    header: 'Decisión de Cierre',
-                    excludeFromExport: true,
-                    render: (c) => {
-                      const val = yearEndStatusOverrides[c.enrollmentId] ?? c.suggestedStatus;
-                      return (
-                        <div className="space-y-1">
-                          <SearchableSelect
-                            value={val}
-                            onChange={(e) =>
-                              setYearEndStatusOverrides((prev) => ({
-                                ...prev,
-                                [c.enrollmentId]: e.target.value as
-                                  | 'PROMOVIDO'
-                                  | 'REPROBADO'
-                                  | 'GRADUADO',
-                              }))
-                            }
-                            className="w-44 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs"
-                          >
-                            <option value="PROMOVIDO">PROMOVIDO</option>
-                            <option value="REPROBADO">REPROBADO</option>
-                            {yearEndData?.activePromotionStatuses.GRADUADO && (
-                              <option value="GRADUADO">GRADUADO</option>
-                            )}
-                          </SearchableSelect>
-                          <p className="text-[10px] text-slate-500">
-                            Sugerido: <strong>{c.suggestedStatus}</strong>
-                          </p>
-                        </div>
-                      );
-                    },
-                  },
-                ]}
-              />
-            </>
-          )}
-        </div>
+      ) : view === 'BULK_ENROLL' ? (
+        <BulkEnrollmentPanel
+          token={token}
+          schoolName={schoolName}
+          years={years}
+          groups={groups}
+          inscriptions={inscriptions}
+          institutionalSettings={institutionalSettings}
+          onOpenQuickGuardian={setQuickGuardianTarget}
+          onCompleted={loadAll}
+        />
       ) : (
         /* ASISTENTE DE INSCRIPCIÓN EN 3 PASOS */
         <div className="space-y-6">
@@ -2940,19 +1864,21 @@ export function InscriptionsManager({
                 </FormField>
               </div>
 
-              {/* Fila 2: Select separado de Grupo + Institución de procedencia */}
-              <div className="grid gap-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4 sm:grid-cols-2">
+              {/* Fila 2: Grupo + Institución de procedencia + Estado de Matrícula */}
+              <div className="grid gap-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4 sm:grid-cols-2 lg:grid-cols-3">
                 <FormField
                   label={
-                    requireGroupOnInscription
+                    requireGroupOnInscription || offerForm.status === 'MATRICULADO'
                       ? 'Grupo Académico (obligatorio)'
                       : 'Grupo Académico (opcional — también puedes elegirlo abajo)'
                   }
-                  required={requireGroupOnInscription}
+                  required={requireGroupOnInscription || offerForm.status === 'MATRICULADO'}
                   hint={
-                    requireGroupOnInscription
-                      ? 'La Configuración Global exige elegir un grupo desde la inscripción.'
-                      : 'Puedes seleccionar un grupo aquí, hacer clic en una tarjeta abajo o dejarlo automático.'
+                    offerForm.status === 'MATRICULADO'
+                      ? 'Al registrar como MATRICULADO debes elegir el grupo definitivo.'
+                      : requireGroupOnInscription
+                        ? 'La Configuración Global exige elegir un grupo desde la inscripción.'
+                        : 'Puedes seleccionar un grupo aquí, hacer clic en una tarjeta abajo o dejarlo automático.'
                   }
                 >
                   <SearchableSelect
@@ -2975,7 +1901,7 @@ export function InscriptionsManager({
                     className={fieldInputClass(false)}
                   >
                     <option value="">
-                      {requireGroupOnInscription
+                      {requireGroupOnInscription || offerForm.status === 'MATRICULADO'
                         ? 'Selecciona un grupo...'
                         : 'Automático (definir al formalizar matrícula)'}
                     </option>
@@ -2998,6 +1924,30 @@ export function InscriptionsManager({
                     className={fieldInputClass(false)}
                   />
                 </FormField>
+
+                <FormField
+                  label="Estado de Matrícula"
+                  required
+                  hint={
+                    offerForm.status === 'MATRICULADO'
+                      ? 'Formaliza directamente y descuenta cupo en el grupo seleccionado.'
+                      : 'Registra como inscrito pendiente sin descontar cupo definitivo.'
+                  }
+                >
+                  <SearchableSelect
+                    value={offerForm.status}
+                    onChange={(e) =>
+                      setOfferForm({
+                        ...offerForm,
+                        status: e.target.value as 'INSCRITO' | 'MATRICULADO',
+                      })
+                    }
+                    className={fieldInputClass(false)}
+                  >
+                    <option value="INSCRITO">1. INSCRITO</option>
+                    <option value="MATRICULADO">2. MATRICULADO</option>
+                  </SearchableSelect>
+                </FormField>
               </div>
 
               {/* Advertencia no bloqueante si el grupo seleccionado tiene cupo lleno */}
@@ -3013,8 +1963,10 @@ export function InscriptionsManager({
                       </p>
                       <p className="mt-0.5 text-amber-800">
                         {enforceCapacity
-                          ? 'La inscripción puede registrarse, pero Configuración Global tiene activo el bloqueo estricto de cupos al formalizar matrícula.'
-                          : 'El cupo es informativo según Configuración Global: puedes continuar con la inscripción y matricular en sobrecupo si lo autoriza la institución.'}
+                          ? offerForm.status === 'MATRICULADO'
+                            ? 'Configuración Global tiene activo el bloqueo estricto de cupos: no podrá guardarse como MATRICULADO en un grupo lleno (cambia a INSCRITO o elige otro grupo).'
+                            : 'La inscripción puede registrarse, pero Configuración Global tiene activo el bloqueo estricto de cupos al formalizar matrícula.'
+                          : 'El cupo es informativo según Configuración Global: puedes continuar y matricular en sobrecupo si lo autoriza la institución.'}
                       </p>
                     </div>
                   </div>
@@ -3238,21 +2190,43 @@ export function InscriptionsManager({
                   </div>
 
                   {matchedExistingInTargetYear && (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-300 bg-red-50 p-3.5 text-xs text-red-950">
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 text-xs ${
+                        matchedExistingInTargetYear.status === 'CANCELADO'
+                          ? 'border-amber-300 bg-amber-50 text-amber-950'
+                          : 'border-red-300 bg-red-50 text-red-950'
+                      }`}
+                    >
                       <div className="flex items-start gap-2">
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                        <AlertTriangle
+                          className={`mt-0.5 h-4 w-4 shrink-0 ${
+                            matchedExistingInTargetYear.status === 'CANCELADO'
+                              ? 'text-amber-600'
+                              : 'text-red-600'
+                          }`}
+                        />
                         <div>
                           <p className="font-bold">
-                            Este estudiante ya está registrado en el año{' '}
-                            {matchedExistingInTargetYear.academicYear.yearCode}
+                            {matchedExistingInTargetYear.status === 'CANCELADO'
+                              ? `Inscripción cancelada previa detectada en ${matchedExistingInTargetYear.academicYear.yearCode}`
+                              : `Este estudiante ya está registrado en el año ${matchedExistingInTargetYear.academicYear.yearCode}`}
                           </p>
-                          <p className="mt-0.5 text-red-900">
+                          <p
+                            className={`mt-0.5 ${
+                              matchedExistingInTargetYear.status === 'CANCELADO'
+                                ? 'text-amber-900'
+                                : 'text-red-900'
+                            }`}
+                          >
                             Código <strong>{matchedExistingInTargetYear.enrollmentCode}</strong> · Estado:{' '}
                             <strong>{matchedExistingInTargetYear.status}</strong> · Grupo:{' '}
                             <strong>
                               {formatAcademicGroupLabel(matchedExistingInTargetYear.academicGroup)}
                             </strong>{' '}
-                            ({matchedExistingInTargetYear.academicGroup.campus.name}). No es necesario volver a inscribirlo.
+                            ({matchedExistingInTargetYear.academicGroup.campus.name}).{' '}
+                            {matchedExistingInTargetYear.status === 'CANCELADO'
+                              ? 'Puedes continuar para reactivar su inscripción en la oferta seleccionada.'
+                              : 'No es necesario volver a inscribirlo.'}
                           </p>
                         </div>
                       </div>
@@ -3270,7 +2244,8 @@ export function InscriptionsManager({
                     </div>
                   )}
 
-                  {!matchedExistingInTargetYear && matchedStudent.suggestedOffer && (
+                  {(!matchedExistingInTargetYear || matchedExistingInTargetYear.status === 'CANCELADO') &&
+                    matchedStudent.suggestedOffer && (
                     <div
                       className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 text-xs ${
                         matchedStudent.suggestedOffer.gradeLevelId &&
@@ -3430,7 +2405,20 @@ export function InscriptionsManager({
           {step === 3 && (
             <div className="space-y-4 rounded-xl border border-slate-200 p-5">
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
-                <p className="font-bold text-slate-900">Resumen de Inscripción</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold text-slate-900">
+                    {offerForm.status === 'MATRICULADO'
+                      ? 'Resumen de Matrícula Directa'
+                      : 'Resumen de Inscripción'}
+                  </p>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                      ENROLLMENT_STATUS_BADGE[offerForm.status] ?? 'bg-blue-100 text-blue-800'
+                    }`}
+                  >
+                    Estado: {offerForm.status}
+                  </span>
+                </div>
                 <p className="mt-1 text-slate-700">
                   <strong>Aspirante:</strong>{' '}
                   {matchedStudent
@@ -3443,6 +2431,7 @@ export function InscriptionsManager({
                   {campuses.find((c) => c.id === offerForm.campusId)?.name} ·{' '}
                   {shifts.find((s) => s.id === offerForm.shiftId)?.name} ·{' '}
                   {grades.find((g) => g.id === offerForm.gradeLevelId)?.name}
+                  {selectedWizardGroup ? ` · ${formatAcademicGroupShortLabel(selectedWizardGroup)}` : ''}
                 </p>
               </div>
 
@@ -3464,7 +2453,13 @@ export function InscriptionsManager({
                   }
                 }}
                 allowSkip
-                skipLabel="El acudiente es opcional en la inscripción; podrás asignarlo después al matricular."
+                skipLabel={
+                  offerForm.status === 'MATRICULADO'
+                    ? institutionalSettings?.requirePrimaryGuardianOnEnrollment
+                      ? 'Configuración Global exige acudiente principal para registrar en estado MATRICULADO.'
+                      : 'Puedes asignar el acudiente ahora o completarlo después desde la bandeja.'
+                    : 'El acudiente es opcional en la inscripción; podrás asignarlo después al matricular.'
+                }
               />
 
               <div className="flex justify-between gap-2 border-t border-slate-100 pt-4">
@@ -3484,7 +2479,13 @@ export function InscriptionsManager({
                   style={{ backgroundColor: 'var(--brand-primary)' }}
                 >
                   <CheckCircle2 className="h-4 w-4" />
-                  {saving ? 'Registrando...' : 'Confirmar Inscripción'}
+                  {saving
+                    ? offerForm.status === 'MATRICULADO'
+                      ? 'Matriculando...'
+                      : 'Registrando...'
+                    : offerForm.status === 'MATRICULADO'
+                      ? 'Confirmar Matrícula'
+                      : 'Confirmar Inscripción'}
                 </button>
               </div>
             </div>
@@ -3662,6 +2663,16 @@ export function InscriptionsManager({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Modal checklist de requisitos de matrícula y observaciones */}
+      {requirementsTarget && (
+        <EnrollmentRequirementsModal
+          token={token}
+          enrollment={requirementsTarget}
+          onClose={() => setRequirementsTarget(null)}
+          onSaved={loadAll}
+        />
       )}
 
       {/* Modal rápido para asignar / crear acudiente sin salir de la bandeja */}

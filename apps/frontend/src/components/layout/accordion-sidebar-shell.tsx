@@ -26,7 +26,15 @@ export interface SidebarAccordionGroup {
   label: string;
   icon: LucideIcon;
   defaultOpen?: boolean;
+  directItemId?: string;
+  isActiveOverride?: boolean;
+  activeItemLabelOverride?: string;
+  badgeCountOverride?: number;
+  headerContent?: ReactNode;
   items: SidebarNavItem[];
+  middleContent?: ReactNode;
+  subSectionLabel?: string;
+  subItems?: SidebarNavItem[];
 }
 
 interface AccordionSidebarShellProps {
@@ -63,7 +71,15 @@ export function AccordionSidebarShell({
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {};
     for (const g of groups) {
-      init[g.id] = g.defaultOpen !== false || g.items.some((it) => it.id === activeItemId);
+      if (g.directItemId) {
+        init[g.id] = false;
+        continue;
+      }
+      init[g.id] =
+        g.defaultOpen !== false ||
+        Boolean(g.isActiveOverride) ||
+        g.items.some((it) => it.id === activeItemId) ||
+        Boolean(g.subItems?.some((it) => it.id === activeItemId));
     }
     return init;
   });
@@ -73,7 +89,13 @@ export function AccordionSidebarShell({
   useEffect(() => {
     if (prevActiveIdRef.current === activeItemId) return;
     prevActiveIdRef.current = activeItemId;
-    const ownerGroup = groups.find((g) => g.items.some((it) => it.id === activeItemId));
+    const ownerGroup = groups.find(
+      (g) =>
+        !g.directItemId &&
+        (Boolean(g.isActiveOverride) ||
+          g.items.some((it) => it.id === activeItemId) ||
+          Boolean(g.subItems?.some((it) => it.id === activeItemId))),
+    );
     if (ownerGroup) {
       setOpenGroups((prev) => (prev[ownerGroup.id] ? prev : { ...prev, [ownerGroup.id]: true }));
     }
@@ -81,9 +103,22 @@ export function AccordionSidebarShell({
 
   const activeBreadcrumb = useMemo(() => {
     for (const g of groups) {
-      const found = g.items.find((it) => it.id === activeItemId);
+      if (g.directItemId && g.directItemId === activeItemId) {
+        return { groupLabel: g.label, itemLabel: g.label, Icon: g.icon, isDirect: true };
+      }
+      const found =
+        g.items.find((it) => it.id === activeItemId) ??
+        g.subItems?.find((it) => it.id === activeItemId);
       if (found) {
-        return { groupLabel: g.label, itemLabel: found.label, Icon: found.icon };
+        return { groupLabel: g.label, itemLabel: found.label, Icon: found.icon, isDirect: false };
+      }
+      if (g.isActiveOverride && g.activeItemLabelOverride) {
+        return {
+          groupLabel: g.label,
+          itemLabel: g.activeItemLabelOverride,
+          Icon: g.icon,
+          isDirect: false,
+        };
       }
     }
     return null;
@@ -180,113 +215,218 @@ export function AccordionSidebarShell({
       <nav aria-label="Menú lateral de módulos" className="flex-1 space-y-2 overflow-y-auto px-3 py-4">
         {groups.map((group) => {
           const GroupIcon = group.icon;
-          const isOpen = Boolean(openGroups[group.id]);
-          const hasActiveChild = group.items.some((i) => i.id === activeItemId);
-          const groupBadgeTotal = group.items.reduce((acc, it) => acc + (it.badgeCount ?? 0), 0);
 
-          return (
-            <div
-              key={group.id}
-              className={`rounded-xl border transition ${
-                isDark
-                  ? hasActiveChild
-                    ? 'border-slate-700 bg-slate-900/90'
-                    : 'border-slate-800 bg-slate-900/50'
-                  : hasActiveChild
-                    ? 'border-slate-300 bg-slate-50/80'
-                    : 'border-slate-200/80 bg-slate-50/40'
-              }`}
-            >
+          // Categoría de acceso directo (sin sub-entradas, ej. Dashboard)
+          if (group.directItemId) {
+            const isDirectActive = group.directItemId === activeItemId;
+            return (
               <button
+                key={group.id}
                 type="button"
-                onClick={() => toggleGroup(group.id)}
-                aria-expanded={isOpen}
-                className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-[11px] font-bold uppercase tracking-wide transition ${
+                onClick={() => handleSelect(group.directItemId!)}
+                className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-[11px] font-bold uppercase tracking-wide transition ${
                   isDark
-                    ? hasActiveChild
-                      ? 'text-blue-400 hover:bg-slate-800/80'
-                      : 'text-slate-300 hover:bg-slate-800/80'
-                    : hasActiveChild
-                      ? 'text-slate-900 hover:bg-slate-100/80'
-                      : 'text-slate-600 hover:bg-slate-100/80'
+                    ? isDirectActive
+                      ? 'border-blue-500 bg-blue-600 text-white shadow-sm'
+                      : 'border-slate-800 bg-slate-900/50 text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                    : isDirectActive
+                      ? 'border-transparent text-white shadow-sm'
+                      : 'border-slate-200/80 bg-slate-50/40 text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
                 }`}
+                style={
+                  isDirectActive && !isDark
+                    ? { backgroundColor: 'var(--brand-primary)' }
+                    : undefined
+                }
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <GroupIcon className="h-4 w-4 shrink-0" />
                   <span className="truncate">{group.label}</span>
                 </span>
+                {typeof group.badgeCountOverride === 'number' && group.badgeCountOverride > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                      isDirectActive
+                        ? 'bg-white/25 text-white'
+                        : isDark
+                          ? 'bg-slate-800 text-slate-300'
+                          : 'bg-slate-200/90 text-slate-700'
+                    }`}
+                  >
+                    {group.badgeCountOverride}
+                  </span>
+                )}
+              </button>
+            );
+          }
+
+          const isOpen = Boolean(openGroups[group.id]);
+          const hasActiveChild =
+            Boolean(group.isActiveOverride) ||
+            group.items.some((i) => i.id === activeItemId) ||
+            Boolean(group.subItems?.some((i) => i.id === activeItemId));
+          const groupBadgeTotal =
+            typeof group.badgeCountOverride === 'number'
+              ? group.badgeCountOverride
+              : group.items.reduce((acc, it) => acc + (it.badgeCount ?? 0), 0) +
+                (group.subItems?.reduce((acc, it) => acc + (it.badgeCount ?? 0), 0) ?? 0);
+
+          const renderNavButton = (item: SidebarNavItem) => {
+            const ItemIcon = item.icon;
+            const isActive = item.id === activeItemId;
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                disabled={item.disabled}
+                onClick={() => handleSelect(item.id)}
+                className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium transition ${
+                  item.disabled
+                    ? isDark
+                      ? 'cursor-not-allowed text-slate-600'
+                      : 'cursor-not-allowed text-slate-400'
+                    : isActive
+                      ? isDark
+                        ? 'bg-blue-600 font-semibold text-white shadow-sm'
+                        : 'font-semibold text-white shadow-sm'
+                      : isDark
+                        ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                        : 'text-slate-700 hover:bg-white hover:text-slate-900'
+                }`}
+                style={
+                  isActive && !isDark
+                    ? { backgroundColor: 'var(--brand-primary)' }
+                    : undefined
+                }
+              >
+                <span className="flex min-w-0 items-center gap-2.5 truncate">
+                  <ItemIcon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                  <span
+                    className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      isActive ? 'bg-white/25 text-white' : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {item.badgeCount}
+                  </span>
+                )}
+                {item.disabled && item.disabledLabel && (
+                  <span className="shrink-0 whitespace-nowrap rounded bg-slate-200/70 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-slate-500">
+                    {item.disabledLabel}
+                  </span>
+                )}
+              </button>
+            );
+          };
+
+          return (
+            <div
+              key={group.id}
+              className={`overflow-hidden rounded-xl border transition ${
+                isDark
+                  ? hasActiveChild
+                    ? 'border-blue-500/60 border-l-4 border-l-blue-500 bg-slate-900 shadow-sm'
+                    : 'border-slate-800 bg-slate-900/50'
+                  : hasActiveChild
+                    ? 'border-slate-300 border-l-4 bg-white shadow-xs'
+                    : 'border-slate-200/80 bg-slate-50/40'
+              }`}
+              style={
+                hasActiveChild && !isDark
+                  ? { borderLeftColor: 'var(--brand-primary)' }
+                  : undefined
+              }
+            >
+              <button
+                type="button"
+                onClick={() => toggleGroup(group.id)}
+                aria-expanded={isOpen}
+                className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-[11px] font-bold uppercase tracking-wide transition ${
+                  isDark
+                    ? hasActiveChild
+                      ? 'bg-blue-600/15 text-blue-300 hover:bg-blue-600/20'
+                      : 'text-slate-300 hover:bg-slate-800/80'
+                    : hasActiveChild
+                      ? 'bg-blue-50/80 hover:bg-blue-50'
+                      : 'text-slate-600 hover:bg-slate-100/80'
+                }`}
+                style={
+                  hasActiveChild && !isDark
+                    ? {
+                        color: 'var(--brand-primary)',
+                        backgroundColor: 'color-mix(in srgb, var(--brand-primary) 10%, white)',
+                      }
+                    : undefined
+                }
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <GroupIcon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{group.label}</span>
+                  {hasActiveChild && (
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        isDark ? 'bg-blue-400' : ''
+                      }`}
+                      style={!isDark ? { backgroundColor: 'var(--brand-primary)' } : undefined}
+                    />
+                  )}
+                </span>
                 <span className="flex shrink-0 items-center gap-1.5">
                   {!isOpen && groupBadgeTotal > 0 && (
                     <span
                       className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                        isDark ? 'bg-slate-800 text-slate-300' : 'bg-slate-200/90 text-slate-700'
+                        hasActiveChild
+                          ? isDark
+                            ? 'bg-blue-500/30 text-blue-200'
+                            : 'text-white'
+                          : isDark
+                            ? 'bg-slate-800 text-slate-300'
+                            : 'bg-slate-200/90 text-slate-700'
                       }`}
+                      style={
+                        hasActiveChild && !isDark
+                          ? { backgroundColor: 'var(--brand-primary)' }
+                          : undefined
+                      }
                     >
                       {groupBadgeTotal}
                     </span>
                   )}
                   {isOpen ? (
-                    <ChevronDown className="h-4 w-4 opacity-70" />
+                    <ChevronDown className="h-4 w-4 opacity-80" />
                   ) : (
-                    <ChevronRight className="h-4 w-4 opacity-70" />
+                    <ChevronRight className="h-4 w-4 opacity-80" />
                   )}
                 </span>
               </button>
 
               {isOpen && (
-                <div className="space-y-1 px-2 pb-2">
-                  {group.items.map((item) => {
-                    const ItemIcon = item.icon;
-                    const isActive = item.id === activeItemId;
-
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        disabled={item.disabled}
-                        onClick={() => handleSelect(item.id)}
-                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium transition ${
-                          item.disabled
-                            ? isDark
-                              ? 'cursor-not-allowed text-slate-600'
-                              : 'cursor-not-allowed text-slate-400'
-                            : isActive
-                              ? isDark
-                                ? 'bg-blue-600 font-semibold text-white shadow-sm'
-                                : 'font-semibold text-white shadow-sm'
-                              : isDark
-                                ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                                : 'text-slate-700 hover:bg-white hover:text-slate-900'
-                        }`}
-                        style={
-                          isActive && !isDark
-                            ? { backgroundColor: 'var(--brand-primary)' }
-                            : undefined
-                        }
-                      >
-                        <span className="flex min-w-0 items-center gap-2.5 truncate">
-                          <ItemIcon className="h-4 w-4 shrink-0" />
-                          <span className="truncate">{item.label}</span>
-                        </span>
-                        {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
-                          <span
-                            className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                              isActive
-                                ? 'bg-white/25 text-white'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            {item.badgeCount}
-                          </span>
-                        )}
-                        {item.disabled && item.disabledLabel && (
-                          <span className="shrink-0 whitespace-nowrap rounded bg-slate-200/70 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-slate-500">
-                            {item.disabledLabel}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
+                <div className={`space-y-1 px-2 pb-2 ${hasActiveChild ? 'pt-1.5' : ''}`}>
+                  {group.headerContent && <div className="pb-1">{group.headerContent}</div>}
+                  {group.items.map(renderNavButton)}
+                  {group.middleContent && <div className="pt-1">{group.middleContent}</div>}
+                  {group.subItems && group.subItems.length > 0 && (
+                    <div
+                      className={`mt-2 space-y-1 border-t pt-2 ${
+                        isDark ? 'border-slate-800' : 'border-slate-200'
+                      }`}
+                    >
+                      {group.subSectionLabel && (
+                        <p
+                          className={`px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                            isDark ? 'text-slate-500' : 'text-slate-400'
+                          }`}
+                        >
+                          {group.subSectionLabel}
+                        </p>
+                      )}
+                      {group.subItems.map(renderNavButton)}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -409,10 +549,14 @@ export function AccordionSidebarShell({
                     }`}
                   />
                 )}
-                <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>
-                  {activeBreadcrumb.groupLabel}
-                </span>
-                <span className={isDark ? 'text-slate-600' : 'text-slate-300'}>/</span>
+                {!activeBreadcrumb.isDirect && (
+                  <>
+                    <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>
+                      {activeBreadcrumb.groupLabel}
+                    </span>
+                    <span className={isDark ? 'text-slate-600' : 'text-slate-300'}>/</span>
+                  </>
+                )}
                 <span
                   className={`truncate font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}
                 >
