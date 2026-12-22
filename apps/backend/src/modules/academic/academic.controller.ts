@@ -33,6 +33,7 @@ import {
   shiftUpdateSchema,
   subjectCreateSchema,
   subjectUpdateSchema,
+  teacherAssignmentBatchSaveSchema,
   teacherAssignmentCreateSchema,
   teacherAssignmentUpdateSchema,
   teacherProfileCreateSchema,
@@ -685,6 +686,21 @@ export class AcademicController {
   ) {
     const dto = parseWithZod(teacherAssignmentCreateSchema, body);
     return this.academicService.createTeacherAssignment(dto, actor, extractMeta(req));
+  }
+
+  @Post('teacher-assignments/batch')
+  @RequirePermissions('teacher_load:manage')
+  @ApiOperation({
+    summary:
+      'Asigna, reasigna (cambio de docente) o desasigna múltiples asignaturas y directores de grupo en una transacción atómica',
+  })
+  batchSaveTeacherAssignments(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(teacherAssignmentBatchSaveSchema, body);
+    return this.academicService.batchSaveTeacherAssignments(dto, actor, extractMeta(req));
   }
 
   @Patch('teacher-assignments/:id')

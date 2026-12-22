@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { ErrorCode } from '@cincod/shared-types';
+import { ErrorCode, resolveAcademicYearStatus } from '@cincod/shared-types';
 import {
   compareGroupCatalogItems,
   compareSimatGrades,
@@ -29,6 +29,7 @@ import {
   type ShiftUpdateInput,
   type SubjectCreateInput,
   type SubjectUpdateInput,
+  type TeacherAssignmentBatchSaveInput,
   type TeacherAssignmentCreateInput,
   type TeacherAssignmentUpdateInput,
   type TeacherProfileCreateInput,
@@ -3630,6 +3631,57 @@ export class AcademicService {
 
     await this.abacService.assertCampusAccess(actor.sub, current.academicGroup.campusId);
 
+    if (dto.teacherId && dto.teacherId !== current.teacherId) {
+      const targetTeacher = await prisma.teacherProfile.findFirst({
+        where: { id: dto.teacherId, deletedAt: null, isActive: true },
+        select: { id: true },
+      });
+      if (!targetTeacher) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'El docente seleccionado no existe o está inactivo.',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+
+      const duplicate = await prisma.teacherAssignment.findUnique({
+        where: {
+          academicGroupId_subjectId_teacherId: {
+            academicGroupId: current.academicGroupId,
+            subjectId: current.subjectId,
+            teacherId: dto.teacherId,
+          },
+        },
+        include: { _count: { select: { activities: true, periodGrades: true } } },
+      });
+
+      if (duplicate && duplicate.id !== current.id) {
+        if (duplicate.isActive) {
+          throw new DomainException(
+            ErrorCode.CONFLICT,
+            'El docente destino ya tiene esta asignatura activa en el mismo grupo.',
+            HttpStatus.CONFLICT,
+          );
+        }
+        // Si existe una asignación histórica inactiva del docente destino, migramos sus registros antes de reasignar
+        await prisma.$transaction(async (tx) => {
+          if (duplicate._count.activities > 0) {
+            await tx.gradeActivity.updateMany({
+              where: { teacherAssignmentId: duplicate.id },
+              data: { teacherAssignmentId: current.id },
+            });
+          }
+          if (duplicate._count.periodGrades > 0) {
+            await tx.periodSubjectGrade.updateMany({
+              where: { teacherAssignmentId: duplicate.id },
+              data: { teacherAssignmentId: current.id },
+            });
+          }
+          await tx.teacherAssignment.delete({ where: { id: duplicate.id } });
+        });
+      }
+    }
+
     const updated = await prisma.teacherAssignment.update({
       where: { id },
       data: {
@@ -3672,12 +3724,23 @@ export class AcademicService {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const target = await prisma.teacherAssignment.findUnique({
       where: { id },
-      include: { academicGroup: true },
+      include: {
+        academicGroup: true,
+        _count: { select: { activities: true, periodGrades: true } },
+      },
     });
     if (!target) {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Asignación docente no encontrada.', HttpStatus.NOT_FOUND);
     }
     await this.abacService.assertCampusAccess(actor.sub, target.academicGroup.campusId);
+
+    if (target._count.activities > 0 || target._count.periodGrades > 0) {
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        `Esta asignación ya tiene ${target._count.activities} actividad(es) y ${target._count.periodGrades} calificación(es) registrada(s). Para no perder las notas, cambia de docente en el tablero o desactiva la asignación en lugar de eliminarla.`,
+        HttpStatus.CONFLICT,
+      );
+    }
 
     await prisma.teacherAssignment.delete({ where: { id } });
 
@@ -3693,6 +3756,360 @@ export class AcademicService {
     });
 
     return { id, deleted: true };
+  }
+
+  async batchSaveTeacherAssignments(
+    dto: TeacherAssignmentBatchSaveInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+
+    const academicYear = await prisma.academicYear.findFirst({
+      where: { id: dto.academicYearId, deletedAt: null },
+      select: { id: true, yearCode: true, name: true, status: true, isCurrent: true, isClosed: true },
+    });
+    if (!academicYear) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo no encontrado.', HttpStatus.NOT_FOUND);
+    }
+    if (resolveAcademicYearStatus(academicYear) === 'FINALIZADO' || academicYear.isClosed) {
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        'No es posible modificar la carga académica de un año lectivo finalizado.',
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    // Deduplicar operaciones por clave canónica (prevalece el último valor enviado)
+    const assignmentOpsMap = new Map<
+      string,
+      { academicGroupId: string; subjectId: string; teacherId: string | null; weeklyHours?: number }
+    >();
+    for (const item of dto.assignments) {
+      assignmentOpsMap.set(`${item.academicGroupId}:${item.subjectId}`, item);
+    }
+    const assignmentOps = Array.from(assignmentOpsMap.values());
+
+    const homeroomOpsMap = new Map<string, { academicGroupId: string; homeroomTeacherId: string | null }>();
+    for (const item of dto.homeroomChanges) {
+      homeroomOpsMap.set(item.academicGroupId, item);
+    }
+    const homeroomOps = Array.from(homeroomOpsMap.values());
+
+    const uniqueGroupIds = Array.from(
+      new Set([
+        ...assignmentOps.map((a) => a.academicGroupId),
+        ...homeroomOps.map((h) => h.academicGroupId),
+      ]),
+    );
+    const uniqueSubjectIds = Array.from(new Set(assignmentOps.map((a) => a.subjectId)));
+    const uniqueTeacherIds = Array.from(
+      new Set([
+        ...assignmentOps
+          .map((a) => a.teacherId)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0),
+        ...homeroomOps
+          .map((h) => h.homeroomTeacherId)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0),
+      ]),
+    );
+
+    const [groups, subjects, teachers] = await Promise.all([
+      prisma.academicGroup.findMany({
+        where: { id: { in: uniqueGroupIds }, deletedAt: null },
+        include: {
+          gradeLevel: { select: { id: true, code: true, name: true, simatGradeCode: true } },
+          academicYear: { select: { id: true, yearCode: true, name: true } },
+        },
+      }),
+      uniqueSubjectIds.length > 0
+        ? prisma.subject.findMany({
+            where: { id: { in: uniqueSubjectIds }, deletedAt: null, isActive: true },
+            select: { id: true, name: true, code: true },
+          })
+        : Promise.resolve([]),
+      uniqueTeacherIds.length > 0
+        ? prisma.teacherProfile.findMany({
+            where: { id: { in: uniqueTeacherIds }, deletedAt: null, isActive: true },
+            include: { user: { select: { id: true, firstName: true, lastName: true, email: true } } },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const groupMap = new Map(groups.map((g) => [g.id, g]));
+    for (const gid of uniqueGroupIds) {
+      const grp = groupMap.get(gid);
+      if (!grp || !grp.isActive) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'Uno de los grupos seleccionados no existe o está inactivo.',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      if (grp.academicYearId !== academicYear.id) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `El grupo ${formatAcademicGroupLabel(grp)} no pertenece al año lectivo ${academicYear.yearCode}.`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+    }
+
+    // Validar acceso ABAC-04 por cada sede involucrada
+    const uniqueCampusIds = Array.from(new Set(groups.map((g) => g.campusId)));
+    for (const campusId of uniqueCampusIds) {
+      await this.abacService.assertCampusAccess(actor.sub, campusId);
+    }
+
+    const subjectMap = new Map(subjects.map((s) => [s.id, s]));
+    for (const sid of uniqueSubjectIds) {
+      if (!subjectMap.has(sid)) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'Una de las asignaturas seleccionadas no existe o está inactiva.',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+    }
+
+    const teacherMap = new Map(teachers.map((t) => [t.id, t]));
+    for (const tid of uniqueTeacherIds) {
+      if (!teacherMap.has(tid)) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'Uno de los docentes seleccionados no existe o está inactivo.',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+    }
+
+    // Resolver intensidad horaria sugerida desde la malla curricular del año lectivo
+    const gradeLevelIds = Array.from(new Set(groups.map((g) => g.gradeLevelId)));
+    const curriculumPlans =
+      gradeLevelIds.length > 0 && uniqueSubjectIds.length > 0
+        ? await prisma.curriculumPlan.findMany({
+            where: {
+              academicYearId: academicYear.id,
+              gradeLevelId: { in: gradeLevelIds },
+              subjectId: { in: uniqueSubjectIds },
+            },
+            select: { gradeLevelId: true, subjectId: true, weeklyHours: true },
+          })
+        : [];
+    const planHoursMap = new Map(
+      curriculumPlans.map((p) => [`${p.gradeLevelId}:${p.subjectId}`, p.weeklyHours]),
+    );
+
+    const notificationAccumulator = new Map<
+      string,
+      { userId: string; assigned: string[]; reassigned: string[]; homerooms: string[] }
+    >();
+    const touchNotification = (teacherId: string) => {
+      let bucket = notificationAccumulator.get(teacherId);
+      if (!bucket) {
+        const t = teacherMap.get(teacherId)!;
+        bucket = { userId: t.userId, assigned: [], reassigned: [], homerooms: [] };
+        notificationAccumulator.set(teacherId, bucket);
+      }
+      return bucket;
+    };
+
+    const summary = await prisma.$transaction(async (tx) => {
+      let assignedCount = 0;
+      let reassignedCount = 0;
+      let unassignedCount = 0;
+      let deactivatedWithGradesCount = 0;
+      let homeroomUpdatedCount = 0;
+
+      for (const op of assignmentOps) {
+        const group = groupMap.get(op.academicGroupId)!;
+        const subject = subjectMap.get(op.subjectId)!;
+        const groupLabel = formatAcademicGroupLabel(group);
+
+        const existingRows = await tx.teacherAssignment.findMany({
+          where: {
+            academicGroupId: op.academicGroupId,
+            subjectId: op.subjectId,
+          },
+          include: {
+            _count: { select: { activities: true, periodGrades: true } },
+          },
+        });
+
+        if (op.teacherId === null) {
+          // Desasignar sin perder calificaciones ni actividades históricas
+          for (const row of existingRows) {
+            const hasGradesData = row._count.activities > 0 || row._count.periodGrades > 0;
+            if (!hasGradesData) {
+              await tx.teacherAssignment.delete({ where: { id: row.id } });
+              if (row.isActive) unassignedCount += 1;
+            } else if (row.isActive) {
+              await tx.teacherAssignment.update({
+                where: { id: row.id },
+                data: { isActive: false },
+              });
+              unassignedCount += 1;
+              deactivatedWithGradesCount += 1;
+            }
+          }
+          continue;
+        }
+
+        const activeRows = existingRows.filter((r) => r.isActive);
+        const resolvedHours =
+          op.weeklyHours ??
+          planHoursMap.get(`${group.gradeLevelId}:${op.subjectId}`) ??
+          activeRows[0]?.weeklyHours ??
+          existingRows[0]?.weeklyHours ??
+          1;
+
+        if (
+          existingRows.length === 1 &&
+          existingRows[0].isActive &&
+          existingRows[0].teacherId === op.teacherId
+        ) {
+          if (existingRows[0].weeklyHours !== resolvedHours) {
+            await tx.teacherAssignment.update({
+              where: { id: existingRows[0].id },
+              data: { weeklyHours: resolvedHours },
+            });
+          }
+          continue;
+        }
+
+        if (existingRows.length === 0) {
+          await tx.teacherAssignment.create({
+            data: {
+              teacherId: op.teacherId,
+              academicGroupId: op.academicGroupId,
+              subjectId: op.subjectId,
+              weeklyHours: resolvedHours,
+              isActive: true,
+            },
+          });
+          assignedCount += 1;
+          touchNotification(op.teacherId).assigned.push(`${subject.name} (${groupLabel})`);
+          continue;
+        }
+
+        // Elegir fila canónica preservando las actividades y calificaciones existentes
+        const sortedCandidates = [...existingRows].sort((a, b) => {
+          const dataA = a._count.activities + a._count.periodGrades;
+          const dataB = b._count.activities + b._count.periodGrades;
+          if (dataB !== dataA) return dataB - dataA;
+          if (Number(b.isActive) !== Number(a.isActive)) return Number(b.isActive) - Number(a.isActive);
+          const matchA = Number(a.teacherId === op.teacherId);
+          const matchB = Number(b.teacherId === op.teacherId);
+          return matchB - matchA;
+        });
+
+        const canonical = sortedCandidates[0];
+        const secondaryRows = sortedCandidates.slice(1);
+        const wasReassign = activeRows.some((r) => r.teacherId !== op.teacherId);
+        const wasFreshAssign = activeRows.length === 0;
+
+        // Fusionar filas secundarias en la canónica antes de actualizar teacherId para evitar P2002
+        for (const sec of secondaryRows) {
+          if (sec._count.activities > 0) {
+            await tx.gradeActivity.updateMany({
+              where: { teacherAssignmentId: sec.id },
+              data: { teacherAssignmentId: canonical.id },
+            });
+          }
+          if (sec._count.periodGrades > 0) {
+            await tx.periodSubjectGrade.updateMany({
+              where: { teacherAssignmentId: sec.id },
+              data: { teacherAssignmentId: canonical.id },
+            });
+          }
+          await tx.teacherAssignment.delete({ where: { id: sec.id } });
+        }
+
+        await tx.teacherAssignment.update({
+          where: { id: canonical.id },
+          data: {
+            teacherId: op.teacherId,
+            weeklyHours: resolvedHours,
+            isActive: true,
+          },
+        });
+
+        if (wasReassign) {
+          reassignedCount += 1;
+          touchNotification(op.teacherId).reassigned.push(`${subject.name} (${groupLabel})`);
+        } else if (wasFreshAssign) {
+          assignedCount += 1;
+          touchNotification(op.teacherId).assigned.push(`${subject.name} (${groupLabel})`);
+        }
+      }
+
+      for (const hOp of homeroomOps) {
+        const group = groupMap.get(hOp.academicGroupId)!;
+        if (group.homeroomTeacherId === hOp.homeroomTeacherId) continue;
+
+        await tx.academicGroup.update({
+          where: { id: hOp.academicGroupId },
+          data: { homeroomTeacherId: hOp.homeroomTeacherId },
+        });
+        homeroomUpdatedCount += 1;
+
+        if (hOp.homeroomTeacherId) {
+          touchNotification(hOp.homeroomTeacherId).homerooms.push(formatAcademicGroupLabel(group));
+        }
+      }
+
+      return {
+        assignedCount,
+        reassignedCount,
+        unassignedCount,
+        deactivatedWithGradesCount,
+        homeroomUpdatedCount,
+      };
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'TEACHER_ASSIGNMENTS_BATCH_SAVED',
+      entityType: 'TEACHER_ASSIGNMENT',
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      after: {
+        academicYearId: academicYear.id,
+        academicYearCode: academicYear.yearCode,
+        ...summary,
+        assignmentsProcessed: assignmentOps.length,
+        homeroomsProcessed: homeroomOps.length,
+      },
+    });
+
+    // Enviar notificación SSE consolidada por docente afectado
+    for (const [, bucket] of notificationAccumulator) {
+      const parts: string[] = [];
+      if (bucket.assigned.length > 0) {
+        parts.push(`${bucket.assigned.length} asignatura(s) nueva(s)`);
+      }
+      if (bucket.reassigned.length > 0) {
+        parts.push(`${bucket.reassigned.length} asignatura(s) reasignada(s)`);
+      }
+      if (bucket.homerooms.length > 0) {
+        parts.push(`dirección de grupo en ${bucket.homerooms.join(', ')}`);
+      }
+      if (parts.length === 0) continue;
+
+      await this.notificationsService
+        .notifyUser(bucket.userId, {
+          category: 'ACADEMIC_LOAD',
+          severity: 'INFO',
+          title: `Actualización de carga académica (${academicYear.yearCode})`,
+          message: `Se actualizó tu carga en ${academicYear.name}: ${parts.join(' · ')}.`,
+          targetUrl: '/docente',
+          entityType: 'TEACHER_ASSIGNMENT',
+        })
+        .catch(() => {});
+    }
+
+    return summary;
   }
 
   // ===========================================================================

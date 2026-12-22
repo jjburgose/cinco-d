@@ -9,6 +9,7 @@ import {
   Copy,
   Hash,
   Layers,
+  LayoutGrid,
   Pencil,
   Plus,
   Save,
@@ -46,6 +47,7 @@ import type {
   TeacherProfileItem,
 } from './types';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import { TeacherLoadBoard } from './teacher-load-board';
 
 export type CurriculumTabKey = 'AREAS' | 'SUBJECTS' | 'CURRICULUM' | 'TEACHERS' | 'ASSIGNMENTS';
 
@@ -110,7 +112,7 @@ export function AcademicCurriculumManager({
   const [subjectView, setSubjectView] = useState<'LIST' | 'FORM'>('LIST');
   const [planView, setPlanView] = useState<'LIST' | 'FORM' | 'CLONE'>('LIST');
   const [teacherView, setTeacherView] = useState<'LIST' | 'FORM'>('LIST');
-  const [loadView, setLoadView] = useState<'LIST' | 'FORM'>('LIST');
+  const [loadView, setLoadView] = useState<'BOARD' | 'LIST' | 'FORM'>('BOARD');
 
   // Filtros dependientes en cascada (Malla y Carga Académica)
   const [subjectAreaFilter, setSubjectAreaFilter] = useState('');
@@ -194,53 +196,56 @@ export function AcademicCurriculumManager({
     setSubjectView('LIST');
     setPlanView('LIST');
     setTeacherView('LIST');
-    setLoadView('LIST');
+    setLoadView('BOARD');
   }, [initialTab]);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [yList, gList, grpList, aList, subList, pList, tList, candList, asgList] =
-        await Promise.all([
-          apiFetch<AcademicYearItem[]>('/api/academic/years', { token }),
-          apiFetch<GradeLevelItem[]>('/api/academic/grades?onlyActive=true', { token }),
-          apiFetch<AcademicGroupItem[]>('/api/academic/groups?onlyActive=true', { token }),
-          apiFetch<AreaItem[]>('/api/academic/areas', { token }),
-          apiFetch<SubjectItem[]>('/api/academic/subjects', { token }),
-          apiFetch<CurriculumPlanItem[]>('/api/academic/curriculum-plans', { token }),
-          apiFetch<TeacherProfileItem[]>('/api/academic/teachers', { token }),
-          apiFetch<TeacherCandidateItem[]>('/api/academic/teacher-candidates', { token }).catch(
-            () => [] as TeacherCandidateItem[],
-          ),
-          apiFetch<TeacherAssignmentItem[]>('/api/academic/teacher-assignments', { token }),
-        ]);
+  const loadAll = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!options?.silent) setLoading(true);
+      try {
+        const [yList, gList, grpList, aList, subList, pList, tList, candList, asgList] =
+          await Promise.all([
+            apiFetch<AcademicYearItem[]>('/api/academic/years', { token }),
+            apiFetch<GradeLevelItem[]>('/api/academic/grades?onlyActive=true', { token }),
+            apiFetch<AcademicGroupItem[]>('/api/academic/groups?onlyActive=true', { token }),
+            apiFetch<AreaItem[]>('/api/academic/areas', { token }),
+            apiFetch<SubjectItem[]>('/api/academic/subjects', { token }),
+            apiFetch<CurriculumPlanItem[]>('/api/academic/curriculum-plans', { token }),
+            apiFetch<TeacherProfileItem[]>('/api/academic/teachers', { token }),
+            apiFetch<TeacherCandidateItem[]>('/api/academic/teacher-candidates', { token }).catch(
+              () => [] as TeacherCandidateItem[],
+            ),
+            apiFetch<TeacherAssignmentItem[]>('/api/academic/teacher-assignments', { token }),
+          ]);
 
-      setYears(yList);
-      setGrades([...gList].sort(compareSimatGrades));
-      setGroups([...grpList].sort(compareSimatGroups));
-      setAreas(aList);
-      setSubjects(subList);
-      setPlans(pList);
-      setTeachers(tList);
-      setCandidates(candList);
-      setAssignments(asgList);
+        setYears(yList);
+        setGrades([...gList].sort(compareSimatGrades));
+        setGroups([...grpList].sort(compareSimatGroups));
+        setAreas(aList);
+        setSubjects(subList);
+        setPlans(pList);
+        setTeachers(tList);
+        setCandidates(candList);
+        setAssignments(asgList);
 
-      const openYears = yList.filter((y) => resolveAcademicYearStatus(y) !== 'FINALIZADO');
-      const curYear =
-        openYears.find((y) => resolveAcademicYearStatus(y) === 'VIGENTE') ?? openYears[0] ?? yList[0];
-      if (curYear) {
-        setPlanYearFilter((prev) => prev || curYear.id);
-        setLoadYearFilter((prev) => prev || curYear.id);
+        const openYears = yList.filter((y) => resolveAcademicYearStatus(y) !== 'FINALIZADO');
+        const curYear =
+          openYears.find((y) => resolveAcademicYearStatus(y) === 'VIGENTE') ?? openYears[0] ?? yList[0];
+        if (curYear) {
+          setPlanYearFilter((prev) => prev || curYear.id);
+          setLoadYearFilter((prev) => prev || curYear.id);
+        }
+      } catch (err) {
+        toast.error(
+          'Error cargando currículo y carga docente',
+          err instanceof Error ? err.message : '',
+        );
+      } finally {
+        if (!options?.silent) setLoading(false);
       }
-    } catch (err) {
-      toast.error(
-        'Error cargando currículo y carga docente',
-        err instanceof Error ? err.message : '',
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [token, toast]);
+    },
+    [token, toast],
+  );
 
   useEffect(() => {
     void loadAll();
@@ -1951,30 +1956,47 @@ export function AcademicCurriculumManager({
               <FormTabs
                 activeTab={loadView}
                 onChange={(id) => {
-                  const next = id as 'LIST' | 'FORM';
+                  const next = id as 'BOARD' | 'LIST' | 'FORM';
                   if (next === 'FORM') {
                     if (!editingLoadId) openNewLoad();
                     else setLoadView('FORM');
                   } else {
                     setEditingLoadId(null);
-                    setLoadView('LIST');
+                    setLoadView(next);
                   }
                 }}
                 tabs={[
                   {
+                    id: 'BOARD',
+                    label: 'Asignación',
+                    icon: LayoutGrid,
+                  },
+                  {
                     id: 'LIST',
-                    label: 'Asignaciones de Carga',
+                    label: 'Gestionar Asignación',
                     icon: ClipboardList,
                     badgeCount: filteredAssignments.length,
                   },
                   {
                     id: 'FORM',
-                    label: editingLoadId ? `Editando: ${editingLoadLabel}` : 'Asignar Carga Docente',
+                    label: editingLoadId ? `Editando: ${editingLoadLabel}` : 'Asignación Individual',
                     icon: editingLoadId ? Pencil : Plus,
                     hasError: Object.values(loadErrors).some(Boolean),
                   },
                 ]}
               />
+
+              {loadView === 'BOARD' && (
+                <TeacherLoadBoard
+                  token={token}
+                  years={years}
+                  groups={groups}
+                  plans={plans}
+                  teachers={teachers}
+                  assignments={assignments}
+                  onSaved={() => loadAll({ silent: true })}
+                />
+              )}
 
               {loadView === 'LIST' && (
                 <div className="space-y-4">
@@ -2144,7 +2166,16 @@ export function AcademicCurriculumManager({
                       {
                         key: 'hours',
                         header: 'Horas',
-                        render: (a) => <span className="font-mono font-bold">{a.weeklyHours} h</span>,
+                        render: (a) => (
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono font-bold">{a.weeklyHours} h</span>
+                            {!a.isActive && (
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                                Inactiva
+                              </span>
+                            )}
+                          </div>
+                        ),
                         exportValue: (a) => a.weeklyHours,
                       },
                       {

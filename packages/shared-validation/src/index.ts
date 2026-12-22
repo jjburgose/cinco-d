@@ -598,6 +598,33 @@ export const teacherAssignmentUpdateSchema = z.object({
 });
 export type TeacherAssignmentUpdateInput = z.infer<typeof teacherAssignmentUpdateSchema>;
 
+export const teacherAssignmentBatchItemSchema = z.object({
+  academicGroupId: z.string().uuid('Debe seleccionar un grupo válido'),
+  subjectId: z.string().uuid('Debe seleccionar una asignatura válida'),
+  teacherId: z.string().uuid('Debe seleccionar un docente válido').nullable(),
+  weeklyHours: z.coerce.number().int().min(1).max(40).optional(),
+});
+export type TeacherAssignmentBatchItemInput = z.infer<typeof teacherAssignmentBatchItemSchema>;
+
+export const teacherAssignmentHomeroomBatchItemSchema = z.object({
+  academicGroupId: z.string().uuid('Debe seleccionar un grupo válido'),
+  homeroomTeacherId: z.string().uuid('Debe seleccionar un docente válido').nullable(),
+});
+export type TeacherAssignmentHomeroomBatchItemInput = z.infer<
+  typeof teacherAssignmentHomeroomBatchItemSchema
+>;
+
+export const teacherAssignmentBatchSaveSchema = z
+  .object({
+    academicYearId: z.string().uuid('Debe seleccionar un año lectivo válido'),
+    assignments: z.array(teacherAssignmentBatchItemSchema).max(600).default([]),
+    homeroomChanges: z.array(teacherAssignmentHomeroomBatchItemSchema).max(200).default([]),
+  })
+  .refine((data) => data.assignments.length > 0 || data.homeroomChanges.length > 0, {
+    message: 'Debes marcar al menos una asignación de asignatura o dirección de grupo para guardar.',
+  });
+export type TeacherAssignmentBatchSaveInput = z.infer<typeof teacherAssignmentBatchSaveSchema>;
+
 // 9. Estudiantes (est_estudiantes — Ficha Integral SIMAT / Decreto 1421)
 export const studentCreateSchema = z.object({
   userId: z.string().uuid().nullable().optional(),
