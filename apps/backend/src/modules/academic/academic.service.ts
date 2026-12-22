@@ -3765,21 +3765,6 @@ export class AcademicService {
   ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
 
-    const academicYear = await prisma.academicYear.findFirst({
-      where: { id: dto.academicYearId, deletedAt: null },
-      select: { id: true, yearCode: true, name: true, status: true, isCurrent: true, isClosed: true },
-    });
-    if (!academicYear) {
-      throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo no encontrado.', HttpStatus.NOT_FOUND);
-    }
-    if (resolveAcademicYearStatus(academicYear) === 'FINALIZADO' || academicYear.isClosed) {
-      throw new DomainException(
-        ErrorCode.CONFLICT,
-        'No es posible modificar la carga académica de un año lectivo finalizado.',
-        HttpStatus.CONFLICT,
-      );
-    }
-
     // Deduplicar operaciones por clave canónica (prevalece el último valor enviado)
     const assignmentOpsMap = new Map<
       string,
@@ -3796,11 +3781,9 @@ export class AcademicService {
     }
     const homeroomOps = Array.from(homeroomOpsMap.values());
 
+    const assignmentGroupIds = Array.from(new Set(assignmentOps.map((a) => a.academicGroupId)));
     const uniqueGroupIds = Array.from(
-      new Set([
-        ...assignmentOps.map((a) => a.academicGroupId),
-        ...homeroomOps.map((h) => h.academicGroupId),
-      ]),
+      new Set([...assignmentGroupIds, ...homeroomOps.map((h) => h.academicGroupId)]),
     );
     const uniqueSubjectIds = Array.from(new Set(assignmentOps.map((a) => a.subjectId)));
     const uniqueTeacherIds = Array.from(
@@ -3814,27 +3797,54 @@ export class AcademicService {
       ]),
     );
 
-    const [groups, subjects, teachers] = await Promise.all([
-      prisma.academicGroup.findMany({
-        where: { id: { in: uniqueGroupIds }, deletedAt: null },
-        include: {
-          gradeLevel: { select: { id: true, code: true, name: true, simatGradeCode: true } },
-          academicYear: { select: { id: true, yearCode: true, name: true } },
-        },
-      }),
-      uniqueSubjectIds.length > 0
-        ? prisma.subject.findMany({
-            where: { id: { in: uniqueSubjectIds }, deletedAt: null, isActive: true },
-            select: { id: true, name: true, code: true },
-          })
-        : Promise.resolve([]),
-      uniqueTeacherIds.length > 0
-        ? prisma.teacherProfile.findMany({
-            where: { id: { in: uniqueTeacherIds }, deletedAt: null, isActive: true },
-            include: { user: { select: { id: true, firstName: true, lastName: true, email: true } } },
-          })
-        : Promise.resolve([]),
-    ]);
+    // Una sola ronda en paralelo para validar año, permisos ABAC-04, grupos, asignaturas, docentes y malla
+    const [academicYear, allowedCampuses, groups, subjects, teachers, curriculumPlans] =
+      await Promise.all([
+        prisma.academicYear.findFirst({
+          where: { id: dto.academicYearId, deletedAt: null },
+          select: { id: true, yearCode: true, name: true, status: true, isCurrent: true, isClosed: true },
+        }),
+        this.abacService.getUserAllowedCampusIds(actor.sub),
+        prisma.academicGroup.findMany({
+          where: { id: { in: uniqueGroupIds }, deletedAt: null },
+          include: {
+            gradeLevel: { select: { id: true, code: true, name: true, simatGradeCode: true } },
+            academicYear: { select: { id: true, yearCode: true, name: true } },
+          },
+        }),
+        uniqueSubjectIds.length > 0
+          ? prisma.subject.findMany({
+              where: { id: { in: uniqueSubjectIds }, deletedAt: null, isActive: true },
+              select: { id: true, name: true, code: true },
+            })
+          : Promise.resolve([]),
+        uniqueTeacherIds.length > 0
+          ? prisma.teacherProfile.findMany({
+              where: { id: { in: uniqueTeacherIds }, deletedAt: null, isActive: true },
+              include: { user: { select: { id: true, firstName: true, lastName: true, email: true } } },
+            })
+          : Promise.resolve([]),
+        uniqueSubjectIds.length > 0
+          ? prisma.curriculumPlan.findMany({
+              where: {
+                academicYearId: dto.academicYearId,
+                subjectId: { in: uniqueSubjectIds },
+              },
+              select: { gradeLevelId: true, subjectId: true, weeklyHours: true },
+            })
+          : Promise.resolve([]),
+      ]);
+
+    if (!academicYear) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo no encontrado.', HttpStatus.NOT_FOUND);
+    }
+    if (resolveAcademicYearStatus(academicYear) === 'FINALIZADO' || academicYear.isClosed) {
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        'No es posible modificar la carga académica de un año lectivo finalizado.',
+        HttpStatus.CONFLICT,
+      );
+    }
 
     const groupMap = new Map(groups.map((g) => [g.id, g]));
     for (const gid of uniqueGroupIds) {
@@ -3853,12 +3863,13 @@ export class AcademicService {
           HttpStatus.BAD_REQUEST,
         );
       }
-    }
-
-    // Validar acceso ABAC-04 por cada sede involucrada
-    const uniqueCampusIds = Array.from(new Set(groups.map((g) => g.campusId)));
-    for (const campusId of uniqueCampusIds) {
-      await this.abacService.assertCampusAccess(actor.sub, campusId);
+      if (allowedCampuses !== null && !allowedCampuses.includes(grp.campusId)) {
+        throw new DomainException(
+          ErrorCode.FORBIDDEN_CAMPUS_SCOPE,
+          'No tienes permisos para administrar la carga académica de una de las sedes seleccionadas.',
+          HttpStatus.FORBIDDEN,
+        );
+      }
     }
 
     const subjectMap = new Map(subjects.map((s) => [s.id, s]));
@@ -3883,19 +3894,6 @@ export class AcademicService {
       }
     }
 
-    // Resolver intensidad horaria sugerida desde la malla curricular del año lectivo
-    const gradeLevelIds = Array.from(new Set(groups.map((g) => g.gradeLevelId)));
-    const curriculumPlans =
-      gradeLevelIds.length > 0 && uniqueSubjectIds.length > 0
-        ? await prisma.curriculumPlan.findMany({
-            where: {
-              academicYearId: academicYear.id,
-              gradeLevelId: { in: gradeLevelIds },
-              subjectId: { in: uniqueSubjectIds },
-            },
-            select: { gradeLevelId: true, subjectId: true, weeklyHours: true },
-          })
-        : [];
     const planHoursMap = new Map(
       curriculumPlans.map((p) => [`${p.gradeLevelId}:${p.subjectId}`, p.weeklyHours]),
     );
@@ -3914,6 +3912,15 @@ export class AcademicService {
       return bucket;
     };
 
+    const effectiveHomeroomUpdates: Array<{
+      academicGroupId: string;
+      homeroomTeacherId: string | null;
+      homeroomTeacher: {
+        id: string;
+        user: { id: string; email: string; firstName: string; lastName: string };
+      } | null;
+    }> = [];
+
     const summary = await prisma.$transaction(async (tx) => {
       let assignedCount = 0;
       let reassignedCount = 0;
@@ -3921,33 +3928,62 @@ export class AcademicService {
       let deactivatedWithGradesCount = 0;
       let homeroomUpdatedCount = 0;
 
+      // 1 sola consulta para cargar TODAS las asignaciones existentes del lote
+      const allExistingRows =
+        assignmentOps.length > 0
+          ? await tx.teacherAssignment.findMany({
+              where: {
+                academicGroupId: { in: assignmentGroupIds },
+                subjectId: { in: uniqueSubjectIds },
+              },
+              include: {
+                _count: { select: { activities: true, periodGrades: true } },
+              },
+            })
+          : [];
+
+      const existingBySlot = new Map<string, typeof allExistingRows>();
+      for (const row of allExistingRows) {
+        const k = `${row.academicGroupId}:${row.subjectId}`;
+        const list = existingBySlot.get(k);
+        if (list) list.push(row);
+        else existingBySlot.set(k, [row]);
+      }
+
+      const toCreate: Array<{
+        teacherId: string;
+        academicGroupId: string;
+        subjectId: string;
+        weeklyHours: number;
+        isActive: boolean;
+      }> = [];
+      const toDeleteIds: string[] = [];
+      const toDeactivateIds: string[] = [];
+      const bulkSingleUpdates = new Map<
+        string,
+        { teacherId: string; weeklyHours: number; ids: string[] }
+      >();
+      const multiRowMergeOps: Array<{
+        canonicalId: string;
+        secondaryRows: typeof allExistingRows;
+        teacherId: string;
+        weeklyHours: number;
+      }> = [];
+
       for (const op of assignmentOps) {
         const group = groupMap.get(op.academicGroupId)!;
         const subject = subjectMap.get(op.subjectId)!;
         const groupLabel = formatAcademicGroupLabel(group);
-
-        const existingRows = await tx.teacherAssignment.findMany({
-          where: {
-            academicGroupId: op.academicGroupId,
-            subjectId: op.subjectId,
-          },
-          include: {
-            _count: { select: { activities: true, periodGrades: true } },
-          },
-        });
+        const existingRows = existingBySlot.get(`${op.academicGroupId}:${op.subjectId}`) ?? [];
 
         if (op.teacherId === null) {
-          // Desasignar sin perder calificaciones ni actividades históricas
           for (const row of existingRows) {
             const hasGradesData = row._count.activities > 0 || row._count.periodGrades > 0;
             if (!hasGradesData) {
-              await tx.teacherAssignment.delete({ where: { id: row.id } });
+              toDeleteIds.push(row.id);
               if (row.isActive) unassignedCount += 1;
             } else if (row.isActive) {
-              await tx.teacherAssignment.update({
-                where: { id: row.id },
-                data: { isActive: false },
-              });
+              toDeactivateIds.push(row.id);
               unassignedCount += 1;
               deactivatedWithGradesCount += 1;
             }
@@ -3969,70 +4005,62 @@ export class AcademicService {
           existingRows[0].teacherId === op.teacherId
         ) {
           if (existingRows[0].weeklyHours !== resolvedHours) {
-            await tx.teacherAssignment.update({
-              where: { id: existingRows[0].id },
-              data: { weeklyHours: resolvedHours },
-            });
+            const key = `${op.teacherId}|${resolvedHours}`;
+            const bucket = bulkSingleUpdates.get(key) ?? {
+              teacherId: op.teacherId,
+              weeklyHours: resolvedHours,
+              ids: [],
+            };
+            bucket.ids.push(existingRows[0].id);
+            bulkSingleUpdates.set(key, bucket);
           }
           continue;
         }
 
         if (existingRows.length === 0) {
-          await tx.teacherAssignment.create({
-            data: {
-              teacherId: op.teacherId,
-              academicGroupId: op.academicGroupId,
-              subjectId: op.subjectId,
-              weeklyHours: resolvedHours,
-              isActive: true,
-            },
+          toCreate.push({
+            teacherId: op.teacherId,
+            academicGroupId: op.academicGroupId,
+            subjectId: op.subjectId,
+            weeklyHours: resolvedHours,
+            isActive: true,
           });
           assignedCount += 1;
           touchNotification(op.teacherId).assigned.push(`${subject.name} (${groupLabel})`);
           continue;
         }
 
-        // Elegir fila canónica preservando las actividades y calificaciones existentes
-        const sortedCandidates = [...existingRows].sort((a, b) => {
-          const dataA = a._count.activities + a._count.periodGrades;
-          const dataB = b._count.activities + b._count.periodGrades;
-          if (dataB !== dataA) return dataB - dataA;
-          if (Number(b.isActive) !== Number(a.isActive)) return Number(b.isActive) - Number(a.isActive);
-          const matchA = Number(a.teacherId === op.teacherId);
-          const matchB = Number(b.teacherId === op.teacherId);
-          return matchB - matchA;
-        });
-
-        const canonical = sortedCandidates[0];
-        const secondaryRows = sortedCandidates.slice(1);
         const wasReassign = activeRows.some((r) => r.teacherId !== op.teacherId);
         const wasFreshAssign = activeRows.length === 0;
 
-        // Fusionar filas secundarias en la canónica antes de actualizar teacherId para evitar P2002
-        for (const sec of secondaryRows) {
-          if (sec._count.activities > 0) {
-            await tx.gradeActivity.updateMany({
-              where: { teacherAssignmentId: sec.id },
-              data: { teacherAssignmentId: canonical.id },
-            });
-          }
-          if (sec._count.periodGrades > 0) {
-            await tx.periodSubjectGrade.updateMany({
-              where: { teacherAssignmentId: sec.id },
-              data: { teacherAssignmentId: canonical.id },
-            });
-          }
-          await tx.teacherAssignment.delete({ where: { id: sec.id } });
-        }
-
-        await tx.teacherAssignment.update({
-          where: { id: canonical.id },
-          data: {
+        if (existingRows.length === 1) {
+          const key = `${op.teacherId}|${resolvedHours}`;
+          const bucket = bulkSingleUpdates.get(key) ?? {
             teacherId: op.teacherId,
             weeklyHours: resolvedHours,
-            isActive: true,
-          },
-        });
+            ids: [],
+          };
+          bucket.ids.push(existingRows[0].id);
+          bulkSingleUpdates.set(key, bucket);
+        } else {
+          const sortedCandidates = [...existingRows].sort((a, b) => {
+            const dataA = a._count.activities + a._count.periodGrades;
+            const dataB = b._count.activities + b._count.periodGrades;
+            if (dataB !== dataA) return dataB - dataA;
+            if (Number(b.isActive) !== Number(a.isActive)) {
+              return Number(b.isActive) - Number(a.isActive);
+            }
+            const matchA = Number(a.teacherId === op.teacherId);
+            const matchB = Number(b.teacherId === op.teacherId);
+            return matchB - matchA;
+          });
+          multiRowMergeOps.push({
+            canonicalId: sortedCandidates[0].id,
+            secondaryRows: sortedCandidates.slice(1),
+            teacherId: op.teacherId,
+            weeklyHours: resolvedHours,
+          });
+        }
 
         if (wasReassign) {
           reassignedCount += 1;
@@ -4043,19 +4071,93 @@ export class AcademicService {
         }
       }
 
+      // Ejecutar escrituras por lote (mínimas consultas SQL dentro de la transacción)
+      if (toDeleteIds.length > 0) {
+        await tx.teacherAssignment.deleteMany({ where: { id: { in: toDeleteIds } } });
+      }
+      if (toDeactivateIds.length > 0) {
+        await tx.teacherAssignment.updateMany({
+          where: { id: { in: toDeactivateIds } },
+          data: { isActive: false },
+        });
+      }
+      if (toCreate.length > 0) {
+        await tx.teacherAssignment.createMany({ data: toCreate });
+      }
+      for (const bucket of bulkSingleUpdates.values()) {
+        await tx.teacherAssignment.updateMany({
+          where: { id: { in: bucket.ids } },
+          data: {
+            teacherId: bucket.teacherId,
+            weeklyHours: bucket.weeklyHours,
+            isActive: true,
+          },
+        });
+      }
+      for (const mergeOp of multiRowMergeOps) {
+        const secActivityIds = mergeOp.secondaryRows
+          .filter((s) => s._count.activities > 0)
+          .map((s) => s.id);
+        const secGradeIds = mergeOp.secondaryRows
+          .filter((s) => s._count.periodGrades > 0)
+          .map((s) => s.id);
+        const secIds = mergeOp.secondaryRows.map((s) => s.id);
+
+        if (secActivityIds.length > 0) {
+          await tx.gradeActivity.updateMany({
+            where: { teacherAssignmentId: { in: secActivityIds } },
+            data: { teacherAssignmentId: mergeOp.canonicalId },
+          });
+        }
+        if (secGradeIds.length > 0) {
+          await tx.periodSubjectGrade.updateMany({
+            where: { teacherAssignmentId: { in: secGradeIds } },
+            data: { teacherAssignmentId: mergeOp.canonicalId },
+          });
+        }
+        await tx.teacherAssignment.deleteMany({ where: { id: { in: secIds } } });
+        await tx.teacherAssignment.update({
+          where: { id: mergeOp.canonicalId },
+          data: {
+            teacherId: mergeOp.teacherId,
+            weeklyHours: mergeOp.weeklyHours,
+            isActive: true,
+          },
+        });
+      }
+
+      // Agrupar cambios de dirección de grupo por docente destino (1 updateMany por docente)
+      const homeroomsByTeacher = new Map<string | null, string[]>();
       for (const hOp of homeroomOps) {
         const group = groupMap.get(hOp.academicGroupId)!;
         if (group.homeroomTeacherId === hOp.homeroomTeacherId) continue;
 
-        await tx.academicGroup.update({
-          where: { id: hOp.academicGroupId },
-          data: { homeroomTeacherId: hOp.homeroomTeacherId },
-        });
+        const list = homeroomsByTeacher.get(hOp.homeroomTeacherId) ?? [];
+        list.push(hOp.academicGroupId);
+        homeroomsByTeacher.set(hOp.homeroomTeacherId, list);
         homeroomUpdatedCount += 1;
+
+        const targetTeacher = hOp.homeroomTeacherId
+          ? teacherMap.get(hOp.homeroomTeacherId) ?? null
+          : null;
+        effectiveHomeroomUpdates.push({
+          academicGroupId: hOp.academicGroupId,
+          homeroomTeacherId: hOp.homeroomTeacherId,
+          homeroomTeacher: targetTeacher
+            ? { id: targetTeacher.id, user: targetTeacher.user }
+            : null,
+        });
 
         if (hOp.homeroomTeacherId) {
           touchNotification(hOp.homeroomTeacherId).homerooms.push(formatAcademicGroupLabel(group));
         }
+      }
+
+      for (const [targetHomeroomTeacherId, groupIds] of homeroomsByTeacher) {
+        await tx.academicGroup.updateMany({
+          where: { id: { in: groupIds } },
+          data: { homeroomTeacherId: targetHomeroomTeacherId },
+        });
       }
 
       return {
@@ -4067,23 +4169,8 @@ export class AcademicService {
       };
     });
 
-    await this.auditService.logTenant({
-      actorId: actor.sub,
-      actorEmail: actor.email,
-      action: 'TEACHER_ASSIGNMENTS_BATCH_SAVED',
-      entityType: 'TEACHER_ASSIGNMENT',
-      ipAddress: meta.ipAddress,
-      requestId: meta.requestId,
-      after: {
-        academicYearId: academicYear.id,
-        academicYearCode: academicYear.yearCode,
-        ...summary,
-        assignmentsProcessed: assignmentOps.length,
-        homeroomsProcessed: homeroomOps.length,
-      },
-    });
-
-    // Enviar notificación SSE consolidada por docente afectado
+    // En paralelo: consultar asignaciones actualizadas de los grupos tocados, auditar y emitir alertas SSE
+    const notificationPromises: Array<Promise<unknown>> = [];
     for (const [, bucket] of notificationAccumulator) {
       const parts: string[] = [];
       if (bucket.assigned.length > 0) {
@@ -4097,19 +4184,72 @@ export class AcademicService {
       }
       if (parts.length === 0) continue;
 
-      await this.notificationsService
-        .notifyUser(bucket.userId, {
-          category: 'ACADEMIC_LOAD',
-          severity: 'INFO',
-          title: `Actualización de carga académica (${academicYear.yearCode})`,
-          message: `Se actualizó tu carga en ${academicYear.name}: ${parts.join(' · ')}.`,
-          targetUrl: '/docente',
-          entityType: 'TEACHER_ASSIGNMENT',
-        })
-        .catch(() => {});
+      notificationPromises.push(
+        this.notificationsService
+          .notifyUser(bucket.userId, {
+            category: 'ACADEMIC_LOAD',
+            severity: 'INFO',
+            title: `Actualización de carga académica (${academicYear.yearCode})`,
+            message: `Se actualizó tu carga en ${academicYear.name}: ${parts.join(' · ')}.`,
+            targetUrl: '/docente',
+            entityType: 'TEACHER_ASSIGNMENT',
+          })
+          .catch(() => {}),
+      );
     }
 
-    return summary;
+    const [updatedAssignments] = await Promise.all([
+      assignmentGroupIds.length > 0
+        ? prisma.teacherAssignment.findMany({
+            where: { academicGroupId: { in: assignmentGroupIds } },
+            include: {
+              teacher: {
+                include: {
+                  user: { select: { id: true, email: true, firstName: true, lastName: true } },
+                },
+              },
+              academicGroup: {
+                include: {
+                  academicYear: { select: { id: true, yearCode: true, name: true } },
+                  campus: { select: { id: true, code: true, name: true } },
+                  shift: { select: { id: true, code: true, name: true, simatCode: true } },
+                  gradeLevel: {
+                    select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+                  },
+                },
+              },
+              subject: {
+                include: {
+                  area: { select: { id: true, code: true, name: true } },
+                },
+              },
+            },
+          })
+        : Promise.resolve([]),
+      this.auditService.logTenant({
+        actorId: actor.sub,
+        actorEmail: actor.email,
+        action: 'TEACHER_ASSIGNMENTS_BATCH_SAVED',
+        entityType: 'TEACHER_ASSIGNMENT',
+        ipAddress: meta.ipAddress,
+        requestId: meta.requestId,
+        after: {
+          academicYearId: academicYear.id,
+          academicYearCode: academicYear.yearCode,
+          ...summary,
+          assignmentsProcessed: assignmentOps.length,
+          homeroomsProcessed: homeroomOps.length,
+        },
+      }),
+      ...notificationPromises,
+    ]);
+
+    return {
+      ...summary,
+      affectedGroupIds: assignmentGroupIds,
+      updatedAssignments,
+      homeroomUpdates: effectiveHomeroomUpdates,
+    };
   }
 
   // ===========================================================================

@@ -47,7 +47,7 @@ import type {
   TeacherProfileItem,
 } from './types';
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { TeacherLoadBoard } from './teacher-load-board';
+import { TeacherLoadBoard, type TeacherLoadBatchPatch } from './teacher-load-board';
 
 export type CurriculumTabKey = 'AREAS' | 'SUBJECTS' | 'CURRICULUM' | 'TEACHERS' | 'ASSIGNMENTS';
 
@@ -245,6 +245,46 @@ export function AcademicCurriculumManager({
       }
     },
     [token, toast],
+  );
+
+  const applyTeacherLoadBatchPatch = useCallback(
+    async (patch?: TeacherLoadBatchPatch) => {
+      if (!patch) {
+        await loadAll({ silent: true });
+        return;
+      }
+
+      if (patch.affectedGroupIds.length > 0) {
+        const affectedSet = new Set(patch.affectedGroupIds);
+        setAssignments((prev) => {
+          const kept = prev.filter((a) => !affectedSet.has(a.academicGroupId));
+          return [...kept, ...patch.updatedAssignments].sort((a, b) => {
+            const groupCmp = compareSimatGroups(a.academicGroup, b.academicGroup);
+            if (groupCmp !== 0) return groupCmp;
+            return a.subject.name.localeCompare(b.subject.name, 'es', {
+              numeric: true,
+              sensitivity: 'base',
+            });
+          });
+        });
+      }
+
+      if (patch.homeroomUpdates.length > 0) {
+        const homeroomMap = new Map(patch.homeroomUpdates.map((h) => [h.academicGroupId, h]));
+        setGroups((prev) =>
+          prev.map((g) => {
+            const upd = homeroomMap.get(g.id);
+            if (!upd) return g;
+            return {
+              ...g,
+              homeroomTeacherId: upd.homeroomTeacherId,
+              homeroomTeacher: upd.homeroomTeacher,
+            };
+          }),
+        );
+      }
+    },
+    [loadAll],
   );
 
   useEffect(() => {
@@ -1994,7 +2034,7 @@ export function AcademicCurriculumManager({
                   plans={plans}
                   teachers={teachers}
                   assignments={assignments}
-                  onSaved={() => loadAll({ silent: true })}
+                  onSaved={applyTeacherLoadBatchPatch}
                 />
               )}
 

@@ -44,6 +44,19 @@ import type {
   TeacherProfileItem,
 } from './types';
 
+export interface TeacherLoadBatchPatch {
+  affectedGroupIds: string[];
+  updatedAssignments: TeacherAssignmentItem[];
+  homeroomUpdates: Array<{
+    academicGroupId: string;
+    homeroomTeacherId: string | null;
+    homeroomTeacher: {
+      id: string;
+      user: { id: string; email: string; firstName: string; lastName: string };
+    } | null;
+  }>;
+}
+
 interface TeacherLoadBoardProps {
   token: string;
   years: AcademicYearItem[];
@@ -51,7 +64,7 @@ interface TeacherLoadBoardProps {
   plans: CurriculumPlanItem[];
   teachers: TeacherProfileItem[];
   assignments: TeacherAssignmentItem[];
-  onSaved: () => Promise<void>;
+  onSaved: (patch?: TeacherLoadBatchPatch) => Promise<void> | void;
 }
 
 interface PendingAssignmentChange {
@@ -76,6 +89,9 @@ interface BatchSaveResponse {
   unassignedCount: number;
   deactivatedWithGradesCount: number;
   homeroomUpdatedCount: number;
+  affectedGroupIds?: string[];
+  updatedAssignments?: TeacherAssignmentItem[];
+  homeroomUpdates?: TeacherLoadBatchPatch['homeroomUpdates'];
 }
 
 type RowDisplayFilter = 'ALL' | 'UNASSIGNED' | 'SELECTED_TEACHER' | 'PENDING';
@@ -802,7 +818,15 @@ export function TeacherLoadBoard({
 
       setPendingAssignments({});
       setPendingHomerooms({});
-      await onSaved();
+      if (res.affectedGroupIds && res.updatedAssignments && res.homeroomUpdates) {
+        await onSaved({
+          affectedGroupIds: res.affectedGroupIds,
+          updatedAssignments: res.updatedAssignments,
+          homeroomUpdates: res.homeroomUpdates,
+        });
+      } else {
+        await onSaved();
+      }
     } catch (err) {
       toast.error(
         'Error al guardar la carga académica',
