@@ -402,7 +402,7 @@ export default function SchoolAdminDashboardPage() {
     lastName: '',
     phone: '',
     status: 'ACTIVE' as 'ACTIVE' | 'PENDING_APPROVAL' | 'SUSPENDED' | 'INACTIVE',
-    roleCode: 'TEACHER',
+    roleCodes: ['TEACHER'] as string[],
     password: '',
   });
   const [userErrors, setUserErrors] = useState<FieldErrors>({});
@@ -1063,6 +1063,9 @@ export default function SchoolAdminDashboardPage() {
     }
     if (newUser.firstName.trim().length < 2) errs.firstName = 'Mínimo 2 caracteres.';
     if (newUser.lastName.trim().length < 2) errs.lastName = 'Mínimo 2 caracteres.';
+    if (newUser.roleCodes.length === 0) {
+      errs.roleCodes = 'Selecciona al menos un rol institucional.';
+    }
     if (!editingUserId && newUser.password && newUser.password.length < 8) {
       errs.password = 'Si defines contraseña inicial, debe tener al menos 8 caracteres, mayúscula, minúscula y número.';
     }
@@ -1082,7 +1085,7 @@ export default function SchoolAdminDashboardPage() {
             lastName: newUser.lastName.trim(),
             phone: newUser.phone.trim() || null,
             status: newUser.status,
-            roleCodes: [newUser.roleCode],
+            roleCodes: newUser.roleCodes,
           },
         });
         toast.success('Usuario actualizado', `${newUser.firstName} ${newUser.lastName} fue guardado.`);
@@ -1095,7 +1098,7 @@ export default function SchoolAdminDashboardPage() {
             firstName: newUser.firstName,
             lastName: newUser.lastName,
             phone: newUser.phone.trim() || undefined,
-            roleCodes: [newUser.roleCode],
+            roleCodes: newUser.roleCodes,
             ...(newUser.password ? { password: newUser.password } : {}),
           },
         });
@@ -1108,7 +1111,7 @@ export default function SchoolAdminDashboardPage() {
         lastName: '',
         phone: '',
         status: 'ACTIVE',
-        roleCode: 'TEACHER',
+        roleCodes: ['TEACHER'],
         password: '',
       });
       await loadAll(tenantToken);
@@ -1732,7 +1735,8 @@ export default function SchoolAdminDashboardPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    setNewUser((prev) => ({ ...prev, roleCode: 'RECTOR' }));
+                    setEditingUserId(null);
+                    setNewUser((prev) => ({ ...prev, roleCodes: ['RECTOR'] }));
                     setUsersTab('CREATE');
                     setSection('USERS');
                   }}
@@ -3653,7 +3657,7 @@ export default function SchoolAdminDashboardPage() {
                     lastName: '',
                     phone: '',
                     status: 'ACTIVE',
-                    roleCode: 'TEACHER',
+                    roleCodes: ['TEACHER'],
                     password: '',
                   });
                   setUserErrors({});
@@ -3711,13 +3715,17 @@ export default function SchoolAdminDashboardPage() {
                   render: (u) => (
                     <div className="flex flex-wrap gap-1">
                       {u.roles.map((r) => (
-                        <span key={r.code} className="rounded bg-slate-100 px-2 py-0.5 font-medium">
-                          {r.code}
+                        <span
+                          key={r.code}
+                          title={r.code}
+                          className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700"
+                        >
+                          {r.name || r.code}
                         </span>
                       ))}
                     </div>
                   ),
-                  exportValue: (u) => u.roles.map((r) => r.code).join(', '),
+                  exportValue: (u) => u.roles.map((r) => r.name || r.code).join(', '),
                 },
                 {
                   key: 'status',
@@ -3746,7 +3754,10 @@ export default function SchoolAdminDashboardPage() {
                           lastName: u.lastName,
                           phone: u.phone ?? '',
                           status: u.status as 'ACTIVE' | 'PENDING_APPROVAL' | 'SUSPENDED' | 'INACTIVE',
-                          roleCode: u.roles[0]?.code ?? 'TEACHER',
+                          roleCodes:
+                            u.roles.length > 0
+                              ? Array.from(new Set(u.roles.map((r) => r.code)))
+                              : ['TEACHER'],
                           password: '',
                         });
                         setUserErrors({});
@@ -3780,22 +3791,13 @@ export default function SchoolAdminDashboardPage() {
                   />
                 </FormField>
 
-                <FormField label="Rol institucional" required icon={Shield}>
-                  <SearchableSelect
-                    value={newUser.roleCode}
-                    onChange={(e) => setNewUser({ ...newUser, roleCode: e.target.value })}
+                <FormField label="Teléfono (opcional)" icon={Phone}>
+                  <input
+                    value={newUser.phone}
+                    onChange={(e) => setNewUser({ ...newUser, phone: e.target.value })}
+                    placeholder="3001234567"
                     className={fieldInputClass(false)}
-                  >
-                    <option value="SCHOOL_ADMIN">Administrador del Colegio</option>
-                    <option value="RECTOR">Rector(a)</option>
-                    <option value="ACADEMIC_COORDINATOR">Coordinador Académico</option>
-                    <option value="DISCIPLINE_COORDINATOR">Coordinador de Convivencia</option>
-                    <option value="TEACHER">Docente</option>
-                    <option value="SECRETARY">Secretaría Académica</option>
-                    <option value="COUNSELOR">Orientación / Psicología (PIAR)</option>
-                    <option value="STUDENT">Estudiante</option>
-                    <option value="GUARDIAN">Acudiente</option>
-                  </SearchableSelect>
+                  />
                 </FormField>
 
                 <FormField label="Nombres" required error={userErrors.firstName}>
@@ -3820,17 +3822,8 @@ export default function SchoolAdminDashboardPage() {
                   />
                 </FormField>
 
-                <FormField label="Teléfono (opcional)" icon={Phone}>
-                  <input
-                    value={newUser.phone}
-                    onChange={(e) => setNewUser({ ...newUser, phone: e.target.value })}
-                    placeholder="3001234567"
-                    className={fieldInputClass(false)}
-                  />
-                </FormField>
-
                 {editingUserId ? (
-                  <FormField label="Estado de la Cuenta">
+                  <FormField label="Estado de la Cuenta" className="sm:col-span-2">
                     <SearchableSelect
                       value={newUser.status}
                       onChange={(e) =>
@@ -3852,6 +3845,7 @@ export default function SchoolAdminDashboardPage() {
                     label="Contraseña inicial (opcional)"
                     icon={KeyRound}
                     error={userErrors.password}
+                    className="sm:col-span-2"
                     hint="Si la dejas vacía, el usuario podrá ingresar con código OTP al correo o definirla después."
                   >
                     <input
@@ -3865,6 +3859,99 @@ export default function SchoolAdminDashboardPage() {
                     />
                   </FormField>
                 )}
+
+                <FormField
+                  label={`Roles institucionales (${newUser.roleCodes.length} seleccionado${newUser.roleCodes.length === 1 ? '' : 's'})`}
+                  required
+                  icon={Shield}
+                  error={userErrors.roleCodes}
+                  className="sm:col-span-2"
+                  hint="Puedes marcar uno o varios roles para el mismo usuario (ej. Docente + Coordinador Académico). La Dirección de Grupo y la Coordinación por Grupos se asignan por año lectivo desde Año Lectivo."
+                >
+                  {(() => {
+                    const otherActiveRector = users.find(
+                      (u) =>
+                        u.id !== editingUserId &&
+                        u.status === 'ACTIVE' &&
+                        u.roles.some((r) => r.code === 'RECTOR'),
+                    );
+                    const roleOptions: Array<{
+                      code: string;
+                      label: string;
+                      group: string;
+                      note?: string;
+                    }> = [
+                      { code: 'SCHOOL_ADMIN', label: 'Administrador del Colegio', group: 'Directivo / Admin' },
+                      {
+                        code: 'RECTOR',
+                        label: 'Rector(a)',
+                        group: 'Directivo / Admin',
+                        note: otherActiveRector
+                          ? `Activo: ${otherActiveRector.firstName} ${otherActiveRector.lastName}`
+                          : undefined,
+                      },
+                      { code: 'SECRETARY', label: 'Secretaría Académica', group: 'Directivo / Admin' },
+                      { code: 'FINANCE_MANAGER', label: 'Gestión Financiera', group: 'Directivo / Admin' },
+                      { code: 'ACADEMIC_COORDINATOR', label: 'Coordinador Académico', group: 'Académico / Bienestar' },
+                      { code: 'DISCIPLINE_COORDINATOR', label: 'Coordinador de Convivencia', group: 'Académico / Bienestar' },
+                      { code: 'TEACHER', label: 'Docente', group: 'Académico / Bienestar' },
+                      { code: 'COUNSELOR', label: 'Orientación / Psicología (PIAR)', group: 'Académico / Bienestar' },
+                      { code: 'STUDENT', label: 'Estudiante', group: 'Comunidad' },
+                      { code: 'GUARDIAN', label: 'Acudiente / Padre de Familia', group: 'Comunidad' },
+                      { code: 'ASPIRANT', label: 'Aspirante', group: 'Comunidad' },
+                    ];
+
+                    return (
+                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {roleOptions.map((opt) => {
+                          const checked = newUser.roleCodes.includes(opt.code);
+                          const rectorLockedByOther =
+                            opt.code === 'RECTOR' && Boolean(otherActiveRector) && !checked;
+                          return (
+                            <label
+                              key={opt.code}
+                              className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 text-xs transition ${
+                                checked
+                                  ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-200'
+                                  : rectorLockedByOther
+                                    ? 'border-amber-200 bg-amber-50/40 text-slate-600'
+                                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  const isOn = e.target.checked;
+                                  setNewUser((prev) => ({
+                                    ...prev,
+                                    roleCodes: isOn
+                                      ? Array.from(new Set([...prev.roleCodes, opt.code]))
+                                      : prev.roleCodes.filter((c) => c !== opt.code),
+                                  }));
+                                  setUserErrors((p) => ({ ...p, roleCodes: '' }));
+                                }}
+                                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p className={`font-semibold leading-tight ${checked ? 'text-blue-950' : 'text-slate-800'}`}>
+                                  {opt.label}
+                                </p>
+                                <p className="mt-0.5 text-[10px] text-slate-500">
+                                  {opt.note ? (
+                                    <span className="font-semibold text-amber-800">{opt.note}</span>
+                                  ) : (
+                                    opt.group
+                                  )}
+                                </p>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </FormField>
               </div>
 
               <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
