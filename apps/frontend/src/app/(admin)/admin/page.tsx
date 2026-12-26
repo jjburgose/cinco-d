@@ -78,6 +78,7 @@ import {
 } from '@/components/admin/tenant-reports-config-manager';
 import { CoordinatorsBoard } from '@/components/academic/coordinators-board';
 import { MySignaturePanel } from '@/components/signatures/my-signature-panel';
+import { AuthenticatedSignatureImage } from '@/components/signatures/signature-image';
 import {
   formatAcademicGroupShortLabel,
   type InstitutionalSettings,
@@ -1199,6 +1200,19 @@ export default function SchoolAdminDashboardPage() {
   const pendingRegistrationsCount = registrations.filter((r) => r.status === 'PENDING').length;
   const openPqrsCount = pqrsList.filter((p) => p.status === 'OPEN').length;
   const activeUsers = users.filter((u) => u.status === 'ACTIVE');
+  const nonStaffRoleCodes = new Set(['STUDENT', 'GUARDIAN', 'ASPIRANT']);
+  const isStaffUser = (u: AdminUserItem) =>
+    u.roles.length === 0 || u.roles.some((r) => !nonStaffRoleCodes.has(r.code));
+  const directiveCandidateUsers = activeUsers.filter(
+    (u) =>
+      isStaffUser(u) ||
+      u.id === schoolConfig?.rectorUserId ||
+      u.id === schoolConfig?.secretaryUserId,
+  );
+  const selectedRectorUser =
+    activeUsers.find((u) => u.id === schoolConfig?.rectorUserId) ?? null;
+  const selectedSecretaryUser =
+    activeUsers.find((u) => u.id === schoolConfig?.secretaryUserId) ?? null;
   const activeCampuses = campuses.filter((c) => c.isActive);
   const mainCampus = activeCampuses.find((c) => c.isMain) ?? activeCampuses[0] ?? null;
   const admissionsEnabled = Boolean(
@@ -1593,7 +1607,7 @@ export default function SchoolAdminDashboardPage() {
               },
               {
                 id: 'GOVERNANCE',
-                label: 'Gobierno (Rector y Firmas)',
+                label: 'Gobierno Directivo',
                 icon: UserCheck,
               },
               {
@@ -1739,7 +1753,7 @@ export default function SchoolAdminDashboardPage() {
 
                   <FormField
                     label="Usuario vinculado como Rector(a)"
-                    hint="Solo muestra usuarios activos registrados en la institución."
+                    hint="Solo muestra personal institucional activo (directivos, administrativos y docentes)."
                   >
                     <SearchableSelect
                       value={schoolConfig.rectorUserId ?? ''}
@@ -1754,8 +1768,8 @@ export default function SchoolAdminDashboardPage() {
                       }}
                       className={fieldInputClass(false)}
                     >
-                      <option value="">— Seleccionar Rector(a) desde usuarios —</option>
-                      {activeUsers.map((u) => (
+                      <option value="">— Seleccionar Rector(a) desde personal —</option>
+                      {directiveCandidateUsers.map((u) => (
                         <option key={u.id} value={u.id}>
                           {u.firstName} {u.lastName} ({u.email}) —{' '}
                           {u.roles.map((r) => r.name).join(', ')}
@@ -1764,40 +1778,46 @@ export default function SchoolAdminDashboardPage() {
                     </SearchableSelect>
                   </FormField>
 
-                  <div className="rounded-lg border border-dashed border-slate-300 bg-white p-3">
-                    <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                      <PenTool className="h-3.5 w-3.5 text-slate-500" />
-                      Firma Digital del Rector(a) (para Boletines y Certificados)
-                    </p>
-                    {schoolConfig.rectorSignatureUrl && (
-                      <img
-                        src={schoolConfig.rectorSignatureUrl}
-                        alt="Firma del Rector"
-                        className="mb-2 h-14 rounded border border-slate-200 bg-white object-contain p-1"
-                      />
-                    )}
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100">
-                        <Upload className="h-3.5 w-3.5 text-blue-600" />
-                        Subir firma (PNG/JPEG/WEBP)
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp"
-                          onChange={(e) =>
-                            handleBrandAssetUpload(e, 'rectorSignatureId', 'Firma del Rector(a)')
-                          }
-                          className="hidden"
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => setSection('CONFIG_SIGNATURES')}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
-                      >
-                        <PenTool className="h-3.5 w-3.5" />
-                        Panel de Firmas
-                      </button>
+                  {selectedRectorUser && !isStaffUser(selectedRectorUser) && (
+                    <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      El usuario vinculado tiene rol externo (Estudiante/Acudiente/Aspirante). Selecciona un funcionario institucional y guarda.
                     </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3">
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold text-slate-700">
+                        Estado de Firma Digital
+                      </p>
+                      {schoolConfig.rectorSignatureId && tenantToken ? (
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            <CheckCircle2 className="h-3 w-3" />
+                            Cargada
+                          </span>
+                          <AuthenticatedSignatureImage
+                            fileId={schoolConfig.rectorSignatureId}
+                            token={tenantToken}
+                            alt="Firma del Rector"
+                            className="h-9 max-w-[120px] rounded border border-slate-200 bg-white object-contain p-0.5"
+                          />
+                        </div>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                          <AlertTriangle className="h-3 w-3" />
+                          Pendiente por cargar
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSection('CONFIG_SIGNATURES')}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                    >
+                      <PenTool className="h-3.5 w-3.5" />
+                      Gestionar en Panel de Firmas
+                    </button>
                   </div>
                 </div>
 
@@ -1810,7 +1830,7 @@ export default function SchoolAdminDashboardPage() {
 
                   <FormField
                     label="Usuario vinculado como Secretario(a) Académico(a)"
-                    hint="Aparece en equipo directivo y firmas de certificados académicos."
+                    hint="Aparece en equipo directivo y firmas de certificados académicos (solo personal institucional)."
                   >
                     <SearchableSelect
                       value={schoolConfig.secretaryUserId ?? ''}
@@ -1825,8 +1845,8 @@ export default function SchoolAdminDashboardPage() {
                       }}
                       className={fieldInputClass(false)}
                     >
-                      <option value="">— Seleccionar Secretario(a) desde usuarios —</option>
-                      {activeUsers.map((u) => (
+                      <option value="">— Seleccionar Secretario(a) desde personal —</option>
+                      {directiveCandidateUsers.map((u) => (
                         <option key={u.id} value={u.id}>
                           {u.firstName} {u.lastName} ({u.email}) —{' '}
                           {u.roles.map((r) => r.name).join(', ')}
@@ -1835,30 +1855,46 @@ export default function SchoolAdminDashboardPage() {
                     </SearchableSelect>
                   </FormField>
 
-                  <div className="rounded-lg border border-dashed border-slate-300 bg-white p-3">
-                    <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                      <PenTool className="h-3.5 w-3.5 text-slate-500" />
-                      Firma Digital de Secretaría
-                    </p>
-                    {schoolConfig.secretarySignatureUrl && (
-                      <img
-                        src={schoolConfig.secretarySignatureUrl}
-                        alt="Firma de Secretaría"
-                        className="mb-2 h-14 rounded border border-slate-200 bg-white object-contain p-1"
-                      />
-                    )}
-                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100">
-                      <Upload className="h-3.5 w-3.5 text-teal-600" />
-                      Subir firma (PNG/JPEG/WEBP)
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        onChange={(e) =>
-                          handleBrandAssetUpload(e, 'secretarySignatureId', 'Firma de Secretaría')
-                        }
-                        className="hidden"
-                      />
-                    </label>
+                  {selectedSecretaryUser && !isStaffUser(selectedSecretaryUser) && (
+                    <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      El usuario vinculado tiene rol externo (Estudiante/Acudiente/Aspirante). Selecciona un funcionario institucional y guarda.
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3">
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold text-slate-700">
+                        Estado de Firma Digital
+                      </p>
+                      {schoolConfig.secretarySignatureId && tenantToken ? (
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            <CheckCircle2 className="h-3 w-3" />
+                            Cargada
+                          </span>
+                          <AuthenticatedSignatureImage
+                            fileId={schoolConfig.secretarySignatureId}
+                            token={tenantToken}
+                            alt="Firma de Secretaría"
+                            className="h-9 max-w-[120px] rounded border border-slate-200 bg-white object-contain p-0.5"
+                          />
+                        </div>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                          <AlertTriangle className="h-3 w-3" />
+                          Pendiente por cargar
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSection('CONFIG_SIGNATURES')}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100"
+                    >
+                      <PenTool className="h-3.5 w-3.5" />
+                      Gestionar en Panel de Firmas
+                    </button>
                   </div>
                 </div>
               </div>

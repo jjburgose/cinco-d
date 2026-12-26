@@ -196,12 +196,18 @@ export class SchoolAdminController {
     }
 
     // Validar y sincronizar directivos vinculados desde usuarios registrados (seg_usuarios)
+    const NON_STAFF_ROLES = new Set(['STUDENT', 'GUARDIAN', 'ASPIRANT']);
     let syncedRectorName: string | null | undefined = dto.rectorName;
+    let syncedRectorSignatureId: string | null | undefined = dto.rectorSignatureId;
     if (dto.rectorUserId !== undefined) {
       if (dto.rectorUserId === null) {
         syncedRectorName = dto.rectorName ?? null;
+        if (dto.rectorSignatureId === undefined) syncedRectorSignatureId = null;
       } else {
-        const rectorUser = await prisma.user.findUnique({ where: { id: dto.rectorUserId } });
+        const rectorUser = await prisma.user.findUnique({
+          where: { id: dto.rectorUserId },
+          include: { userRoles: { include: { role: { select: { code: true } } } } },
+        });
         if (!rectorUser || rectorUser.deletedAt) {
           throw new DomainException(
             ErrorCode.VALIDATION_ERROR,
@@ -209,16 +215,32 @@ export class SchoolAdminController {
             HttpStatus.BAD_REQUEST,
           );
         }
+        const roleCodes = rectorUser.userRoles.map((ur) => ur.role.code);
+        if (roleCodes.length > 0 && roleCodes.every((c) => NON_STAFF_ROLES.has(c))) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            'El usuario seleccionado como Rector(a) debe pertenecer al personal institucional (no estudiante, acudiente ni aspirante).',
+            HttpStatus.BAD_REQUEST,
+          );
+        }
         syncedRectorName = `${rectorUser.firstName} ${rectorUser.lastName}`.trim();
+        if (dto.rectorSignatureId === undefined && rectorUser.id !== current.rectorUserId) {
+          syncedRectorSignatureId = rectorUser.signatureFileId ?? null;
+        }
       }
     }
 
     let syncedSecretaryName: string | null | undefined = dto.secretaryName;
+    let syncedSecretarySignatureId: string | null | undefined = dto.secretarySignatureId;
     if (dto.secretaryUserId !== undefined) {
       if (dto.secretaryUserId === null) {
         syncedSecretaryName = dto.secretaryName ?? null;
+        if (dto.secretarySignatureId === undefined) syncedSecretarySignatureId = null;
       } else {
-        const secUser = await prisma.user.findUnique({ where: { id: dto.secretaryUserId } });
+        const secUser = await prisma.user.findUnique({
+          where: { id: dto.secretaryUserId },
+          include: { userRoles: { include: { role: { select: { code: true } } } } },
+        });
         if (!secUser || secUser.deletedAt) {
           throw new DomainException(
             ErrorCode.VALIDATION_ERROR,
@@ -226,7 +248,18 @@ export class SchoolAdminController {
             HttpStatus.BAD_REQUEST,
           );
         }
+        const roleCodes = secUser.userRoles.map((ur) => ur.role.code);
+        if (roleCodes.length > 0 && roleCodes.every((c) => NON_STAFF_ROLES.has(c))) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            'El usuario seleccionado como Secretario(a) Académico(a) debe pertenecer al personal institucional (no estudiante, acudiente ni aspirante).',
+            HttpStatus.BAD_REQUEST,
+          );
+        }
         syncedSecretaryName = `${secUser.firstName} ${secUser.lastName}`.trim();
+        if (dto.secretarySignatureId === undefined && secUser.id !== current.secretaryUserId) {
+          syncedSecretarySignatureId = secUser.signatureFileId ?? null;
+        }
       }
     }
 
@@ -236,7 +269,11 @@ export class SchoolAdminController {
       data: {
         ...scalarFields,
         ...(syncedRectorName !== undefined ? { rectorName: syncedRectorName } : {}),
+        ...(syncedRectorSignatureId !== undefined ? { rectorSignatureId: syncedRectorSignatureId } : {}),
         ...(syncedSecretaryName !== undefined ? { secretaryName: syncedSecretaryName } : {}),
+        ...(syncedSecretarySignatureId !== undefined
+          ? { secretarySignatureId: syncedSecretarySignatureId }
+          : {}),
         ...(normativeRulesJson !== undefined
           ? { normativeRulesJson: normativeRulesJson as TenantPrisma.InputJsonValue }
           : {}),
@@ -1200,6 +1237,25 @@ export class SchoolAdminController {
       throw new DomainException(ErrorCode.VALIDATION_ERROR, 'Los roles especificados no existen.', HttpStatus.BAD_REQUEST);
     }
 
+    // Regla preventiva: solo puede existir un usuario activo con rol RECTOR por institución
+    if (dto.roleCodes.includes('RECTOR')) {
+      const existingRector = await prisma.user.findFirst({
+        where: {
+          deletedAt: null,
+          status: 'ACTIVE',
+          userRoles: { some: { role: { code: 'RECTOR' } } },
+        },
+        select: { id: true, firstName: true, lastName: true, email: true },
+      });
+      if (existingRector) {
+        throw new DomainException(
+          ErrorCode.CONFLICT,
+          `Ya existe un(a) Rector(a) activo(a) en la institución (${existingRector.firstName} ${existingRector.lastName} — ${existingRector.email}). Retira primero el rol Rector(a) al usuario anterior antes de asignarlo a otra persona.`,
+          HttpStatus.CONFLICT,
+        );
+      }
+    }
+
     const passwordHash = dto.password ? this.passwordService.hashPassword(dto.password) : null;
     const created = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
@@ -1255,6 +1311,27 @@ export class SchoolAdminController {
     const user = await prisma.user.findUnique({ where: { id } });
     if (!user || user.deletedAt) {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Usuario no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    // Regla preventiva: solo puede existir un usuario activo con rol RECTOR por institución
+    const nextStatus = dto.status ?? user.status;
+    if (dto.roleCodes?.includes('RECTOR') && nextStatus === 'ACTIVE') {
+      const existingRector = await prisma.user.findFirst({
+        where: {
+          id: { not: id },
+          deletedAt: null,
+          status: 'ACTIVE',
+          userRoles: { some: { role: { code: 'RECTOR' } } },
+        },
+        select: { id: true, firstName: true, lastName: true, email: true },
+      });
+      if (existingRector) {
+        throw new DomainException(
+          ErrorCode.CONFLICT,
+          `Ya existe un(a) Rector(a) activo(a) en la institución (${existingRector.firstName} ${existingRector.lastName} — ${existingRector.email}). Retira primero el rol Rector(a) al usuario anterior antes de asignarlo a otra persona.`,
+          HttpStatus.CONFLICT,
+        );
+      }
     }
 
     await prisma.$transaction(async (tx) => {
