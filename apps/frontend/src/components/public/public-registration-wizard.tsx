@@ -651,48 +651,6 @@ export function PublicRegistrationWizard({ mode }: PublicRegistrationWizardProps
 
   return (
     <PublicShell>
-      {/* Cabecera de contexto de página */}
-      <section
-        className="border-b border-white/10 py-8 text-white"
-        style={{ backgroundColor: 'var(--brand-primary)' }}
-      >
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-white/75">
-              {bootstrap?.schoolConfig?.officialName}
-            </p>
-            <h1 className="mt-1 text-2xl font-extrabold sm:text-3xl">
-              {admCfg?.welcomeTitle ||
-                (mode === 'INSCRIPTION'
-                  ? 'Inscripciones en Línea'
-                  : 'Registro Público Institucional')}
-            </h1>
-            <p className="mt-1 max-w-2xl text-xs text-white/85 sm:text-sm">
-              Sigue cada paso del asistente para radicar tu solicitud y descargar tu comprobante
-              oficial en PDF.
-            </p>
-          </div>
-          {admWindow && (
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold ${
-                admWindow.status === 'OPEN'
-                  ? 'bg-emerald-500/20 text-emerald-100 ring-1 ring-emerald-300/50'
-                  : admWindow.status === 'NOT_OPEN_YET'
-                    ? 'bg-blue-500/20 text-blue-100 ring-1 ring-blue-300/50'
-                    : 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-300/50'
-              }`}
-            >
-              <CalendarClock className="h-3.5 w-3.5" />
-              {admWindow.status === 'OPEN'
-                ? 'Proceso abierto'
-                : admWindow.status === 'NOT_OPEN_YET'
-                  ? 'Próxima apertura'
-                  : 'Proceso cerrado'}
-            </span>
-          )}
-        </div>
-      </section>
-
       {isLoading || !offerLoaded ? (
         <div className="mx-auto flex max-w-5xl justify-center py-20">
           <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
@@ -815,12 +773,15 @@ export function PublicRegistrationWizard({ mode }: PublicRegistrationWizardProps
               {currentStep === 'START' && (
                 <div className="space-y-6">
                   <div>
-                    <h2 className="text-lg font-bold text-slate-900">
-                      1. Bienvenida y Calendario de Inscripciones
-                    </h2>
+                    <h1 className="text-xl font-extrabold text-slate-900">
+                      {admCfg?.welcomeTitle ||
+                        (mode === 'INSCRIPTION'
+                          ? 'Inscripciones en Línea — Bienvenida y Calendario'
+                          : 'Registro Público — Bienvenida y Calendario')}
+                    </h1>
                     <p className="mt-1 text-xs leading-relaxed text-slate-600">
                       {admCfg?.welcomeMessage ||
-                        'Antes de iniciar, revisa el calendario vigente, los requisitos generales y selecciona el perfil con el que deseas realizar el proceso.'}
+                        'Sigue cada paso del asistente para radicar tu solicitud y descargar tu comprobante oficial en PDF.'}
                     </p>
                   </div>
 
