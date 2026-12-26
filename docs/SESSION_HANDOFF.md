@@ -1,8 +1,8 @@
 # SESSION HANDOFF — CINCO D (5D)
 
-> **Última actualización:** 2026-12-26 (cierre de sesión: Bloques 1 y 2 — Coordinadores Anuales `ABAC-09`, Panel Centralizado de Firmas y Plantillas Modulares en 4 Capas + Refinamiento de Roles/Gobierno + Inscripciones Públicas Configurables con Asistente en Pasos, Cuenta de Acudiente Verificada por OTP con Contraseña Opcional, Consulta Rápida por Radicado Ley 1581, Panel *Mis Inscripciones*, Retiro de Pendientes y Comprobante PDF)  
+> **Última actualización:** 2026-12-26 (cierre de sesión: Configuración de Inscripciones Web movida a *Año Lectivo*, Dashboard Ejecutivo actualizado con Convocatoria Web / 3 estados / Requisitos Pendientes, visibilidad real de `cfg_modulos` en SuperAdmin, sincronización idempotente de módulos nuevos en migraciones y despliegue completo en producción `185.240.88.10`)  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git:** Todo el avance de la sesión (Bloques 1 y 2 + Gobierno/Roles + Inscripciones Públicas con Cuenta de Acudiente y Radicado + documentación técnica) verificado en vivo, commiteado en `main` y sincronizado con `origin/main` (producción `185.240.88.10` desplegada hasta `5a93bc9`, lista para actualizar cuando el usuario ejecute `/usr/local/bin/update-cinco-d.sh`).
+> **Estado Git:** Todo el avance verificado en vivo, commiteado en `main`, sincronizado con `origin/main` y desplegado en producción (`185.240.88.10`) con base de datos migrada y todos los módulos habilitados para el colegio de prueba.
 
 ---
 
@@ -10,7 +10,7 @@
 
 - **Fases completadas:** **Fase 1, Fase 2, Fase 3, Fase 4, Fase 5 y Fase 6 de 9 + Consola SuperAdmin SaaS Completa** (100% funcionales, compiladas y verificadas en vivo contra MariaDB 11).
 - **Fase actual lista para iniciar:** **Fase 7 de 9 — Convivencia (Ley 1620), PIAR Cifrado (Decreto 1421), Interoperabilidad SIMAT/SIMPADE y Portal Familias**.
-- **Avance estimado global del proyecto:** **~76%** (6 de 9 fases + Plano de Control SuperAdmin completo + Bloques 1 y 2 de Coordinadores, Firmas y Plantillas Modulares; ver [phase-action-plan.md](architecture/phase-action-plan.md) y [coordinators-signatures-and-templates-plan.md](architecture/coordinators-signatures-and-templates-plan.md)).
+- **Avance estimado global del proyecto:** **~77%** (6 de 9 fases + Plano de Control SuperAdmin completo con doble candado en vivo + Bloques 1 y 2 de Coordinadores, Firmas y Plantillas Modulares + Inscripciones Web y Dashboard Ejecutivo actualizados; ver [phase-action-plan.md](architecture/phase-action-plan.md) y [coordinators-signatures-and-templates-plan.md](architecture/coordinators-signatures-and-templates-plan.md)).
 
 | Fase | Estado | Resumen |
 | :--- | :--- | :--- |
@@ -230,9 +230,16 @@ Ver especificación completa en [coordinators-signatures-and-templates-plan.md](
 ### Refinamientos Operativos, Gobierno/Roles e Inscripciones Públicas con Cuenta de Acudiente
 - **Asignación masiva de Coordinadores (`c2d7cfe`):** selección multi-grado, chips rápidos por grado, selección de todos los grupos visibles/sin asignar y asignación combinada `Académico + Convivencia` en `coordinators-board.tsx`.
 - **Gobierno Directivo y Multi-Rol (`81fc67a`, `52ae564`):** limpieza de 18 roles `RECTOR` erróneos en `db_cincod_demo`, regla de único `RECTOR` activo (`409 CONFLICT`), selectores de Rector/Secretaría filtrados solo a personal institucional, pestaña Gobierno enlazada al Panel de Firmas y checkboxes multi-rol en el directorio de Usuarios (`/admin`).
-- **Configuración Institucional de Inscripciones Web y Asistente en Pasos (`3f099ef`, `02a5687`, `728b8bf`):**
+- **Configuración Institucional de Inscripciones Web y Asistente en Pasos (`3f099ef`, `02a5687`, `728b8bf`, movida a *Año Lectivo*):**
   - Persistencia en `cfg_modulos['admissions'].settings_json` (`GET/PATCH /api/admissions/public-config`): calendario (`opensAt`/`closesAt`), mensajes, interruptor `requireEmailOtp`, filtro de oferta permitida (sedes/jornadas/grados), modo de cupos (`HIDDEN`/`STATUS_BADGE`/`WAITLIST_CAP`), campos exigidos, `termsAndConditionsText` y sincronización de `cfg_acceso.habeasDataPolicyText`.
-  - Pestañas **Solicitudes Web** (`web-registrations-panel.tsx`) y **Configuración Web** en `InscriptionsManager`, asistente paso a paso `PublicRegistrationWizard` dentro de `<PublicShell>` en `/inscripciones` y `/registro` (sin encabezado redundante) y comprobante PDF descargable vía Chromium.
+  - Sección dedicada **`Año Lectivo → Inscripciones Web`** (`ACADEMIC_PUBLIC_ADMISSIONS`, condicionada a `admissionsEnabled`) con banner contextual del año destino en `INSCRIPCION` y accesos directos, dejando `InscriptionsManager` limpio con 4 pestañas operativas (*Bandeja de Inscritos*, *Solicitudes Web* con botón de acceso rápido a *Configuración Web*, *Nueva Inscripción* y *Matrícula Masiva*). Asistente paso a paso `PublicRegistrationWizard` dentro de `<PublicShell>` en `/inscripciones` y `/registro` y comprobante PDF descargable vía Chromium.
+- **Dashboard Ejecutivo `/admin` actualizado (`school-dashboard.service.ts`, `school-executive-dashboard.tsx`):**
+  - Cabecera con badges de 3 estados de Año Lectivo (`INSCRIPCION`, `VIGENTE`, `FINALIZADO`) y botón rápido **Inscripciones** cuando `admissions` está activo.
+  - Franja ejecutiva **Inscripciones y Convocatoria Web** con estado en vivo de `/inscripciones`, accesos a *Portal `/inscripciones`* y *Configurar Web*, y 4 tarjetas clicables del año en `INSCRIPCION` (*Solicitudes Web* + lista de espera, *Inscritos Nuevos vs. Antiguos*, *Formalizados y conversión*, *Alertas de Cierre*).
+  - KPI *Pendientes de Gestión* redirigido a *Inscripciones → Solicitudes Web* (y soporte `initialTab` + mapeo SSE `section=INSCRIPTIONS`), más tarjeta **Requisitos Pendientes** en *Salud Operativa y Preparación SIMAT*.
+- **SuperAdmin Doble Candado en Vivo y Migración Idempotente de Módulos (`superadmin.service.ts`, `tenant-manage-panel.tsx`, `scripts/lib/sync-tenant-modules.ts`):**
+  - Nuevos endpoints `GET /api/superadmin/tenants/:id/modules-state` y `PATCH /api/superadmin/tenants/:id/modules/:code/tenant-state` mostrando en `/superadmin` (*Módulos Permitidos*) el estado real de `cfg_modulos` junto a `ten_modulos_habilitados`, filtros por estado, detección de desalineación (`hasDrift`) e interruptor directo **Encender/Apagar en colegio** sin alterar el plan.
+  - `scripts/migrate-all-tenants.ts` integra `syncTenantModulesFromCatalog` para crear automáticamente en `ten_modulos_habilitados` y `cfg_modulos` cualquier módulo nuevo del catálogo global sin sobrescribir cambios manuales de colegios existentes.
 - **Cuenta de Acudiente Verificada por OTP, Multi-Hijo, Retiro de Pendientes y Consulta por Radicado (Ley 1581):**
   - Esquema tenant (`seg_solicitudes_registro`): columna indexada `radicado_code VARCHAR(40) UNIQUE`, estado `CANCELLED` en `RegistrationRequestStatus`, índice no-único en `created_user_id` (permite varios hijos/re-postulaciones por acudiente) + migración idempotente MariaDB en `scripts/lib/sync-public-registration-schema.ts` integrada a `scripts/migrate-all-tenants.ts`.
   - Endpoints públicos y autenticados (`/api/public/register/*`): `POST /account/request-otp`, `POST /account/verify-otp` (crea cuenta de acudiente con rol inicial limitado `ASPIRANT`, contraseña opcional Argon2id y sesión JWT + cookie HttpOnly `cincod_rt`), `POST /lookup` (radicado + últimos 4 dígitos del documento devolviendo **cero PII** y correo enmascarado), `GET /my-requests`, `POST /my-requests/:id/cancel` (solo `PENDING`, anti-IDOR estricto) y `GET /my-requests/:id/pdf` (descarga autenticada anti-IDOR).
@@ -272,11 +279,7 @@ Ver especificación completa en [coordinators-signatures-and-templates-plan.md](
 
 ## 5. Siguiente Paso Exacto
 
-### 5.1 Mejoras rápidas pendientes (Multi-Tenant Módulos — SuperAdmin & Migraciones)
-1. **Visibilidad real de `cfg_modulos` en `/superadmin`:** extender `GET /api/superadmin/tenants/:id` (o endpoint dedicado en `apps/backend/src/modules/superadmin/`) y `apps/frontend/src/components/superadmin/tenant-manage-panel.tsx` (*Módulos Permitidos*) para mostrar junto al permiso del plan (`ten_modulos_habilitados.is_allowed`) el estado real del interruptor interno en `cfg_modulos.is_enabled` de la BD del colegio (ej. badge *"Permitido por plan · Apagado en el colegio"* vs *"Activo en el colegio"*), eliminando la confusión entre ambos candados.
-2. **Sincronización idempotente de módulos nuevos en `scripts/migrate-all-tenants.ts`:** al correr `pnpm run tenant:migrate:all`, crear automáticamente en `cfg_modulos` cualquier módulo presente en `db_cincod.mod_catalogo_global` que todavía no exista en colegios ya aprovisionados (respetando `ten_modulos_habilitados.is_allowed` y `defaultOn` solo al insertar la fila por primera vez, sin sobrescribir cambios manuales de módulos existentes).
-
-### 5.2 Fase 7 de 9 — Convivencia (Ley 1620), PIAR Cifrado (Decreto 1421), Interoperabilidad SIMAT/SIMPADE y Portal Familias
+### Fase 7 de 9 — Convivencia (Ley 1620), PIAR Cifrado (Decreto 1421), Interoperabilidad SIMAT/SIMPADE y Portal Familias
 1. Módulo backend de Observador del Estudiante (`cnv_observador`, cifrado AES-256-GCM en `is_confidential = true`) y Fichas de Orientación/PIAR (`cnv_fichas_orientacion_piar`, 100% cifrado con `ABAC-06` y auditoría obligatoria de lectura en `aud_datos_sensibles`).
 2. Módulo de interoperabilidad SIMAT/SIMPADE (`syn_simat_simpade_trabajos`) con pre-validación, importación y exportación CSV/XLSX.
 3. Portal funcional `/familia` para estudiantes y acudientes (boletines/certificados propios vía `documents:read_own`, asistencia, observador no confidencial y alertas SSE).

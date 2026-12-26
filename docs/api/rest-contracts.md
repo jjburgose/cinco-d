@@ -46,7 +46,9 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | `POST` | `/api/superadmin/tenants` | Crea tenant, aprovisiona BD `db_cincod_{slug}`, aplica plan/módulos iniciales, migraciones y preset normativo (`COLOMBIA_MEN` / `GENERIC_LATAM`) |
 | `PATCH` | `/api/superadmin/tenants/:id/subscription` | Actualiza plan (`STARTER`/`STANDARD`/`PREMIUM`/`ENTERPRISE`), fechas de vigencia, cupo de estudiantes, cuota MB, dominio personalizado y contacto |
 | `PATCH` | `/api/superadmin/tenants/:id/status` | Cambia estado (`ACTIVE`, `SUSPENDED`, `ARCHIVED`) e invalida caché/pool LRU |
-| `PUT` | `/api/superadmin/tenants/:id/entitlements` | Habilita/bloquea módulos por colegio con motivo auditado y **sincroniza en vivo** `db_cincod_{slug}.cfg_modulos` (protegiendo módulos `isCore`) |
+| `GET` | `/api/superadmin/tenants/:id/modules-state` | Consulta en vivo el estado real de `cfg_modulos` en la BD aislada del colegio cruzado con `ten_modulos_habilitados`, detectando módulos apagados localmente, faltantes o desalineados (`hasDrift`) |
+| `PATCH` | `/api/superadmin/tenants/:id/modules/:code/tenant-state` | Enciende o apaga directamente un módulo permitido en `db_cincod_{slug}.cfg_modulos` sin modificar su permiso de plan (protegiendo `isCore` y bloqueados por plan, auditado en `aud_master_eventos`) |
+| `PUT` | `/api/superadmin/tenants/:id/entitlements` | Habilita/bloquea módulos por colegio con motivo auditado y **sincroniza en vivo** `db_cincod_{slug}.cfg_modulos` (protegiendo módulos `isCore` y creando filas faltantes sin sobrescribir apagados manuales) |
 | `PUT` | `/api/superadmin/tenants/:id/templates` | Habilita/bloquea paquetes de plantillas PDF por colegio (`ten_plantillas_habilitadas`) |
 | `GET` | `/api/superadmin/tenants/:id/health` | Telemetría técnica agregada de la BD aislada (conectividad, latencia y conteos técnicos, sin datos académicos/personales) |
 | `POST` | `/api/superadmin/tenants/:id/refresh-cache` | Invalida caché del tenant y reinicia su conexión en el pool LRU |
@@ -101,7 +103,7 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | Método | Ruta | Descripción |
 | --- | --- | --- |
 | `GET` / `POST` / `PATCH` / `DELETE` | `/api/admin/campuses` (`?onlyActive=true`) | Gestión de sedes educativas (`aca_sedes`); `?onlyActive=true` restringe el listado a sedes activas |
-| `GET` | `/api/admin/dashboard` | Panel ejecutivo consolidado (matrícula, retiros SIMPADE, sedes activas, docentes, salud SIMAT y resumen por sede con ABAC-04) |
+| `GET` | `/api/admin/dashboard` | Panel ejecutivo consolidado (años lectivos en 3 estados `INSCRIPCION`/`VIGENTE`/`FINALIZADO`, bloque en vivo de Inscripciones y Convocatoria Web cuando `admissions` está activo, matrícula, retiros SIMPADE, sedes activas, docentes, salud SIMAT, requisitos de matrícula pendientes y resumen por sede con ABAC-04) |
 | `GET` / `PATCH` | `/api/admin/school-config` | Identidad White-Label, variables CSS `--brand-*`, DANE/NIT/ICFES opcionales y reglas normativas |
 | `GET` / `PATCH` | `/api/admin/institutional-settings` | Panel de Configuración Global de la institución (15 variables operativas: cupo como advertencia o bloqueo estricto, acudiente/grupo obligatorio, matrícula directa, prefijos de código, umbrales de asistencia/SIMPADE y longitud de justificación ABAC-03) |
 | `GET` / `PATCH` | `/api/admin/access-config` | Habilita/deshabilita registro público, roles permitidos, modo de aprobación y políticas OTP |
