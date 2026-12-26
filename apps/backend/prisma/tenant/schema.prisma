@@ -41,6 +41,7 @@ enum RegistrationRequestStatus {
   PENDING
   APPROVED
   REJECTED
+  CANCELLED
 }
 
 enum OtpPurpose {
@@ -522,7 +523,7 @@ model User {
   refreshTokens        RefreshToken[]
   emailLoginCodes      EmailLoginCode[]
   registrationReviewed PublicRegistrationRequest[] @relation("RegistrationReviewedBy")
-  registrationCreated  PublicRegistrationRequest?  @relation("RegistrationCreatedUser")
+  registrationsCreated PublicRegistrationRequest[] @relation("RegistrationCreatedUser")
   teacherProfile       TeacherProfile?
   studentProfile       Student?
   guardianProfile      Guardian?
@@ -654,6 +655,7 @@ model EmailLoginCode {
 
 model PublicRegistrationRequest {
   id                  String                    @id @default(uuid()) @db.Char(36)
+  radicadoCode        String?                   @unique @map("radicado_code") @db.VarChar(40)
   email               String                    @db.VarChar(255)
   requestedRoleCode   String                    @map("requested_role_code") @db.VarChar(64)
   firstName           String                    @map("first_name") @db.VarChar(100)
@@ -667,7 +669,7 @@ model PublicRegistrationRequest {
   reviewedById        String?                   @map("reviewed_by_id") @db.Char(36)
   reviewedAt          DateTime?                 @map("reviewed_at") @db.DateTime(3)
   rejectionReason     String?                   @map("rejection_reason") @db.Text
-  createdUserId       String?                   @unique @map("created_user_id") @db.Char(36)
+  createdUserId       String?                   @map("created_user_id") @db.Char(36)
 
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
@@ -676,6 +678,7 @@ model PublicRegistrationRequest {
   createdUser User? @relation("RegistrationCreatedUser", fields: [createdUserId], references: [id], onDelete: SetNull)
 
   @@index([email, status])
+  @@index([createdUserId])
   @@index([reviewedById])
   @@map("seg_solicitudes_registro")
 }

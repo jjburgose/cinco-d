@@ -150,6 +150,14 @@ export class TenantAuthService {
     };
   }
 
+  /**
+   * Emite una sesión tenant estándar (Access JWT + Refresh Token opaco) para un usuario ya verificado
+   * (usado por el flujo de cuenta verificada por OTP en Inscripciones Públicas).
+   */
+  async issueSessionForUser(userId: string, meta: SessionMetadata) {
+    return this.issueSession(userId, meta);
+  }
+
   async loginWithPassword(emailInput: string, password: string, meta: SessionMetadata) {
     const email = emailInput.trim().toLowerCase();
     const prisma = this.tenantContextStorage.getPrismaOrThrow();

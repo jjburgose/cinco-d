@@ -53,9 +53,9 @@ export function WebRegistrationsPanel({
   const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<WebRegistrationRequestItem[]>([]);
-  const [statusFilter, setStatusFilter] = useState<'PENDING' | 'ALL' | 'APPROVED' | 'REJECTED'>(
-    'PENDING',
-  );
+  const [statusFilter, setStatusFilter] = useState<
+    'PENDING' | 'ALL' | 'APPROVED' | 'REJECTED' | 'CANCELLED'
+  >('PENDING');
   const [reviewing, setReviewing] = useState<WebRegistrationRequestItem | null>(null);
   const [approvalOpts, setApprovalOpts] = useState({
     updateExistingGuardianContact: defaultUpdateGuardianContact,
@@ -160,7 +160,7 @@ export function WebRegistrationsPanel({
             <SearchableSelect
               value={statusFilter}
               onValueChange={(v) =>
-                setStatusFilter(v as 'PENDING' | 'ALL' | 'APPROVED' | 'REJECTED')
+                setStatusFilter(v as 'PENDING' | 'ALL' | 'APPROVED' | 'REJECTED' | 'CANCELLED')
               }
               options={[
                 {
@@ -175,6 +175,10 @@ export function WebRegistrationsPanel({
                 {
                   value: 'REJECTED',
                   label: `Rechazadas (${items.filter((i) => i.status === 'REJECTED').length})`,
+                },
+                {
+                  value: 'CANCELLED',
+                  label: `Retiradas (${items.filter((i) => i.status === 'CANCELLED').length})`,
                 },
               ]}
             />
@@ -210,12 +214,22 @@ export function WebRegistrationsPanel({
               header: 'Aspirante / Radicado',
               render: (r) => {
                 const extra = r.reconciliation?.extraInfo;
+                const stCand = r.reconciliation?.studentCandidate;
+                const isGuardianOwned = r.requestedRoleCode === 'GUARDIAN' && Boolean(stCand);
+                const primaryDisplayName = isGuardianOwned && stCand
+                  ? [stCand.firstName, stCand.middleName, stCand.lastName, stCand.secondLastName]
+                      .filter(Boolean)
+                      .join(' ')
+                  : `${r.firstName} ${r.lastName}`.trim();
+                const primaryDoc = isGuardianOwned && stCand
+                  ? `${stCand.documentType} ${stCand.documentNumber}`
+                  : r.documentNumber
+                    ? `${r.documentType || 'DOC'} ${r.documentNumber}`
+                    : '';
                 return (
                   <div className="space-y-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="font-bold text-slate-900">
-                        {r.firstName} {r.lastName}
-                      </p>
+                      <p className="font-bold text-slate-900">{primaryDisplayName}</p>
                       {extra?.radicadoCode && (
                         <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
                           {extra.radicadoCode}
@@ -228,14 +242,20 @@ export function WebRegistrationsPanel({
                       )}
                     </div>
                     <p className="font-mono text-[11px] text-slate-500">
+                      {primaryDoc ? `${primaryDoc} · ` : ''}
                       {r.email}
-                      {r.documentNumber ? ` · ${r.documentType || 'DOC'} ${r.documentNumber}` : ''}
                     </p>
+                    {isGuardianOwned && (
+                      <p className="text-[11px] text-slate-600">
+                        Acudiente: <strong>{r.firstName} {r.lastName}</strong>
+                        {r.phone ? ` · ${r.phone}` : ''}
+                      </p>
+                    )}
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                       {extra?.emailVerified ? (
                         <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
                           <MailCheck className="h-3 w-3" />
-                          OTP verificado
+                          Correo verificado
                         </span>
                       ) : extra?.otpBypassed ? (
                         <span className="inline-flex items-center gap-0.5 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
@@ -291,6 +311,11 @@ export function WebRegistrationsPanel({
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
                     <CheckCircle2 className="h-3 w-3" />
                     Aprobada
+                  </span>
+                ) : r.status === 'CANCELLED' ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2.5 py-0.5 text-[10px] font-bold text-slate-700">
+                    <X className="h-3 w-3" />
+                    Retirada
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-bold text-rose-800">

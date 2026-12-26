@@ -185,6 +185,55 @@ export const publicRegisterSchema = z.object({
 });
 export type PublicRegisterInput = z.infer<typeof publicRegisterSchema>;
 
+export const publicAccountRequestOtpSchema = z.object({
+  email: normalizedEmailSchema,
+  mode: z.enum(['REGISTER', 'LOGIN']).default('REGISTER'),
+  firstName: z.string().trim().min(2, 'Ingresa tus nombres').max(100).optional(),
+  lastName: z.string().trim().min(2, 'Ingresa tus apellidos').max(100).optional(),
+  phone: z.string().trim().max(40).optional(),
+  habeasDataAccepted: z.boolean().optional(),
+  websiteHoneypot: z.string().max(120).optional(),
+});
+export type PublicAccountRequestOtpInput = z.infer<typeof publicAccountRequestOtpSchema>;
+
+export const publicAccountVerifyOtpSchema = z.object({
+  email: normalizedEmailSchema,
+  code: z.string().trim().regex(/^\d{6}$/, 'El código OTP debe tener 6 dígitos'),
+  firstName: z.string().trim().min(2, 'Ingresa tus nombres').max(100).optional(),
+  lastName: z.string().trim().min(2, 'Ingresa tus apellidos').max(100).optional(),
+  phone: z.string().trim().max(40).optional(),
+  password: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v : undefined))
+    .pipe(strongPasswordSchema.optional()),
+  habeasDataAccepted: z.boolean().optional(),
+});
+export type PublicAccountVerifyOtpInput = z.infer<typeof publicAccountVerifyOtpSchema>;
+
+export const publicRadicadoLookupSchema = z.object({
+  radicadoCode: z
+    .string()
+    .trim()
+    .min(6, 'Ingresa el código de radicado completo (ej. RAD-2027-123456)')
+    .max(40)
+    .transform((v) => v.toUpperCase()),
+  documentLast4: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9]{4}$/, 'Ingresa los últimos 4 caracteres del documento')
+    .transform((v) => v.toUpperCase()),
+});
+export type PublicRadicadoLookupInput = z.infer<typeof publicRadicadoLookupSchema>;
+
+export const publicCancelRequestSchema = z
+  .object({
+    reason: z.string().trim().max(300).optional(),
+  })
+  .optional()
+  .default({});
+export type PublicCancelRequestInput = z.infer<typeof publicCancelRequestSchema>;
+
 export const approveRegistrationOptionsSchema = z
   .object({
     updateExistingGuardianContact: z.boolean().optional().default(true),

@@ -8,6 +8,10 @@ import { decryptCompactSecret } from './lib/crypto-helper';
 import { syncTenantAcademicYearStatuses } from './lib/sync-academic-year-statuses';
 import { syncTenantDefaultDocumentTemplates } from './lib/default-document-templates';
 import { syncTenantInitialSignatures } from './lib/sync-signatures';
+import {
+  backfillPublicRegistrationRadicados,
+  preSyncPublicRegistrationIndexes,
+} from './lib/sync-public-registration-schema';
 import { syncTenantDefaultEnrollmentRequirements } from './lib/default-enrollment-requirements';
 import { syncTenantDefaultEnrollmentStatuses } from './lib/default-enrollment-statuses';
 import { syncTenantDefaultGroupCatalog } from './lib/default-group-catalog';
@@ -58,6 +62,15 @@ async function main(): Promise<void> {
         const plainPass = decryptCompactSecret(tenant.dbPasswordEncrypted);
         const tenantUrl = `mysql://${encodeURIComponent(tenant.dbUser)}:${encodeURIComponent(plainPass)}@${tenant.dbHost}:${tenant.dbPort}/${tenant.dbName}`;
 
+        const prePrisma = new TenantPrismaClient({
+          datasources: { db: { url: tenantUrl } },
+        });
+        try {
+          await preSyncPublicRegistrationIndexes(prePrisma);
+        } finally {
+          await prePrisma.$disconnect();
+        }
+
         execSync(prismaCmd, {
           cwd: backendDir,
           stdio: 'pipe',
@@ -76,6 +89,7 @@ async function main(): Promise<void> {
           await syncTenantAcademicYearStatuses(tenantPrisma);
           await syncTenantInitialSignatures(tenantPrisma);
           await syncTenantDefaultDocumentTemplates(tenantPrisma);
+          await backfillPublicRegistrationRadicados(tenantPrisma);
         } finally {
           await tenantPrisma.$disconnect();
         }

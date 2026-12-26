@@ -1,8 +1,8 @@
 # SESSION HANDOFF — CINCO D (5D)
 
-> **Última actualización:** 2026-12-26 (cierre de sesión: Bloque 1 — Asignación Anual de Coordinadores por Grupo + `ABAC-09` y Panel Centralizado de Firmas/Autoridades con Autogestión; Bloque 2 — Sistema Modular de Plantillas Documentales en 4 Capas con Variantes por Nivel Educativo, Firmas Independientes, Vista Previa PDF de Muestra y Entrega 2 en SuperAdmin con Plantillas HTML/Mustache Sanitizadas Exclusivas)  
+> **Última actualización:** 2026-12-26 (cierre de sesión: Bloques 1 y 2 — Coordinadores Anuales `ABAC-09`, Panel Centralizado de Firmas y Plantillas Modulares en 4 Capas + Refinamiento de Roles/Gobierno + Inscripciones Públicas Configurables con Asistente en Pasos, Cuenta de Acudiente Verificada por OTP con Contraseña Opcional, Consulta Rápida por Radicado Ley 1581, Panel *Mis Inscripciones*, Retiro de Pendientes y Comprobante PDF)  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git:** Fases 1–6 + Consola SuperAdmin SaaS + refinamientos operativos desplegados en producción (`185.240.88.10`, hasta `5a93bc9`); Bloques 1 (`225d110`) y 2 verificados y commiteados localmente en `main` (pendientes de `git push` cuando el usuario autorice).
+> **Estado Git:** Fases 1–6 + Consola SuperAdmin SaaS desplegados en producción (`185.240.88.10`, hasta `5a93bc9`); todos los avances de esta sesión (Bloques 1 y 2 + Gobierno/Roles + Inscripciones Públicas con Cuenta de Acudiente y Radicado) verificados en vivo y commiteados localmente en `main` (pendientes de `git push` cuando el usuario autorice).
 
 ---
 
@@ -227,6 +227,19 @@ Ver especificación completa en [coordinators-signatures-and-templates-plan.md](
   - `pnpm run tenant:migrate:all -- --version=block2-modular-templates`: `SUCCESS (1/1)` sobre `db_cincod_demo`.
   - Suite E2E real contra MariaDB 11 + Chromium headless PDF aprobada (**7/7**): estudio con 9 defaults y catálogos, identidad compartida + rechazo magic-bytes en assets, variante `BOLETIN_PERIODO` + `PREESCOLAR` y `FICHA_MATRICULA` independiente, vista previa PDF real sin ensuciar `doc_emitidos`, emisión real con `metadataJson.layoutCode` + detección de nivel educativo + verificación QR SHA-256 `VALID`, Entrega 2 SuperAdmin `CUSTOM_MUSTACHE_SAFE` exclusivo con sanitización `<script>`/`onerror`/`@import` + vista previa PDF, y borrado de variante protegiendo `ALL` (`400`).
 
+### Refinamientos Operativos, Gobierno/Roles e Inscripciones Públicas con Cuenta de Acudiente
+- **Asignación masiva de Coordinadores (`c2d7cfe`):** selección multi-grado, chips rápidos por grado, selección de todos los grupos visibles/sin asignar y asignación combinada `Académico + Convivencia` en `coordinators-board.tsx`.
+- **Gobierno Directivo y Multi-Rol (`81fc67a`, `52ae564`):** limpieza de 18 roles `RECTOR` erróneos en `db_cincod_demo`, regla de único `RECTOR` activo (`409 CONFLICT`), selectores de Rector/Secretaría filtrados solo a personal institucional, pestaña Gobierno enlazada al Panel de Firmas y checkboxes multi-rol en el directorio de Usuarios (`/admin`).
+- **Configuración Institucional de Inscripciones Web y Asistente en Pasos (`3f099ef`, `02a5687`, `728b8bf`):**
+  - Persistencia en `cfg_modulos['admissions'].settings_json` (`GET/PATCH /api/admissions/public-config`): calendario (`opensAt`/`closesAt`), mensajes, interruptor `requireEmailOtp`, filtro de oferta permitida (sedes/jornadas/grados), modo de cupos (`HIDDEN`/`STATUS_BADGE`/`WAITLIST_CAP`), campos exigidos, `termsAndConditionsText` y sincronización de `cfg_acceso.habeasDataPolicyText`.
+  - Pestañas **Solicitudes Web** (`web-registrations-panel.tsx`) y **Configuración Web** en `InscriptionsManager`, asistente paso a paso `PublicRegistrationWizard` dentro de `<PublicShell>` en `/inscripciones` y `/registro` (sin encabezado redundante) y comprobante PDF descargable vía Chromium.
+- **Cuenta de Acudiente Verificada por OTP, Multi-Hijo, Retiro de Pendientes y Consulta por Radicado (Ley 1581):**
+  - Esquema tenant (`seg_solicitudes_registro`): columna indexada `radicado_code VARCHAR(40) UNIQUE`, estado `CANCELLED` en `RegistrationRequestStatus`, índice no-único en `created_user_id` (permite varios hijos/re-postulaciones por acudiente) + migración idempotente MariaDB en `scripts/lib/sync-public-registration-schema.ts` integrada a `scripts/migrate-all-tenants.ts`.
+  - Endpoints públicos y autenticados (`/api/public/register/*`): `POST /account/request-otp`, `POST /account/verify-otp` (crea cuenta de acudiente con rol inicial limitado `ASPIRANT`, contraseña opcional Argon2id y sesión JWT + cookie HttpOnly `cincod_rt`), `POST /lookup` (radicado + últimos 4 dígitos del documento devolviendo **cero PII** y correo enmascarado), `GET /my-requests`, `POST /my-requests/:id/cancel` (solo `PENDING`, anti-IDOR estricto) y `GET /my-requests/:id/pdf` (descarga autenticada anti-IDOR).
+  - Regla anti-duplicados inteligente por `(documento del estudiante, año lectivo)` en estado `PENDING`/`APPROVED`, permitiendo inscribir varios hijos o re-postularse tras rechazo/retiro; aprobación idempotente en Secretaría (`approveRegistration`) promoviendo la cuenta del acudiente a `GUARDIAN` vinculada a `est_acudientes.userId` para reutilizarla en `/familia`, sin desactivar cuentas activas al rechazar una solicitud.
+  - UI actualizada en `public-registration-wizard.tsx`, `my-inscriptions-panel.tsx`, `radicado-lookup-card.tsx`, `web-registrations-panel.tsx` y `login/page.tsx` (ruteo automático de `ASPIRANT` puro hacia `/inscripciones`).
+  - **Verificación:** `pnpm -r run typecheck` (0 errores), compilación backend `tsc -p tsconfig.build.json` (0 errores), `tenant:migrate:all` verificado sobre `db_cincod_demo` y suite E2E en vivo aprobada (**11/11**).
+
 ---
 
 ## 3. Estado de Base de Datos y Multi-Tenancy
@@ -243,6 +256,7 @@ Ver especificación completa en [coordinators-signatures-and-templates-plan.md](
   - `cfg_informes` (estado local `is_enabled` y `custom_description` por informe autorizado en el colegio).
   - `aca_asignacion_coordinadores`, `seg_usuarios.signature_*` y `cfg_firmantes_documentos` (Bloque 1: coordinadores anuales por grupo `ABAC-09` + banco centralizado de firmas `SCHOOL_INTERNAL` y sincronización `scripts/lib/sync-signatures.ts`).
   - `cfg_plantillas` (identidad documental compartida: encabezado/pie predeterminados, segundo escudo y banner membrete) y `cfg_plantillas_documento` (Bloque 2: diseño, firmas y opciones independientes por informe y nivel educativo + semilla idempotente `scripts/lib/default-document-templates.ts`).
+  - `seg_solicitudes_registro` (`radicado_code VARCHAR(40) UNIQUE`, estado `CANCELLED` en `status` e índice no-único en `created_user_id` para multi-hijo/re-postulación, sincronizado con pre-paso seguro MariaDB en `scripts/lib/sync-public-registration-schema.ts`).
   - `db_cincod.tpl_plantillas` (extendido con `document_kind`, `layout_code`, `render_engine`, `exclusive_tenant_id`, `is_active`, `sort_order`; 3 paquetes y 9 plantillas sincronizados) y `db_cincod.mod_catalogo_informes` (20 informes globales vinculados a módulos, sincronizados con `pnpm run db:seed:master`).
 - **Despliegue en producción (`185.240.88.10`):** automatizado mediante `/usr/local/bin/update-cinco-d.sh` (versionado en `scripts/deploy-update.sh`, ejecuta respaldo SQL automático de `db_cincod*`, `git pull --ff-only`, `pnpm install`, build `@cincod/shared-types` / `@cincod/shared-validation`, `prisma:generate`, `prisma db push` maestro + `db:seed:master`, `tenant:migrate:all`, build backend/frontend, reinicio selectivo de `cincod-*` en PM2 y verificación HTTP).
 

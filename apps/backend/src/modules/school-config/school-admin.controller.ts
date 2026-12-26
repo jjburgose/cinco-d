@@ -1412,9 +1412,15 @@ export class SchoolAdminController {
         where: { id: request.createdUserId! },
         data: { status: 'ACTIVE', emailVerifiedAt: new Date() },
       });
-      await tx.userRole.create({
-        data: { userId: request.createdUserId!, roleId: role.id, campusId: null },
+      const existingRole = await tx.userRole.findFirst({
+        where: { userId: request.createdUserId!, roleId: role.id, campusId: null },
+        select: { id: true },
       });
+      if (!existingRole) {
+        await tx.userRole.create({
+          data: { userId: request.createdUserId!, roleId: role.id, campusId: null },
+        });
+      }
       const rec = await this.enrollmentsService.reconcileRegistrationInTx(tx, request, options);
       await tx.publicRegistrationRequest.update({
         where: { id },
@@ -1467,10 +1473,27 @@ export class SchoolAdminController {
 
     await prisma.$transaction(async (tx) => {
       if (request.createdUserId) {
-        await tx.user.update({
-          where: { id: request.createdUserId },
-          data: { status: 'INACTIVE' },
-        });
+        // Solo inactivar cuentas legacy que aún estén PENDING_APPROVAL y sin otras solicitudes activas;
+        // nunca desactivar cuentas activas de acudientes/aspirantes que pueden consultar el motivo o inscribir otro hijo.
+        const [owner, otherActiveReqs] = await Promise.all([
+          tx.user.findUnique({
+            where: { id: request.createdUserId },
+            select: { status: true },
+          }),
+          tx.publicRegistrationRequest.count({
+            where: {
+              createdUserId: request.createdUserId,
+              id: { not: id },
+              status: { in: ['PENDING', 'APPROVED'] },
+            },
+          }),
+        ]);
+        if (owner?.status === 'PENDING_APPROVAL' && otherActiveReqs === 0) {
+          await tx.user.update({
+            where: { id: request.createdUserId },
+            data: { status: 'INACTIVE' },
+          });
+        }
       }
       await tx.publicRegistrationRequest.update({
         where: { id },
@@ -1482,6 +1505,20 @@ export class SchoolAdminController {
         },
       });
     });
+
+    if (request.createdUserId) {
+      await this.notificationsService.notifyUser(request.createdUserId, {
+        category: 'PUBLIC_REGISTRATION',
+        severity: 'WARNING',
+        title: 'Tu solicitud de inscripción fue revisada',
+        message: dto.reason
+          ? `Motivo registrado por Secretaría: ${dto.reason}`
+          : 'Tu solicitud de inscripción fue rechazada. Ingresa a Mis Inscripciones para revisar o radicar una nueva.',
+        targetUrl: '/inscripciones',
+        entityType: 'PUBLIC_REGISTRATION_REQUEST',
+        entityId: id,
+      });
+    }
 
     await this.auditService.logTenant({
       actorId: actor.sub,

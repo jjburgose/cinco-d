@@ -35,14 +35,25 @@ export default function TenantLoginPage() {
   function redirectAfterLogin(user: TenantSessionUser) {
     if (
       user.roles.includes('SCHOOL_ADMIN') ||
+      user.roles.includes('RECTOR') ||
       user.roles.includes('ACADEMIC_COORDINATOR') ||
-      user.roles.includes('SECRETARY')
+      user.roles.includes('DISCIPLINE_COORDINATOR') ||
+      user.roles.includes('SECRETARY') ||
+      user.roles.includes('COUNSELOR')
     ) {
       router.push('/admin');
       return;
     }
     if (user.roles.includes('TEACHER')) {
       router.push('/docente');
+      return;
+    }
+    if (
+      user.roles.includes('ASPIRANT') &&
+      !user.roles.includes('GUARDIAN') &&
+      !user.roles.includes('STUDENT')
+    ) {
+      router.push('/inscripciones');
       return;
     }
     router.push('/familia');

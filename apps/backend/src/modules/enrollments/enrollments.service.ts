@@ -7508,7 +7508,8 @@ export class EnrollmentsService {
           existingGuardian,
           extraInfo: {
             radicadoCode:
-              typeof payloadObj.radicadoCode === 'string' ? payloadObj.radicadoCode : null,
+              reqItem.radicadoCode ||
+              (typeof payloadObj.radicadoCode === 'string' ? payloadObj.radicadoCode : null),
             waitlisted: Boolean(payloadObj.waitlisted),
             emailVerified: Boolean(payloadObj.emailVerified),
             otpBypassed: Boolean(payloadObj.otpBypassedBySchoolConfig),
