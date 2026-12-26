@@ -135,6 +135,49 @@ export interface TenantHealthInfo {
   } | null;
 }
 
+export type TenantModuleEffectiveStatus =
+  | 'ACTIVE_IN_TENANT'
+  | 'ALLOWED_BUT_OFF_IN_TENANT'
+  | 'BLOCKED_BY_PLAN'
+  | 'MISSING_IN_TENANT_DB'
+  | 'UNREACHABLE';
+
+export interface TenantModuleLiveStateItem {
+  moduleCode: string;
+  name: string;
+  category: string;
+  isCore: boolean;
+  minPlan: SubscriptionPlanCode;
+  defaultOn: boolean;
+  isAllowedByPlan: boolean;
+  hasEntitlementRow: boolean;
+  planReason: string | null;
+  tenantRowExists: boolean;
+  tenantIsEnabled: boolean | null;
+  tenantUpdatedAt: string | null;
+  effectiveStatus: TenantModuleEffectiveStatus;
+  hasDrift: boolean;
+}
+
+export interface TenantModulesLiveStateResponse {
+  tenantId: string;
+  slug: string;
+  dbName: string;
+  reachable: boolean;
+  error?: string;
+  syncedAt: string;
+  summary: {
+    total: number;
+    allowedByPlan: number;
+    blockedByPlan: number;
+    activeInTenant: number;
+    allowedButOffInTenant: number;
+    missingInTenantDb: number;
+    driftCount: number;
+  };
+  modules: TenantModuleLiveStateItem[];
+}
+
 export interface MigrationRunItem {
   id: string;
   targetVersion: string;

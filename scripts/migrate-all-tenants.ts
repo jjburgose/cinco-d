@@ -16,6 +16,7 @@ import { syncTenantDefaultEnrollmentRequirements } from './lib/default-enrollmen
 import { syncTenantDefaultEnrollmentStatuses } from './lib/default-enrollment-statuses';
 import { syncTenantDefaultGroupCatalog } from './lib/default-group-catalog';
 import { syncTenantDefaultRbac } from './lib/default-rbac';
+import { syncTenantModulesFromCatalog } from './lib/sync-tenant-modules';
 
 async function main(): Promise<void> {
   const masterPrisma = new MasterPrismaClient();
@@ -36,10 +37,23 @@ async function main(): Promise<void> {
     `schema-${new Date().toISOString().slice(0, 10)}`;
 
   try {
-    const tenants = await masterPrisma.tenant.findMany({
-      where: { status: 'ACTIVE', deletedAt: null },
-      orderBy: { slug: 'asc' },
-    });
+    const [tenants, globalModules] = await Promise.all([
+      masterPrisma.tenant.findMany({
+        where: { status: 'ACTIVE', deletedAt: null },
+        orderBy: { slug: 'asc' },
+      }),
+      masterPrisma.globalModule.findMany({
+        orderBy: { sortOrder: 'asc' },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          minPlan: true,
+          isCore: true,
+          defaultOn: true,
+        },
+      }),
+    ]);
 
     const run = await masterPrisma.migrationRun.create({
       data: {
@@ -77,12 +91,26 @@ async function main(): Promise<void> {
           env: { ...process.env, TENANT_DATABASE_URL: tenantUrl },
         });
 
-        // Sincronizar permisos RBAC oficiales (idempotente) en colegios existentes
+        // Sincronizar permisos RBAC, catálogos y módulos globales nuevos (idempotente) en colegios existentes
+        let syncedModulesInfo = '';
         const tenantPrisma = new TenantPrismaClient({
           datasources: { db: { url: tenantUrl } },
         });
         try {
           await syncTenantDefaultRbac(tenantPrisma);
+          const modulesSync = await syncTenantModulesFromCatalog(
+            masterPrisma,
+            tenantPrisma,
+            tenant,
+            globalModules,
+          );
+          if (modulesSync.createdTenantModules > 0 || modulesSync.createdEntitlements > 0) {
+            syncedModulesInfo = ` · +${modulesSync.createdTenantModules} módulo(s) cfg_modulos${
+              modulesSync.createdModuleCodes.length > 0
+                ? ` [${modulesSync.createdModuleCodes.join(', ')}]`
+                : ''
+            }`;
+          }
           await syncTenantDefaultEnrollmentStatuses(tenantPrisma);
           await syncTenantDefaultEnrollmentRequirements(tenantPrisma);
           await syncTenantDefaultGroupCatalog(tenantPrisma);
@@ -105,7 +133,7 @@ async function main(): Promise<void> {
             durationMs,
           },
         });
-        console.log(`  [OK] ${tenant.slug} (${tenant.dbName}) — ${durationMs} ms`);
+        console.log(`  [OK] ${tenant.slug} (${tenant.dbName}) — ${durationMs} ms${syncedModulesInfo}`);
       } catch (err) {
         const durationMs = Date.now() - started;
         failureCount += 1;

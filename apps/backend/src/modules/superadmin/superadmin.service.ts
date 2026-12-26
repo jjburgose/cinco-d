@@ -553,6 +553,7 @@ export class SuperAdminService {
 
     const revokedCodes: string[] = [];
     const autoEnableCodes: string[] = [];
+    const allowedNoAutoEnableCodes: string[] = [];
 
     for (const item of entitlements) {
       const mod = byCode.get(item.moduleCode);
@@ -574,6 +575,8 @@ export class SuperAdminService {
         revokedCodes.push(mod.code);
       } else if (item.enableInTenant) {
         autoEnableCodes.push(mod.code);
+      } else {
+        allowedNoAutoEnableCodes.push(mod.code);
       }
     }
 
@@ -581,11 +584,24 @@ export class SuperAdminService {
     let syncedToTenantDb = false;
     try {
       const tenantPrisma = this.tenantPrismaManager.getClient(this.toResolvedContext(tenant));
+      const existingTenantRows = await tenantPrisma.tenantModule.findMany({
+        select: { moduleCode: true },
+      });
+      const existingSet = new Set(existingTenantRows.map((r) => r.moduleCode));
+
       if (revokedCodes.length > 0) {
         await tenantPrisma.tenantModule.updateMany({
           where: { moduleCode: { in: revokedCodes } },
           data: { isEnabled: false },
         });
+        for (const code of revokedCodes) {
+          if (existingSet.has(code)) continue;
+          const mod = byCode.get(code);
+          if (!mod) continue;
+          await tenantPrisma.tenantModule.create({
+            data: { moduleCode: code, name: mod.name, isEnabled: false },
+          });
+        }
       }
       for (const code of autoEnableCodes) {
         const mod = byCode.get(code);
@@ -594,6 +610,14 @@ export class SuperAdminService {
           where: { moduleCode: code },
           update: { isEnabled: true },
           create: { moduleCode: code, name: mod.name, isEnabled: true },
+        });
+      }
+      for (const code of allowedNoAutoEnableCodes) {
+        if (existingSet.has(code)) continue;
+        const mod = byCode.get(code);
+        if (!mod) continue;
+        await tenantPrisma.tenantModule.create({
+          data: { moduleCode: code, name: mod.name, isEnabled: mod.defaultOn },
         });
       }
       syncedToTenantDb = true;
@@ -628,6 +652,195 @@ export class SuperAdminService {
       revokedCount: revokedCodes.length,
       entitlements: updated,
     };
+  }
+
+  async getTenantModulesLiveState(tenantId: string) {
+    const tenant = await this.masterPrisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant || tenant.deletedAt) {
+      throw new DomainException(ErrorCode.TENANT_NOT_FOUND, 'Colegio no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const [globalModules, entitlements] = await Promise.all([
+      this.masterPrisma.globalModule.findMany({ orderBy: { sortOrder: 'asc' } }),
+      this.masterPrisma.tenantModuleEntitlement.findMany({
+        where: { tenantId },
+        select: { moduleId: true, isAllowed: true, reason: true },
+      }),
+    ]);
+
+    const entByModuleId = new Map(entitlements.map((e) => [e.moduleId, e]));
+
+    let reachable = false;
+    let error: string | undefined;
+    const tenantModByCode = new Map<
+      string,
+      { moduleCode: string; name: string; isEnabled: boolean; updatedAt: Date }
+    >();
+
+    try {
+      const tenantPrisma = this.tenantPrismaManager.getClient(this.toResolvedContext(tenant));
+      const rows = await tenantPrisma.tenantModule.findMany({
+        select: { moduleCode: true, name: true, isEnabled: true, updatedAt: true },
+      });
+      for (const row of rows) {
+        tenantModByCode.set(row.moduleCode, row);
+      }
+      reachable = true;
+    } catch (err) {
+      reachable = false;
+      error = err instanceof Error ? err.message : 'No fue posible consultar cfg_modulos del colegio.';
+    }
+
+    const summary = {
+      total: globalModules.length,
+      allowedByPlan: 0,
+      blockedByPlan: 0,
+      activeInTenant: 0,
+      allowedButOffInTenant: 0,
+      missingInTenantDb: 0,
+      driftCount: 0,
+    };
+
+    const modules = globalModules.map((mod) => {
+      const ent = entByModuleId.get(mod.id);
+      const isAllowedByPlan = mod.isCore ? true : ent ? ent.isAllowed : true;
+      const tenantRow = tenantModByCode.get(mod.code);
+      const tenantRowExists = Boolean(tenantRow);
+      const tenantIsEnabled = tenantRow ? tenantRow.isEnabled : null;
+      const hasDrift = reachable && !isAllowedByPlan && tenantIsEnabled === true;
+
+      let effectiveStatus:
+        | 'ACTIVE_IN_TENANT'
+        | 'ALLOWED_BUT_OFF_IN_TENANT'
+        | 'BLOCKED_BY_PLAN'
+        | 'MISSING_IN_TENANT_DB'
+        | 'UNREACHABLE';
+
+      if (!reachable) {
+        effectiveStatus = 'UNREACHABLE';
+      } else if (!isAllowedByPlan) {
+        effectiveStatus = 'BLOCKED_BY_PLAN';
+      } else if (!tenantRowExists) {
+        effectiveStatus = 'MISSING_IN_TENANT_DB';
+      } else if (tenantIsEnabled) {
+        effectiveStatus = 'ACTIVE_IN_TENANT';
+      } else {
+        effectiveStatus = 'ALLOWED_BUT_OFF_IN_TENANT';
+      }
+
+      if (isAllowedByPlan) summary.allowedByPlan += 1;
+      else summary.blockedByPlan += 1;
+      if (effectiveStatus === 'ACTIVE_IN_TENANT') summary.activeInTenant += 1;
+      if (effectiveStatus === 'ALLOWED_BUT_OFF_IN_TENANT') summary.allowedButOffInTenant += 1;
+      if (effectiveStatus === 'MISSING_IN_TENANT_DB') summary.missingInTenantDb += 1;
+      if (hasDrift) summary.driftCount += 1;
+
+      return {
+        moduleCode: mod.code,
+        name: mod.name,
+        category: mod.category,
+        isCore: mod.isCore,
+        minPlan: mod.minPlan,
+        defaultOn: mod.defaultOn,
+        isAllowedByPlan,
+        hasEntitlementRow: Boolean(ent),
+        planReason: ent?.reason ?? null,
+        tenantRowExists,
+        tenantIsEnabled,
+        tenantUpdatedAt: tenantRow ? tenantRow.updatedAt.toISOString() : null,
+        effectiveStatus,
+        hasDrift,
+      };
+    });
+
+    return {
+      tenantId: tenant.id,
+      slug: tenant.slug,
+      dbName: tenant.dbName,
+      reachable,
+      error,
+      syncedAt: new Date().toISOString(),
+      summary,
+      modules,
+    };
+  }
+
+  async toggleTenantModuleLiveState(
+    tenantId: string,
+    moduleCode: string,
+    isEnabled: boolean,
+    actor: SuperAdminActor,
+  ) {
+    this.assertCanOperate(actor);
+
+    const [tenant, globalMod] = await Promise.all([
+      this.masterPrisma.tenant.findUnique({ where: { id: tenantId } }),
+      this.masterPrisma.globalModule.findUnique({ where: { code: moduleCode } }),
+    ]);
+
+    if (!tenant || tenant.deletedAt) {
+      throw new DomainException(ErrorCode.TENANT_NOT_FOUND, 'Colegio no encontrado.', HttpStatus.NOT_FOUND);
+    }
+    if (!globalMod) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        `Módulo global "${moduleCode}" no encontrado.`,
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    if (globalMod.isCore && !isEnabled) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `El módulo esencial "${globalMod.name}" (${globalMod.code}) no puede apagarse.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const entitlement = await this.masterPrisma.tenantModuleEntitlement.findUnique({
+      where: { tenantId_moduleId: { tenantId, moduleId: globalMod.id } },
+      select: { isAllowed: true },
+    });
+    const isAllowedByPlan = globalMod.isCore ? true : entitlement ? entitlement.isAllowed : true;
+
+    if (isEnabled && !isAllowedByPlan) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `El módulo "${globalMod.name}" está bloqueado por el plan del colegio. Habilítalo primero en Módulos Permitidos.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const tenantPrisma = this.tenantPrismaManager.getClient(this.toResolvedContext(tenant));
+    const before = await tenantPrisma.tenantModule.findUnique({
+      where: { moduleCode: globalMod.code },
+      select: { moduleCode: true, isEnabled: true },
+    });
+
+    await tenantPrisma.tenantModule.upsert({
+      where: { moduleCode: globalMod.code },
+      update: { isEnabled },
+      create: {
+        moduleCode: globalMod.code,
+        name: globalMod.name,
+        isEnabled,
+      },
+    });
+
+    this.tenantCache.invalidateTenant(tenant.subdomain, tenant.customDomain);
+
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'SUPERADMIN_TOGGLE_TENANT_MODULE_STATE',
+      entityType: 'TENANT',
+      entityId: tenantId,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      before: before ?? { moduleCode: globalMod.code, existed: false },
+      after: { moduleCode: globalMod.code, isEnabled },
+    });
+
+    return this.getTenantModulesLiveState(tenantId);
   }
 
   async updateTenantTemplates(

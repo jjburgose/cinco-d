@@ -23,6 +23,10 @@ const statusUpdateSchema = z.object({
   status: z.enum(['ACTIVE', 'SUSPENDED', 'ARCHIVED']),
 });
 
+const tenantModuleLiveToggleSchema = z.object({
+  isEnabled: z.boolean(),
+});
+
 @ApiTags('SuperAdmin SaaS (db_cincod)')
 @ApiBearerAuth()
 @Controller('superadmin')
@@ -85,6 +89,31 @@ export class SuperAdminController {
   ) {
     const dto = parseWithZod(statusUpdateSchema, body);
     return this.service.updateTenantStatus(id, dto.status, this.actor(admin, req));
+  }
+
+  @Get('tenants/:id/modules-state')
+  @ApiOperation({
+    summary:
+      'Consulta en vivo el estado real de cfg_modulos en la BD del colegio combinado con los permisos del plan (ten_modulos_habilitados)',
+  })
+  getTenantModulesState(@Param('id') id: string) {
+    return this.service.getTenantModulesLiveState(id);
+  }
+
+  @Patch('tenants/:id/modules/:code/tenant-state')
+  @ApiOperation({
+    summary:
+      'Enciende o apaga directamente un módulo permitido en cfg_modulos de la BD del colegio sin alterar su permiso de plan',
+  })
+  toggleTenantModuleState(
+    @Param('id') id: string,
+    @Param('code') code: string,
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(tenantModuleLiveToggleSchema, body);
+    return this.service.toggleTenantModuleLiveState(id, code, dto.isEnabled, this.actor(admin, req));
   }
 
   @Put('tenants/:id/entitlements')

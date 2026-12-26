@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowLeft,
   Blocks,
   Calendar,
@@ -13,6 +14,7 @@ import {
   FileCode2,
   Globe,
   HardDrive,
+  Loader2,
   Lock,
   Mail,
   Phone,
@@ -43,6 +45,9 @@ import {
   type TemplatePkgItem,
   type TenantHealthInfo,
   type TenantItem,
+  type TenantModuleEffectiveStatus,
+  type TenantModuleLiveStateItem,
+  type TenantModulesLiveStateResponse,
 } from './types';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 
@@ -111,6 +116,14 @@ export function TenantManagePanel({
   );
   const [autoEnableInTenant, setAutoEnableInTenant] = useState(true);
   const [savingModules, setSavingModules] = useState(false);
+  const [modulesLiveState, setModulesLiveState] = useState<TenantModulesLiveStateResponse | null>(
+    null,
+  );
+  const [loadingModulesLive, setLoadingModulesLive] = useState(false);
+  const [togglingModuleCode, setTogglingModuleCode] = useState<string | null>(null);
+  const [moduleStatusFilter, setModuleStatusFilter] = useState<
+    'ALL' | TenantModuleEffectiveStatus
+  >('ALL');
 
   // --- Estado Pestaña 3: Plantillas PDF ---
   const buildInitialTemplateDraft = useCallback(() => {
@@ -148,6 +161,24 @@ export function TenantManagePanel({
     setTemplateDraft(buildInitialTemplateDraft());
   }, [tenant, buildInitialModuleDraft, buildInitialTemplateDraft]);
 
+  const loadModulesLiveState = useCallback(async () => {
+    setLoadingModulesLive(true);
+    try {
+      const res = await apiFetch<TenantModulesLiveStateResponse>(
+        `/api/superadmin/tenants/${tenant.id}/modules-state`,
+        { token },
+      );
+      setModulesLiveState(res);
+    } catch (err) {
+      toast.error(
+        'No se pudo consultar cfg_modulos del colegio',
+        err instanceof Error ? err.message : '',
+      );
+    } finally {
+      setLoadingModulesLive(false);
+    }
+  }, [tenant.id, token, toast]);
+
   const loadHealth = useCallback(async () => {
     setLoadingHealth(true);
     try {
@@ -163,21 +194,35 @@ export function TenantManagePanel({
   }, [tenant.id, token, toast]);
 
   useEffect(() => {
-    if (tab === 'HEALTH') {
+    if (tab === 'MODULES') {
+      void loadModulesLiveState();
+    } else if (tab === 'HEALTH') {
       void loadHealth();
     }
-  }, [tab, loadHealth]);
+  }, [tab, loadHealth, loadModulesLiveState]);
+
+  const liveModulesByCode = useMemo(() => {
+    const map = new Map<string, TenantModuleLiveStateItem>();
+    for (const item of modulesLiveState?.modules ?? []) {
+      map.set(item.moduleCode, item);
+    }
+    return map;
+  }, [modulesLiveState]);
 
   const modulesByCategory = useMemo(() => {
     const groups = new Map<string, GlobalModuleItem[]>();
     for (const mod of globalModules) {
+      if (moduleStatusFilter !== 'ALL') {
+        const live = liveModulesByCode.get(mod.code);
+        if (!live || live.effectiveStatus !== moduleStatusFilter) continue;
+      }
       const cat = mod.category || 'GENERAL';
       const arr = groups.get(cat) ?? [];
       arr.push(mod);
       groups.set(cat, arr);
     }
     return Array.from(groups.entries());
-  }, [globalModules]);
+  }, [globalModules, liveModulesByCode, moduleStatusFilter]);
 
   const allowedModulesCount = useMemo(
     () => Object.values(moduleDraft).filter((m) => m.isAllowed).length,
@@ -259,13 +304,19 @@ export function TenantManagePanel({
     if (!canOperate) return;
     setSavingModules(true);
     try {
+      const savedEntByCode = new Map(tenant.moduleEntitlements.map((e) => [e.module.code, e]));
       const payload = globalModules.map((mod) => {
         const entry = moduleDraft[mod.code] ?? { isAllowed: true, reason: '' };
+        const effectiveAllowed = mod.isCore ? true : entry.isAllowed;
+        const wasAllowed = mod.isCore ? true : (savedEntByCode.get(mod.code)?.isAllowed ?? true);
+        const liveItem = liveModulesByCode.get(mod.code);
+        const isMissingInTenant = liveItem ? !liveItem.tenantRowExists : false;
+        const newlyAllowedOrMissing = effectiveAllowed && (!wasAllowed || isMissingInTenant);
         return {
           moduleCode: mod.code,
-          isAllowed: mod.isCore ? true : entry.isAllowed,
+          isAllowed: effectiveAllowed,
           reason: entry.reason.trim() || null,
-          enableInTenant: entry.isAllowed && autoEnableInTenant,
+          enableInTenant: autoEnableInTenant && newlyAllowedOrMissing,
         };
       });
 
@@ -278,6 +329,7 @@ export function TenantManagePanel({
         },
       );
       await onUpdated();
+      await loadModulesLiveState();
       toast.success(
         'Módulos del colegio actualizados',
         res.syncedToTenantDb
@@ -288,6 +340,33 @@ export function TenantManagePanel({
       toast.error('Error actualizando módulos', err instanceof Error ? err.message : '');
     } finally {
       setSavingModules(false);
+    }
+  }
+
+  async function handleToggleTenantModuleState(mod: GlobalModuleItem, nextEnabled: boolean) {
+    if (!canOperate) return;
+    setTogglingModuleCode(mod.code);
+    try {
+      const updated = await apiFetch<TenantModulesLiveStateResponse>(
+        `/api/superadmin/tenants/${tenant.id}/modules/${mod.code}/tenant-state`,
+        {
+          method: 'PATCH',
+          token,
+          body: { isEnabled: nextEnabled },
+        },
+      );
+      setModulesLiveState(updated);
+      toast.success(
+        nextEnabled ? 'Módulo encendido en el colegio' : 'Módulo apagado en el colegio',
+        `${mod.name} (${mod.code}) ahora está ${nextEnabled ? 'activo' : 'apagado'} en ${tenant.dbName}.cfg_modulos.`,
+      );
+    } catch (err) {
+      toast.error(
+        'No se pudo cambiar el estado en el colegio',
+        err instanceof Error ? err.message : '',
+      );
+    } finally {
+      setTogglingModuleCode(null);
     }
   }
 
@@ -429,35 +508,141 @@ export function TenantManagePanel({
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-900/60 bg-blue-950/30 p-4">
               <div className="space-y-1 text-xs text-blue-100">
                 <p className="font-semibold">
-                  Control SaaS de Módulos (Doble Candado: SuperAdmin → Colegio)
+                  Control SaaS de Módulos (Doble Candado: Plan Maestro → Interruptor del Colegio)
                 </p>
                 <p className="text-blue-200/80">
-                  Los módulos bloqueados aquí se apagan automáticamente en{' '}
-                  <code className="text-cyan-300">{tenant.dbName}.cfg_modulos</code> y el colegio no podrá reactivarlos.
+                  Compara en vivo el permiso del plan (<code>ten_modulos_habilitados</code>) con el interruptor
+                  real de <code className="text-cyan-300">{tenant.dbName}.cfg_modulos</code>. Un módulo
+                  permitido aquí puede estar apagado internamente por el colegio.
                 </p>
               </div>
-              {canOperate && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => applyPlanPresetToModules(tenant.subscriptionPlan)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-700 bg-blue-900/60 px-3 py-2 text-xs font-semibold text-blue-100 hover:bg-blue-800"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Aplicar Plan {tenant.subscriptionPlan}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingModules}
-                    onClick={() => void handleSaveModules()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
-                  >
-                    <Save className="h-3.5 w-3.5" />
-                    {savingModules ? 'Sincronizando...' : 'Guardar Módulos y Sincronizar BD'}
-                  </button>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={loadingModulesLive}
+                  onClick={() => void loadModulesLiveState()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingModulesLive ? 'animate-spin' : ''}`} />
+                  Estado en vivo
+                </button>
+                {canOperate && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => applyPlanPresetToModules(tenant.subscriptionPlan)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-blue-700 bg-blue-900/60 px-3 py-2 text-xs font-semibold text-blue-100 hover:bg-blue-800"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Aplicar Plan {tenant.subscriptionPlan}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingModules}
+                      onClick={() => void handleSaveModules()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      {savingModules ? 'Sincronizando...' : 'Guardar Módulos y Sincronizar BD'}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
+
+            {/* Resumen en vivo de doble candado + filtros rápidos */}
+            {modulesLiveState && (
+              <div className="space-y-3">
+                {!modulesLiveState.reachable ? (
+                  <div className="flex items-start gap-2.5 rounded-xl border border-amber-800/70 bg-amber-950/30 p-3.5 text-xs text-amber-200">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                    <div>
+                      <p className="font-semibold">
+                        No fue posible leer <code>{modulesLiveState.dbName}.cfg_modulos</code> en vivo.
+                      </p>
+                      <p className="mt-0.5 text-amber-300/80">
+                        {modulesLiveState.error ?? 'Verifica la conexión a MariaDB o el estado del colegio.'}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setModuleStatusFilter('ALL')}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+                        moduleStatusFilter === 'ALL'
+                          ? 'border-blue-500 bg-blue-900/60 text-white'
+                          : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      Todos ({modulesLiveState.summary.total})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModuleStatusFilter('ACTIVE_IN_TENANT')}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+                        moduleStatusFilter === 'ACTIVE_IN_TENANT'
+                          ? 'border-emerald-500 bg-emerald-900/60 text-emerald-100'
+                          : 'border-emerald-900/70 bg-emerald-950/30 text-emerald-300 hover:border-emerald-700'
+                      }`}
+                    >
+                      <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                      Activos en colegio ({modulesLiveState.summary.activeInTenant})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModuleStatusFilter('ALLOWED_BUT_OFF_IN_TENANT')}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+                        moduleStatusFilter === 'ALLOWED_BUT_OFF_IN_TENANT'
+                          ? 'border-amber-500 bg-amber-900/60 text-amber-100'
+                          : 'border-amber-900/70 bg-amber-950/30 text-amber-300 hover:border-amber-700'
+                      }`}
+                    >
+                      <span className="h-2 w-2 rounded-full bg-amber-400" />
+                      Permitidos · Apagados en colegio ({modulesLiveState.summary.allowedButOffInTenant})
+                    </button>
+                    {modulesLiveState.summary.missingInTenantDb > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setModuleStatusFilter('MISSING_IN_TENANT_DB')}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+                          moduleStatusFilter === 'MISSING_IN_TENANT_DB'
+                            ? 'border-orange-500 bg-orange-900/60 text-orange-100'
+                            : 'border-orange-900/70 bg-orange-950/30 text-orange-300 hover:border-orange-700'
+                        }`}
+                      >
+                        <span className="h-2 w-2 rounded-full bg-orange-400" />
+                        Sin fila en BD colegio ({modulesLiveState.summary.missingInTenantDb})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setModuleStatusFilter('BLOCKED_BY_PLAN')}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+                        moduleStatusFilter === 'BLOCKED_BY_PLAN'
+                          ? 'border-red-500 bg-red-900/60 text-red-100'
+                          : 'border-red-900/70 bg-red-950/30 text-red-300 hover:border-red-700'
+                      }`}
+                    >
+                      <span className="h-2 w-2 rounded-full bg-red-400" />
+                      Bloqueados por plan ({modulesLiveState.summary.blockedByPlan})
+                    </button>
+                  </div>
+                )}
+
+                {modulesLiveState.reachable && modulesLiveState.summary.driftCount > 0 && (
+                  <div className="flex items-center gap-2 rounded-xl border border-amber-800/70 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-200">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                    <span>
+                      Hay <strong>{modulesLiveState.summary.driftCount}</strong> módulo(s) bloqueado(s) por plan que
+                      siguen encendidos en <code>cfg_modulos</code>. Pulsa{' '}
+                      <strong>Guardar Módulos y Sincronizar BD</strong> para alinearlos.
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
 
             {canOperate && (
               <label className="flex items-center gap-2 text-xs text-slate-300">
@@ -468,11 +653,17 @@ export function TenantManagePanel({
                   className="h-4 w-4 rounded border-slate-700 bg-slate-950"
                 />
                 <span>
-                  Al habilitar un módulo aquí, encenderlo automáticamente también en <code>cfg_modulos</code> del colegio.
+                  Al habilitar un módulo bloqueado (o sin fila en BD), encenderlo automáticamente en{' '}
+                  <code>cfg_modulos</code> del colegio (sin sobrescribir los que el colegio apagó manualmente).
                 </span>
               </label>
             )}
 
+            {modulesByCategory.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/50 py-10 text-center text-xs text-slate-400">
+                No hay módulos que coincidan con el filtro seleccionado.
+              </div>
+            ) : (
             <div className="space-y-5">
               {modulesByCategory.map(([category, list]) => (
                 <div key={category} className="space-y-3">
@@ -483,6 +674,53 @@ export function TenantManagePanel({
                     {list.map((mod) => {
                       const entry = moduleDraft[mod.code] ?? { isAllowed: true, reason: '' };
                       const lockedByCore = mod.isCore;
+                      const live = liveModulesByCode.get(mod.code);
+                      const isToggling = togglingModuleCode === mod.code;
+                      const hasUnsavedPlanChange =
+                        live !== undefined && entry.isAllowed !== live.isAllowedByPlan;
+
+                      const liveBadge = !live
+                        ? loadingModulesLive
+                          ? {
+                              cls: 'border-slate-700 bg-slate-900 text-slate-400',
+                              dot: 'bg-slate-500',
+                              label: 'Consultando BD colegio...',
+                            }
+                          : null
+                        : live.effectiveStatus === 'ACTIVE_IN_TENANT'
+                          ? {
+                              cls: 'border-emerald-800/80 bg-emerald-950/50 text-emerald-300',
+                              dot: 'bg-emerald-400',
+                              label: 'Activo en el colegio',
+                            }
+                          : live.effectiveStatus === 'ALLOWED_BUT_OFF_IN_TENANT'
+                            ? {
+                                cls: 'border-amber-800/80 bg-amber-950/50 text-amber-200',
+                                dot: 'bg-amber-400',
+                                label: 'Permitido por plan · Apagado en el colegio',
+                              }
+                            : live.effectiveStatus === 'MISSING_IN_TENANT_DB'
+                              ? {
+                                  cls: 'border-orange-800/80 bg-orange-950/50 text-orange-200',
+                                  dot: 'bg-orange-400',
+                                  label: 'Permitido por plan · Sin fila en cfg_modulos',
+                                }
+                              : live.effectiveStatus === 'BLOCKED_BY_PLAN'
+                                ? {
+                                    cls: live.hasDrift
+                                      ? 'border-amber-700 bg-amber-950/50 text-amber-200'
+                                      : 'border-red-900/70 bg-red-950/40 text-red-300',
+                                    dot: live.hasDrift ? 'bg-amber-400' : 'bg-red-400',
+                                    label: live.hasDrift
+                                      ? 'Bloqueado por plan · Aún encendido en BD'
+                                      : 'Bloqueado por plan · Apagado en colegio',
+                                  }
+                                : {
+                                    cls: 'border-slate-700 bg-slate-900 text-slate-400',
+                                    dot: 'bg-slate-500',
+                                    label: 'BD del colegio no accesible',
+                                  };
+
                       return (
                         <div
                           key={mod.id}
@@ -505,6 +743,11 @@ export function TenantManagePanel({
                                 <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
                                   Mín: {mod.minPlan}
                                 </span>
+                                {hasUnsavedPlanChange && (
+                                  <span className="rounded bg-blue-900/80 px-1.5 py-0.5 text-[10px] font-bold text-blue-200">
+                                    Cambio sin guardar
+                                  </span>
+                                )}
                               </div>
                               <p className="mt-1 text-sm font-semibold text-white">{mod.name}</p>
                               {mod.description && (
@@ -544,6 +787,47 @@ export function TenantManagePanel({
                             </button>
                           </div>
 
+                          {/* Estado real en cfg_modulos de la BD del colegio */}
+                          {liveBadge && (
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5">
+                              <span
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${liveBadge.cls}`}
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${liveBadge.dot}`} />
+                                {liveBadge.label}
+                              </span>
+
+                              {canOperate &&
+                                modulesLiveState?.reachable &&
+                                live &&
+                                live.isAllowedByPlan &&
+                                entry.isAllowed &&
+                                !lockedByCore && (
+                                  <button
+                                    type="button"
+                                    disabled={isToggling}
+                                    onClick={() =>
+                                      void handleToggleTenantModuleState(mod, live.tenantIsEnabled !== true)
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold transition disabled:opacity-50 ${
+                                      live.tenantIsEnabled === true
+                                        ? 'border-slate-700 bg-slate-900 text-slate-300 hover:border-amber-600 hover:text-amber-200'
+                                        : 'border-emerald-700/80 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/70'
+                                    }`}
+                                  >
+                                    {isToggling ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                      <Power className="h-3 w-3" />
+                                    )}
+                                    {live.tenantIsEnabled === true
+                                      ? 'Apagar en colegio'
+                                      : 'Encender en colegio'}
+                                  </button>
+                                )}
+                            </div>
+                          )}
+
                           {!lockedByCore && canOperate && (
                             <input
                               value={entry.reason}
@@ -564,6 +848,7 @@ export function TenantManagePanel({
                 </div>
               ))}
             </div>
+            )}
           </div>
         )}
 
