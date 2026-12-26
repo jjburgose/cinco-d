@@ -174,24 +174,24 @@ export function PublicShell({ children }: { children: ReactNode }) {
           </Link>
 
           <div className="flex shrink-0 items-center gap-2">
-            {allowRegister && bootstrap.admissionsEnabled && (
-              <Link
-                href="/inscripciones"
-                className="hidden items-center gap-1.5 whitespace-nowrap rounded-lg bg-white/15 px-3.5 py-2 text-xs font-semibold transition hover:bg-white/25 sm:inline-flex"
-              >
-                <ClipboardCheck className="h-3.5 w-3.5" />
-                Inscripciones
-              </Link>
-            )}
-            {allowRegister && (
-              <Link
-                href="/registro"
-                className="hidden items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/30 px-3.5 py-2 text-xs font-medium transition hover:bg-white/10 md:inline-flex"
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                Registro
-              </Link>
-            )}
+            {allowRegister &&
+              (bootstrap.admissionsEnabled ? (
+                <Link
+                  href="/inscripciones"
+                  className="hidden items-center gap-1.5 whitespace-nowrap rounded-lg bg-white/15 px-3.5 py-2 text-xs font-semibold transition hover:bg-white/25 sm:inline-flex"
+                >
+                  <ClipboardCheck className="h-3.5 w-3.5" />
+                  Inscripciones
+                </Link>
+              ) : (
+                <Link
+                  href="/registro"
+                  className="hidden items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/30 px-3.5 py-2 text-xs font-medium transition hover:bg-white/10 sm:inline-flex"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Registro
+                </Link>
+              ))}
             <Link
               href="/login"
               className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 sm:text-sm"
@@ -270,26 +270,26 @@ export function PublicShell({ children }: { children: ReactNode }) {
                   </Link>
                 );
               })}
-              {allowRegister && bootstrap.admissionsEnabled && (
-                <Link
-                  href="/inscripciones"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold hover:bg-white/10"
-                >
-                  <ClipboardCheck className="h-4 w-4" />
-                  Inscripciones en línea
-                </Link>
-              )}
-              {allowRegister && (
-                <Link
-                  href="/registro"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium hover:bg-white/10"
-                >
-                  <UserPlus className="h-4 w-4" />
-                  Registro en línea
-                </Link>
-              )}
+              {allowRegister &&
+                (bootstrap.admissionsEnabled ? (
+                  <Link
+                    href="/inscripciones"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold hover:bg-white/10"
+                  >
+                    <ClipboardCheck className="h-4 w-4" />
+                    Inscripciones en línea
+                  </Link>
+                ) : (
+                  <Link
+                    href="/registro"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium hover:bg-white/10"
+                  >
+                    <UserPlus className="h-4 w-4" />
+                    Registro en línea
+                  </Link>
+                ))}
             </div>
           </nav>
         )}
