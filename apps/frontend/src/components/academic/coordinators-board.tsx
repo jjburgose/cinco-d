@@ -1,10 +1,21 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
+  FilterX,
   Lock,
   PenTool,
   RefreshCw,
@@ -160,11 +171,300 @@ const EDUCATION_LEVEL_LABELS: Record<string, string> = {
   OTRO: 'Otro',
 };
 
+type BulkCoordinatorScope = CoordinatorTypeCode | 'ACADEMIC_AND_DISCIPLINE';
+
 function normalizeText(value: string): string {
   return value
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
+}
+
+interface MultiGradeOption {
+  id: string;
+  name: string;
+  groupsCount: number;
+}
+
+function MultiGradeSelect({
+  options,
+  selectedIds,
+  onChange,
+  totalGroupsInScope,
+}: {
+  options: MultiGradeOption[];
+  selectedIds: string[];
+  onChange: (nextIds: string[]) => void;
+  totalGroupsInScope: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [mounted, setMounted] = useState(false);
+  const [dropdownStyle, setDropdownStyle] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
+
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const isAllMode = selectedIds.length === 0;
+
+  const filtered = useMemo(() => {
+    const q = normalizeText(query.trim());
+    if (!q) return options;
+    return options.filter((o) => normalizeText(o.name).includes(q));
+  }, [options, query]);
+
+  const updatePosition = useCallback(() => {
+    const btn = triggerRef.current;
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const desiredWidth = Math.max(rect.width, 250);
+    const left = Math.min(Math.max(8, rect.left), Math.max(8, vw - desiredWidth - 8));
+    const spaceBelow = vh - rect.bottom - 10;
+    const spaceAbove = rect.top - 10;
+    const openUpward = spaceBelow < 260 && spaceAbove > spaceBelow;
+    const availableHeight = openUpward ? spaceAbove : spaceBelow;
+    setDropdownStyle({
+      ...(openUpward ? { bottom: Math.max(8, vh - rect.top + 4) } : { top: rect.bottom + 4 }),
+      left,
+      width: Math.min(desiredWidth, vw - 16),
+      maxHeight: Math.max(120, Math.min(280, availableHeight - 86)),
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updatePosition();
+    const handler = () => updatePosition();
+    window.addEventListener('resize', handler);
+    window.addEventListener('scroll', handler, true);
+    return () => {
+      window.removeEventListener('resize', handler);
+      window.removeEventListener('scroll', handler, true);
+    };
+  }, [open, updatePosition]);
+
+  useEffect(() => {
+    if (!open) return;
+    const raf = window.requestAnimationFrame(() => searchInputRef.current?.focus());
+    function handleOutside(ev: MouseEvent) {
+      const target = ev.target as Node | null;
+      if (!target) return;
+      if (triggerRef.current?.contains(target) || dropdownRef.current?.contains(target)) return;
+      setOpen(false);
+    }
+    document.addEventListener('mousedown', handleOutside);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      document.removeEventListener('mousedown', handleOutside);
+    };
+  }, [open]);
+
+  function toggleGrade(id: string) {
+    if (selectedSet.has(id)) {
+      onChange(selectedIds.filter((x) => x !== id));
+    } else {
+      const next = [...selectedIds, id];
+      // Si se marcaron todos los grados disponibles, volver al estado limpio "Todos los grados"
+      if (options.length > 0 && next.length >= options.length) {
+        onChange([]);
+      } else {
+        onChange(next);
+      }
+    }
+  }
+
+  const displayLabel = useMemo(() => {
+    if (isAllMode) {
+      return `Todos los grados (${totalGroupsInScope})`;
+    }
+    if (selectedIds.length === 1) {
+      const only = options.find((o) => o.id === selectedIds[0]);
+      return only ? `${only.name} (${only.groupsCount})` : '1 grado';
+    }
+    const names = options
+      .filter((o) => selectedSet.has(o.id))
+      .slice(0, 2)
+      .map((o) => o.name);
+    const extra = selectedIds.length > 2 ? ` +${selectedIds.length - 2}` : '';
+    return `${selectedIds.length} grados: ${names.join(', ')}${extra}`;
+  }, [isAllMode, selectedIds, selectedSet, options, totalGroupsInScope]);
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        title={displayLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => {
+          setOpen((prev) => !prev);
+          if (open) setQuery('');
+        }}
+        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-xs text-slate-900 shadow-xs transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+      >
+        <span className={`truncate ${isAllMode ? 'text-slate-600' : 'font-semibold text-blue-900'}`}>
+          {displayLabel}
+        </span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+            open ? 'rotate-180 text-blue-500' : 'text-slate-400'
+          }`}
+        />
+      </button>
+
+      {mounted &&
+        open &&
+        dropdownStyle &&
+        createPortal(
+          <div
+            ref={dropdownRef}
+            style={{
+              position: 'fixed',
+              ...(dropdownStyle.bottom !== undefined
+                ? { bottom: dropdownStyle.bottom }
+                : { top: dropdownStyle.top }),
+              left: dropdownStyle.left,
+              width: dropdownStyle.width,
+              zIndex: 9999,
+            }}
+            className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl ring-1 ring-slate-900/5"
+          >
+            {/* Buscador */}
+            <div className="flex items-center gap-2 border-b border-slate-100 bg-slate-50/80 px-2.5 py-2">
+              <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setOpen(false);
+                    setQuery('');
+                  }
+                }}
+                placeholder="Buscar grado..."
+                className="w-full bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+
+            {/* Acción rápida: Todos los grados */}
+            <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-blue-50/40 px-2.5 py-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onChange([]);
+                  setOpen(false);
+                  setQuery('');
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-bold transition ${
+                  isAllMode
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-white text-blue-800 ring-1 ring-blue-200 hover:bg-blue-100'
+                }`}
+              >
+                <Check className="h-3 w-3" />
+                Todos los grados ({totalGroupsInScope})
+              </button>
+              {!isAllMode && (
+                <span className="text-[10px] font-semibold text-slate-500">
+                  {selectedIds.length} selec.
+                </span>
+              )}
+            </div>
+
+            {/* Lista multi-selección */}
+            <div style={{ maxHeight: dropdownStyle.maxHeight }} className="overflow-y-auto p-1">
+              {filtered.length === 0 ? (
+                <div className="px-3 py-4 text-center text-xs text-slate-500">
+                  Sin grados coincidentes
+                </div>
+              ) : (
+                filtered.map((opt) => {
+                  const checked = isAllMode || selectedSet.has(opt.id);
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        if (isAllMode) {
+                          // Pasar de "Todos" a elegir este grado específico
+                          onChange([opt.id]);
+                        } else {
+                          toggleGrade(opt.id);
+                        }
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+                        !isAllMode && selectedSet.has(opt.id)
+                          ? 'bg-blue-50 font-semibold text-blue-900'
+                          : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border text-white ${
+                            checked
+                              ? isAllMode
+                                ? 'border-blue-300 bg-blue-400'
+                                : 'border-blue-600 bg-blue-600'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                        >
+                          {checked && <Check className="h-3 w-3" />}
+                        </span>
+                        <span className="truncate">{opt.name}</span>
+                      </span>
+                      <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
+                        {opt.groupsCount}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50 px-2.5 py-1.5 text-[10px] text-slate-500">
+              <span>Puedes marcar 1, varios o todos los grados</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setQuery('');
+                }}
+                className="font-bold text-blue-700 hover:underline"
+              >
+                Listo
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
 }
 
 export function CoordinatorsBoard({
@@ -182,7 +482,7 @@ export function CoordinatorsBoard({
   const [campusId, setCampusId] = useState('');
   const [shiftId, setShiftId] = useState('');
   const [educationLevel, setEducationLevel] = useState('');
-  const [gradeLevelId, setGradeLevelId] = useState('');
+  const [selectedGradeIds, setSelectedGradeIds] = useState<string[]>([]);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'UNASSIGNED' | 'ASSIGNED' | 'PENDING'>(
     'ALL',
   );
@@ -192,7 +492,7 @@ export function CoordinatorsBoard({
   // Selección y cambios pendientes: clave `${groupId}::${coordinatorType}` -> userId | null
   const [selectedGroupIds, setSelectedGroupIds] = useState<Set<string>>(new Set());
   const [draftChanges, setDraftChanges] = useState<Record<string, string | null>>({});
-  const [bulkType, setBulkType] = useState<CoordinatorTypeCode>('ACADEMIC');
+  const [bulkType, setBulkType] = useState<BulkCoordinatorScope>('ACADEMIC');
   const [bulkUserId, setBulkUserId] = useState<string>('');
   const [saving, setSaving] = useState(false);
 
@@ -275,14 +575,90 @@ export function CoordinatorsBoard({
     [],
   );
 
-  const visibleGroups = useMemo(() => {
-    const groups = board?.groups ?? [];
-    const q = normalizeText(search.trim());
-    return groups.filter((g) => {
+  const allBoardGroups = useMemo(() => board?.groups ?? [], [board]);
+
+  // Grupos filtrados antes del filtro de Grado (para conteos precisos de cada grado disponible)
+  const groupsBeforeGradeFilter = useMemo(() => {
+    return allBoardGroups.filter((g) => {
       if (campusId && g.campus.id !== campusId) return false;
       if (shiftId && g.shift.id !== shiftId) return false;
       if (educationLevel && g.gradeLevel.educationLevel !== educationLevel) return false;
-      if (gradeLevelId && g.gradeLevel.id !== gradeLevelId) return false;
+      return true;
+    });
+  }, [allBoardGroups, campusId, shiftId, educationLevel]);
+
+  const gradeFilterOptions = useMemo<MultiGradeOption[]>(() => {
+    const counts = new Map<string, number>();
+    for (const g of groupsBeforeGradeFilter) {
+      counts.set(g.gradeLevel.id, (counts.get(g.gradeLevel.id) ?? 0) + 1);
+    }
+    return (board?.grades ?? [])
+      .filter((gr) => (!educationLevel || gr.educationLevel === educationLevel) && counts.has(gr.id))
+      .map((gr) => ({
+        id: gr.id,
+        name: gr.name,
+        groupsCount: counts.get(gr.id) ?? 0,
+      }));
+  }, [board, educationLevel, groupsBeforeGradeFilter]);
+
+  const campusCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const g of allBoardGroups) {
+      map.set(g.campus.id, (map.get(g.campus.id) ?? 0) + 1);
+    }
+    return map;
+  }, [allBoardGroups]);
+
+  const shiftCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const g of allBoardGroups) {
+      if (campusId && g.campus.id !== campusId) continue;
+      map.set(g.shift.id, (map.get(g.shift.id) ?? 0) + 1);
+    }
+    return map;
+  }, [allBoardGroups, campusId]);
+
+  const levelCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const g of allBoardGroups) {
+      if (campusId && g.campus.id !== campusId) continue;
+      if (shiftId && g.shift.id !== shiftId) continue;
+      map.set(g.gradeLevel.educationLevel, (map.get(g.gradeLevel.educationLevel) ?? 0) + 1);
+    }
+    return map;
+  }, [allBoardGroups, campusId, shiftId]);
+
+  const hasActiveFilters = Boolean(
+    campusId || shiftId || educationLevel || selectedGradeIds.length > 0 || statusFilter !== 'ALL' || search.trim(),
+  );
+
+  function resetAllFilters() {
+    setCampusId('');
+    setShiftId('');
+    setEducationLevel('');
+    setSelectedGradeIds([]);
+    setStatusFilter('ALL');
+    setSearch('');
+  }
+
+  function toggleGradeChip(gradeId: string) {
+    setSelectedGradeIds((prev) => {
+      if (prev.includes(gradeId)) {
+        return prev.filter((id) => id !== gradeId);
+      }
+      const next = [...prev, gradeId];
+      if (gradeFilterOptions.length > 0 && next.length >= gradeFilterOptions.length) {
+        return [];
+      }
+      return next;
+    });
+  }
+
+  const visibleGroups = useMemo(() => {
+    const selectedGradeSet = selectedGradeIds.length > 0 ? new Set(selectedGradeIds) : null;
+    const q = normalizeText(search.trim());
+    return groupsBeforeGradeFilter.filter((g) => {
+      if (selectedGradeSet && !selectedGradeSet.has(g.gradeLevel.id)) return false;
 
       const hasPending = COORDINATOR_TYPES.some((t) =>
         Object.prototype.hasOwnProperty.call(draftChanges, `${g.id}::${t}`),
@@ -308,11 +684,8 @@ export function CoordinatorsBoard({
       return true;
     });
   }, [
-    board,
-    campusId,
-    shiftId,
-    educationLevel,
-    gradeLevelId,
+    groupsBeforeGradeFilter,
+    selectedGradeIds,
     statusFilter,
     search,
     draftChanges,
@@ -323,6 +696,33 @@ export function CoordinatorsBoard({
   const pendingCount = Object.keys(draftChanges).length;
   const isReadOnly = Boolean(board?.isReadOnly);
 
+  const allVisibleSelected = useMemo(
+    () => visibleGroups.length > 0 && visibleGroups.every((g) => selectedGroupIds.has(g.id)),
+    [visibleGroups, selectedGroupIds],
+  );
+  const allYearGroupsSelected = useMemo(
+    () => allBoardGroups.length > 0 && allBoardGroups.every((g) => selectedGroupIds.has(g.id)),
+    [allBoardGroups, selectedGroupIds],
+  );
+  const selectedOutsideVisibleCount = useMemo(() => {
+    const visSet = new Set(visibleGroups.map((g) => g.id));
+    let count = 0;
+    for (const id of selectedGroupIds) {
+      if (!visSet.has(id)) count += 1;
+    }
+    return count;
+  }, [visibleGroups, selectedGroupIds]);
+  const unassignedVisibleCount = useMemo(
+    () =>
+      visibleGroups.filter(
+        (g) =>
+          !getEffectiveUserId(g, 'ACADEMIC') &&
+          !getEffectiveUserId(g, 'DISCIPLINE') &&
+          !getEffectiveUserId(g, 'GENERAL'),
+      ).length,
+    [visibleGroups, getEffectiveUserId],
+  );
+
   function toggleGroupSelection(groupId: string) {
     setSelectedGroupIds((prev) => {
       const next = new Set(prev);
@@ -332,8 +732,24 @@ export function CoordinatorsBoard({
     });
   }
 
-  function selectAllVisible() {
-    setSelectedGroupIds(new Set(visibleGroups.map((g) => g.id)));
+  function toggleAllVisibleSelection() {
+    setSelectedGroupIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const g of visibleGroups) next.delete(g.id);
+      } else {
+        for (const g of visibleGroups) next.add(g.id);
+      }
+      return next;
+    });
+  }
+
+  function toggleAllYearGroupsSelection() {
+    if (allYearGroupsSelected) {
+      setSelectedGroupIds(new Set());
+    } else {
+      setSelectedGroupIds(new Set(allBoardGroups.map((g) => g.id)));
+    }
   }
 
   function selectUnassignedVisible() {
@@ -364,25 +780,31 @@ export function CoordinatorsBoard({
       );
       return;
     }
-    const groupMap = new Map((board?.groups ?? []).map((g) => [g.id, g]));
+    const targetTypes: CoordinatorTypeCode[] =
+      bulkType === 'ACADEMIC_AND_DISCIPLINE' ? ['ACADEMIC', 'DISCIPLINE'] : [bulkType];
+    const groupMap = new Map(allBoardGroups.map((g) => [g.id, g]));
     setDraftChanges((prev) => {
       const next = { ...prev };
       for (const gId of selectedGroupIds) {
         const grp = groupMap.get(gId);
         if (!grp) continue;
-        const key = `${gId}::${bulkType}`;
-        const orig = grp.coordinators[bulkType]?.userId ?? null;
-        if (targetUserId === orig) {
-          delete next[key];
-        } else {
-          next[key] = targetUserId;
+        for (const t of targetTypes) {
+          const key = `${gId}::${t}`;
+          const orig = grp.coordinators[t]?.userId ?? null;
+          if (targetUserId === orig) {
+            delete next[key];
+          } else {
+            next[key] = targetUserId;
+          }
         }
       }
       return next;
     });
     toast.info(
       'Cambios preparados en lote',
-      `Se marcaron ${selectedGroupIds.size} grupo(s). Pulsa "Guardar cambios" para confirmar.`,
+      `Se aplicó a ${selectedGroupIds.size} grupo(s)${
+        targetTypes.length > 1 ? ' (Académico + Convivencia)' : ''
+      }. Pulsa "Guardar cambios" para confirmar.`,
     );
   }
 
@@ -394,22 +816,33 @@ export function CoordinatorsBoard({
         const [academicGroupId, coordinatorType] = key.split('::') as [string, CoordinatorTypeCode];
         return { academicGroupId, coordinatorType, userId };
       });
-      const res = await apiFetch<{
-        createdCount: number;
-        updatedCount: number;
-        removedCount: number;
-      }>('/api/academic/coordinators/batch', {
-        method: 'POST',
-        token,
-        body: {
-          academicYearId: board.selectedYear.id,
-          assignments,
-          allowTeachersAsCoordinators: includeTeachers,
-        },
-      });
+      // Enviar en bloques de hasta 500 por seguridad en instituciones muy grandes
+      const chunkSize = 500;
+      let totalCreated = 0;
+      let totalUpdated = 0;
+      let totalRemoved = 0;
+      for (let i = 0; i < assignments.length; i += chunkSize) {
+        const chunk = assignments.slice(i, i + chunkSize);
+        const res = await apiFetch<{
+          createdCount: number;
+          updatedCount: number;
+          removedCount: number;
+        }>('/api/academic/coordinators/batch', {
+          method: 'POST',
+          token,
+          body: {
+            academicYearId: board.selectedYear.id,
+            assignments: chunk,
+            allowTeachersAsCoordinators: includeTeachers,
+          },
+        });
+        totalCreated += res.createdCount;
+        totalUpdated += res.updatedCount;
+        totalRemoved += res.removedCount;
+      }
       toast.success(
         'Coordinadores guardados',
-        `${res.createdCount} asignado(s), ${res.updatedCount} cambiado(s), ${res.removedCount} retirado(s).`,
+        `${totalCreated} asignado(s), ${totalUpdated} cambiado(s), ${totalRemoved} retirado(s).`,
       );
       await loadBoard(board.selectedYear.id);
     } catch (err) {
@@ -636,12 +1069,15 @@ export function CoordinatorsBoard({
               <FormField label="Sede">
                 <SearchableSelect
                   value={campusId}
-                  onValueChange={setCampusId}
+                  onValueChange={(val) => {
+                    setCampusId(val);
+                    setSelectedGradeIds([]);
+                  }}
                   options={[
-                    { value: '', label: 'Todas las sedes' },
+                    { value: '', label: `Todas las sedes (${allBoardGroups.length})` },
                     ...(board?.campuses ?? []).map((c) => ({
                       value: c.id,
-                      label: c.name,
+                      label: `${c.name} (${campusCounts.get(c.id) ?? 0})`,
                     })),
                   ]}
                 />
@@ -650,13 +1086,23 @@ export function CoordinatorsBoard({
               <FormField label="Jornada">
                 <SearchableSelect
                   value={shiftId}
-                  onValueChange={setShiftId}
+                  onValueChange={(val) => {
+                    setShiftId(val);
+                    setSelectedGradeIds([]);
+                  }}
                   options={[
-                    { value: '', label: 'Todas las jornadas' },
-                    ...(board?.shifts ?? []).map((s) => ({
-                      value: s.id,
-                      label: s.name,
-                    })),
+                    {
+                      value: '',
+                      label: `Todas las jornadas (${
+                        campusId ? (campusCounts.get(campusId) ?? 0) : allBoardGroups.length
+                      })`,
+                    },
+                    ...(board?.shifts ?? [])
+                      .filter((s) => (shiftCounts.get(s.id) ?? 0) > 0 || s.id === shiftId)
+                      .map((s) => ({
+                        value: s.id,
+                        label: `${s.name} (${shiftCounts.get(s.id) ?? 0})`,
+                      })),
                   ]}
                 />
               </FormField>
@@ -666,31 +1112,32 @@ export function CoordinatorsBoard({
                   value={educationLevel}
                   onValueChange={(val) => {
                     setEducationLevel(val);
-                    setGradeLevelId('');
+                    setSelectedGradeIds([]);
                   }}
                   options={[
-                    { value: '', label: 'Todos los niveles' },
-                    ...EDUCATION_LEVELS.map((lvl) => ({
+                    {
+                      value: '',
+                      label: `Todos los niveles (${Array.from(levelCounts.values()).reduce(
+                        (a, b) => a + b,
+                        0,
+                      )})`,
+                    },
+                    ...EDUCATION_LEVELS.filter(
+                      (lvl) => (levelCounts.get(lvl) ?? 0) > 0 || lvl === educationLevel,
+                    ).map((lvl) => ({
                       value: lvl,
-                      label: EDUCATION_LEVEL_LABELS[lvl] ?? lvl,
+                      label: `${EDUCATION_LEVEL_LABELS[lvl] ?? lvl} (${levelCounts.get(lvl) ?? 0})`,
                     })),
                   ]}
                 />
               </FormField>
 
-              <FormField label="Grado">
-                <SearchableSelect
-                  value={gradeLevelId}
-                  onValueChange={setGradeLevelId}
-                  options={[
-                    { value: '', label: 'Todos los grados' },
-                    ...(board?.grades ?? [])
-                      .filter((g) => !educationLevel || g.educationLevel === educationLevel)
-                      .map((g) => ({
-                        value: g.id,
-                        label: g.name,
-                      })),
-                  ]}
+              <FormField label="Grados (múltiple)">
+                <MultiGradeSelect
+                  options={gradeFilterOptions}
+                  selectedIds={selectedGradeIds}
+                  onChange={setSelectedGradeIds}
+                  totalGroupsInScope={groupsBeforeGradeFilter.length}
                 />
               </FormField>
 
@@ -709,6 +1156,54 @@ export function CoordinatorsBoard({
                 />
               </FormField>
             </div>
+
+            {/* Tira rápida de selección multi-grado + botón restablecer filtros */}
+            {(gradeFilterOptions.length > 1 || hasActiveFilters) && (
+              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2">
+                <span className="mr-1 text-[11px] font-bold text-slate-600">Grados:</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedGradeIds([])}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                    selectedGradeIds.length === 0
+                      ? 'bg-blue-700 text-white shadow-xs'
+                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  Todos ({groupsBeforeGradeFilter.length})
+                </button>
+                {gradeFilterOptions.map((gr) => {
+                  const active = selectedGradeIds.includes(gr.id);
+                  return (
+                    <button
+                      key={gr.id}
+                      type="button"
+                      onClick={() => toggleGradeChip(gr.id)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                        active
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'border border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50/60'
+                      }`}
+                    >
+                      {gr.name}{' '}
+                      <span className={active ? 'text-blue-100' : 'text-slate-400'}>
+                        ({gr.groupsCount})
+                      </span>
+                    </button>
+                  );
+                })}
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="ml-auto inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                  >
+                    <FilterX className="h-3 w-3" />
+                    Ver todos los grados y grupos ({allBoardGroups.length})
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="relative min-w-[240px] flex-1 max-w-md">
@@ -760,24 +1255,52 @@ export function CoordinatorsBoard({
             {/* Barra de asignación masiva por lote */}
             {!isReadOnly && (
               <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3.5">
-                <div className="flex flex-wrap items-end gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-xs font-bold text-indigo-950">
-                      Lote ({selectedGroupIds.size} selec.):
+                      Lote ({selectedGroupIds.size} de {allBoardGroups.length} selec.):
                     </span>
+                    {selectedOutsideVisibleCount > 0 && (
+                      <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
+                        +{selectedOutsideVisibleCount} fuera del filtro
+                      </span>
+                    )}
                     <button
                       type="button"
-                      onClick={selectAllVisible}
-                      className="rounded-md border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100"
+                      onClick={toggleAllYearGroupsSelection}
+                      className={`rounded-md border px-2.5 py-1 text-[11px] font-bold transition ${
+                        allYearGroupsSelected
+                          ? 'border-indigo-600 bg-indigo-600 text-white'
+                          : 'border-indigo-300 bg-white text-indigo-900 hover:bg-indigo-100'
+                      }`}
+                      title="Marca o desmarca todos los grupos activos del año lectivo sin importar los filtros"
                     >
-                      Todos visibles ({visibleGroups.length})
+                      {allYearGroupsSelected
+                        ? `✓ Todos los grupos (${allBoardGroups.length})`
+                        : `Todos los grupos (${allBoardGroups.length})`}
                     </button>
+                    {visibleGroups.length < allBoardGroups.length && (
+                      <button
+                        type="button"
+                        onClick={toggleAllVisibleSelection}
+                        className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
+                          allVisibleSelected
+                            ? 'border-blue-500 bg-blue-50 text-blue-900'
+                            : 'border-indigo-200 bg-white text-indigo-800 hover:bg-indigo-100'
+                        }`}
+                        title="Agrega o retira del lote los grupos visibles sin perder selecciones previas"
+                      >
+                        {allVisibleSelected
+                          ? `Quitar visibles (${visibleGroups.length})`
+                          : `+ Visibles (${visibleGroups.length})`}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={selectUnassignedVisible}
                       className="rounded-md border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100"
                     >
-                      Solo sin asignar
+                      Solo sin asignar ({unassignedVisibleCount})
                     </button>
                     {selectedGroupIds.size > 0 && (
                       <button
@@ -790,14 +1313,20 @@ export function CoordinatorsBoard({
                     )}
                   </div>
 
-                  <div className="min-w-[180px] flex-1">
+                  <div className="min-w-[200px] flex-1">
                     <SearchableSelect
                       value={bulkType}
-                      onValueChange={(v) => setBulkType(v as CoordinatorTypeCode)}
-                      options={COORDINATOR_TYPES.map((t) => ({
-                        value: t,
-                        label: COORDINATOR_TYPE_LABELS[t],
-                      }))}
+                      onValueChange={(v) => setBulkType(v as BulkCoordinatorScope)}
+                      options={[
+                        ...COORDINATOR_TYPES.map((t) => ({
+                          value: t,
+                          label: COORDINATOR_TYPE_LABELS[t],
+                        })),
+                        {
+                          value: 'ACADEMIC_AND_DISCIPLINE',
+                          label: 'Académico + Convivencia (Ambos)',
+                        },
+                      ]}
                     />
                   </div>
 
@@ -817,6 +1346,19 @@ export function CoordinatorsBoard({
                     <UserCheck className="h-3.5 w-3.5" />
                     Aplicar al lote
                   </button>
+
+                  {pendingCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void handleSaveAll()}
+                      className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:opacity-90 disabled:opacity-40"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      {saving ? 'Guardando...' : `Guardar (${pendingCount})`}
+                    </button>
+                  )}
                 </div>
               </div>
             )}
