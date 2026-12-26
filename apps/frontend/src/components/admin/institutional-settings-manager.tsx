@@ -287,7 +287,33 @@ export function InstitutionalSettingsManager({
               </span>
             </label>
 
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <label className="flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50/40 p-4 text-xs md:col-span-2">
+              <input
+                type="checkbox"
+                checked={settings.showPublicEnrollmentLookup ?? true}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    showPublicEnrollmentLookup: e.target.checked,
+                  })
+                }
+                className="mt-0.5 h-4 w-4"
+              />
+              <span>
+                <strong className="block text-slate-900">
+                  Mostrar consulta pública de matrícula en la página inicial
+                </strong>
+                <span className="mt-1 block text-slate-600">
+                  Muestra un buscador rápido en la página principal del colegio (y en su menú
+                  superior) para que familias y estudiantes consulten sede, jornada, grado, grupo y
+                  estado de matrícula ingresando únicamente el número de documento y la fecha de
+                  nacimiento del estudiante (solo años lectivos en estado <strong>Vigente</strong> o{' '}
+                  <strong>En Inscripción</strong>).
+                </span>
+              </span>
+            </label>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4 md:col-span-2">
               <FormField
                 label="Cupo máximo sugerido al crear nuevos grupos"
                 hint="Valor inicial sugerido en creación individual y generador de matriz masiva (1–200)."

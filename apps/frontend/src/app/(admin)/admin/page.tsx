@@ -834,6 +834,32 @@ export default function SchoolAdminDashboardPage() {
     }
   }
 
+  async function togglePublicEnrollmentLookup() {
+    if (!tenantToken) return;
+    const current = schoolConfig?.institutionalSettings?.showPublicEnrollmentLookup ?? true;
+    const next = !current;
+    try {
+      const updated = await apiFetch<InstitutionalSettings>('/api/admin/institutional-settings', {
+        method: 'PATCH',
+        token: tenantToken,
+        body: { showPublicEnrollmentLookup: next },
+      });
+      setSchoolConfig((prev) => (prev ? { ...prev, institutionalSettings: updated } : prev));
+      await refreshBootstrap();
+      toast.success(
+        next ? 'Consulta de matrícula visible' : 'Consulta de matrícula oculta',
+        next
+          ? 'Ya se muestra en la página inicial y en el menú superior.'
+          : 'Se ocultó de la página inicial y se deshabilitó la consulta pública.',
+      );
+    } catch (err) {
+      toast.error(
+        'No se pudo actualizar la visibilidad',
+        err instanceof Error ? err.message : '',
+      );
+    }
+  }
+
   async function createLandingPost(e: FormEvent) {
     e.preventDefault();
     if (!tenantToken) return;
@@ -2798,6 +2824,36 @@ export default function SchoolAdminDashboardPage() {
                 El menú superior y las secciones del portal se actualizan automáticamente según este orden.
               </p>
               <div className="mt-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/50 p-4">
+                  <div>
+                    <p className="font-mono text-xs text-blue-700">
+                      CONSULTA PÚBLICA · /#consulta-matricula
+                    </p>
+                    <p className="font-semibold text-slate-900">
+                      Consulta Rápida de Matrícula (Documento + Fecha de Nacimiento)
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      Muestra sede, jornada, grado, grupo y estado de matrícula solo para años
+                      vigentes o en inscripción. Sincronizado con{' '}
+                      <strong>Configuración Global</strong>.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void togglePublicEnrollmentLookup()}
+                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ${
+                      (schoolConfig?.institutionalSettings?.showPublicEnrollmentLookup ?? true)
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <Power className="h-3.5 w-3.5" />
+                    {(schoolConfig?.institutionalSettings?.showPublicEnrollmentLookup ?? true)
+                      ? 'VISIBLE'
+                      : 'OCULTA'}
+                  </button>
+                </div>
+
                 {landingModules.map((sec) => (
                   <div
                     key={sec.id}
@@ -4367,9 +4423,10 @@ export default function SchoolAdminDashboardPage() {
           token={tenantToken}
           initialSettings={schoolConfig?.institutionalSettings}
           initialTab={globalSettingsTab}
-          onUpdated={(next) =>
-            setSchoolConfig((prev) => (prev ? { ...prev, institutionalSettings: next } : prev))
-          }
+          onUpdated={(next) => {
+            setSchoolConfig((prev) => (prev ? { ...prev, institutionalSettings: next } : prev));
+            void refreshBootstrap();
+          }}
         />
       )}
 

@@ -226,6 +226,29 @@ export const publicRadicadoLookupSchema = z.object({
 });
 export type PublicRadicadoLookupInput = z.infer<typeof publicRadicadoLookupSchema>;
 
+export const publicEnrollmentLookupSchema = z.object({
+  documentNumber: z
+    .string()
+    .trim()
+    .min(4, 'Ingresa el número de documento del estudiante (mínimo 4 caracteres)')
+    .max(40, 'Número de documento demasiado largo')
+    .transform((v) => v.replace(/[\s.-]+/g, '').toUpperCase())
+    .refine(
+      (v) => /^[A-Z0-9]{4,30}$/.test(v),
+      'Ingresa solo letras o números en el documento del estudiante',
+    ),
+  birthDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Selecciona una fecha de nacimiento válida (AAAA-MM-DD)')
+    .refine((v) => {
+      const parsed = new Date(`${v}T00:00:00.000Z`);
+      return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === v;
+    }, 'La fecha de nacimiento ingresada no es válida'),
+  websiteHoneypot: z.string().max(100).optional(),
+});
+export type PublicEnrollmentLookupInput = z.infer<typeof publicEnrollmentLookupSchema>;
+
 export const publicCancelRequestSchema = z
   .object({
     reason: z.string().trim().max(300).optional(),
@@ -1398,6 +1421,7 @@ export const institutionalSettingsSchema = z.object({
   requireGroupOnInscription: z.boolean().default(false),
   defaultGroupCapacity: z.coerce.number().int().min(1).max(200).default(35),
   allowGuardianContactAutoUpdateOnApproval: z.boolean().default(true),
+  showPublicEnrollmentLookup: z.boolean().default(true),
 
   // 2. Asistencia, SIMAT y Prevención de Deserción SIMPADE
   simatInteroperability: z.boolean().default(true),

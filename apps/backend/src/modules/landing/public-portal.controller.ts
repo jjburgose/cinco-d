@@ -2,26 +2,34 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   HttpStatus,
   Param,
   Post,
   Query,
+  Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import {
   ENROLLMENT_REQUIREMENT_LEVELS,
   ErrorCode,
+  getAcademicYearStatusLabel,
   getEnrollmentRequirementLevelLabel,
+  getEnrollmentStatusMeta,
   type PublicOfferQuotaStatus,
 } from '@cincod/shared-types';
 import {
   compareSimatGrades,
   compareSimatShifts,
   evaluatePublicAdmissionsWindow,
+  formatAcademicGroupLabel,
+  formatAcademicGroupShortLabel,
   pqrsCreateSchema,
+  publicEnrollmentLookupSchema,
+  resolveInstitutionalSettings,
   resolvePublicAdmissionsConfig,
 } from '@cincod/shared-validation';
 import { DomainException } from '../../core/exceptions/domain.exception';
@@ -32,10 +40,32 @@ import { TenantRequiredGuard } from '../../core/tenancy/tenant.decorators';
 import { NotificationsService } from '../notifications/notifications.service';
 import { DocumentsPdfService } from '../documents-pdf/documents-pdf.service';
 
+function normalizeDocForLookup(val: string | null | undefined): string {
+  return (val ?? '').trim().replace(/[\s.-]+/g, '').toUpperCase();
+}
+
+function maskDocumentNumber(docNum: string | null | undefined): string {
+  if (!docNum) return '—';
+  const clean = docNum.trim();
+  if (clean.length <= 4) return clean;
+  return `${'*'.repeat(Math.max(4, clean.length - 4))}${clean.slice(-4)}`;
+}
+
+function buildNaturalStudentName(s: {
+  firstName: string;
+  middleName?: string | null;
+  lastName: string;
+  secondLastName?: string | null;
+}): string {
+  return [s.firstName, s.middleName, s.lastName, s.secondLastName].filter(Boolean).join(' ');
+}
+
 @ApiTags('Portal Público del Colegio (White-Label + Landing)')
 @Controller('public')
 @UseGuards(TenantRequiredGuard)
 export class PublicPortalController {
+  private readonly enrollmentLookupRateByIp = new Map<string, number[]>();
+
   constructor(
     private readonly tenantContextStorage: TenantContextStorage,
     private readonly storageService: StorageService,
@@ -59,6 +89,7 @@ export class PublicPortalController {
       memories,
       documents,
       enrollmentRequirements,
+      openAcademicYears,
     ] = await Promise.all([
       prisma.schoolConfig.findFirst({
         include: {
@@ -123,7 +154,17 @@ export class PublicPortalController {
           sortOrder: true,
         },
       }),
+      prisma.academicYear.findMany({
+        where: { deletedAt: null, status: { in: ['INSCRIPCION', 'VIGENTE'] }, isClosed: false },
+        orderBy: [{ yearCode: 'desc' }],
+        select: { id: true, yearCode: true, name: true, status: true },
+      }),
     ]);
+
+    const institutionalSettings = resolveInstitutionalSettings(
+      schoolConfig?.normativeRulesJson,
+      schoolConfig?.normativePresetCode,
+    );
 
     const enabledModuleCodes = enabledModules.map((m) => m.moduleCode);
     const admissionsModuleRow = enabledModules.find((m) => m.moduleCode === 'admissions');
@@ -196,6 +237,14 @@ export class PublicPortalController {
         : null,
       enabledModules: enabledModuleCodes,
       admissionsEnabled: enabledModuleCodes.includes('admissions'),
+      publicEnrollmentLookupEnabled: institutionalSettings.showPublicEnrollmentLookup,
+      publicEnrollmentLookupYears: openAcademicYears.map((y) => ({
+        id: y.id,
+        yearCode: y.yearCode,
+        name: y.name,
+        status: y.status,
+        statusLabel: getAcademicYearStatusLabel(y.status),
+      })),
       admissionsConfig: enabledModuleCodes.includes('admissions')
         ? {
             enabled: admissionsConfig.enabled,
@@ -621,5 +670,227 @@ export class PublicPortalController {
   })
   verifyDocument(@Param('code') code: string) {
     return this.documentsPdfService.verifyPublicDocument(code);
+  }
+
+  @Post('enrollment-lookup')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Consulta pública rápida de matrícula del estudiante (sede, jornada, grado, grupo y estado) en años lectivos vigentes o en inscripción',
+  })
+  async lookupPublicEnrollment(@Body() body: unknown, @Req() req: Request) {
+    const dto = parseWithZod(publicEnrollmentLookupSchema, body);
+    if (dto.websiteHoneypot && dto.websiteHoneypot.trim().length > 0) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Solicitud rechazada por validación de seguridad.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const forwarded = req.headers['x-forwarded-for'];
+    const rawIp =
+      typeof forwarded === 'string'
+        ? forwarded.split(',')[0]?.trim()
+        : Array.isArray(forwarded)
+          ? forwarded[0]?.trim()
+          : req.ip;
+    const ipKey = (rawIp || 'unknown').slice(0, 45);
+    const now = Date.now();
+    const windowMs = 15 * 60 * 1000;
+
+    if (this.enrollmentLookupRateByIp.size > 500) {
+      for (const [key, timestamps] of this.enrollmentLookupRateByIp.entries()) {
+        const fresh = timestamps.filter((ts) => now - ts < windowMs);
+        if (fresh.length === 0) {
+          this.enrollmentLookupRateByIp.delete(key);
+        } else {
+          this.enrollmentLookupRateByIp.set(key, fresh);
+        }
+      }
+    }
+
+    const prevHits = (this.enrollmentLookupRateByIp.get(ipKey) ?? []).filter(
+      (ts) => now - ts < windowMs,
+    );
+    if (prevHits.length >= 20) {
+      throw new DomainException(
+        'RATE_LIMIT_EXCEEDED',
+        'Has realizado demasiadas consultas en poco tiempo. Espera unos minutos antes de intentar nuevamente.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    prevHits.push(now);
+    this.enrollmentLookupRateByIp.set(ipKey, prevHits);
+
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const [schoolConfig, openYears] = await Promise.all([
+      prisma.schoolConfig.findFirst({
+        select: { normativePresetCode: true, normativeRulesJson: true },
+      }),
+      prisma.academicYear.findMany({
+        where: { deletedAt: null, status: { in: ['INSCRIPCION', 'VIGENTE'] }, isClosed: false },
+        orderBy: [{ yearCode: 'desc' }],
+        select: { id: true, yearCode: true, name: true, status: true },
+      }),
+    ]);
+
+    const institutionalSettings = resolveInstitutionalSettings(
+      schoolConfig?.normativeRulesJson,
+      schoolConfig?.normativePresetCode,
+    );
+    if (!institutionalSettings.showPublicEnrollmentLookup) {
+      throw new DomainException(
+        ErrorCode.PUBLIC_ENROLLMENT_LOOKUP_DISABLED,
+        'La consulta pública de matrícula no se encuentra habilitada por la institución.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    if (openYears.length === 0) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'Actualmente no hay un año lectivo vigente ni en proceso de inscripción habilitado para consulta.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const openYearIds = openYears.map((y) => y.id);
+    const dayStartUtc = new Date(`${dto.birthDate}T00:00:00.000Z`);
+    const dayEndUtc = new Date(dayStartUtc.getTime() + 24 * 60 * 60 * 1000);
+
+    const candidates = await prisma.student.findMany({
+      where: {
+        deletedAt: null,
+        birthDate: { gte: dayStartUtc, lt: dayEndUtc },
+        enrollments: {
+          some: {
+            deletedAt: null,
+            academicYearId: { in: openYearIds },
+          },
+        },
+      },
+      select: {
+        id: true,
+        documentType: true,
+        documentNumber: true,
+        firstName: true,
+        middleName: true,
+        lastName: true,
+        secondLastName: true,
+      },
+    });
+
+    const matchedStudents = candidates.filter(
+      (s) => normalizeDocForLookup(s.documentNumber) === dto.documentNumber,
+    );
+
+    if (matchedStudents.length === 0) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'No encontramos matrícula ni inscripción registrada en el año lectivo vigente o en inscripción para el documento y fecha de nacimiento ingresados.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const matchedStudentIds = matchedStudents.map((s) => s.id);
+    const [enrollments, statusCatalog] = await Promise.all([
+      prisma.enrollment.findMany({
+        where: {
+          deletedAt: null,
+          studentId: { in: matchedStudentIds },
+          academicYearId: { in: openYearIds },
+        },
+        include: {
+          academicYear: {
+            select: { id: true, yearCode: true, name: true, status: true },
+          },
+          academicGroup: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              campus: { select: { id: true, code: true, name: true } },
+              shift: { select: { id: true, code: true, name: true, simatCode: true } },
+              gradeLevel: {
+                select: {
+                  id: true,
+                  code: true,
+                  name: true,
+                  simatGradeCode: true,
+                  educationLevel: true,
+                },
+              },
+            },
+          },
+        },
+        orderBy: [{ academicYear: { yearCode: 'desc' } }, { enrolledAt: 'desc' }],
+      }),
+      prisma.enrollmentStatusCatalog.findMany({
+        select: { code: true, description: true, certificateLabel: true },
+      }),
+    ]);
+
+    if (enrollments.length === 0) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'No encontramos matrícula ni inscripción registrada en el año lectivo vigente o en inscripción para el documento y fecha de nacimiento ingresados.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const primaryStudent =
+      matchedStudents.find((s) => s.id === enrollments[0].studentId) ?? matchedStudents[0];
+    const statusMap = new Map(statusCatalog.map((row) => [row.code, row]));
+
+    return {
+      student: {
+        fullName: buildNaturalStudentName(primaryStudent),
+        documentType: primaryStudent.documentType,
+        documentNumberMasked: maskDocumentNumber(primaryStudent.documentNumber),
+      },
+      enrollments: enrollments.map((enr) => {
+        const catalogStatus = statusMap.get(enr.status);
+        const fallbackMeta = getEnrollmentStatusMeta(enr.status);
+        return {
+          enrollmentCode: enr.enrollmentCode,
+          academicYear: {
+            yearCode: enr.academicYear.yearCode,
+            name: enr.academicYear.name,
+            status: enr.academicYear.status,
+            statusLabel: getAcademicYearStatusLabel(enr.academicYear.status),
+          },
+          campus: {
+            code: enr.academicGroup.campus.code,
+            name: enr.academicGroup.campus.name,
+          },
+          shift: {
+            code: enr.academicGroup.shift.code,
+            name: enr.academicGroup.shift.name,
+          },
+          grade: {
+            code: enr.academicGroup.gradeLevel.code,
+            name: enr.academicGroup.gradeLevel.name,
+            educationLevel: enr.academicGroup.gradeLevel.educationLevel,
+          },
+          group: {
+            code: enr.academicGroup.code,
+            name: enr.academicGroup.name,
+            shortLabel: formatAcademicGroupShortLabel({
+              code: enr.academicGroup.code,
+              name: enr.academicGroup.name,
+            }),
+            label: formatAcademicGroupLabel({
+              code: enr.academicGroup.code,
+              name: enr.academicGroup.name,
+              gradeLevel: { name: enr.academicGroup.gradeLevel.name },
+            }),
+          },
+          status: enr.status,
+          statusLabel: catalogStatus?.description || fallbackMeta.description,
+          enrolledAt: enr.enrolledAt.toISOString(),
+        };
+      }),
+    };
   }
 }

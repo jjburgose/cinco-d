@@ -64,7 +64,7 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 
 | Método | Ruta | Descripción |
 | --- | --- | --- |
-| `GET` | `/api/public/bootstrap` | Retorna White-Label (`--brand-*`, logos), `cfg_modulos` públicos, `cfg_acceso` público (`allowPublicRegistration`, roles permitidos) y `web_landing_modulos` ordenados con `is_enabled = true` |
+| `GET` | `/api/public/bootstrap` | Retorna White-Label (`--brand-*`, logos), `cfg_modulos` públicos, `cfg_acceso` público (`allowPublicRegistration`, roles permitidos), `publicEnrollmentLookupEnabled` + `publicEnrollmentLookupYears` (`INSCRIPCION`/`VIGENTE`) y `web_landing_modulos` ordenados con `is_enabled = true` |
 | `GET` | `/api/public/landing/posts` | Lista noticias, eventos y comunicados publicados |
 | `GET` | `/api/public/landing/memories` | Lista memorias institucionales filtrables por año y categoría |
 | `GET` | `/api/public/landing/documents` | Lista documentos de transparencia publicados (PEI, Manual, SIEE) |
@@ -79,6 +79,7 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | `GET` | `/api/public/register/my-requests/:requestId/pdf` | Descarga autenticada del comprobante oficial PDF (propietario o revisores `users:approve_registration`) |
 | `GET` | `/api/public/register/receipt/:requestId/pdf?token=...` | Descarga del comprobante oficial PDF protegido por token criptográfico SHA-256 (modo directo) |
 | `GET` | `/api/public/verify-document/:code` | Verifica autenticidad de un certificado PDF emitido mediante su código QR (`doc_emitidos`) |
+| `POST` | `/api/public/enrollment-lookup` | Consulta rápida pública de matrícula por número de documento + fecha de nacimiento del estudiante (sede, jornada, grado, grupo y estado), solo en años `INSCRIPCION`/`VIGENTE`, con rate-limit IP, mínimo dato Ley 1581 y gobernada por `showPublicEnrollmentLookup` (`403 PUBLIC_ENROLLMENT_LOOKUP_DISABLED` si está oculta) |
 
 ---
 
@@ -105,7 +106,7 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | `GET` / `POST` / `PATCH` / `DELETE` | `/api/admin/campuses` (`?onlyActive=true`) | Gestión de sedes educativas (`aca_sedes`); `?onlyActive=true` restringe el listado a sedes activas |
 | `GET` | `/api/admin/dashboard` | Panel ejecutivo consolidado (años lectivos en 3 estados `INSCRIPCION`/`VIGENTE`/`FINALIZADO`, bloque en vivo de Inscripciones y Convocatoria Web cuando `admissions` está activo, matrícula, retiros SIMPADE, sedes activas, docentes, salud SIMAT, requisitos de matrícula pendientes y resumen por sede con ABAC-04) |
 | `GET` / `PATCH` | `/api/admin/school-config` | Identidad White-Label, variables CSS `--brand-*`, DANE/NIT/ICFES opcionales y reglas normativas |
-| `GET` / `PATCH` | `/api/admin/institutional-settings` | Panel de Configuración Global de la institución (15 variables operativas: cupo como advertencia o bloqueo estricto, acudiente/grupo obligatorio, matrícula directa, prefijos de código, umbrales de asistencia/SIMPADE y longitud de justificación ABAC-03) |
+| `GET` / `PATCH` | `/api/admin/institutional-settings` | Panel de Configuración Global de la institución (16+ variables operativas: cupo como advertencia o bloqueo estricto, acudiente/grupo obligatorio, matrícula directa, visibilidad de consulta pública de matrícula `showPublicEnrollmentLookup`, prefijos de código, umbrales de asistencia/SIMPADE, reglas de promoción y longitud de justificación ABAC-03) |
 | `GET` / `PATCH` | `/api/admin/access-config` | Habilita/deshabilita registro público, roles permitidos, modo de aprobación y políticas OTP |
 | `GET` / `PATCH` | `/api/admin/modules` | Activa/desactiva feature flags en `cfg_modulos` (respetando entitlements de `db_cincod`) |
 | `GET` / `PATCH` | `/api/admin/landing/modules` | Activa, ordena (`sort_order`) y edita configuración de las secciones de la página inicial |

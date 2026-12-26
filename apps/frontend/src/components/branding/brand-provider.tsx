@@ -94,6 +94,14 @@ export interface PublicBootstrapData {
   } | null;
   enabledModules: string[];
   admissionsEnabled?: boolean;
+  publicEnrollmentLookupEnabled?: boolean;
+  publicEnrollmentLookupYears?: Array<{
+    id: string;
+    yearCode: number;
+    name: string;
+    status: 'INSCRIPCION' | 'VIGENTE' | 'FINALIZADO';
+    statusLabel: string;
+  }>;
   admissionsConfig?: {
     enabled: boolean;
     windowStatus: 'OPEN' | 'NOT_OPEN_YET' | 'CLOSED' | 'DISABLED';

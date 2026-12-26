@@ -21,6 +21,7 @@ import {
   Menu,
   MessageSquare,
   Phone,
+  Search,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -63,6 +64,12 @@ const SECTION_NAV_MAP: Record<
   string,
   { href: string; label: string; icon: typeof Home; order: number }
 > = {
+  ENROLLMENT_LOOKUP: {
+    href: '/#consulta-matricula',
+    label: 'Consulta Matrícula',
+    icon: Search,
+    order: 0.5,
+  },
   NEWS_EVENTS: { href: '/#noticias', label: 'Noticias', icon: Calendar, order: 1 },
   ACADEMIC_OFFER: { href: '/#oferta', label: 'Oferta', icon: BookOpen, order: 2 },
   ENROLLMENT_REQUIREMENTS: {
@@ -120,6 +127,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
   const footer = extractFooterConfig(school);
 
   const hasPublicRequirements = (bootstrap.enrollmentRequirements?.length ?? 0) > 0;
+  const hasPublicEnrollmentLookup = Boolean(bootstrap.publicEnrollmentLookupEnabled);
   const navItems = [
     ...bootstrap.landingModules
       .filter((m) => m.moduleKey !== 'HERO' && SECTION_NAV_MAP[m.moduleKey])
@@ -127,6 +135,9 @@ export function PublicShell({ children }: { children: ReactNode }) {
         key: m.moduleKey,
         ...SECTION_NAV_MAP[m.moduleKey],
       })),
+    ...(hasPublicEnrollmentLookup
+      ? [{ key: 'ENROLLMENT_LOOKUP', ...SECTION_NAV_MAP.ENROLLMENT_LOOKUP }]
+      : []),
     ...(hasPublicRequirements
       ? [{ key: 'ENROLLMENT_REQUIREMENTS', ...SECTION_NAV_MAP.ENROLLMENT_REQUIREMENTS }]
       : []),

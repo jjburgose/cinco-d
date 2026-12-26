@@ -16,6 +16,7 @@ import {
 import { useBrand } from '@/components/branding/brand-provider';
 import { HeroCarousel, type HeroCarouselConfig } from '@/components/landing/hero-carousel';
 import { PublicShell } from '@/components/landing/public-shell';
+import { PublicEnrollmentLookupCard } from '@/components/public/public-enrollment-lookup-card';
 import { PublicPagination } from '@/components/ui/public-pagination';
 import { apiFetch } from '@/lib/api';
 import { buildTenantPortalUrl } from '@/lib/tenant-url';
@@ -166,12 +167,25 @@ export function PublicPortal() {
     requirementGroups[0] ??
     null;
 
+  const hasHeroModule = bootstrap.landingModules.some((m) => m.moduleKey === 'HERO');
   const hasAdmissionsModule = bootstrap.landingModules.some(
     (m) => m.moduleKey === 'ADMISSIONS_REGISTER',
   );
   const hasAcademicOfferModule = bootstrap.landingModules.some(
     (m) => m.moduleKey === 'ACADEMIC_OFFER',
   );
+
+  const enrollmentLookupSection = bootstrap.publicEnrollmentLookupEnabled ? (
+    <section
+      key="public-enrollment-lookup-section"
+      id="consulta-matricula"
+      className="scroll-mt-28 border-b border-slate-200 bg-slate-50 py-10"
+    >
+      <div className="mx-auto max-w-6xl px-6">
+        <PublicEnrollmentLookupCard activeYears={bootstrap.publicEnrollmentLookupYears ?? []} />
+      </div>
+    </section>
+  ) : null;
 
   const requirementsSection =
     requirementGroups.length > 0 && activeReqGroup ? (
@@ -276,21 +290,24 @@ export function PublicPortal() {
 
   return (
     <PublicShell>
+      {!hasHeroModule && enrollmentLookupSection}
       {bootstrap.landingModules.map((section) => {
         const cfg = section.configJson ?? {};
 
         if (section.moduleKey === 'HERO') {
           return (
-            <HeroCarousel
-              key={section.id}
-              sectionTitle={section.title}
-              sectionSubtitle={section.subtitle}
-              schoolName={school?.officialName ?? bootstrap.tenant.name}
-              schoolSlogan={school?.slogan}
-              tenantSlug={bootstrap.tenant.slug}
-              allowRegister={allowRegister}
-              config={cfg as HeroCarouselConfig}
-            />
+            <div key={section.id}>
+              <HeroCarousel
+                sectionTitle={section.title}
+                sectionSubtitle={section.subtitle}
+                schoolName={school?.officialName ?? bootstrap.tenant.name}
+                schoolSlogan={school?.slogan}
+                tenantSlug={bootstrap.tenant.slug}
+                allowRegister={allowRegister}
+                config={cfg as HeroCarouselConfig}
+              />
+              {enrollmentLookupSection}
+            </div>
           );
         }
 
