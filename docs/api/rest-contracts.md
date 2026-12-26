@@ -51,7 +51,7 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | `GET` | `/api/superadmin/tenants/:id/health` | Telemetría técnica agregada de la BD aislada (conectividad, latencia y conteos técnicos, sin datos académicos/personales) |
 | `POST` | `/api/superadmin/tenants/:id/refresh-cache` | Invalida caché del tenant y reinicia su conexión en el pool LRU |
 | `GET` / `PATCH` | `/api/superadmin/modules` / `:code` | Lista y edita catálogo global `mod_catalogo_global` (`minPlan`, descripción, categoría, `defaultOn`) |
-| `GET` | `/api/superadmin/templates` | Lista paquetes globales HTML/CSS → PDF (`tpl_paquetes`) |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/superadmin/templates` (`.../designs`, `.../designs/:id`) | Lista paquetes globales HTML/CSS → PDF (`tpl_paquetes`) y gestiona diseños nativos o HTML/Mustache sanitizados globales o exclusivos por colegio (`exclusiveTenantId`) |
 | `GET` / `POST` | `/api/superadmin/migrations` / `/run` | Consulta historial (`mig_ejecuciones`) y ejecuta migraciones Prisma en bucle sobre todos los colegios activos |
 | `GET` | `/api/superadmin/audit` | Consulta auditoría maestra inmutable (`aud_master_eventos`) |
 | `GET` / `POST` / `PATCH` | `/api/superadmin/admins` / `:id` | Gestiona equipo `adm_super_admins` (`ROOT_SUPER_ADMIN`, `PLATFORM_OPERATOR`, `SUPPORT_AUDITOR`; mutaciones exclusivas de `ROOT_SUPER_ADMIN`) |
@@ -67,8 +67,15 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | `GET` | `/api/public/landing/memories` | Lista memorias institucionales filtrables por año y categoría |
 | `GET` | `/api/public/landing/documents` | Lista documentos de transparencia publicados (PEI, Manual, SIEE) |
 | `POST` | `/api/public/pqrs` | Radica una PQRS / contacto y devuelve número de radicado |
-| `POST` | `/api/public/register` | Registro público configurable (evaluado contra `ABAC-09`; crea solicitud `MANUAL_REVIEW` o dispara OTP si es `EMAIL_OTP_AUTO`) |
-| `POST` | `/api/public/register/verify-otp` | Completa activación automática cuando `approval_mode = EMAIL_OTP_AUTO` |
+| `POST` | `/api/public/register/account/request-otp` | Envía OTP de 6 dígitos (con rate-limit por correo e IP) para crear o iniciar sesión en la cuenta de acudiente |
+| `POST` | `/api/public/register/account/verify-otp` | Verifica OTP inicial, crea/activa cuenta de acudiente (`ASPIRANT`, contraseña Argon2id opcional) y emite Access JWT + cookie `HttpOnly` Refresh |
+| `POST` | `/api/public/register` | Radica inscripción o registro público (soporta sesión autenticada multi-hijo sin segundo OTP y modo directo; anti-duplicados por documento del estudiante + año lectivo) |
+| `POST` | `/api/public/register/verify-otp` | Verificación OTP post-envío (compatibilidad modo directo) |
+| `POST` | `/api/public/register/lookup` | Consulta rápida por `radicadoCode` + últimos 4 caracteres del documento devolviendo solo estado sin PII y correo enmascarado (Ley 1581) |
+| `GET` | `/api/public/register/my-requests` | Lista todas las inscripciones de la cuenta autenticada + perfil pre-cargado de acudiente (anti-IDOR) |
+| `POST` | `/api/public/register/my-requests/:requestId/cancel` | Permite al acudiente retirar una solicitud propia mientras esté en estado `PENDING` |
+| `GET` | `/api/public/register/my-requests/:requestId/pdf` | Descarga autenticada del comprobante oficial PDF (propietario o revisores `users:approve_registration`) |
+| `GET` | `/api/public/register/receipt/:requestId/pdf?token=...` | Descarga del comprobante oficial PDF protegido por token criptográfico SHA-256 (modo directo) |
 | `GET` | `/api/public/verify-document/:code` | Verifica autenticidad de un certificado PDF emitido mediante su código QR (`doc_emitidos`) |
 
 ---
@@ -101,7 +108,8 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | `GET` / `PATCH` | `/api/admin/modules` | Activa/desactiva feature flags en `cfg_modulos` (respetando entitlements de `db_cincod`) |
 | `GET` / `PATCH` | `/api/admin/landing/modules` | Activa, ordena (`sort_order`) y edita configuración de las secciones de la página inicial |
 | `CRUD` | `/api/admin/landing/posts`, `memories`, `documents`, `pqrs` | Gestión de contenidos públicos y respuesta de PQRS |
-| `GET` / `POST` / `PATCH` | `/api/admin/users` | Creación y gestión de usuarios internos y roles RBAC |
+| `GET` / `POST` / `PATCH` | `/api/admin/users` | Creación y gestión de usuarios internos con asignación multi-rol RBAC y regla de único `RECTOR` activo (`409`) |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/signatures/*` (`/workspace`, `/me`, `/users/:userId`, `/signatories`, `/files/:fileId`) | Panel centralizado de firmas digitales y autoridades (`signatures:manage`), autogestión de firma docente/coordinador (`/me`) y streaming privado `SCHOOL_INTERNAL` |
 | `GET` / `POST` | `/api/admin/registrations` (`/:id/approve`, `/:id/reject`) | Bandeja de solicitudes pendientes con vista previa de reconciliación (estudiante/acudiente existente y diff de contacto/residencia Ley 1581) y aprobación transaccional |
 | `GET` | `/api/admin/audit` | Consulta de `aud_eventos` y `aud_datos_sensibles` |
 
@@ -118,6 +126,8 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | `GET` | `/api/enrollments/statuses` | Catálogo oficial de los 8 estados de matrícula (`est_estados_matricula`: `INSCRITO`, `MATRICULADO`, `PROMOVIDO`, `REPROBADO`, `RETIRADO`, `GRADUADO`, `SANCIONADO`, `CANCELADO`) con texto de certificado y bandera `estado` (`Y`/`N`) |
 | `POST` / `PATCH` | `/api/academic/groups/bulk-generate`, `clone-year`, `bulk-update`, `bulk-delete` | Generación matricial masiva (`Año × Sedes × Jornadas × Grados × Códigos`, creando grupos con `name: null`), clonación desde otro año, edición en lote de cupos (`FOR UPDATE`) y directores, y borrado masivo seguro hasta 500 grupos (`{ deletedCount, blockedCount, deletedIds, skipped }`) |
 | `GET` / `POST` / `PATCH` / `DELETE` | `/api/admissions/inscriptions` (`?status=INSCRITO\|ALL\|<estado>`, `PATCH /:id/group`, `DELETE /:id`) | Módulo `admissions` (`ABAC-08` `@RequireModule('admissions')`): listado por estado de matrícula (predeterminado `INSCRITO`, admite `ALL` o cualquier estado oficial), inscripciones internas (con clasificación automática `NUEVO` / `ANTIGUO` y `originType`), corrección de grupo activo previo a formalizar y anulación |
+| `GET` / `PATCH` | `/api/admissions/public-config` | Configuración institucional de inscripciones web (`cfg_modulos['admissions'].settings_json`): calendario apertura/cierre, OTP obligatorio, oferta permitida, modo de cupos, campos exigidos, términos y sincronización Habeas Data |
+| `GET` / `POST` | `/api/academic/coordinators/board`, `/batch`, `/clone-year` | Asignación anual de coordinadores por grupo (`aca_asignacion_coordinadores`: `ACADEMIC`, `DISCIPLINE`, `GENERAL`), asignación masiva y clonación entre años (`ABAC-09`) |
 | `CRUD` | `/api/academic/areas`, `subjects`, `curriculum-plans` (`POST /clone`) | Áreas fundamentales, asignaturas y malla curricular clonable entre años |
 | `CRUD` | `/api/academic/teachers`, `teacher-candidates`, `teacher-assignments` (`POST /batch`) | Planta docente (`aca_docentes`), carga académica individual y guardado masivo transaccional (`POST /api/academic/teacher-assignments/batch`, asignación, cambio de docente preservando actividades/notas, desasignación segura y dirección de grupo) con alertas SSE consolidadas |
 | `GET` | `/api/academic/my-load` | Carga académica y direcciones de grupo del docente autenticado (`ABAC-01`) |
@@ -160,6 +170,7 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | Método | Ruta | Descripción |
 | --- | --- | --- |
 | `GET` / `PUT` | `/api/templates/selection` | Lista paquetes maestros (`tpl_paquetes`) con habilitación (`ten_plantillas_habilitadas`), estado de escudo/firmas y actualiza paquete seleccionado + preferencias (`cfg_plantillas`, `403 TEMPLATE_PACKAGE_NOT_ALLOWED` si el paquete no está habilitado) |
+| `GET` / `PUT` / `POST` / `DELETE` | `/api/templates/studio`, `/base-config` (`/assets`), `/documents` (`/:id`), `/apply-package`, `/preview` | Estudio modular de plantillas en 4 capas (`cfg_plantillas` + `cfg_plantillas_documento`): identidad compartida (6 encabezados, 4 pies, doble escudo/membrete), diseños y firmas independientes por informe y nivel educativo (`PREESCOLAR`, `BASICA_PRIMARIA`, etc.) y vista previa PDF en vivo sin ensuciar `doc_emitidos` |
 | `GET` | `/api/documents/workspace` | Contexto de trabajo documental (años, periodos, grupos ordenados SIMAT, asignaturas, paquete activo y capacidades por rol) |
 | `GET` | `/api/documents/students` | Lista matrículas filtrables por año, grupo o texto para emisión de boletines individuales, certificados y fichas |
 | `POST` | `/api/documents/generate` | Genera PDF real vía HTML/CSS → Chromium (`FICHA_MATRICULA`, `BOLETIN_PERIODO`, `BOLETIN_ANUAL`, `CERTIFICADO_ESTUDIO`, `CERTIFICADO_NOTAS`, `CERTIFICADO_MATRICULA`, `PLANILLA_NOTAS`, `PLANILLA_ASISTENCIA`, `LISTA_ESTUDIANTES`), almacena binario y SHA-256 en `doc_archivos` y registra en `doc_emitidos` con código QR (`CD-YYYY-...`) |

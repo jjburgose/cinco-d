@@ -11,7 +11,7 @@ La autorización en **CINCO D** combina dos capas complementarias:
 | Nivel | BD | Roles | Alcance y Límites |
 | --- | --- | --- | --- |
 | **Plataforma SaaS (SuperAdmin)** | `db_cincod` | `ROOT_SUPER_ADMIN`, `PLATFORM_OPERATOR`, `SUPPORT_AUDITOR` | Aprovisionamiento de colegios, subdominios, suscripciones, presets normativos, catálogo global de módulos/plantillas y migraciones en bucle. **Nunca accede a notas, PIAR ni datos académicos de colegios.** |
-| **Institución (Colegio)** | `db_cincod_{slug}` | `SCHOOL_ADMIN`, `ACADEMIC_COORDINATOR`, `DISCIPLINE_COORDINATOR`, `TEACHER`, `SECRETARY`, `COUNSELOR`, `FINANCE_MANAGER`, `STUDENT`, `GUARDIAN`, `ASPIRANT` | Operación integral dentro de su única BD aislada. |
+| **Institución (Colegio)** | `db_cincod_{slug}` | `SCHOOL_ADMIN`, `RECTOR`, `ACADEMIC_COORDINATOR`, `DISCIPLINE_COORDINATOR`, `TEACHER`, `SECRETARY`, `COUNSELOR`, `FINANCE_MANAGER`, `STUDENT`, `GUARDIAN`, `ASPIRANT` | Operación integral dentro de su única BD aislada (soporte multi-rol por usuario y regla de único `RECTOR` activo). |
 
 ---
 
@@ -19,7 +19,7 @@ La autorización en **CINCO D** combina dos capas complementarias:
 
 | Módulo | Permisos |
 | --- | --- |
-| **school_config** | `school_config:read`, `school_config:update`, `modules:toggle`, `access_policy:update`, `templates:select` |
+| **school_config** | `school_config:read`, `school_config:update`, `modules:toggle`, `access_policy:update`, `templates:select`, `signatures:manage` |
 | **landing** | `landing:manage`, `landing:publish`, `pqrs:read`, `pqrs:respond` |
 | **users_rbac** | `users:read`, `users:create`, `users:update`, `users:approve_registration`, `roles:manage` |
 | **academic** | `academic:read`, `academic:manage`, `teacher_load:manage` |
@@ -83,4 +83,4 @@ La autorización en **CINCO D** combina dos capas complementarias:
 | **ABAC-06** | **Confidencialidad Clínica y PIAR** | El descifrado AES-256-GCM de `cnv_fichas_orientacion_piar` y `est_perfiles_simpade` (factores sensibles) solo se permite a `COUNSELOR` (o `TEACHER` en lectura exclusivamente sobre apoyos pedagógicos PIAR de alumnos de su carga). Ni `SCHOOL_ADMIN` lee el detalle clínico sin justificación auditada; todo descifrado inserta en `aud_datos_sensibles`. | `403 FORBIDDEN_SENSITIVE_RECORD` |
 | **ABAC-07** | **Observador Confidencial (Ley 1620)** | Las anotaciones con `is_confidential = true` (Tipo II / Tipo III graves) se ocultan en el portal `STUDENT`/`GUARDIAN` (si aplica reserva) y requieren `observer:read_confidential` + registro obligatorio en `aud_datos_sensibles`. | `403 FORBIDDEN_CONFIDENTIAL_OBSERVER` |
 | **ABAC-08** | **Gobernanza de Feature Flags** | Ningún endpoint de módulo deshabilitado (`cfg_modulos.is_enabled = false` o denegado en `ten_modulos_habilitados`) puede ejecutarse aunque el usuario tenga el permiso RBAC. | `403 MODULE_DISABLED` |
-| **ABAC-09** | **Política de Registro Público** | `POST /api/public/register` solo acepta solicitudes si `cfg_acceso.allow_public_registration == true` **y** `requested_role_code` está incluido en `allowed_self_register_roles_json` (nunca `SCHOOL_ADMIN`, `TEACHER` ni coordinadores). | `403 PUBLIC_REGISTRATION_DISABLED` |
+| **ABAC-09** | **Alcance Anual de Coordinadores por Grupo y Política de Registro Público** | 1) Cuando un `ACADEMIC_COORDINATOR` o `DISCIPLINE_COORDINATOR` posee asignaciones activas en `aca_asignacion_coordinadores` para el año consultado, su acceso en vistas académicas, notas, asistencia, matrículas y documentos se filtra estrictamente a esos grupos (`403 FORBIDDEN_COORDINATOR_SCOPE`; sin asignaciones hereda `ABAC-04`). 2) `POST /api/public/register*` exige `cfg_acceso.allow_public_registration == true`, rol dentro de `allowed_self_register_roles_json`, ventana de calendario abierta y propiedad estricta `created_user_id === actor.sub` en consultas/PDF/retiros (`403 PUBLIC_REGISTRATION_DISABLED`). | `403 FORBIDDEN_COORDINATOR_SCOPE` / `403 PUBLIC_REGISTRATION_DISABLED` |

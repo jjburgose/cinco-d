@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-26 (cierre de sesión: Bloques 1 y 2 — Coordinadores Anuales `ABAC-09`, Panel Centralizado de Firmas y Plantillas Modulares en 4 Capas + Refinamiento de Roles/Gobierno + Inscripciones Públicas Configurables con Asistente en Pasos, Cuenta de Acudiente Verificada por OTP con Contraseña Opcional, Consulta Rápida por Radicado Ley 1581, Panel *Mis Inscripciones*, Retiro de Pendientes y Comprobante PDF)  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git:** Fases 1–6 + Consola SuperAdmin SaaS desplegados en producción (`185.240.88.10`, hasta `5a93bc9`); todos los avances de esta sesión (Bloques 1 y 2 + Gobierno/Roles + Inscripciones Públicas con Cuenta de Acudiente y Radicado) verificados en vivo y commiteados localmente en `main` (pendientes de `git push` cuando el usuario autorice).
+> **Estado Git:** Todo el avance de la sesión (Bloques 1 y 2 + Gobierno/Roles + Inscripciones Públicas con Cuenta de Acudiente y Radicado + documentación técnica) verificado en vivo, commiteado en `main` y sincronizado con `origin/main` (producción `185.240.88.10` desplegada hasta `5a93bc9`, lista para actualizar cuando el usuario ejecute `/usr/local/bin/update-cinco-d.sh`).
 
 ---
 
