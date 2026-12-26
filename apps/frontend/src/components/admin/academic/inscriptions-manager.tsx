@@ -19,7 +19,6 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
-  SlidersHorizontal,
   Star,
   UserCheck,
   UserPlus,
@@ -51,7 +50,6 @@ import { apiFetch } from '@/lib/api';
 import { BulkEnrollmentPanel } from './bulk-enrollment-panel';
 import { EnrollmentRequirementsModal } from './enrollment-requirements-modal';
 import { EnrollmentSheetPreviewModal } from './enrollment-sheet-preview-modal';
-import { PublicAdmissionsConfigPanel } from './public-admissions-config-panel';
 import { WebRegistrationsPanel } from './web-registrations-panel';
 import {
   EMPTY_INLINE_GUARDIAN_DRAFT,
@@ -89,15 +87,19 @@ const ENROLLMENT_STATUS_BADGE: Record<string, string> = {
 
 const INSCRIPTION_ALLOWED_STATUSES = new Set(['INSCRITO', 'MATRICULADO', 'CANCELADO']);
 
+export type InscriptionsTabKey = 'LIST' | 'WEB_REQUESTS' | 'WIZARD' | 'BULK_ENROLL';
+
 interface InscriptionsManagerProps {
   token: string;
   schoolName?: string;
   campuses: AdminCampusItem[];
   institutionalSettings?: InstitutionalSettings;
+  initialTab?: InscriptionsTabKey;
   onFormalizeInscription: (inscription: EnrollmentItem) => void;
   initialRecentlyFormalizedId?: string | null;
   onClearInitialRecentlyFormalized?: () => void;
   onGoToGroupsConfig?: () => void;
+  onGoToPublicAdmissionsConfig?: () => void;
 }
 
 export function InscriptionsManager({
@@ -105,15 +107,19 @@ export function InscriptionsManager({
   schoolName,
   campuses,
   institutionalSettings,
+  initialTab = 'LIST',
   onFormalizeInscription,
   initialRecentlyFormalizedId = null,
   onClearInitialRecentlyFormalized,
   onGoToGroupsConfig,
+  onGoToPublicAdmissionsConfig,
 }: InscriptionsManagerProps) {
   const toast = useToast();
-  const [view, setView] = useState<
-    'LIST' | 'WEB_REQUESTS' | 'WIZARD' | 'BULK_ENROLL' | 'PUBLIC_CONFIG'
-  >('LIST');
+  const [view, setView] = useState<InscriptionsTabKey>(initialTab);
+
+  useEffect(() => {
+    setView(initialTab);
+  }, [initialTab]);
   const [pendingWebRequestsCount, setPendingWebRequestsCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -976,7 +982,7 @@ export function InscriptionsManager({
       <FormTabs
         activeTab={view}
         onChange={(id) => {
-          const next = id as 'LIST' | 'WEB_REQUESTS' | 'WIZARD' | 'BULK_ENROLL' | 'PUBLIC_CONFIG';
+          const next = id as 'LIST' | 'WEB_REQUESTS' | 'WIZARD' | 'BULK_ENROLL';
           clearSessionEnrolledFromList();
           if (next === 'WIZARD') openWizard();
           else setView(next);
@@ -1007,11 +1013,6 @@ export function InscriptionsManager({
               (i) =>
                 i.status === 'INSCRITO' && resolveAcademicYearStatus(i.academicYear) !== 'FINALIZADO',
             ).length,
-          },
-          {
-            id: 'PUBLIC_CONFIG',
-            label: 'Configuración Web',
-            icon: SlidersHorizontal,
           },
         ]}
       />
@@ -1758,9 +1759,8 @@ export function InscriptionsManager({
           }
           onPendingCountChange={setPendingWebRequestsCount}
           onApprovedInscription={loadAll}
+          onGoToPublicAdmissionsConfig={onGoToPublicAdmissionsConfig}
         />
-      ) : view === 'PUBLIC_CONFIG' ? (
-        <PublicAdmissionsConfigPanel token={token} />
       ) : view === 'BULK_ENROLL' ? (
         <BulkEnrollmentPanel
           token={token}

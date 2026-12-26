@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
+  Calendar,
   CalendarClock,
   CheckCircle2,
+  ClipboardCheck,
   ExternalLink,
   FileText,
   Filter,
@@ -29,7 +31,11 @@ import type { PublicAdmissionsConfigWorkspace } from './types';
 
 interface PublicAdmissionsConfigPanelProps {
   token: string;
+  standalone?: boolean;
   onSaved?: () => void;
+  onGoToAcademicYears?: () => void;
+  onGoToModules?: () => void;
+  onGoToInscriptions?: () => void;
 }
 
 function isoToLocalInput(iso: string | null | undefined): string {
@@ -57,7 +63,11 @@ const SUGGESTED_HABEAS_DATA_TEXT = `En cumplimiento de la Ley Estatutaria 1581 d
 
 export function PublicAdmissionsConfigPanel({
   token,
+  standalone = true,
   onSaved,
+  onGoToAcademicYears,
+  onGoToModules,
+  onGoToInscriptions,
 }: PublicAdmissionsConfigPanelProps) {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
@@ -159,7 +169,7 @@ export function PublicAdmissionsConfigPanel({
       setClosesAtLocal(isoToLocalInput(updated.config.closesAt));
       toast.success(
         'Configuración de inscripciones guardada',
-        'El portal público y el formulario /registro ya reflejan estos cambios.',
+        'El portal público y el formulario /inscripciones ya reflejan estos cambios.',
       );
       onSaved?.();
     } catch (err) {
@@ -173,12 +183,28 @@ export function PublicAdmissionsConfigPanel({
   }
 
   if (loading || !ws || !draft) {
-    return (
+    const loader = (
       <div className="flex justify-center py-12">
         <Loader2 className="h-7 w-7 animate-spin text-blue-600" />
       </div>
     );
+    if (!standalone) return loader;
+    return (
+      <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div>
+          <h1 className="text-lg font-bold text-slate-900">Configuración de Inscripciones Web</h1>
+          <p className="text-xs text-slate-500">
+            Define la convocatoria pública del año lectivo: calendario, oferta habilitada, política de cupos, OTP y términos legales.
+          </p>
+        </div>
+        {loader}
+      </div>
+    );
   }
+
+  const inscriptionYears = ws.catalogs.years.filter((y) => y.status === 'INSCRIPCION');
+  const currentYear =
+    ws.catalogs.years.find((y) => y.status === 'VIGENTE' || y.isCurrent) ?? null;
 
   const windowBadge =
     !allowPublicReg || !ws.publicRegistrationModuleEnabled
@@ -210,8 +236,83 @@ export function PublicAdmissionsConfigPanel({
   const allShiftIds = ws.catalogs.shifts.map((s) => s.id);
   const allGradeIds = ws.catalogs.grades.map((g) => g.id);
 
-  return (
+  const formContent = (
     <form onSubmit={handleSave} className="space-y-6">
+      {/* Contexto de Año Lectivo destino */}
+      {inscriptionYears.length > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-blue-950">
+          <div className="flex flex-wrap items-center gap-2">
+            <Calendar className="h-4 w-4 shrink-0 text-blue-700" />
+            <span>
+              Convocatoria pública dirigida al año lectivo{' '}
+              <strong>{inscriptionYears.map((y) => y.name).join(', ')}</strong>{' '}
+              <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-800">
+                EN INSCRIPCIÓN
+              </span>
+              {draft.allowCurrentYearTransfers && currentYear ? (
+                <>
+                  {' '}
+                  + traslados habilitados para <strong>{currentYear.name}</strong>{' '}
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                    VIGENTE
+                  </span>
+                </>
+              ) : null}
+            </span>
+          </div>
+          {onGoToInscriptions && (
+            <button
+              type="button"
+              onClick={onGoToInscriptions}
+              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100"
+            >
+              <ClipboardCheck className="h-3.5 w-3.5" />
+              Ir a Bandeja e Inscripciones
+            </button>
+          )}
+        </div>
+      ) : currentYear ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+            <span>
+              Actualmente no hay un año lectivo en estado <strong>INSCRIPCIÓN</strong>; el portal
+              web está tomando como respaldo el año vigente <strong>{currentYear.name}</strong>.
+            </span>
+          </div>
+          {onGoToAcademicYears && (
+            <button
+              type="button"
+              onClick={onGoToAcademicYears}
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              Abrir año en Años Lectivos
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-700" />
+            <span>
+              No hay años lectivos activos (<strong>INSCRIPCIÓN</strong> o <strong>VIGENTE</strong>)
+              para recibir inscripciones en línea.
+            </span>
+          </div>
+          {onGoToAcademicYears && (
+            <button
+              type="button"
+              onClick={onGoToAcademicYears}
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              Ir a Años Lectivos
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Banner estado actual */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
         <div className="space-y-1">
@@ -227,13 +328,22 @@ export function PublicAdmissionsConfigPanel({
               {windowBadge.label}
             </span>
             {!ws.publicRegistrationModuleEnabled && (
-              <span className="text-xs font-semibold text-rose-700">
-                Activa también el módulo &quot;Registro Público&quot; en Configuración → Módulos.
+              <span className="inline-flex flex-wrap items-center gap-1.5 text-xs font-semibold text-rose-700">
+                Activa también el módulo &quot;Registro Público&quot; en Seguridad y Sistema → Módulos del Sistema.
+                {onGoToModules && (
+                  <button
+                    type="button"
+                    onClick={onGoToModules}
+                    className="underline hover:text-rose-900"
+                  >
+                    Ir a Módulos
+                  </button>
+                )}
               </span>
             )}
           </div>
           <p className="text-xs text-slate-600">
-            Controla cuándo está abierto el formulario público <code>/registro</code>, qué grados y
+            Controla cuándo está abierto el formulario público <code>/inscripciones</code>, qué grados y
             sedes se muestran, si exige código OTP al correo y qué datos debe diligenciar cada familia.
           </p>
         </div>
@@ -351,7 +461,7 @@ export function PublicAdmissionsConfigPanel({
             />
           </FormField>
 
-          <FormField label="Título de bienvenida en /registro (opcional)">
+          <FormField label="Título de bienvenida en el portal de inscripciones (opcional)">
             <input
               type="text"
               maxLength={150}
@@ -810,5 +920,19 @@ export function PublicAdmissionsConfigPanel({
         </button>
       </div>
     </form>
+  );
+
+  if (!standalone) return formContent;
+
+  return (
+    <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div>
+        <h1 className="text-lg font-bold text-slate-900">Configuración de Inscripciones Web</h1>
+        <p className="text-xs text-slate-500">
+          Prepara y controla la convocatoria pública del año lectivo: fechas de apertura/cierre, verificación OTP, oferta habilitada, política de cupos y términos legales.
+        </p>
+      </div>
+      {formContent}
+    </div>
   );
 }

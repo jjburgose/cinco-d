@@ -9,6 +9,7 @@ import {
   Loader2,
   MailCheck,
   RefreshCw,
+  SlidersHorizontal,
   UserCheck,
   X,
   XCircle,
@@ -41,6 +42,7 @@ interface WebRegistrationsPanelProps {
   defaultUpdateGuardianContact?: boolean;
   onPendingCountChange?: (count: number) => void;
   onApprovedInscription?: () => Promise<void> | void;
+  onGoToPublicAdmissionsConfig?: () => void;
 }
 
 export function WebRegistrationsPanel({
@@ -49,6 +51,7 @@ export function WebRegistrationsPanel({
   defaultUpdateGuardianContact = true,
   onPendingCountChange,
   onApprovedInscription,
+  onGoToPublicAdmissionsConfig,
 }: WebRegistrationsPanelProps) {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
@@ -150,12 +153,12 @@ export function WebRegistrationsPanel({
         <div className="flex items-center gap-2">
           <Globe className="h-4 w-4 shrink-0 text-blue-700" />
           <span>
-            Solicitudes enviadas desde el portal público (<code>/registro</code>). Al aprobar, el
+            Solicitudes enviadas desde el portal público (<code>/inscripciones</code>). Al aprobar, el
             sistema reconcilia sin duplicados al estudiante y acudiente y crea automáticamente la
             inscripción <strong>INSCRITO</strong> en la Bandeja de Inscritos.
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="w-44">
             <SearchableSelect
               value={statusFilter}
@@ -183,6 +186,16 @@ export function WebRegistrationsPanel({
               ]}
             />
           </div>
+          {onGoToPublicAdmissionsConfig && (
+            <button
+              type="button"
+              onClick={onGoToPublicAdmissionsConfig}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Configuración Web
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void loadRequests()}

@@ -1,11 +1,33 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { ErrorCode } from '@cincod/shared-types';
-import { compareSimatGroups, formatAcademicGroupLabel } from '@cincod/shared-validation';
+import {
+  ErrorCode,
+  getStudentConditionFromOrigin,
+  resolveAcademicYearStatus,
+} from '@cincod/shared-types';
+import {
+  compareSimatGroups,
+  evaluatePublicAdmissionsWindow,
+  formatAcademicGroupLabel,
+  resolvePublicAdmissionsConfig,
+} from '@cincod/shared-validation';
 import { DomainException } from '../../core/exceptions/domain.exception';
 import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage';
 import { computeSimatCompleteness } from '../enrollments/enrollments.service';
 import { AbacService } from '../rbac/abac.service';
 import type { TenantAccessJwtPayload } from '../rbac/auth.types';
+
+function hasPendingApplicableRequirements(
+  educationLevel: string | null | undefined,
+  checks: Array<{ requirement: { educationLevel: string } }>,
+): boolean {
+  if (!checks || checks.length === 0) return false;
+  const normalizedLevel = (educationLevel || '').trim().toUpperCase();
+  return checks.some(
+    (chk) =>
+      chk.requirement.educationLevel === normalizedLevel ||
+      chk.requirement.educationLevel === 'TODOS',
+  );
+}
 
 const LEVEL_ORDER: Array<{ key: string; label: string }> = [
   { key: 'PREESCOLAR', label: 'Preescolar' },
@@ -40,12 +62,14 @@ export class SchoolDashboardService {
 
     const [
       schoolConfig,
-      years,
+      yearsRaw,
       campuses,
       activeTeachers,
       openPqrsCount,
-      pendingRegistrationsCount,
+      pendingRequests,
       studentsDirectory,
+      tenantModules,
+      accessConfig,
     ] = await Promise.all([
       prisma.schoolConfig.findFirst({
         select: {
@@ -63,6 +87,7 @@ export class SchoolDashboardService {
           id: true,
           yearCode: true,
           name: true,
+          status: true,
           startsAt: true,
           endsAt: true,
           isCurrent: true,
@@ -100,7 +125,10 @@ export class SchoolDashboardService {
         },
       }),
       prisma.pqrsSubmission.count({ where: { status: 'OPEN' } }),
-      prisma.publicRegistrationRequest.count({ where: { status: 'PENDING' } }),
+      prisma.publicRegistrationRequest.findMany({
+        where: { status: 'PENDING' },
+        select: { id: true, payloadJson: true },
+      }),
       prisma.student.findMany({
         where: { deletedAt: null },
         select: {
@@ -121,13 +149,46 @@ export class SchoolDashboardService {
           _count: { select: { guardians: true } },
         },
       }),
+      prisma.tenantModule.findMany({
+        where: { moduleCode: { in: ['admissions', 'public_registration'] } },
+        select: { moduleCode: true, isEnabled: true, settingsJson: true },
+      }),
+      prisma.accessConfig.findFirst({
+        select: { allowPublicRegistration: true, approvalMode: true },
+      }),
     ]);
+
+    const years = yearsRaw.map((y) => ({
+      ...y,
+      status: resolveAcademicYearStatus(y),
+    }));
+    const pendingRegistrationsCount = pendingRequests.length;
+    const waitlistedWebRequestsCount = pendingRequests.filter((req) => {
+      const payload =
+        req.payloadJson && typeof req.payloadJson === 'object'
+          ? (req.payloadJson as Record<string, unknown>)
+          : null;
+      return Boolean(payload?.waitlisted);
+    }).length;
+
+    const admissionsMod = tenantModules.find((m) => m.moduleCode === 'admissions');
+    const publicRegMod = tenantModules.find((m) => m.moduleCode === 'public_registration');
+    const admissionsEnabled = Boolean(admissionsMod?.isEnabled);
+    const publicRegistrationModuleEnabled = Boolean(publicRegMod?.isEnabled);
+    const admissionsConfig = resolvePublicAdmissionsConfig(admissionsMod?.settingsJson);
+    const admissionsWindow = evaluatePublicAdmissionsWindow(admissionsConfig);
 
     const selectedYear =
       (filters.academicYearId ? years.find((y) => y.id === filters.academicYearId) : null) ??
-      years.find((y) => y.isCurrent) ??
+      years.find((y) => y.status === 'VIGENTE' || y.isCurrent) ??
       years[0] ??
       null;
+
+    const inscriptionYear =
+      years
+        .filter((y) => y.status === 'INSCRIPCION')
+        .sort((a, b) => b.yearCode - a.yearCode)[0] ?? null;
+    const admissionsTargetYear = inscriptionYear ?? selectedYear ?? null;
 
     const activeCampuses = campuses.filter((c) => c.isActive);
     const mainCampus = activeCampuses.find((c) => c.isMain) ?? activeCampuses[0] ?? null;
@@ -180,6 +241,7 @@ export class SchoolDashboardService {
                   biologicalSex: true,
                   hasPiar: true,
                   conflictVictim: true,
+                  _count: { select: { guardians: true } },
                 },
               },
               academicGroup: {
@@ -197,6 +259,15 @@ export class SchoolDashboardService {
               },
               simpadeProfile: {
                 select: { riskLevel: true, riskScore: true },
+              },
+              requirementChecks: {
+                where: {
+                  isSubmitted: false,
+                  requirement: { isActive: true, deletedAt: null },
+                },
+                select: {
+                  requirement: { select: { educationLevel: true } },
+                },
               },
             },
           }),
@@ -390,6 +461,151 @@ export class SchoolDashboardService {
       studentsDirectory.length > 0 ? Math.round(completenessSum / studentsDirectory.length) : 100;
 
     const groupsWithoutHomeroomCount = activeGroups.filter((g) => !g.homeroomTeacherId).length;
+    const enrollmentsWithPendingRequirementsCount = activeEnrollmentsList.filter((enr) =>
+      hasPendingApplicableRequirements(
+        enr.academicGroup.gradeLevel.educationLevel,
+        enr.requirementChecks,
+      ),
+    ).length;
+
+    // 6.5 Resumen Ejecutivo de Inscripciones y Convocatoria Web (módulo admissions)
+    let admissionsSummary = {
+      enabled: admissionsEnabled,
+      publicRegistrationModuleEnabled,
+      allowPublicRegistration: Boolean(accessConfig?.allowPublicRegistration),
+      window: admissionsWindow,
+      allowCurrentYearTransfers: admissionsConfig.allowCurrentYearTransfers,
+      requireEmailOtp: admissionsConfig.requireEmailOtp,
+      quotaDisplayMode: admissionsConfig.quotaDisplayMode,
+      targetYear: admissionsTargetYear
+        ? {
+            id: admissionsTargetYear.id,
+            yearCode: admissionsTargetYear.yearCode,
+            name: admissionsTargetYear.name,
+            status: admissionsTargetYear.status,
+          }
+        : null,
+      hasDedicatedInscriptionYear: Boolean(inscriptionYear),
+      pendingWebRequests: pendingRegistrationsCount,
+      waitlistedWebRequests: waitlistedWebRequestsCount,
+      inscritoTotal: 0,
+      inscritoNew: 0,
+      inscritoReturning: 0,
+      matriculadoTotal: 0,
+      cancelledTotal: 0,
+      conversionPct: 0,
+      inscritoWithoutGuardian: 0,
+      inscritoWithPendingRequirements: 0,
+      targetYearCapacity: 0,
+      targetYearEnrolled: 0,
+      targetYearAvailableSeats: 0,
+    };
+
+    if (admissionsEnabled && admissionsTargetYear) {
+      let targetEnrollments: Array<{
+        status: string;
+        originType: string;
+        previousEnrollmentId: string | null;
+        student: { _count: { guardians: number } };
+        academicGroup: { gradeLevel: { educationLevel: string } };
+        requirementChecks: Array<{ requirement: { educationLevel: string } }>;
+      }> = [];
+      let targetActiveGroups: Array<{ maxCapacity: number; enrolledCount: number }> = [];
+
+      if (selectedYear && admissionsTargetYear.id === selectedYear.id) {
+        targetEnrollments = enrollments;
+        targetActiveGroups = activeGroups;
+      } else {
+        const [rawTargetGroups, rawTargetEnrollments] = await Promise.all([
+          prisma.academicGroup.findMany({
+            where: {
+              deletedAt: null,
+              academicYearId: admissionsTargetYear.id,
+              ...effectiveCampusWhere,
+            },
+            select: {
+              code: true,
+              isActive: true,
+              maxCapacity: true,
+              enrolledCount: true,
+              campus: { select: { isActive: true } },
+              shift: { select: { isActive: true } },
+              gradeLevel: { select: { isActive: true } },
+            },
+          }),
+          prisma.enrollment.findMany({
+            where: {
+              deletedAt: null,
+              academicYearId: admissionsTargetYear.id,
+              academicGroup: effectiveCampusWhere,
+              status: { in: ['INSCRITO', 'MATRICULADO', 'CANCELADO'] },
+            },
+            select: {
+              status: true,
+              originType: true,
+              previousEnrollmentId: true,
+              student: { select: { _count: { select: { guardians: true } } } },
+              academicGroup: { select: { gradeLevel: { select: { educationLevel: true } } } },
+              requirementChecks: {
+                where: {
+                  isSubmitted: false,
+                  requirement: { isActive: true, deletedAt: null },
+                },
+                select: {
+                  requirement: { select: { educationLevel: true } },
+                },
+              },
+            },
+          }),
+        ]);
+
+        targetActiveGroups = rawTargetGroups.filter(
+          (g) =>
+            g.isActive &&
+            g.campus.isActive &&
+            g.shift.isActive &&
+            g.gradeLevel.isActive &&
+            !inactiveCatalogSet.has(g.code.trim().toUpperCase()),
+        );
+        targetEnrollments = rawTargetEnrollments;
+      }
+
+      const inscritos = targetEnrollments.filter((e) => e.status === 'INSCRITO');
+      const inscritoNew = inscritos.filter(
+        (e) =>
+          getStudentConditionFromOrigin(e.originType, Boolean(e.previousEnrollmentId)) === 'NUEVO',
+      ).length;
+      const inscritoReturning = inscritos.length - inscritoNew;
+      const matriculadoTotal = targetEnrollments.filter((e) => e.status === 'MATRICULADO').length;
+      const cancelledTotal = targetEnrollments.filter((e) => e.status === 'CANCELADO').length;
+      const totalPipeline = inscritos.length + matriculadoTotal;
+      const conversionPct =
+        totalPipeline > 0 ? Math.round((matriculadoTotal / totalPipeline) * 1000) / 10 : 0;
+      const inscritoWithoutGuardian = inscritos.filter((e) => e.student._count.guardians === 0).length;
+      const inscritoWithPendingRequirements = inscritos.filter((e) =>
+        hasPendingApplicableRequirements(
+          e.academicGroup.gradeLevel.educationLevel,
+          e.requirementChecks,
+        ),
+      ).length;
+      const targetYearCapacity = targetActiveGroups.reduce((acc, g) => acc + g.maxCapacity, 0);
+      const targetYearEnrolled = targetActiveGroups.reduce((acc, g) => acc + g.enrolledCount, 0);
+
+      admissionsSummary = {
+        ...admissionsSummary,
+        inscritoTotal: inscritos.length,
+        inscritoNew,
+        inscritoReturning,
+        matriculadoTotal,
+        cancelledTotal,
+        conversionPct,
+        inscritoWithoutGuardian,
+        inscritoWithPendingRequirements,
+        targetYearCapacity,
+        targetYearEnrolled,
+        targetYearAvailableSeats: Math.max(0, targetYearCapacity - targetYearEnrolled),
+      };
+    }
 
     const groupsNearCapacity = activeGroups
       .map((g) => ({
@@ -561,10 +777,12 @@ export class SchoolDashboardService {
         avgSimatCompletenessPct,
         studentsIncompleteSimatCount,
         studentsWithoutGuardianCount,
+        enrollmentsWithPendingRequirementsCount,
         groupsWithoutHomeroomCount,
         unassignedCurriculumCount,
         groupsNearCapacity,
       },
+      admissions: admissionsSummary,
       recentActivity: {
         recentEnrollments,
         highRiskAlerts,

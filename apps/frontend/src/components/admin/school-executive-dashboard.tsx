@@ -10,9 +10,12 @@ import {
   Bus,
   Calendar,
   CheckCircle2,
+  ClipboardCheck,
   ClipboardList,
   Contact,
+  ExternalLink,
   FileCheck2,
+  Globe,
   GraduationCap,
   HeartPulse,
   Inbox,
@@ -20,6 +23,7 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Star,
   UserCheck,
   UserMinus,
@@ -27,6 +31,11 @@ import {
   Users,
   Utensils,
 } from 'lucide-react';
+import {
+  getAcademicYearStatusLabel,
+  resolveAcademicYearStatus,
+  type AcademicYearStatusCode,
+} from '@cincod/shared-types';
 import { formatAcademicGroupLabel } from '@cincod/shared-validation';
 import { DataTable } from '@/components/ui/data-table';
 import { useToast } from '@/components/ui/toast-provider';
@@ -37,10 +46,47 @@ interface DashboardYearRef {
   id: string;
   yearCode: number;
   name: string;
+  status?: AcademicYearStatusCode;
   startsAt: string;
   endsAt: string;
   isCurrent: boolean;
   isClosed: boolean;
+}
+
+interface DashboardAdmissionsSummary {
+  enabled: boolean;
+  publicRegistrationModuleEnabled: boolean;
+  allowPublicRegistration: boolean;
+  window: {
+    isOpen: boolean;
+    status: 'OPEN' | 'DISABLED' | 'NOT_OPEN_YET' | 'CLOSED';
+    opensAt: string | null;
+    closesAt: string | null;
+    reasonMessage: string | null;
+  };
+  allowCurrentYearTransfers: boolean;
+  requireEmailOtp: boolean;
+  quotaDisplayMode: string;
+  targetYear: {
+    id: string;
+    yearCode: number;
+    name: string;
+    status: AcademicYearStatusCode;
+  } | null;
+  hasDedicatedInscriptionYear: boolean;
+  pendingWebRequests: number;
+  waitlistedWebRequests: number;
+  inscritoTotal: number;
+  inscritoNew: number;
+  inscritoReturning: number;
+  matriculadoTotal: number;
+  cancelledTotal: number;
+  conversionPct: number;
+  inscritoWithoutGuardian: number;
+  inscritoWithPendingRequirements: number;
+  targetYearCapacity: number;
+  targetYearEnrolled: number;
+  targetYearAvailableSeats: number;
 }
 
 interface DashboardCampusRow {
@@ -144,6 +190,7 @@ export interface ExecutiveDashboardData {
     avgSimatCompletenessPct: number;
     studentsIncompleteSimatCount: number;
     studentsWithoutGuardianCount: number;
+    enrollmentsWithPendingRequirementsCount: number;
     groupsWithoutHomeroomCount: number;
     unassignedCurriculumCount: number;
     groupsNearCapacity: Array<{
@@ -159,6 +206,7 @@ export interface ExecutiveDashboardData {
       occupancyPct: number;
     }>;
   };
+  admissions?: DashboardAdmissionsSummary;
   recentActivity: {
     recentEnrollments: Array<{
       id: string;
@@ -275,7 +323,37 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
     );
   }
 
-  const { context, kpis, charts, health, recentActivity, campusSummary } = data;
+  const { context, kpis, charts, health, admissions, recentActivity, campusSummary } = data;
+  const selectedYearStatus = context.selectedYear
+    ? resolveAcademicYearStatus(context.selectedYear)
+    : null;
+  const admissionsEnabled = Boolean(admissions?.enabled);
+  const admissionsPortalBadge = !admissions
+    ? null
+    : !admissions.allowPublicRegistration || !admissions.publicRegistrationModuleEnabled
+      ? {
+          cls: 'border-slate-300 bg-slate-100 text-slate-700',
+          label: 'Portal web apagado',
+        }
+      : admissions.window.status === 'OPEN'
+        ? {
+            cls: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+            label: 'Convocatoria ABIERTA',
+          }
+        : admissions.window.status === 'NOT_OPEN_YET'
+          ? {
+              cls: 'border-blue-200 bg-blue-50 text-blue-800',
+              label: 'Programada',
+            }
+          : admissions.window.status === 'CLOSED'
+            ? {
+                cls: 'border-amber-200 bg-amber-50 text-amber-900',
+                label: 'Cerrada por fecha',
+              }
+            : {
+                cls: 'border-rose-200 bg-rose-50 text-rose-800',
+                label: 'Pausada manualmente',
+              };
   const totalRiskEval =
     kpis.simpadeRisk.low +
     kpis.simpadeRisk.medium +
@@ -323,16 +401,18 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
                 <LayoutDashboard className="h-3.5 w-3.5" />
                 Panel Ejecutivo 5D
               </span>
-              {context.selectedYear ? (
+              {context.selectedYear && selectedYearStatus ? (
                 <span
                   className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                    context.selectedYear.isClosed
+                    selectedYearStatus === 'FINALIZADO'
                       ? 'bg-slate-200 text-slate-700'
-                      : 'bg-emerald-100 text-emerald-800'
+                      : selectedYearStatus === 'INSCRIPCION'
+                        ? 'bg-blue-100 text-blue-800'
+                        : 'bg-emerald-100 text-emerald-800'
                   }`}
                 >
                   <Calendar className="h-3 w-3" />
-                  {context.selectedYear.name} ({context.selectedYear.isClosed ? 'Cerrado' : 'Abierto'})
+                  {context.selectedYear.name} ({getAcademicYearStatusLabel(selectedYearStatus)})
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
@@ -365,11 +445,14 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
                 {context.availableYears.length === 0 ? (
                   <option value="">Sin años registrados</option>
                 ) : (
-                  context.availableYears.map((y) => (
-                    <option key={y.id} value={y.id}>
-                      {y.yearCode} — {y.name} {y.isCurrent ? '(Vigente)' : ''}
-                    </option>
-                  ))
+                  context.availableYears.map((y) => {
+                    const yStatus = resolveAcademicYearStatus(y);
+                    return (
+                      <option key={y.id} value={y.id}>
+                        {y.yearCode} — {y.name} ({getAcademicYearStatusLabel(yStatus)})
+                      </option>
+                    );
+                  })
                 )}
               </SearchableSelect>
             </div>
@@ -405,6 +488,17 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
               Actualizar
             </button>
+
+            {admissionsEnabled && (
+              <button
+                type="button"
+                onClick={() => onNavigate('ENROLLMENT_INSCRIPTIONS', 'LIST')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 shadow-xs transition hover:bg-blue-100"
+              >
+                <ClipboardCheck className="h-3.5 w-3.5" />
+                Inscripciones
+              </button>
+            )}
 
             <button
               type="button"
@@ -451,6 +545,225 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
             >
               <Users className="h-3.5 w-3.5" />
               Configurar Grupos
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* 1.5 FRANJA EJECUTIVA DE INSCRIPCIONES Y CONVOCATORIA WEB (SOLO SI EL MÓDULO admissions ESTÁ ACTIVO) */}
+      {admissionsEnabled && admissions && (
+        <section className="space-y-4 rounded-2xl border border-blue-200/80 bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                  <Globe className="h-4 w-4 text-blue-700" />
+                  Inscripciones y Convocatoria Web
+                </span>
+                {admissions.targetYear && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                      admissions.targetYear.status === 'INSCRIPCION'
+                        ? 'bg-blue-100 text-blue-800'
+                        : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    <Calendar className="h-3 w-3" />
+                    {admissions.targetYear.name} ({getAcademicYearStatusLabel(admissions.targetYear.status)})
+                  </span>
+                )}
+                {admissionsPortalBadge && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${admissionsPortalBadge.cls}`}
+                  >
+                    {admissionsPortalBadge.label}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-500">
+                {admissions.hasDedicatedInscriptionYear
+                  ? 'Seguimiento en tiempo real del proceso de admisiones para el año en inscripción (independiente del año vigente consultado abajo).'
+                  : 'Seguimiento del proceso de inscripciones sobre el año activo. Cuando abras el próximo año en estado Inscripción, aparecerá aquí automáticamente.'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href="/inscripciones"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Portal /inscripciones
+              </a>
+              <button
+                type="button"
+                onClick={() => onNavigate('ACADEMIC_PUBLIC_ADMISSIONS')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Configurar Web
+              </button>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {/* Solicitudes Web pendientes */}
+            <button
+              type="button"
+              onClick={() => onNavigate('ENROLLMENT_INSCRIPTIONS', 'WEB_REQUESTS')}
+              className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-left transition hover:border-blue-300 hover:bg-white"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                    Solicitudes Web
+                  </p>
+                  <div className="mt-1.5 flex items-baseline gap-2">
+                    <span className="text-2xl font-extrabold text-slate-900">
+                      {admissions.pendingWebRequests}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        admissions.pendingWebRequests > 0
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {admissions.pendingWebRequests > 0 ? 'Por revisar' : 'Al día'}
+                    </span>
+                  </div>
+                </div>
+                <Globe className="h-5 w-5 shrink-0 text-blue-600" />
+              </div>
+              <div className="mt-3 flex items-center justify-between text-[11px]">
+                <span className="text-slate-600">
+                  {admissions.waitlistedWebRequests > 0
+                    ? `${admissions.waitlistedWebRequests} en lista de espera`
+                    : 'Radicadas desde el portal'}
+                </span>
+                <span className="inline-flex items-center gap-0.5 font-semibold text-blue-700 group-hover:underline">
+                  Revisar
+                  <ArrowUpRight className="h-3 w-3" />
+                </span>
+              </div>
+            </button>
+
+            {/* Inscritos por formalizar */}
+            <button
+              type="button"
+              onClick={() => onNavigate('ENROLLMENT_INSCRIPTIONS', 'LIST')}
+              className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-left transition hover:border-blue-300 hover:bg-white"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                    Inscritos por Formalizar
+                  </p>
+                  <div className="mt-1.5 flex items-baseline gap-2">
+                    <span className="text-2xl font-extrabold text-slate-900">
+                      {admissions.inscritoTotal}
+                    </span>
+                    <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-blue-800">
+                      {admissions.inscritoNew} nuevos · {admissions.inscritoReturning} ant.
+                    </span>
+                  </div>
+                </div>
+                <ClipboardCheck className="h-5 w-5 shrink-0 text-indigo-600" />
+              </div>
+              <div className="mt-3 flex items-center justify-between text-[11px]">
+                <span className="text-slate-600">
+                  {admissions.cancelledTotal > 0
+                    ? `${admissions.cancelledTotal} cancelada(s) en el año`
+                    : 'Listos para matricular en 1 clic'}
+                </span>
+                <span className="inline-flex items-center gap-0.5 font-semibold text-blue-700 group-hover:underline">
+                  Bandeja
+                  <ArrowUpRight className="h-3 w-3" />
+                </span>
+              </div>
+            </button>
+
+            {/* Formalizados y conversión */}
+            <button
+              type="button"
+              onClick={() => onNavigate('ENROLLMENT_INSCRIPTIONS', 'BULK_ENROLL')}
+              className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-left transition hover:border-emerald-300 hover:bg-white"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                    Formalizados ({admissions.targetYear?.yearCode ?? 'Año'})
+                  </p>
+                  <div className="mt-1.5 flex items-baseline gap-2">
+                    <span className="text-2xl font-extrabold text-slate-900">
+                      {admissions.matriculadoTotal}
+                    </span>
+                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                      {admissions.conversionPct}% conversión
+                    </span>
+                  </div>
+                </div>
+                <FileCheck2 className="h-5 w-5 shrink-0 text-emerald-600" />
+              </div>
+              <div className="mt-3 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-600">
+                    {admissions.targetYearAvailableSeats} cupos disp. de {admissions.targetYearCapacity}
+                  </span>
+                  <span className="inline-flex items-center gap-0.5 font-semibold text-emerald-700 group-hover:underline">
+                    Masiva
+                    <ArrowUpRight className="h-3 w-3" />
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="h-full rounded-full bg-emerald-600 transition-all"
+                    style={{ width: `${Math.min(100, admissions.conversionPct)}%` }}
+                  />
+                </div>
+              </div>
+            </button>
+
+            {/* Pendientes de requisitos / acudiente en inscritos */}
+            <button
+              type="button"
+              onClick={() => onNavigate('ENROLLMENT_INSCRIPTIONS', 'LIST')}
+              className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-left transition hover:border-amber-300 hover:bg-white"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                    Alertas de Cierre
+                  </p>
+                  <div className="mt-1.5 flex items-baseline gap-2">
+                    <span className="text-2xl font-extrabold text-slate-900">
+                      {admissions.inscritoWithPendingRequirements}
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      con requisitos pend.
+                    </span>
+                  </div>
+                </div>
+                <AlertTriangle
+                  className={`h-5 w-5 shrink-0 ${
+                    admissions.inscritoWithPendingRequirements > 0 ||
+                    admissions.inscritoWithoutGuardian > 0
+                      ? 'text-amber-600'
+                      : 'text-emerald-600'
+                  }`}
+                />
+              </div>
+              <div className="mt-3 flex items-center justify-between text-[11px]">
+                <span className="text-slate-600">
+                  <strong>{admissions.inscritoWithoutGuardian}</strong> inscrito(s) sin acudiente
+                </span>
+                <span className="inline-flex items-center gap-0.5 font-semibold text-amber-800 group-hover:underline">
+                  Revisar
+                  <ArrowUpRight className="h-3 w-3" />
+                </span>
+              </div>
             </button>
           </div>
         </section>
@@ -694,7 +1007,9 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
           type="button"
           onClick={() =>
             kpis.pendingOperations.pendingRegistrations > 0
-              ? onNavigate('USERS', 'REQUESTS')
+              ? admissionsEnabled
+                ? onNavigate('ENROLLMENT_INSCRIPTIONS', 'WEB_REQUESTS')
+                : onNavigate('USERS', 'REQUESTS')
               : onNavigate('LANDING_PQRS')
           }
           className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:border-slate-400 hover:shadow-md"
@@ -727,10 +1042,13 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
           <div className="mt-4 flex items-center justify-between text-[11px]">
             <span className="text-slate-600">
               <strong>{kpis.pendingOperations.openPqrs}</strong> PQRS abiertas ·{' '}
-              <strong>{kpis.pendingOperations.pendingRegistrations}</strong> solicitudes registro
+              <strong>{kpis.pendingOperations.pendingRegistrations}</strong>{' '}
+              {admissionsEnabled ? 'solicitudes web' : 'solicitudes registro'}
             </span>
             <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-slate-800 group-hover:underline">
-              Bandejas
+              {kpis.pendingOperations.pendingRegistrations > 0 && admissionsEnabled
+                ? 'Solicitudes Web'
+                : 'Bandejas'}
               <ArrowUpRight className="h-3 w-3" />
             </span>
           </div>
@@ -996,7 +1314,7 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
             </span>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <button
               type="button"
               onClick={() => onNavigate('ENROLLMENT_STUDENTS')}
@@ -1016,6 +1334,23 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
 
             <button
               type="button"
+              onClick={() => onNavigate('ENROLLMENT_MATRICULAS')}
+              className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-left transition hover:border-amber-300"
+            >
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                <ClipboardCheck className="h-3.5 w-3.5 text-amber-600" />
+                Requisitos Pendientes
+              </p>
+              <p className="mt-1 text-xl font-extrabold text-slate-900">
+                {health.enrollmentsWithPendingRequirementsCount ?? 0}
+              </p>
+              <p className="text-[11px] text-slate-500">
+                en matrículas/inscritos del año
+              </p>
+            </button>
+
+            <button
+              type="button"
               onClick={() => onNavigate('ACADEMIC_ASSIGNMENTS')}
               className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-left transition hover:border-blue-300"
             >
@@ -1027,7 +1362,7 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
                 {health.unassignedCurriculumCount}
               </p>
               <p className="text-[11px] text-slate-500">
-                asignaturas sin docente · {health.groupsWithoutHomeroomCount} grp sin director
+                sin docente · {health.groupsWithoutHomeroomCount} grp sin director
               </p>
             </button>
           </div>

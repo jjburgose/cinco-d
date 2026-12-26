@@ -95,8 +95,12 @@ import {
   EnrollmentsManager,
   type EnrollmentsTabKey,
 } from '@/components/admin/academic/enrollments-manager';
-import { InscriptionsManager } from '@/components/admin/academic/inscriptions-manager';
+import {
+  InscriptionsManager,
+  type InscriptionsTabKey,
+} from '@/components/admin/academic/inscriptions-manager';
 import { PromotionManager } from '@/components/admin/academic/promotion-manager';
+import { PublicAdmissionsConfigPanel } from '@/components/admin/academic/public-admissions-config-panel';
 import type {
   EnrollmentItem,
   RegistrationReconciliationData,
@@ -295,6 +299,7 @@ type AdminSection =
   | 'ACADEMIC_GRADES'
   | 'ACADEMIC_GROUP_CATALOG'
   | 'ACADEMIC_GROUPS'
+  | 'ACADEMIC_PUBLIC_ADMISSIONS'
   | 'ENROLLMENT_REQUIREMENTS'
   | 'CONFIG_SIGNATURES'
   | 'CONFIG_REPORTS'
@@ -337,6 +342,7 @@ export default function SchoolAdminDashboardPage() {
 
   const [section, setSection] = useState<AdminSection>('DASHBOARD');
   const [documentsTab, setDocumentsTab] = useState<DocumentsTabKey>('REPORT_CARDS');
+  const [inscriptionsTab, setInscriptionsTab] = useState<InscriptionsTabKey>('LIST');
   const [institutionTab, setInstitutionTab] = useState<'GENERAL' | 'GOVERNANCE' | 'LOGO'>('GENERAL');
   const [webDesignTab, setWebDesignTab] = useState<'COLORS' | 'FOOTER' | 'LOGIN_BG'>('COLORS');
   const [loginBgOverlay, setLoginBgOverlay] = useState<number>(DEFAULT_LOGIN_BG_OVERLAY);
@@ -516,6 +522,8 @@ export default function SchoolAdminDashboardPage() {
           else if (tab === 'DOCS') sec = 'LANDING_DOCS';
           else if (tab === 'PQRS') sec = 'LANDING_PQRS';
           else sec = 'LANDING_POSTS';
+        } else if (rawSec === 'INSCRIPTIONS') {
+          sec = 'ENROLLMENT_INSCRIPTIONS';
         } else if (
           rawSec &&
           [
@@ -528,6 +536,7 @@ export default function SchoolAdminDashboardPage() {
             'ACADEMIC_GRADES',
             'ACADEMIC_GROUP_CATALOG',
             'ACADEMIC_GROUPS',
+            'ACADEMIC_PUBLIC_ADMISSIONS',
             'ENROLLMENT_REQUIREMENTS',
             'CONFIG_SIGNATURES',
             'CONFIG_REPORTS',
@@ -588,7 +597,14 @@ export default function SchoolAdminDashboardPage() {
             ['REPORT_CARDS', 'CERTIFICATES', 'ROSTERS', 'HISTORY', 'TEMPLATES'].includes(tab)
           ) {
             setDocumentsTab(tab as DocumentsTabKey);
+          } else if (
+            sec === 'ENROLLMENT_INSCRIPTIONS' &&
+            ['LIST', 'WEB_REQUESTS', 'WIZARD', 'BULK_ENROLL'].includes(tab)
+          ) {
+            setInscriptionsTab(tab as InscriptionsTabKey);
           }
+        } else if (sec === 'ENROLLMENT_INSCRIPTIONS') {
+          setInscriptionsTab(rawSec === 'INSCRIPTIONS' ? 'WEB_REQUESTS' : 'LIST');
         }
         if (tenantToken) {
           void loadAll(tenantToken);
@@ -1298,6 +1314,9 @@ export default function SchoolAdminDashboardPage() {
       items: [
         { id: 'ACADEMIC_YEARS', label: 'Años Lectivos', icon: Calendar },
         { id: 'ACADEMIC_GROUPS', label: 'Grupos y Cupos', icon: Users },
+        ...(admissionsEnabled
+          ? [{ id: 'ACADEMIC_PUBLIC_ADMISSIONS', label: 'Inscripciones Web', icon: Globe }]
+          : []),
         { id: 'GRADING_SCALE', label: 'Escala y Componentes 5D', icon: SlidersHorizontal },
         { id: 'GRADING_PERIODS', label: 'Periodos y Ventanas ABAC', icon: CalendarClock },
         { id: 'ACADEMIC_ASSIGNMENTS', label: 'Carga Académica', icon: ClipboardList },
@@ -1532,6 +1551,9 @@ export default function SchoolAdminDashboardPage() {
           return;
         }
         setSection(id as AdminSection);
+        if (id === 'ENROLLMENT_INSCRIPTIONS') {
+          setInscriptionsTab('LIST');
+        }
         setPostsView('LIST');
         setMemoriesView('LIST');
         setDocsView('LIST');
@@ -4411,6 +4433,19 @@ export default function SchoolAdminDashboardPage() {
         />
       )}
 
+      {section === 'ACADEMIC_PUBLIC_ADMISSIONS' && admissionsEnabled && tenantToken && (
+        <PublicAdmissionsConfigPanel
+          token={tenantToken}
+          onSaved={() => {
+            void refreshBootstrap();
+            void loadAll(tenantToken);
+          }}
+          onGoToAcademicYears={() => setSection('ACADEMIC_YEARS')}
+          onGoToModules={() => setSection('MODULES')}
+          onGoToInscriptions={() => setSection('ENROLLMENT_INSCRIPTIONS')}
+        />
+      )}
+
       {/* INSCRIPCIÓN Y MATRÍCULA: INSCRIPCIONES (MÓDULO admissions), MATRÍCULAS, ESTUDIANTES, ACUDIENTES Y CAUSALES */}
       {section === 'ENROLLMENT_INSCRIPTIONS' && admissionsEnabled && tenantToken && (
         <InscriptionsManager
@@ -4418,6 +4453,7 @@ export default function SchoolAdminDashboardPage() {
           schoolName={schoolConfig?.officialName}
           campuses={activeCampuses}
           institutionalSettings={schoolConfig?.institutionalSettings}
+          initialTab={inscriptionsTab}
           onFormalizeInscription={(ins) => {
             setPendingFormalizeEnrollment(ins);
             setSection('ENROLLMENT_MATRICULAS');
@@ -4425,6 +4461,7 @@ export default function SchoolAdminDashboardPage() {
           initialRecentlyFormalizedId={recentFormalizedInscriptionId}
           onClearInitialRecentlyFormalized={() => setRecentFormalizedInscriptionId(null)}
           onGoToGroupsConfig={() => setSection('ACADEMIC_GROUPS')}
+          onGoToPublicAdmissionsConfig={() => setSection('ACADEMIC_PUBLIC_ADMISSIONS')}
         />
       )}
 
