@@ -103,6 +103,7 @@ export interface PublicBootstrapData {
     welcomeTitle: string | null;
     welcomeMessage: string | null;
     closedMessage: string | null;
+    termsAndConditionsText?: string | null;
     requireEmailOtp: boolean;
     quotaDisplayMode: 'HIDDEN' | 'STATUS_BADGE' | 'WAITLIST_CAP';
   } | null;

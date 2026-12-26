@@ -668,6 +668,8 @@ export interface PublicAdmissionsConfigWorkspace {
   allowPublicRegistration: boolean;
   publicRegistrationModuleEnabled: boolean;
   approvalMode: 'MANUAL_REVIEW' | 'EMAIL_OTP_AUTO';
+  requireHabeasDataConsent?: boolean;
+  habeasDataPolicyText?: string | null;
   allowedSelfRegisterRoles: string[];
   catalogs: {
     years: Array<{ id: string; yearCode: number; name: string; status: string; isCurrent: boolean }>;

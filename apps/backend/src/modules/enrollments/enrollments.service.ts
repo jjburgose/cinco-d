@@ -7860,6 +7860,8 @@ export class EnrollmentsService {
             allowPublicRegistration: true,
             approvalMode: true,
             allowedSelfRegisterRoles: true,
+            requireHabeasDataConsent: true,
+            habeasDataPolicyText: true,
           },
         }),
         prisma.academicYear.findMany({
@@ -7898,6 +7900,8 @@ export class EnrollmentsService {
       allowPublicRegistration: Boolean(accessConfig?.allowPublicRegistration),
       publicRegistrationModuleEnabled: Boolean(publicRegMod?.isEnabled),
       approvalMode: accessConfig?.approvalMode ?? 'MANUAL_REVIEW',
+      requireHabeasDataConsent: accessConfig?.requireHabeasDataConsent ?? true,
+      habeasDataPolicyText: accessConfig?.habeasDataPolicyText ?? null,
       allowedSelfRegisterRoles: Array.isArray(accessConfig?.allowedSelfRegisterRoles)
         ? (accessConfig!.allowedSelfRegisterRoles as string[])
         : [],
@@ -7916,7 +7920,7 @@ export class EnrollmentsService {
     meta: { ipAddress?: string; requestId?: string },
   ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    const { allowPublicRegistration, ...configPatch } = dto;
+    const { allowPublicRegistration, habeasDataPolicyText, ...configPatch } = dto;
 
     const existingMod = await prisma.tenantModule.findUnique({
       where: { moduleCode: 'admissions' },
@@ -7950,12 +7954,15 @@ export class EnrollmentsService {
         data: { settingsJson: merged as unknown as TenantPrisma.InputJsonValue },
       });
 
-      if (allowPublicRegistration !== undefined) {
+      if (allowPublicRegistration !== undefined || habeasDataPolicyText !== undefined) {
         const acc = await tx.accessConfig.findFirst({ select: { id: true } });
         if (acc) {
           await tx.accessConfig.update({
             where: { id: acc.id },
-            data: { allowPublicRegistration },
+            data: {
+              ...(allowPublicRegistration !== undefined ? { allowPublicRegistration } : {}),
+              ...(habeasDataPolicyText !== undefined ? { habeasDataPolicyText } : {}),
+            },
           });
         }
       }

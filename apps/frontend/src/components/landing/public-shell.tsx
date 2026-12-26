@@ -176,7 +176,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
           <div className="flex shrink-0 items-center gap-2">
             {allowRegister && bootstrap.admissionsEnabled && (
               <Link
-                href="/registro"
+                href="/inscripciones"
                 className="hidden items-center gap-1.5 whitespace-nowrap rounded-lg bg-white/15 px-3.5 py-2 text-xs font-semibold transition hover:bg-white/25 sm:inline-flex"
               >
                 <ClipboardCheck className="h-3.5 w-3.5" />
@@ -272,7 +272,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
               })}
               {allowRegister && bootstrap.admissionsEnabled && (
                 <Link
-                  href="/registro"
+                  href="/inscripciones"
                   onClick={() => setMobileMenuOpen(false)}
                   className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold hover:bg-white/10"
                 >

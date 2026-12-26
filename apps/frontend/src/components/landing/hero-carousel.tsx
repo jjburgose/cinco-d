@@ -183,7 +183,7 @@ export function HeroCarousel({
 
                 {configuredSlides.length === 0 && allowRegister && (
                   <Link
-                    href="/registro"
+                    href="/inscripciones"
                     className="rounded-lg border border-white/40 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/20 sm:text-sm"
                   >
                     Inscripciones y Registro en línea

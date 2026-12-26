@@ -199,7 +199,7 @@ export function PublicPortal() {
             </div>
             {allowRegister && (
               <Link
-                href="/registro"
+                href="/inscripciones"
                 className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
                 style={{ backgroundColor: 'var(--brand-primary)' }}
               >
@@ -441,7 +441,7 @@ export function PublicPortal() {
                   {allowRegister && isAdmOpen && (
                     <div className="flex flex-wrap items-center gap-2.5">
                       <Link
-                        href="/registro"
+                        href="/inscripciones"
                         className="inline-flex items-center gap-2 rounded-lg px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:opacity-95"
                         style={{ backgroundColor: 'var(--brand-accent)' }}
                       >

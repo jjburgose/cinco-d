@@ -48,6 +48,13 @@ function localInputToIso(val: string): string | null {
   return d.toISOString();
 }
 
+const SUGGESTED_TERMS_TEXT = `1. La inscripción en línea constituye una solicitud de cupo y NO equivale a matrícula definitiva hasta que Secretaría Académica verifique la documentación física y formalice el proceso.
+2. El aspirante y su acudiente declaran bajo la gravedad de juramento que la información suministrada es veraz y corresponde a los documentos oficiales de identidad.
+3. La asignación de jornada, sede y grupo definitivo queda sujeta a la disponibilidad de cupos y a las disposiciones del Consejo Directivo y el PEI institucional.
+4. Al completar el proceso, la familia se compromete a presentar los requisitos solicitados dentro de los plazos establecidos por la institución.`;
+
+const SUGGESTED_HABEAS_DATA_TEXT = `En cumplimiento de la Ley Estatutaria 1581 de 2012 y el Decreto Reglamentario 1377 de 2013, autorizo de manera libre, previa, expresa e informada a la institución educativa para recolectar, almacenar, usar, circular y actualizar los datos personales del aspirante/estudiante y de sus acudientes con fines estrictamente académicos, administrativos, de bienestar estudiantil, reporte ante el Ministerio de Educación Nacional (SIMAT/SIMPADE) y comunicaciones institucionales. Declaro conocer mi derecho a conocer, actualizar, rectificar y suprimir mis datos personales mediante solicitud dirigida a Secretaría Académica.`;
+
 export function PublicAdmissionsConfigPanel({
   token,
   onSaved,
@@ -58,6 +65,7 @@ export function PublicAdmissionsConfigPanel({
   const [ws, setWs] = useState<PublicAdmissionsConfigWorkspace | null>(null);
   const [draft, setDraft] = useState<PublicAdmissionsConfig | null>(null);
   const [allowPublicReg, setAllowPublicReg] = useState(true);
+  const [habeasDataText, setHabeasDataText] = useState('');
   const [opensAtLocal, setOpensAtLocal] = useState('');
   const [closesAtLocal, setClosesAtLocal] = useState('');
 
@@ -70,6 +78,7 @@ export function PublicAdmissionsConfigPanel({
       setWs(data);
       setDraft(data.config);
       setAllowPublicReg(data.allowPublicRegistration);
+      setHabeasDataText(data.habeasDataPolicyText ?? '');
       setOpensAtLocal(isoToLocalInput(data.config.opensAt));
       setClosesAtLocal(isoToLocalInput(data.config.closesAt));
     } catch (err) {
@@ -136,6 +145,8 @@ export function PublicAdmissionsConfigPanel({
             welcomeMessage: draft.welcomeMessage?.trim() || null,
             closedMessage: draft.closedMessage?.trim() || null,
             postSubmitInstructions: draft.postSubmitInstructions?.trim() || null,
+            termsAndConditionsText: draft.termsAndConditionsText?.trim() || null,
+            habeasDataPolicyText: habeasDataText.trim() || null,
             allowPublicRegistration: allowPublicReg,
           },
         },
@@ -143,6 +154,7 @@ export function PublicAdmissionsConfigPanel({
       setWs(updated);
       setDraft(updated.config);
       setAllowPublicReg(updated.allowPublicRegistration);
+      setHabeasDataText(updated.habeasDataPolicyText ?? '');
       setOpensAtLocal(isoToLocalInput(updated.config.opensAt));
       setClosesAtLocal(isoToLocalInput(updated.config.closesAt));
       toast.success(
@@ -228,13 +240,13 @@ export function PublicAdmissionsConfigPanel({
 
         <div className="flex flex-wrap items-center gap-2">
           <a
-            href="/registro"
+            href="/inscripciones"
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            Ver formulario público
+            Ver /inscripciones
           </a>
           <button
             type="button"
@@ -709,6 +721,76 @@ export function PublicAdmissionsConfigPanel({
               </div>
             </label>
           ))}
+        </div>
+      </div>
+
+      {/* 5. TÉRMINOS Y CONDICIONES + POLÍTICA DE TRATAMIENTO DE DATOS (LEY 1581) */}
+      <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <FileText className="h-4 w-4 text-teal-700" />
+            <h3 className="text-sm font-bold text-slate-900">
+              5. Términos y Condiciones + Política de Tratamiento de Datos (Ley 1581)
+            </h3>
+          </div>
+          <span className="text-[11px] text-slate-500">
+            Se muestran en el Paso 2 del asistente público antes de diligenciar datos personales.
+          </span>
+        </div>
+
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-bold text-slate-800">
+                Términos y Condiciones de Inscripción / Admisión
+              </label>
+              <button
+                type="button"
+                onClick={() => setDraft({ ...draft, termsAndConditionsText: SUGGESTED_TERMS_TEXT })}
+                className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Cargar texto sugerido
+              </button>
+            </div>
+            <textarea
+              rows={7}
+              maxLength={8000}
+              value={draft.termsAndConditionsText ?? ''}
+              onChange={(e) => setDraft({ ...draft, termsAndConditionsText: e.target.value })}
+              placeholder="Redacta aquí las condiciones propias de la institución para el proceso de admisión e inscripción..."
+              className={fieldInputClass(false)}
+            />
+            <p className="text-[11px] text-slate-500">
+              Si lo dejas vacío, se mostrará una redacción institucional estándar de admisiones.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-bold text-slate-800">
+                Política de Tratamiento de Datos Personales (Habeas Data · Ley 1581)
+              </label>
+              <button
+                type="button"
+                onClick={() => setHabeasDataText(SUGGESTED_HABEAS_DATA_TEXT)}
+                className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Cargar plantilla Ley 1581
+              </button>
+            </div>
+            <textarea
+              rows={7}
+              maxLength={8000}
+              value={habeasDataText}
+              onChange={(e) => setHabeasDataText(e.target.value)}
+              placeholder="Política oficial de tratamiento de datos personales del colegio conforme a la Ley 1581 de 2012..."
+              className={fieldInputClass(false)}
+            />
+            <p className="text-[11px] text-slate-500">
+              Se sincroniza automáticamente con <code>cfg_acceso</code> y se exige en el paso de
+              Términos tanto en Inscripciones como en Registro.
+            </p>
+          </div>
         </div>
       </div>
 

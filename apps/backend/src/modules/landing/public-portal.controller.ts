@@ -206,6 +206,7 @@ export class PublicPortalController {
             welcomeTitle: admissionsConfig.welcomeTitle,
             welcomeMessage: admissionsConfig.welcomeMessage,
             closedMessage: admissionsWindow.reasonMessage,
+            termsAndConditionsText: admissionsConfig.termsAndConditionsText,
             requireEmailOtp: admissionsConfig.requireEmailOtp,
             quotaDisplayMode: admissionsConfig.quotaDisplayMode,
           }

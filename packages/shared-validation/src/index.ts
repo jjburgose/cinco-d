@@ -2152,6 +2152,7 @@ export const publicAdmissionsConfigSchema = z.object({
   welcomeMessage: z.string().trim().max(1000).nullable().optional().default(null),
   closedMessage: z.string().trim().max(600).nullable().optional().default(null),
   postSubmitInstructions: z.string().trim().max(1000).nullable().optional().default(null),
+  termsAndConditionsText: z.string().trim().max(8000).nullable().optional().default(null),
 
   // B. Verificación de correo (configurable por el colegio)
   requireEmailOtp: z.boolean().default(true),
@@ -2179,6 +2180,7 @@ export const publicAdmissionsConfigUpdateSchema = publicAdmissionsConfigSchema
   .partial()
   .extend({
     allowPublicRegistration: z.boolean().optional(),
+    habeasDataPolicyText: z.string().trim().max(8000).nullable().optional(),
   })
   .refine(
     (d) => {

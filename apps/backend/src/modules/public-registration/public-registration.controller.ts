@@ -1,5 +1,6 @@
-import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { emailOtpVerifySchema, publicRegisterSchema } from '@cincod/shared-validation';
 import { parseWithZod } from '../../core/pipes/zod-validation.pipe';
 import { TenantRequiredGuard } from '../../core/tenancy/tenant.decorators';
@@ -30,5 +31,28 @@ export class PublicRegistrationController {
       ipAddress: req.ip,
       requestId: typeof req.id === 'string' ? req.id : undefined,
     });
+  }
+
+  @Get('receipt/:requestId/pdf')
+  @ApiOperation({
+    summary:
+      'Descarga el comprobante oficial en PDF de una inscripción pública validando el token criptográfico emitido al radicar',
+  })
+  async downloadReceiptPdf(
+    @Param('requestId') requestId: string,
+    @Query('token') token: string | undefined,
+    @Res() res: Response,
+  ) {
+    const { buffer, filename, radicadoCode } = await this.service.generatePublicReceiptPdf(
+      requestId,
+      token,
+    );
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', String(buffer.length));
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Document-Verification-Code', radicadoCode);
+    res.end(buffer);
   }
 }
