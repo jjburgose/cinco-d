@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
@@ -7,6 +7,8 @@ import {
   globalReportCreateSchema,
   globalReportUpdateSchema,
   provisionTenantSchema,
+  superAdminTemplateDesignCreateSchema,
+  superAdminTemplateDesignUpdateSchema,
   tenantEntitlementsUpdateSchema,
   tenantSubscriptionUpdateSchema,
   tenantTemplatesUpdateSchema,
@@ -176,6 +178,51 @@ export class SuperAdminController {
   @ApiOperation({ summary: 'Lista el catálogo global de paquetes de plantillas PDF' })
   listTemplates() {
     return this.service.listTemplatePackages();
+  }
+
+  @Get('templates/designs')
+  @ApiOperation({
+    summary:
+      'Lista paquetes, diseños del catálogo y plantillas HTML/Mustache exclusivas por colegio (Entrega 2)',
+  })
+  listTemplateDesigns() {
+    return this.service.listTemplateDesignsCatalog();
+  }
+
+  @Post('templates/designs')
+  @ApiOperation({
+    summary:
+      'Crea un diseño de plantilla PDF (global o exclusivo para un colegio específico con motor CUSTOM_MUSTACHE_SAFE)',
+  })
+  createTemplateDesign(
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(superAdminTemplateDesignCreateSchema, body);
+    return this.service.createTemplateDesign(dto, this.actor(admin, req));
+  }
+
+  @Patch('templates/designs/:id')
+  @ApiOperation({ summary: 'Actualiza un diseño de plantilla personalizado o exclusivo de colegio' })
+  updateTemplateDesign(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(superAdminTemplateDesignUpdateSchema, body);
+    return this.service.updateTemplateDesign(id, dto, this.actor(admin, req));
+  }
+
+  @Delete('templates/designs/:id')
+  @ApiOperation({ summary: 'Elimina un diseño de plantilla personalizado del catálogo maestro' })
+  deleteTemplateDesign(
+    @Param('id') id: string,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.service.deleteTemplateDesign(id, this.actor(admin, req));
   }
 
   @Get('migrations')

@@ -594,6 +594,359 @@ export const DOCUMENT_KINDS = [
 ] as const;
 export type DocumentKindCode = (typeof DOCUMENT_KINDS)[number];
 
+export const TEMPLATE_EDUCATION_LEVELS = [
+  'ALL',
+  'PREESCOLAR',
+  'BASICA_PRIMARIA',
+  'BASICA_SECUNDARIA',
+  'MEDIA',
+  'CLEI',
+  'OTRO',
+] as const;
+export type TemplateEducationLevelCode = (typeof TEMPLATE_EDUCATION_LEVELS)[number];
+
+export const TEMPLATE_EDUCATION_LEVEL_LABELS: Record<TemplateEducationLevelCode, string> = {
+  ALL: 'Todos los niveles (Predeterminado)',
+  PREESCOLAR: 'Preescolar',
+  BASICA_PRIMARIA: 'Básica Primaria',
+  BASICA_SECUNDARIA: 'Básica Secundaria',
+  MEDIA: 'Media (10° y 11°)',
+  CLEI: 'Ciclos CLEI',
+  OTRO: 'Otros Niveles',
+};
+
+export const HEADER_PRESET_CODES = [
+  'CLASSIC_CENTERED',
+  'DOUBLE_CREST',
+  'MODERN_LEFT',
+  'EXECUTIVE_BANNER',
+  'IMAGE_LETTERHEAD',
+  'COMPACT_ONE_LINE',
+] as const;
+export type HeaderPresetCode = (typeof HEADER_PRESET_CODES)[number];
+
+export interface HeaderPresetMeta {
+  code: HeaderPresetCode;
+  name: string;
+  description: string;
+}
+
+export const HEADER_PRESET_CATALOG: readonly HeaderPresetMeta[] = [
+  {
+    code: 'CLASSIC_CENTERED',
+    name: 'Clásico Centrado',
+    description: 'Escudo a la izquierda, nombre y datos oficiales centrados e insignia del documento a la derecha.',
+  },
+  {
+    code: 'DOUBLE_CREST',
+    name: 'Oficial Doble Escudo',
+    description: 'Escudo institucional a la izquierda, información oficial al centro y segundo escudo/sello de calidad a la derecha.',
+  },
+  {
+    code: 'MODERN_LEFT',
+    name: 'Moderno Alineado a la Izquierda',
+    description: 'Estética limpia y contemporánea con datos alineados junto al escudo y título tipo píldora.',
+  },
+  {
+    code: 'EXECUTIVE_BANNER',
+    name: 'Ejecutivo Franja Institucional',
+    description: 'Encabezado tipo banner con fondo corporativo (--brand-header-bg) y acento inferior destacado.',
+  },
+  {
+    code: 'IMAGE_LETTERHEAD',
+    name: 'Imagen de Membrete Oficial',
+    description: 'Utiliza la imagen de cabezote pre-diseñado subida por la institución a ancho completo.',
+  },
+  {
+    code: 'COMPACT_ONE_LINE',
+    name: 'Compacto 1 Línea (Planillas)',
+    description: 'Encabezado ultra compacto ideal para planillas horizontales y listas de alta densidad.',
+  },
+] as const;
+
+export const FOOTER_PRESET_CODES = [
+  'OFFICIAL_QR',
+  'COMPACT_QR',
+  'LEGAL_ONLY',
+  'MINIMAL_NONE',
+] as const;
+export type FooterPresetCode = (typeof FOOTER_PRESET_CODES)[number];
+
+export interface FooterPresetMeta {
+  code: FooterPresetCode;
+  name: string;
+  description: string;
+}
+
+export const FOOTER_PRESET_CATALOG: readonly FooterPresetMeta[] = [
+  {
+    code: 'OFFICIAL_QR',
+    name: 'Oficial con QR Completo',
+    description: 'Bloque completo de verificación QR, URL, código único, huella SHA-256 y nota institucional.',
+  },
+  {
+    code: 'COMPACT_QR',
+    name: 'Compacto con QR Lateral',
+    description: 'Pie condensado de baja altura con código QR discreto a la izquierda y nota legal a la derecha.',
+  },
+  {
+    code: 'LEGAL_ONLY',
+    name: 'Solo Pie Legal y Contacto (Sin QR)',
+    description: 'Muestra únicamente la dirección, contacto y nota legal del colegio sin bloque QR.',
+  },
+  {
+    code: 'MINIMAL_NONE',
+    name: 'Sin Pie de Página',
+    description: 'Omite el bloque inferior (ideal para hojas preimpresas o planillas auxiliares).',
+  },
+] as const;
+
+export const TEMPLATE_HEADER_FOOTER_MODES = ['INHERIT_DEFAULT', 'CUSTOM_PRESET', 'NONE'] as const;
+export type TemplateHeaderFooterMode = (typeof TEMPLATE_HEADER_FOOTER_MODES)[number];
+
+export const SIGNATURE_SOURCE_TYPES = [
+  'RECTOR',
+  'SECRETARY',
+  'ACADEMIC_COORDINATOR',
+  'DISCIPLINE_COORDINATOR',
+  'CAMPUS_COORDINATOR',
+  'HOMEROOM_TEACHER',
+  'SUBJECT_TEACHER',
+  'COUNSELOR',
+  'FINANCE_MANAGER',
+  'PRIMARY_GUARDIAN',
+  'SECONDARY_GUARDIAN',
+  'STUDENT',
+  'ISSUER_USER',
+  'CUSTOM_SIGNATORY',
+] as const;
+export type SignatureSourceType = (typeof SIGNATURE_SOURCE_TYPES)[number];
+
+export interface SignatureSourceMeta {
+  code: SignatureSourceType;
+  label: string;
+  defaultRoleLabel: string;
+  defaultMode: 'DIGITAL_IMAGE' | 'HANDWRITTEN_LINE';
+  kind: 'INSTITUTIONAL' | 'DYNAMIC_STAFF' | 'FAMILY_STUDENT';
+}
+
+export const SIGNATURE_SOURCE_CATALOG: readonly SignatureSourceMeta[] = [
+  { code: 'RECTOR', label: 'Rector(a)', defaultRoleLabel: 'Rector(a)', defaultMode: 'DIGITAL_IMAGE', kind: 'INSTITUTIONAL' },
+  { code: 'SECRETARY', label: 'Secretario(a) Académico(a)', defaultRoleLabel: 'Secretario(a) Académico(a)', defaultMode: 'DIGITAL_IMAGE', kind: 'INSTITUTIONAL' },
+  { code: 'ACADEMIC_COORDINATOR', label: 'Coordinador(a) Académico(a) del Grupo', defaultRoleLabel: 'Coordinador(a) Académico(a)', defaultMode: 'DIGITAL_IMAGE', kind: 'DYNAMIC_STAFF' },
+  { code: 'DISCIPLINE_COORDINATOR', label: 'Coordinador(a) de Convivencia del Grupo', defaultRoleLabel: 'Coordinador(a) de Convivencia', defaultMode: 'DIGITAL_IMAGE', kind: 'DYNAMIC_STAFF' },
+  { code: 'CAMPUS_COORDINATOR', label: 'Coordinador(a) de Sede', defaultRoleLabel: 'Coordinador(a) de Sede', defaultMode: 'DIGITAL_IMAGE', kind: 'DYNAMIC_STAFF' },
+  { code: 'HOMEROOM_TEACHER', label: 'Director(a) de Grupo', defaultRoleLabel: 'Director(a) de Grupo', defaultMode: 'DIGITAL_IMAGE', kind: 'DYNAMIC_STAFF' },
+  { code: 'SUBJECT_TEACHER', label: 'Docente de la Asignatura', defaultRoleLabel: 'Docente Titular', defaultMode: 'DIGITAL_IMAGE', kind: 'DYNAMIC_STAFF' },
+  { code: 'COUNSELOR', label: 'Orientador(a) Escolar (PIAR)', defaultRoleLabel: 'Orientador(a) Escolar', defaultMode: 'DIGITAL_IMAGE', kind: 'INSTITUTIONAL' },
+  { code: 'FINANCE_MANAGER', label: 'Tesorería / Gestión Financiera', defaultRoleLabel: 'Tesorería / Pagaduría', defaultMode: 'DIGITAL_IMAGE', kind: 'INSTITUTIONAL' },
+  { code: 'PRIMARY_GUARDIAN', label: 'Padre de Familia / Acudiente Principal', defaultRoleLabel: 'Padre de Familia / Acudiente', defaultMode: 'HANDWRITTEN_LINE', kind: 'FAMILY_STUDENT' },
+  { code: 'SECONDARY_GUARDIAN', label: 'Segundo Acudiente / Madre o Padre', defaultRoleLabel: 'Segundo Acudiente', defaultMode: 'HANDWRITTEN_LINE', kind: 'FAMILY_STUDENT' },
+  { code: 'STUDENT', label: 'Estudiante', defaultRoleLabel: 'Firma del Estudiante', defaultMode: 'HANDWRITTEN_LINE', kind: 'FAMILY_STUDENT' },
+  { code: 'ISSUER_USER', label: 'Usuario Emisor del Documento', defaultRoleLabel: 'Expedido por', defaultMode: 'DIGITAL_IMAGE', kind: 'DYNAMIC_STAFF' },
+  { code: 'CUSTOM_SIGNATORY', label: 'Firmante Adicional (Banco de Firmas)', defaultRoleLabel: 'Autoridad Institucional', defaultMode: 'DIGITAL_IMAGE', kind: 'INSTITUTIONAL' },
+] as const;
+
+export const SIGNATURE_RENDER_MODES = ['DIGITAL_IMAGE', 'HANDWRITTEN_LINE'] as const;
+export type SignatureRenderMode = (typeof SIGNATURE_RENDER_MODES)[number];
+
+export const SIGNATURE_LAYOUT_MODES = ['AUTO', '2', '3', '4'] as const;
+export type SignatureLayoutMode = (typeof SIGNATURE_LAYOUT_MODES)[number];
+
+export const TEMPLATE_RENDER_ENGINES = ['BUILTIN_TS', 'CUSTOM_MUSTACHE_SAFE'] as const;
+export type TemplateRenderEngine = (typeof TEMPLATE_RENDER_ENGINES)[number];
+
+export interface DocumentLayoutMeta {
+  code: string;
+  documentKind: DocumentKindCode;
+  name: string;
+  description: string;
+  recommendedOrientation: PdfOrientationCode;
+  recommendedLevels?: TemplateEducationLevelCode[];
+  supportsIndicators?: boolean;
+  supportsRanking?: boolean;
+  supportsPeriodHistory?: boolean;
+  supportsCustomBodyText?: boolean;
+  supportsCommitmentClause?: boolean;
+}
+
+export const BUILTIN_DOCUMENT_LAYOUTS: readonly DocumentLayoutMeta[] = [
+  // BOLETIN_PERIODO
+  {
+    code: 'boletin_clasico_areas',
+    documentKind: 'BOLETIN_PERIODO',
+    name: 'Clásico por Áreas y Logros',
+    description: 'Tabla detallada agrupada por áreas con intensidad horaria, nota, nivelación, desempeño 5D, inasistencias e indicadores de logro.',
+    recommendedOrientation: 'PORTRAIT',
+    supportsIndicators: true,
+    supportsRanking: true,
+  },
+  {
+    code: 'boletin_compacto_1p',
+    documentKind: 'BOLETIN_PERIODO',
+    name: 'Compacto 1 Hoja (Resumen Ejecutivo)',
+    description: 'Formato condensado de alta legibilidad diseñado para imprimir todo el boletín en una sola hoja sin logros extensos.',
+    recommendedOrientation: 'PORTRAIT',
+    supportsIndicators: false,
+    supportsRanking: true,
+  },
+  {
+    code: 'boletin_historico_periodos',
+    documentKind: 'BOLETIN_PERIODO',
+    name: 'Histórico Acumulado (P1–Pn + Barras 5D)',
+    description: 'Muestra evolución comparativa de periodos anteriores junto al periodo actual, barra visual de rendimiento y cuadro de observaciones.',
+    recommendedOrientation: 'PORTRAIT',
+    supportsIndicators: true,
+    supportsRanking: true,
+    supportsPeriodHistory: true,
+  },
+  {
+    code: 'boletin_preescolar_cualitativo',
+    documentKind: 'BOLETIN_PERIODO',
+    name: 'Preescolar / Cualitativo por Dimensiones',
+    description: 'Enfoque descriptivo por dimensiones del desarrollo, logros alcanzados, fortalezas y acompañamiento sin énfasis numérico pesado.',
+    recommendedOrientation: 'PORTRAIT',
+    recommendedLevels: ['PREESCOLAR'],
+    supportsIndicators: true,
+    supportsRanking: false,
+  },
+
+  // BOLETIN_ANUAL
+  {
+    code: 'anual_sabana_completa',
+    documentKind: 'BOLETIN_ANUAL',
+    name: 'Sábana Anual Completa por Áreas',
+    description: 'Tabla integral con P1..Pn, acumulado, nivelación fin de año, nota definitiva, desempeño 5D y dictamen oficial de promoción.',
+    recommendedOrientation: 'PORTRAIT',
+    supportsRanking: true,
+  },
+  {
+    code: 'anual_resumen_ejecutivo',
+    documentKind: 'BOLETIN_ANUAL',
+    name: 'Resumen Final Ejecutivo de Promoción',
+    description: 'Presentación sintética orientada a padres con dictamen destacado de promoción, resumen de áreas aprobadas/reprobadas y promedio general.',
+    recommendedOrientation: 'PORTRAIT',
+    supportsRanking: true,
+  },
+
+  // FICHA_MATRICULA
+  {
+    code: 'ficha_simat_completa',
+    documentKind: 'FICHA_MATRICULA',
+    name: 'Ficha Integral SIMAT / Decreto 1421',
+    description: 'Incluye datos completos de identificación SIMAT, salud/inclusión, acudiente principal, otros autorizados y observaciones de matrícula.',
+    recommendedOrientation: 'PORTRAIT',
+  },
+  {
+    code: 'ficha_contrato_compromiso',
+    documentKind: 'FICHA_MATRICULA',
+    name: 'Ficha + Compromiso / Contrato de Matrícula',
+    description: 'Combina la ficha de matrícula con cláusula personalizable de corresponsabilidad, aceptación del Manual de Convivencia y firmas de familia/estudiante.',
+    recommendedOrientation: 'PORTRAIT',
+    supportsCommitmentClause: true,
+  },
+
+  // CERTIFICADOS
+  {
+    code: 'cert_solemne',
+    documentKind: 'CERTIFICADO_ESTUDIO',
+    name: 'Solemne Tradicional',
+    description: 'Formato jurídico clásico con marco institucional y párrafo declarativo personalizable con variables.',
+    recommendedOrientation: 'PORTRAIT',
+    supportsCustomBodyText: true,
+  },
+  {
+    code: 'cert_moderno_ficha',
+    documentKind: 'CERTIFICADO_ESTUDIO',
+    name: 'Moderno con Tarjeta de Datos',
+    description: 'Presenta una tarjeta estructurada de identificación escolar acompañada de declaración institucional editable.',
+    recommendedOrientation: 'PORTRAIT',
+    supportsCustomBodyText: true,
+  },
+  {
+    code: 'cert_notas_solemne',
+    documentKind: 'CERTIFICADO_NOTAS',
+    name: 'Certificado de Notas Solemne',
+    description: 'Declaración formal con tabla oficial de calificaciones definitivas por área/asignatura, intensidad horaria y escala 5D.',
+    recommendedOrientation: 'PORTRAIT',
+    supportsCustomBodyText: true,
+  },
+  {
+    code: 'cert_notas_moderno',
+    documentKind: 'CERTIFICADO_NOTAS',
+    name: 'Certificado de Notas Moderno',
+    description: 'Ficha de datos destacada, tabla moderna con badges de desempeño y resumen de promedio/promoción.',
+    recommendedOrientation: 'PORTRAIT',
+    supportsCustomBodyText: true,
+  },
+  {
+    code: 'cert_matricula_solemne',
+    documentKind: 'CERTIFICADO_MATRICULA',
+    name: 'Constancia Solemne',
+    description: 'Constancia oficial clásica con redacción editable para trámites de EPS, subsidios o cajas de compensación.',
+    recommendedOrientation: 'PORTRAIT',
+    supportsCustomBodyText: true,
+  },
+  {
+    code: 'cert_matricula_moderno',
+    documentKind: 'CERTIFICADO_MATRICULA',
+    name: 'Constancia Moderna con Ficha',
+    description: 'Constancia contemporánea con tarjeta de sede, jornada, grado, código de matrícula y estado.',
+    recommendedOrientation: 'PORTRAIT',
+    supportsCustomBodyText: true,
+  },
+
+  // PLANILLAS Y LISTAS
+  {
+    code: 'planilla_notas_estandar',
+    documentKind: 'PLANILLA_NOTAS',
+    name: 'Planilla Horizontal Estándar',
+    description: 'Columnas de actividades, nota, nivelación, definitiva, desempeño y fallas con espacio cómodo de lectura.',
+    recommendedOrientation: 'LANDSCAPE',
+  },
+  {
+    code: 'planilla_notas_compacta',
+    documentKind: 'PLANILLA_NOTAS',
+    name: 'Planilla Alta Densidad (Compacta)',
+    description: 'Filas reducidas que permiten imprimir hasta 45 estudiantes por página.',
+    recommendedOrientation: 'LANDSCAPE',
+  },
+  {
+    code: 'planilla_asistencia_estandar',
+    documentKind: 'PLANILLA_ASISTENCIA',
+    name: 'Planilla de Asistencia Estándar',
+    description: 'Resumen de asistencias, fallas, tardanzas y excusas más casillas manuales de control.',
+    recommendedOrientation: 'LANDSCAPE',
+  },
+  {
+    code: 'planilla_asistencia_compacta',
+    documentKind: 'PLANILLA_ASISTENCIA',
+    name: 'Planilla de Asistencia Compacta',
+    description: 'Alta densidad con 20 casillas rápidas de control diario en una sola hoja.',
+    recommendedOrientation: 'LANDSCAPE',
+  },
+  {
+    code: 'lista_estudiantes_estandar',
+    documentKind: 'LISTA_ESTUDIANTES',
+    name: 'Lista Oficial Estándar',
+    description: 'Directorio completo del grupo con documento, fecha de nacimiento, sexo, estado y teléfono de acudiente.',
+    recommendedOrientation: 'PORTRAIT',
+  },
+  {
+    code: 'lista_estudiantes_compacta',
+    documentKind: 'LISTA_ESTUDIANTES',
+    name: 'Lista Compacta de Llamado / Firmas',
+    description: 'Formato ágil de una línea por estudiante con columna adicional para firma de asistencia o entrega de boletines.',
+    recommendedOrientation: 'PORTRAIT',
+  },
+] as const;
+
+export function getDefaultLayoutCodeForKind(kind: DocumentKindCode): string {
+  return (
+    BUILTIN_DOCUMENT_LAYOUTS.find((l) => l.documentKind === kind)?.code ?? 'boletin_clasico_areas'
+  );
+}
+
 export const REPORT_CATEGORY_CODES = [
   'BOLETINES',
   'CERTIFICADOS',

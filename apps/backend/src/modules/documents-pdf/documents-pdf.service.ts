@@ -34,13 +34,17 @@ import {
 import { AbacService } from '../rbac/abac.service';
 import type { TenantAccessJwtPayload } from '../rbac/auth.types';
 import {
-  buildAnnualReportCardHtml,
-  buildAttendanceRosterHtml,
-  buildCertificateHtml,
-  buildEnrollmentSheetHtml,
-  buildGradesRosterHtml,
-  buildPeriodReportCardHtml,
-  buildStudentListHtml,
+  buildModularAnnualReportCardHtml,
+  buildModularAttendanceRosterHtml,
+  buildModularCertificateHtml,
+  buildModularEnrollmentSheetHtml,
+  buildModularGradesRosterHtml,
+  buildModularPeriodReportCardHtml,
+  buildModularStudentListHtml,
+  type ModularDocumentSpec,
+  type ModularPeriodHistoryMap,
+} from './document-composition.engine';
+import {
   DOCUMENT_KIND_LABELS,
   type AnnualReportCardStudentData,
   type DocumentBrandingContext,
@@ -48,6 +52,7 @@ import {
   type ScaleLevelDisplay,
 } from './document-templates.builder';
 import { PdfRendererService } from './pdf-renderer.service';
+import { TemplateStudioService } from './template-studio.service';
 
 export interface DocumentRequestMeta {
   ipAddress?: string;
@@ -106,6 +111,7 @@ export class DocumentsPdfService {
     private readonly auditService: AuditService,
     private readonly abacService: AbacService,
     private readonly pdfRenderer: PdfRendererService,
+    private readonly templateStudio: TemplateStudioService,
   ) {}
 
   private isGlobalIssuer(actor: TenantAccessJwtPayload): boolean {
@@ -974,17 +980,29 @@ export class DocumentsPdfService {
           ? 'ROSTER_SHEET'
           : 'CERTIFICATE';
 
-    const { branding, pageFormat } = await this.resolveBrandingContext(category, dto.packageCode);
+    const { branding, pageFormat: defaultPageFormat } = await this.resolveBrandingContext(category, dto.packageCode);
     const issuedAt = new Date();
 
     let html = '';
     let landscape = false;
+    let effectivePageFormat = defaultPageFormat;
+    let showPageNumbers = true;
+    let effectiveLayoutCode = '';
+    let effectiveEducationLevel = 'ALL';
     let filename = 'documento.pdf';
     let studentId: string | null = null;
     let academicYearCode: number = new Date().getFullYear();
     let verificationCode = '';
     let verifyUrl = '';
     let metadata: Record<string, unknown> = {};
+
+    const applySpec = (spec: ModularDocumentSpec) => {
+      effectivePageFormat = spec.pageFormat;
+      landscape = spec.orientation === 'LANDSCAPE';
+      showPageNumbers = Boolean(spec.footerConfig.showPageNumbers);
+      effectiveLayoutCode = spec.layoutCode;
+      effectiveEducationLevel = spec.educationLevel;
+    };
 
     const createStamp = async (yearCode: number) => {
       academicYearCode = yearCode;
@@ -997,18 +1015,21 @@ export class DocumentsPdfService {
     if (dto.documentKind === 'FICHA_MATRICULA') {
       const built = await this.prepareEnrollmentSheet(dto, actor, branding, createStamp);
       html = built.html;
+      applySpec(built.spec);
       filename = built.filename;
       studentId = built.studentId;
       metadata = built.metadata;
     } else if (dto.documentKind === 'BOLETIN_PERIODO') {
       const built = await this.preparePeriodReportCard(dto, actor, branding, createStamp);
       html = built.html;
+      applySpec(built.spec);
       filename = built.filename;
       studentId = built.studentId;
       metadata = built.metadata;
     } else if (dto.documentKind === 'BOLETIN_ANUAL') {
       const built = await this.prepareAnnualReportCard(dto, actor, branding, createStamp);
       html = built.html;
+      applySpec(built.spec);
       filename = built.filename;
       studentId = built.studentId;
       metadata = built.metadata;
@@ -1019,34 +1040,37 @@ export class DocumentsPdfService {
     ) {
       const built = await this.prepareCertificate(dto, actor, branding, createStamp);
       html = built.html;
+      applySpec(built.spec);
       filename = built.filename;
       studentId = built.studentId;
       metadata = built.metadata;
     } else if (dto.documentKind === 'PLANILLA_NOTAS') {
       const built = await this.prepareGradesRoster(dto, actor, branding, createStamp);
       html = built.html;
-      landscape = true;
+      applySpec(built.spec);
       filename = built.filename;
       metadata = built.metadata;
     } else if (dto.documentKind === 'PLANILLA_ASISTENCIA') {
       const built = await this.prepareAttendanceRoster(dto, actor, branding, createStamp);
       html = built.html;
-      landscape = true;
+      applySpec(built.spec);
       filename = built.filename;
       metadata = built.metadata;
     } else {
       const built = await this.prepareStudentList(dto, actor, branding, createStamp);
       html = built.html;
+      applySpec(built.spec);
       filename = built.filename;
       metadata = built.metadata;
     }
 
     const pdfBuffer = await this.pdfRenderer.renderHtmlToPdf(html, {
-      format: pageFormat,
+      format: effectivePageFormat,
       landscape,
+      showPageNumbers,
       margin: landscape
-        ? { top: '10mm', right: '10mm', bottom: '12mm', left: '10mm' }
-        : { top: '12mm', right: '12mm', bottom: '13mm', left: '12mm' },
+        ? { top: '10mm', right: '10mm', bottom: showPageNumbers ? '14mm' : '12mm', left: '10mm' }
+        : { top: '12mm', right: '12mm', bottom: showPageNumbers ? '16mm' : '13mm', left: '12mm' },
     });
 
     const storedFile = await this.storageService.saveTenantFile({
@@ -1063,7 +1087,9 @@ export class DocumentsPdfService {
       ...metadata,
       templatePackageCode: branding.packageCode,
       templatePackageName: branding.packageName,
-      pageFormat,
+      layoutCode: effectiveLayoutCode,
+      templateEducationLevel: effectiveEducationLevel,
+      pageFormat: effectivePageFormat,
       landscape,
       verifyUrl,
     };
@@ -1207,8 +1233,41 @@ export class DocumentsPdfService {
       null;
     const otherLinks = enrollment.student.guardians.filter((g) => g.id !== primaryLink?.id);
 
-    const html = buildEnrollmentSheetHtml(
+    const secondaryLink = otherLinks[0] ?? null;
+    const spec = await this.templateStudio.resolveEffectiveSpec({
+      documentKind: 'FICHA_MATRICULA',
+      educationLevel: enrollment.academicGroup.gradeLevel.educationLevel,
+      packageCodeOverride: dto.packageCode,
+      actors: {
+        academicGroupId: enrollment.academicGroupId,
+        issuerUserId: actor.sub,
+        student: {
+          fullName: studentFullName,
+          documentType: enrollment.student.documentType,
+          documentNumber: enrollment.student.documentNumber,
+        },
+        primaryGuardian: primaryLink
+          ? {
+              fullName: `${primaryLink.guardian.firstName} ${primaryLink.guardian.lastName}`.trim(),
+              documentType: primaryLink.guardian.documentType,
+              documentNumber: primaryLink.guardian.documentNumber,
+              relationship: primaryLink.relationship,
+            }
+          : null,
+        secondaryGuardian: secondaryLink
+          ? {
+              fullName: `${secondaryLink.guardian.firstName} ${secondaryLink.guardian.lastName}`.trim(),
+              documentType: secondaryLink.guardian.documentType,
+              documentNumber: secondaryLink.guardian.documentNumber,
+              relationship: secondaryLink.relationship,
+            }
+          : null,
+      },
+    });
+
+    const html = buildModularEnrollmentSheetHtml(
       branding,
+      spec,
       {
         enrollmentCode: enrollment.enrollmentCode,
         status: enrollment.status,
@@ -1299,6 +1358,7 @@ export class DocumentsPdfService {
       enrollmentStatusRow?.certificateLabel || getEnrollmentCertificateLabel(enrollment.status);
     return {
       html,
+      spec,
       studentId: enrollment.studentId,
       filename: `Ficha_Matricula_${sanitizeFilenameSlug(enrollment.enrollmentCode)}_${enrollment.academicYear.yearCode}.pdf`,
       metadata: {
@@ -1639,9 +1699,63 @@ export class DocumentsPdfService {
       };
     });
 
+    const singlePeriodEnr = dto.enrollmentId
+      ? allGroupEnrollments.find((e) => e.id === dto.enrollmentId) ?? null
+      : null;
+    const periodSpec = await this.templateStudio.resolveEffectiveSpec({
+      documentKind: 'BOLETIN_PERIODO',
+      educationLevel: group.gradeLevel.educationLevel,
+      packageCodeOverride: dto.packageCode,
+      actors: {
+        academicGroupId: group.id,
+        issuerUserId: actor.sub,
+        student: singlePeriodEnr
+          ? {
+              fullName: buildNaturalStudentName(singlePeriodEnr.student),
+              documentType: singlePeriodEnr.student.documentType,
+              documentNumber: singlePeriodEnr.student.documentNumber,
+            }
+          : null,
+      },
+    });
+
+    let periodHistory: ModularPeriodHistoryMap | undefined;
+    if (periodSpec.layoutCode === 'boletin_historico_periodos') {
+      const [allYearPeriods, allYearPeriodGrades] = await Promise.all([
+        prisma.academicPeriod.findMany({
+          where: { academicYearId: group.academicYearId },
+          orderBy: { periodNumber: 'asc' },
+          select: { id: true, periodNumber: true },
+        }),
+        prisma.periodSubjectGrade.findMany({
+          where: {
+            enrollmentId: { in: targetEnrollments.map((e) => e.id) },
+            academicPeriod: { academicYearId: group.academicYearId },
+          },
+          select: {
+            enrollmentId: true,
+            finalPeriodScore: true,
+            academicPeriod: { select: { periodNumber: true } },
+            subject: { select: { code: true } },
+          },
+        }),
+      ]);
+      const scoresByKey: Record<string, Record<number, number | null>> = {};
+      for (const pg of allYearPeriodGrades) {
+        const key = `${pg.enrollmentId}::${pg.subject.code}`;
+        if (!scoresByKey[key]) scoresByKey[key] = {};
+        scoresByKey[key][pg.academicPeriod.periodNumber] = toNum(pg.finalPeriodScore);
+      }
+      periodHistory = {
+        periodNumbers: allYearPeriods.map((p) => p.periodNumber),
+        scoresByKey,
+      };
+    }
+
     const stamp = await createStamp(group.academicYear.yearCode);
-    const html = buildPeriodReportCardHtml(
+    const html = buildModularPeriodReportCardHtml(
       branding,
+      periodSpec,
       {
         academicYear: { yearCode: group.academicYear.yearCode, name: group.academicYear.name },
         period: {
@@ -1677,6 +1791,7 @@ export class DocumentsPdfService {
         students: studentsData,
       },
       stamp,
+      periodHistory,
     );
 
     const singleEnr = targetEnrollments.length === 1 && dto.enrollmentId ? targetEnrollments[0] : null;
@@ -1687,6 +1802,7 @@ export class DocumentsPdfService {
 
     return {
       html,
+      spec: periodSpec,
       studentId: singleEnr ? singleEnr.studentId : null,
       filename: `Boletin_P${period.periodNumber}_${fnameTarget}_${group.academicYear.yearCode}.pdf`,
       metadata: {
@@ -2039,9 +2155,30 @@ export class DocumentsPdfService {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Matrícula no encontrada en el grupo.', HttpStatus.NOT_FOUND);
     }
 
+    const singleAnnualEnr = dto.enrollmentId
+      ? allGroupEnrollments.find((e) => e.id === dto.enrollmentId) ?? null
+      : null;
+    const annualSpec = await this.templateStudio.resolveEffectiveSpec({
+      documentKind: 'BOLETIN_ANUAL',
+      educationLevel: group.gradeLevel.educationLevel,
+      packageCodeOverride: dto.packageCode,
+      actors: {
+        academicGroupId: group.id,
+        issuerUserId: actor.sub,
+        student: singleAnnualEnr
+          ? {
+              fullName: buildNaturalStudentName(singleAnnualEnr.student),
+              documentType: singleAnnualEnr.student.documentType,
+              documentNumber: singleAnnualEnr.student.documentNumber,
+            }
+          : null,
+      },
+    });
+
     const stamp = await createStamp(group.academicYear.yearCode);
-    const html = buildAnnualReportCardHtml(
+    const html = buildModularAnnualReportCardHtml(
       branding,
+      annualSpec,
       {
         academicYear: { yearCode: group.academicYear.yearCode, name: group.academicYear.name },
         periods: periods.map((p) => ({
@@ -2087,6 +2224,7 @@ export class DocumentsPdfService {
 
     return {
       html,
+      spec: annualSpec,
       studentId: singleEnr ? singleEnr.studentId : null,
       filename: `Informe_Final_Anual_${fnameTarget}_${group.academicYear.yearCode}.pdf`,
       metadata: {
@@ -2347,8 +2485,29 @@ export class DocumentsPdfService {
     const enrollmentCertificateLabel =
       statusCatalog?.certificateLabel || getEnrollmentCertificateLabel(enrollment.status);
 
-    const html = buildCertificateHtml(
+    const certSpec = await this.templateStudio.resolveEffectiveSpec({
+      documentKind: kind,
+      educationLevel: enrollment.academicGroup.gradeLevel.educationLevel,
+      packageCodeOverride: dto.packageCode,
+      actors: {
+        academicGroupId: enrollment.academicGroupId,
+        issuerUserId: actor.sub,
+        student: {
+          fullName: studentFullName,
+          documentType: enrollment.student.documentType,
+          documentNumber: enrollment.student.documentNumber,
+        },
+        primaryGuardian: primaryGuardian
+          ? {
+              fullName: `${primaryGuardian.firstName} ${primaryGuardian.lastName}`.trim(),
+            }
+          : null,
+      },
+    });
+
+    const html = buildModularCertificateHtml(
       branding,
+      certSpec,
       {
         kind,
         enrollmentCode: enrollment.enrollmentCode,
@@ -2392,6 +2551,7 @@ export class DocumentsPdfService {
     const groupLabel = formatAcademicGroupLabel(enrollment.academicGroup);
     return {
       html,
+      spec: certSpec,
       studentId: enrollment.studentId,
       filename: `${kind}_${sanitizeFilenameSlug(enrollment.student.documentNumber)}_${enrollment.academicYear.yearCode}.pdf`,
       metadata: {
@@ -2531,9 +2691,21 @@ export class DocumentsPdfService {
       ? `${teacherAssignment.teacher.user.firstName} ${teacherAssignment.teacher.user.lastName}`.trim()
       : null;
 
+    const gradesSpec = await this.templateStudio.resolveEffectiveSpec({
+      documentKind: 'PLANILLA_NOTAS',
+      educationLevel: group.gradeLevel.educationLevel,
+      packageCodeOverride: dto.packageCode,
+      actors: {
+        academicGroupId: group.id,
+        subjectTeacherUserId: teacherAssignment?.teacher?.userId ?? null,
+        issuerUserId: actor.sub,
+      },
+    });
+
     const stamp = await createStamp(group.academicYear.yearCode);
-    const html = buildGradesRosterHtml(
+    const html = buildModularGradesRosterHtml(
       branding,
+      gradesSpec,
       {
         academicYear: { yearCode: group.academicYear.yearCode, name: group.academicYear.name },
         period: {
@@ -2568,6 +2740,7 @@ export class DocumentsPdfService {
     const groupLabel = formatAcademicGroupLabel(group);
     return {
       html,
+      spec: gradesSpec,
       filename: `Planilla_Notas_${sanitizeFilenameSlug(subject.code)}_${sanitizeFilenameSlug(groupLabel)}_P${period.periodNumber}.pdf`,
       metadata: {
         academicGroupId: group.id,
@@ -2694,9 +2867,20 @@ export class DocumentsPdfService {
       };
     });
 
+    const attSpec = await this.templateStudio.resolveEffectiveSpec({
+      documentKind: 'PLANILLA_ASISTENCIA',
+      educationLevel: group.gradeLevel.educationLevel,
+      packageCodeOverride: dto.packageCode,
+      actors: {
+        academicGroupId: group.id,
+        issuerUserId: actor.sub,
+      },
+    });
+
     const stamp = await createStamp(group.academicYear.yearCode);
-    const html = buildAttendanceRosterHtml(
+    const html = buildModularAttendanceRosterHtml(
       branding,
+      attSpec,
       {
         academicYear: { yearCode: group.academicYear.yearCode, name: group.academicYear.name },
         period: {
@@ -2720,6 +2904,7 @@ export class DocumentsPdfService {
     const groupLabel = formatAcademicGroupLabel(group);
     return {
       html,
+      spec: attSpec,
       filename: `Planilla_Asistencia_${sanitizeFilenameSlug(groupLabel)}_P${period.periodNumber}.pdf`,
       metadata: {
         academicGroupId: group.id,
@@ -2834,9 +3019,20 @@ export class DocumentsPdfService {
       ? `${group.homeroomTeacher.user.firstName} ${group.homeroomTeacher.user.lastName}`.trim()
       : null;
 
+    const listSpec = await this.templateStudio.resolveEffectiveSpec({
+      documentKind: 'LISTA_ESTUDIANTES',
+      educationLevel: group.gradeLevel.educationLevel,
+      packageCodeOverride: dto.packageCode,
+      actors: {
+        academicGroupId: group.id,
+        issuerUserId: actor.sub,
+      },
+    });
+
     const stamp = await createStamp(group.academicYear.yearCode);
-    const html = buildStudentListHtml(
+    const html = buildModularStudentListHtml(
       branding,
+      listSpec,
       {
         academicYear: { yearCode: group.academicYear.yearCode, name: group.academicYear.name },
         campus: { name: group.campus.name },
@@ -2857,6 +3053,7 @@ export class DocumentsPdfService {
     const groupLabel = formatAcademicGroupLabel(group);
     return {
       html,
+      spec: listSpec,
       filename: `Lista_Estudiantes_${sanitizeFilenameSlug(groupLabel)}_${group.academicYear.yearCode}.pdf`,
       metadata: {
         academicGroupId: group.id,

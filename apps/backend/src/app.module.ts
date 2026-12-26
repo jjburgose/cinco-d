@@ -13,6 +13,7 @@ import { AttendanceService } from './modules/attendance/attendance.service';
 import { DocumentsPdfController } from './modules/documents-pdf/documents-pdf.controller';
 import { DocumentsPdfService } from './modules/documents-pdf/documents-pdf.service';
 import { PdfRendererService } from './modules/documents-pdf/pdf-renderer.service';
+import { TemplateStudioService } from './modules/documents-pdf/template-studio.service';
 import { TemplatesController } from './modules/documents-pdf/templates.controller';
 import { SuperAdminAuthController } from './modules/auth/superadmin-auth.controller';
 import { SuperAdminAuthService } from './modules/auth/superadmin-auth.service';
@@ -114,6 +115,7 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
     Grading5dService,
     AttendanceService,
     PdfRendererService,
+    TemplateStudioService,
     DocumentsPdfService,
     SignaturesService,
   ],

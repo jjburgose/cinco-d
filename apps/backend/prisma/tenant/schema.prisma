@@ -1519,19 +1519,58 @@ model SensitiveDataAccessLog {
 // -----------------------------------------------------------------------------
 
 model TenantTemplateSelection {
-  id                    String   @id @default(uuid()) @db.Char(36)
-  masterPackageId       String   @map("master_package_id") @db.Char(36)
-  masterPackageCode     String   @map("master_package_code") @db.VarChar(64)
-  reportCardTemplateKey String   @map("report_card_template_key") @db.VarChar(80)
-  certificateTemplateKey String  @map("certificate_template_key") @db.VarChar(80)
-  rosterTemplateKey     String   @map("roster_template_key") @db.VarChar(80)
-  overridesJson         Json?    @map("overrides_json")
-  isActive              Boolean  @default(true) @map("is_active")
+  id                     String   @id @default(uuid()) @db.Char(36)
+  masterPackageId        String   @map("master_package_id") @db.Char(36)
+  masterPackageCode      String   @map("master_package_code") @db.VarChar(64)
+  reportCardTemplateKey  String   @map("report_card_template_key") @db.VarChar(80)
+  certificateTemplateKey String   @map("certificate_template_key") @db.VarChar(80)
+  rosterTemplateKey      String   @map("roster_template_key") @db.VarChar(80)
+  defaultHeaderPreset    String   @default("CLASSIC_CENTERED") @map("default_header_preset") @db.VarChar(48)
+  defaultFooterPreset    String   @default("OFFICIAL_QR") @map("default_footer_preset") @db.VarChar(48)
+  secondaryLogoFileId    String?  @map("secondary_logo_file_id") @db.Char(36)
+  headerBannerFileId     String?  @map("header_banner_file_id") @db.Char(36)
+  headerConfigJson       Json?    @map("header_config_json")
+  footerConfigJson       Json?    @map("footer_config_json")
+  overridesJson          Json?    @map("overrides_json")
+  isActive               Boolean  @default(true) @map("is_active")
 
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
 
+  secondaryLogoFile StoredFile? @relation("TemplateSecondaryLogoFile", fields: [secondaryLogoFileId], references: [id], onDelete: SetNull)
+  headerBannerFile  StoredFile? @relation("TemplateHeaderBannerFile", fields: [headerBannerFileId], references: [id], onDelete: SetNull)
+
+  @@index([secondaryLogoFileId])
+  @@index([headerBannerFileId])
   @@map("cfg_plantillas")
+}
+
+model DocumentTemplateConfig {
+  id                   String  @id @default(uuid()) @db.Char(36)
+  documentKind         String  @map("document_kind") @db.VarChar(48)
+  educationLevel       String  @default("ALL") @map("education_level") @db.VarChar(32)
+  displayName          String? @map("display_name") @db.VarChar(120)
+  layoutCode           String  @map("layout_code") @db.VarChar(80)
+  customTemplateItemId String? @map("custom_template_item_id") @db.Char(36)
+  themeStyleCode       String  @default("INHERIT") @map("theme_style_code") @db.VarChar(64)
+  headerMode           String  @default("INHERIT_DEFAULT") @map("header_mode") @db.VarChar(24)
+  headerPresetCode     String? @map("header_preset_code") @db.VarChar(48)
+  headerOverridesJson  Json?   @map("header_overrides_json")
+  footerMode           String  @default("INHERIT_DEFAULT") @map("footer_mode") @db.VarChar(24)
+  footerPresetCode     String? @map("footer_preset_code") @db.VarChar(48)
+  footerOverridesJson  Json?   @map("footer_overrides_json")
+  pageFormat           String  @default("INHERIT") @map("page_format") @db.VarChar(24)
+  orientation          String  @default("PORTRAIT") @db.VarChar(16)
+  signaturesJson       Json?   @map("signatures_json")
+  contentOptionsJson   Json?   @map("content_options_json")
+  isActive             Boolean @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@unique([documentKind, educationLevel])
+  @@index([documentKind, isActive])
+  @@map("cfg_plantillas_documento")
 }
 
 model IssuedDocument {
@@ -1673,8 +1712,10 @@ model StoredFile {
   landingCovers      LandingPost[]           @relation("LandingPostCover")
   institutionalDocs  InstitutionalDocument[] @relation("InstitutionalDocFile")
   userAvatars         User[]                  @relation("UserAvatarFile")
-  userSignatures      User[]                  @relation("UserSignatureFile")
-  signatorySignatures DocumentSignatory[]     @relation("SignatorySignatureFile")
+  userSignatures         User[]                    @relation("UserSignatureFile")
+  signatorySignatures    DocumentSignatory[]       @relation("SignatorySignatureFile")
+  templateSecondaryLogos TenantTemplateSelection[] @relation("TemplateSecondaryLogoFile")
+  templateHeaderBanners  TenantTemplateSelection[] @relation("TemplateHeaderBannerFile")
   attendanceExcuses   AttendanceRecord[]      @relation("AttendanceExcuseFile")
   piarAttachments    CounselingPiarRecord[]  @relation("PiarAttachmentFile")
   issuedDocuments    IssuedDocument[]        @relation("IssuedDocFile")

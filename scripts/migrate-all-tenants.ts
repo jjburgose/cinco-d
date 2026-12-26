@@ -6,6 +6,7 @@ import { PrismaClient as MasterPrismaClient } from '../apps/backend/node_modules
 import { PrismaClient as TenantPrismaClient } from '../apps/backend/node_modules/@prisma/client-tenant';
 import { decryptCompactSecret } from './lib/crypto-helper';
 import { syncTenantAcademicYearStatuses } from './lib/sync-academic-year-statuses';
+import { syncTenantDefaultDocumentTemplates } from './lib/default-document-templates';
 import { syncTenantInitialSignatures } from './lib/sync-signatures';
 import { syncTenantDefaultEnrollmentRequirements } from './lib/default-enrollment-requirements';
 import { syncTenantDefaultEnrollmentStatuses } from './lib/default-enrollment-statuses';
@@ -74,6 +75,7 @@ async function main(): Promise<void> {
           await syncTenantDefaultGroupCatalog(tenantPrisma);
           await syncTenantAcademicYearStatuses(tenantPrisma);
           await syncTenantInitialSignatures(tenantPrisma);
+          await syncTenantDefaultDocumentTemplates(tenantPrisma);
         } finally {
           await tenantPrisma.$disconnect();
         }

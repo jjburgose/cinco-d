@@ -19,22 +19,18 @@ import {
   History,
   Layers,
   Loader2,
-  Lock,
   Palette,
   Printer,
   QrCode,
   RefreshCw,
-  Save,
   ShieldCheck,
-  Sparkles,
   Users,
   X,
 } from 'lucide-react';
-import type { DocumentKindCode, PdfPageFormatCode } from '@cincod/shared-types';
+import type { DocumentKindCode } from '@cincod/shared-types';
 import {
   compareSimatGroups,
   formatAcademicGroupLabel,
-  type TemplateOverridesConfig,
 } from '@cincod/shared-validation';
 import { DataTable } from '@/components/ui/data-table';
 import {
@@ -48,13 +44,13 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useToast } from '@/components/ui/toast-provider';
 import { deriveAcademicCascade } from '@/lib/academic-cascade';
 import { apiDownloadBlob, apiFetch } from '@/lib/api';
+import { DocumentTemplateStudio } from './document-template-studio';
 import {
   PdfPreviewModal,
   triggerBlobDownload,
   type PdfPreviewTarget,
 } from './pdf-preview-modal';
 import {
-  PAGE_FORMAT_LABELS,
   type DocumentPickerEnrollmentItem,
   type DocumentsWorkspaceResponse,
   type GeneratedDocumentResult,
@@ -79,6 +75,7 @@ interface DocumentsPdfManagerProps {
   initialGroupId?: string;
   initialSubjectId?: string;
   onNavigateToInstitution?: () => void;
+  onNavigateToSignatures?: () => void;
 }
 
 const DOC_KIND_FILTER_OPTIONS: Array<{ value: string; label: string }> = [
@@ -105,6 +102,7 @@ export function DocumentsPdfManager({
   initialGroupId,
   initialSubjectId,
   onNavigateToInstitution,
+  onNavigateToSignatures,
 }: DocumentsPdfManagerProps) {
   const toast = useToast();
 
@@ -196,25 +194,6 @@ export function DocumentsPdfManager({
   const [revokeError, setRevokeError] = useState('');
   const [revokingBusy, setRevokingBusy] = useState(false);
 
-  // Configuración de Paquete de Plantillas
-  const [tplSelectedPackageId, setTplSelectedPackageId] = useState('');
-  const [tplOverrides, setTplOverrides] = useState<TemplateOverridesConfig>({
-    pageFormat: 'LETTER',
-    showLogo: true,
-    showRectorSignature: true,
-    showSecretarySignature: true,
-    showIndicators: true,
-    showAbsences: true,
-    showAreaSummary: true,
-    showStudentRanking: true,
-    showQrCode: true,
-    cityExpedition: '',
-    headerNote: '',
-    footerNote: '',
-    certificatePurposeDefault: '',
-  });
-  const [savingTemplates, setSavingTemplates] = useState(false);
-
   const loadWorkspace = useCallback(async () => {
     try {
       const ws = await apiFetch<DocumentsWorkspaceResponse>('/api/documents/workspace', { token });
@@ -253,22 +232,6 @@ export function DocumentsPdfManager({
 
       const sel = ws.templateSelection;
       setSelectedPackageCode(sel.effectivePackageCode);
-      const selectedPkg =
-        sel.packages.find((p) => p.isSelected) ??
-        sel.packages.find((p) => p.isAllowed) ??
-        sel.packages[0];
-      if (selectedPkg) {
-        setTplSelectedPackageId(selectedPkg.id);
-      }
-      if (sel.activeSelection?.overrides) {
-        setTplOverrides({
-          ...sel.activeSelection.overrides,
-          cityExpedition: sel.activeSelection.overrides.cityExpedition ?? '',
-          headerNote: sel.activeSelection.overrides.headerNote ?? '',
-          footerNote: sel.activeSelection.overrides.footerNote ?? '',
-          certificatePurposeDefault: sel.activeSelection.overrides.certificatePurposeDefault ?? '',
-        });
-      }
     } catch (err) {
       toast.error(
         'No se pudo cargar el espacio de documentos PDF',
@@ -558,40 +521,6 @@ export function DocumentsPdfManager({
       includeBlankRows: Math.max(0, Math.min(20, Number(rosterBlankRows) || 0)),
       ...(selectedPackageCode ? { packageCode: selectedPackageCode } : {}),
     });
-  }
-
-  async function handleSaveTemplateSelection(e: FormEvent) {
-    e.preventDefault();
-    if (!tplSelectedPackageId) return;
-    setSavingTemplates(true);
-    try {
-      await apiFetch('/api/templates/selection', {
-        method: 'PUT',
-        token,
-        body: {
-          masterPackageId: tplSelectedPackageId,
-          overridesJson: {
-            ...tplOverrides,
-            cityExpedition: tplOverrides.cityExpedition?.trim() || null,
-            headerNote: tplOverrides.headerNote?.trim() || null,
-            footerNote: tplOverrides.footerNote?.trim() || null,
-            certificatePurposeDefault: tplOverrides.certificatePurposeDefault?.trim() || null,
-          },
-        },
-      });
-      toast.success(
-        'Paquete de plantillas actualizado',
-        'Los próximos PDFs heredarán esta selección y configuración.',
-      );
-      await loadWorkspace();
-    } catch (err) {
-      toast.error(
-        'No se pudo guardar el paquete de plantillas',
-        err instanceof Error ? err.message : '',
-      );
-    } finally {
-      setSavingTemplates(false);
-    }
   }
 
   async function handleDirectDownload(doc: { downloadUrl: string; filename: string }) {
@@ -1507,301 +1436,15 @@ export function DocumentsPdfManager({
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 5: SELECCIÓN DE PAQUETE DE PLANTILLAS (ten_plantillas_habilitadas)*/}
+      {/* TAB 5: CENTRO DE DISEÑO DOCUMENTAL MODULAR (4 CAPAS + NIVELES + FIRMAS)*/}
       {/* ===================================================================== */}
-      {activeTab === 'TEMPLATES' && roleMode === 'ADMIN' && workspace && (
-        <form onSubmit={handleSaveTemplateSelection} className="space-y-6">
-          {/* Estado de identidad visual y firmas digitales */}
-          {readiness && (
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
-              <div className="space-y-1">
-                <p className="flex items-center gap-1.5 font-bold text-slate-900">
-                  <Sparkles className="h-4 w-4 text-blue-700" />
-                  Herencia Automática White-Label y Firmas Digitales (<code>cfg_colegio</code>)
-                </p>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold ${
-                      readiness.hasLogo
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
-                    {readiness.hasLogo ? (
-                      <CheckCircle2 className="h-3 w-3" />
-                    ) : (
-                      <AlertTriangle className="h-3 w-3" />
-                    )}
-                    Escudo: {readiness.hasLogo ? 'Configurado' : 'Pendiente'}
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold ${
-                      readiness.hasRectorSignature
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
-                    {readiness.hasRectorSignature ? (
-                      <CheckCircle2 className="h-3 w-3" />
-                    ) : (
-                      <AlertTriangle className="h-3 w-3" />
-                    )}
-                    Firma Rector ({readiness.rectorName || 'Sin asignar'}):{' '}
-                    {readiness.hasRectorSignature ? 'Digital cargada' : 'Solo línea de firma'}
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold ${
-                      readiness.hasSecretarySignature
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
-                    {readiness.hasSecretarySignature ? (
-                      <CheckCircle2 className="h-3 w-3" />
-                    ) : (
-                      <AlertTriangle className="h-3 w-3" />
-                    )}
-                    Firma Secretaría ({readiness.secretaryName || 'Sin asignar'}):{' '}
-                    {readiness.hasSecretarySignature ? 'Digital cargada' : 'Solo línea de firma'}
-                  </span>
-                </div>
-              </div>
-
-              {onNavigateToInstitution && (
-                <button
-                  type="button"
-                  onClick={onNavigateToInstitution}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  Configurar Escudo y Firmas
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Catálogo de Paquetes gobernados por SuperAdmin */}
-          <div>
-            <h2 className="mb-3 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-700">
-              <Layers className="h-4 w-4 text-blue-700" />
-              Paquetes de Plantillas Habilitados (<code>ten_plantillas_habilitadas</code> →{' '}
-              <code>cfg_plantillas</code>)
-            </h2>
-            <div className="grid gap-4 md:grid-cols-3">
-              {workspace.templateSelection.packages.map((pkg) => {
-                const isPicked = tplSelectedPackageId === pkg.id;
-                const disabled = !pkg.isAllowed;
-                return (
-                  <button
-                    key={pkg.id}
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => setTplSelectedPackageId(pkg.id)}
-                    className={`flex flex-col justify-between rounded-2xl border p-4 text-left transition ${
-                      disabled
-                        ? 'cursor-not-allowed border-slate-200 bg-slate-50 opacity-65'
-                        : isPicked
-                          ? 'border-blue-600 bg-blue-50/40 ring-2 ring-blue-200'
-                          : 'border-slate-200 bg-white hover:border-slate-300'
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-bold text-slate-900">{pkg.name}</p>
-                          <p className="font-mono text-[10px] text-slate-500">
-                            {pkg.code} · Plan {pkg.minPlan}
-                          </p>
-                        </div>
-                        {disabled ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                            <Lock className="h-3 w-3" />
-                            Plan {pkg.minPlan}
-                          </span>
-                        ) : isPicked ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                            <CheckCircle2 className="h-3 w-3" />
-                            Activo
-                          </span>
-                        ) : (
-                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                            Habilitado
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="mt-2 text-xs text-slate-600">{pkg.description}</p>
-
-                      {/* Mini previsualización visual de paleta */}
-                      <div className="mt-3 overflow-hidden rounded-lg border border-slate-200 bg-white p-2">
-                        <div
-                          className="h-3 rounded-sm"
-                          style={{
-                            backgroundColor:
-                              pkg.code === 'executive'
-                                ? readiness?.brandHeaderBgHex || '#0F172A'
-                                : pkg.code === 'modern_minimal'
-                                  ? readiness?.brandSecondaryHex || '#0F766E'
-                                  : readiness?.brandPrimaryHex || '#1E3A8A',
-                          }}
-                        />
-                        <div className="mt-1.5 flex gap-1">
-                          <div className="h-1.5 flex-1 rounded bg-slate-200" />
-                          <div
-                            className="h-1.5 w-8 rounded"
-                            style={{ backgroundColor: readiness?.brandAccentHex || '#D97706' }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="mt-3 flex flex-wrap gap-1 border-t border-slate-100 pt-2.5">
-                      {pkg.items.map((it) => (
-                        <span
-                          key={it.id}
-                          className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
-                        >
-                          {it.category === 'REPORT_CARD'
-                            ? 'Boletín 5D'
-                            : it.category === 'CERTIFICATE'
-                              ? 'Certificado QR'
-                              : 'Planilla'}
-                        </span>
-                      ))}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Preferencias de personalización institucional */}
-          <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">
-              Preferencias de Generación PDF (<code>cfg_plantillas.overrides_json</code>)
-            </h3>
-
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <FormField label="Formato de Papel Predeterminado">
-                <SearchableSelect
-                  value={tplOverrides.pageFormat}
-                  onChange={(e) =>
-                    setTplOverrides((p) => ({
-                      ...p,
-                      pageFormat: e.target.value as PdfPageFormatCode,
-                    }))
-                  }
-                  className={fieldInputClass(false)}
-                >
-                  {(Object.keys(PAGE_FORMAT_LABELS) as PdfPageFormatCode[]).map((fmt) => (
-                    <option key={fmt} value={fmt}>
-                      {PAGE_FORMAT_LABELS[fmt]}
-                    </option>
-                  ))}
-                </SearchableSelect>
-              </FormField>
-
-              <FormField label="Ciudad de Expedición en Certificados">
-                <input
-                  type="text"
-                  value={tplOverrides.cityExpedition ?? ''}
-                  onChange={(e) =>
-                    setTplOverrides((p) => ({ ...p, cityExpedition: e.target.value }))
-                  }
-                  placeholder="Ej. Montería, Córdoba"
-                  className={fieldInputClass(false)}
-                />
-              </FormField>
-
-              <FormField label="Propósito por Defecto en Certificados">
-                <input
-                  type="text"
-                  value={tplOverrides.certificatePurposeDefault ?? ''}
-                  onChange={(e) =>
-                    setTplOverrides((p) => ({
-                      ...p,
-                      certificatePurposeDefault: e.target.value,
-                    }))
-                  }
-                  placeholder="a solicitud de la parte interesada..."
-                  className={fieldInputClass(false)}
-                />
-              </FormField>
-
-              <FormField label="Nota de Encabezado Institucional (opcional)">
-                <input
-                  type="text"
-                  value={tplOverrides.headerNote ?? ''}
-                  onChange={(e) => setTplOverrides((p) => ({ ...p, headerNote: e.target.value }))}
-                  placeholder="Ej. Aprobación oficial Secretaría de Educación..."
-                  className={fieldInputClass(false)}
-                />
-              </FormField>
-
-              <FormField
-                label="Pie de Página Documental (opcional)"
-                className="sm:col-span-2"
-              >
-                <input
-                  type="text"
-                  value={tplOverrides.footerNote ?? ''}
-                  onChange={(e) => setTplOverrides((p) => ({ ...p, footerNote: e.target.value }))}
-                  placeholder="Ej. Documento válido únicamente si la consulta del código QR reporta estado VÁLIDO."
-                  className={fieldInputClass(false)}
-                />
-              </FormField>
-            </div>
-
-            <div className="grid gap-2.5 pt-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
-              {[
-                { key: 'showLogo', label: 'Mostrar escudo institucional' },
-                { key: 'showRectorSignature', label: 'Incluir firma de Rectoría' },
-                { key: 'showSecretarySignature', label: 'Incluir firma de Secretaría' },
-                { key: 'showQrCode', label: 'Incluir sello QR verificable' },
-                { key: 'showIndicators', label: 'Mostrar logros en boletines' },
-                { key: 'showAbsences', label: 'Mostrar columna de faltas' },
-                { key: 'showAreaSummary', label: 'Agrupar con promedio de área' },
-                { key: 'showStudentRanking', label: 'Mostrar puesto en el grupo' },
-              ].map((item) => (
-                <label
-                  key={item.key}
-                  className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 font-medium text-slate-700"
-                >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(
-                      tplOverrides[item.key as keyof TemplateOverridesConfig],
-                    )}
-                    onChange={(e) =>
-                      setTplOverrides((p) => ({
-                        ...p,
-                        [item.key]: e.target.checked,
-                      }))
-                    }
-                    className="h-4 w-4 rounded border-slate-300"
-                  />
-                  {item.label}
-                </label>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex justify-end border-t border-slate-100 pt-4">
-            <button
-              type="submit"
-              disabled={savingTemplates || !workspace.capabilities.canSelectTemplates}
-              className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
-              style={{ backgroundColor: 'var(--brand-primary)' }}
-            >
-              {savingTemplates ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Save className="h-4 w-4" />
-              )}
-              {savingTemplates ? 'Guardando Selección...' : 'Guardar Paquete y Preferencias'}
-            </button>
-          </div>
-        </form>
+      {activeTab === 'TEMPLATES' && roleMode === 'ADMIN' && (
+        <DocumentTemplateStudio
+          token={token}
+          schoolName={schoolName}
+          onNavigateToSignatures={onNavigateToSignatures}
+          onNavigateToInstitution={onNavigateToInstitution}
+        />
       )}
 
       {/* Visor Modal PDF Real */}

@@ -14,11 +14,17 @@ import type {
   GlobalReportCreateInput,
   GlobalReportUpdateInput,
   ProvisionTenantInput,
+  SuperAdminTemplateDesignCreateInput,
+  SuperAdminTemplateDesignUpdateInput,
   TenantEntitlementsUpdateInput,
   TenantSubscriptionUpdateInput,
   TenantTemplatesUpdateInput,
   UpdateSuperAdminInput,
 } from '@cincod/shared-validation';
+import {
+  sanitizeCustomCssTemplate,
+  sanitizeCustomHtmlTemplate,
+} from '../documents-pdf/safe-template-engine';
 import { AuditService } from '../../core/audit/audit.service';
 import { PasswordService } from '../../core/crypto/password.service';
 import { DomainException } from '../../core/exceptions/domain.exception';
@@ -955,13 +961,272 @@ export class SuperAdminService {
             category: true,
             templateKey: true,
             name: true,
+            description: true,
+            documentKind: true,
+            layoutCode: true,
+            renderEngine: true,
+            exclusiveTenantId: true,
             pageFormat: true,
             orientation: true,
+            isActive: true,
           },
         },
       },
       orderBy: { createdAt: 'asc' },
     });
+  }
+
+  async listTemplateDesignsCatalog() {
+    const [packages, designs, tenants] = await Promise.all([
+      this.masterPrisma.templatePackage.findMany({
+        where: { deletedAt: null },
+        orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+        select: { id: true, code: true, name: true, minPlan: true, isDefault: true, isActive: true },
+      }),
+      this.masterPrisma.templatePackageItem.findMany({
+        include: {
+          package: { select: { id: true, code: true, name: true, minPlan: true } },
+          exclusiveTenant: { select: { id: true, slug: true, name: true } },
+        },
+        orderBy: [{ renderEngine: 'desc' }, { sortOrder: 'asc' }, { updatedAt: 'desc' }],
+      }),
+      this.masterPrisma.tenant.findMany({
+        where: { deletedAt: null },
+        orderBy: { name: 'asc' },
+        select: { id: true, slug: true, name: true, status: true },
+      }),
+    ]);
+
+    return { packages, designs, tenants };
+  }
+
+  async createTemplateDesign(
+    dto: SuperAdminTemplateDesignCreateInput,
+    actor: SuperAdminActor,
+  ) {
+    this.assertCanOperate(actor);
+
+    const pkg = await this.masterPrisma.templatePackage.findFirst({
+      where: { id: dto.packageId, deletedAt: null },
+      select: { id: true, code: true },
+    });
+    if (!pkg) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'Paquete de plantillas no encontrado.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    if (dto.exclusiveTenantId) {
+      const tenant = await this.masterPrisma.tenant.findFirst({
+        where: { id: dto.exclusiveTenantId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!tenant) {
+        throw new DomainException(
+          ErrorCode.NOT_FOUND,
+          'El colegio exclusivo seleccionado no existe.',
+          HttpStatus.NOT_FOUND,
+        );
+      }
+    }
+
+    const dup = await this.masterPrisma.templatePackageItem.findUnique({
+      where: {
+        packageId_category_templateKey: {
+          packageId: dto.packageId,
+          category: dto.category,
+          templateKey: dto.templateKey,
+        },
+      },
+      select: { id: true },
+    });
+    if (dup) {
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        `Ya existe una plantilla con la clave "${dto.templateKey}" en ese paquete y categoría.`,
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    const sanitizedHtml =
+      dto.renderEngine === 'CUSTOM_MUSTACHE_SAFE'
+        ? sanitizeCustomHtmlTemplate(dto.htmlTemplate)
+        : dto.htmlTemplate;
+    const sanitizedCss = sanitizeCustomCssTemplate(dto.cssTemplate ?? '');
+
+    const created = await this.masterPrisma.templatePackageItem.create({
+      data: {
+        packageId: dto.packageId,
+        category: dto.category,
+        templateKey: dto.templateKey,
+        name: dto.name,
+        description: dto.description ?? null,
+        slotType: 'BODY_LAYOUT',
+        documentKind: dto.documentKind,
+        layoutCode: dto.layoutCode,
+        renderEngine: dto.renderEngine,
+        exclusiveTenantId: dto.exclusiveTenantId ?? null,
+        htmlTemplate: sanitizedHtml,
+        cssTemplate: sanitizedCss,
+        pageFormat: dto.pageFormat,
+        orientation: dto.orientation,
+        isActive: dto.isActive ?? true,
+        sortOrder: dto.sortOrder ?? 50,
+      },
+      include: {
+        package: { select: { id: true, code: true, name: true } },
+        exclusiveTenant: { select: { id: true, slug: true, name: true } },
+      },
+    });
+
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'SUPERADMIN_CREATE_TEMPLATE_DESIGN',
+      entityType: 'TEMPLATE_PACKAGE_ITEM',
+      entityId: created.id,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      after: {
+        templateKey: created.templateKey,
+        documentKind: created.documentKind,
+        layoutCode: created.layoutCode,
+        renderEngine: created.renderEngine,
+        exclusiveTenantId: created.exclusiveTenantId,
+      },
+    });
+
+    return created;
+  }
+
+  async updateTemplateDesign(
+    id: string,
+    dto: SuperAdminTemplateDesignUpdateInput,
+    actor: SuperAdminActor,
+  ) {
+    this.assertCanOperate(actor);
+
+    const existing = await this.masterPrisma.templatePackageItem.findUnique({ where: { id } });
+    if (!existing) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'Diseño de plantilla no encontrado.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    if (dto.exclusiveTenantId) {
+      const tenant = await this.masterPrisma.tenant.findFirst({
+        where: { id: dto.exclusiveTenantId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!tenant) {
+        throw new DomainException(
+          ErrorCode.NOT_FOUND,
+          'El colegio exclusivo seleccionado no existe.',
+          HttpStatus.NOT_FOUND,
+        );
+      }
+    }
+
+    const nextEngine = dto.renderEngine ?? existing.renderEngine;
+    const sanitizedHtml =
+      dto.htmlTemplate !== undefined
+        ? nextEngine === 'CUSTOM_MUSTACHE_SAFE'
+          ? sanitizeCustomHtmlTemplate(dto.htmlTemplate)
+          : dto.htmlTemplate
+        : undefined;
+    const sanitizedCss =
+      dto.cssTemplate !== undefined ? sanitizeCustomCssTemplate(dto.cssTemplate) : undefined;
+
+    const updated = await this.masterPrisma.templatePackageItem.update({
+      where: { id },
+      data: {
+        ...(dto.category !== undefined ? { category: dto.category } : {}),
+        ...(dto.documentKind !== undefined ? { documentKind: dto.documentKind } : {}),
+        ...(dto.layoutCode !== undefined ? { layoutCode: dto.layoutCode } : {}),
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.description !== undefined ? { description: dto.description } : {}),
+        ...(dto.renderEngine !== undefined ? { renderEngine: dto.renderEngine } : {}),
+        ...(dto.exclusiveTenantId !== undefined ? { exclusiveTenantId: dto.exclusiveTenantId } : {}),
+        ...(sanitizedHtml !== undefined ? { htmlTemplate: sanitizedHtml } : {}),
+        ...(sanitizedCss !== undefined ? { cssTemplate: sanitizedCss } : {}),
+        ...(dto.pageFormat !== undefined ? { pageFormat: dto.pageFormat } : {}),
+        ...(dto.orientation !== undefined ? { orientation: dto.orientation } : {}),
+        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+      },
+      include: {
+        package: { select: { id: true, code: true, name: true } },
+        exclusiveTenant: { select: { id: true, slug: true, name: true } },
+      },
+    });
+
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'SUPERADMIN_UPDATE_TEMPLATE_DESIGN',
+      entityType: 'TEMPLATE_PACKAGE_ITEM',
+      entityId: updated.id,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      before: {
+        name: existing.name,
+        documentKind: existing.documentKind,
+        exclusiveTenantId: existing.exclusiveTenantId,
+        isActive: existing.isActive,
+      },
+      after: {
+        name: updated.name,
+        documentKind: updated.documentKind,
+        exclusiveTenantId: updated.exclusiveTenantId,
+        isActive: updated.isActive,
+      },
+    });
+
+    return updated;
+  }
+
+  async deleteTemplateDesign(id: string, actor: SuperAdminActor) {
+    this.assertCanOperate(actor);
+
+    const existing = await this.masterPrisma.templatePackageItem.findUnique({ where: { id } });
+    if (!existing) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'Diseño de plantilla no encontrado.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    if (existing.renderEngine === 'BUILTIN_TS' && !existing.exclusiveTenantId) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'No se pueden eliminar plantillas base del sistema; puedes desactivarlas o crear variantes personalizadas.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    await this.masterPrisma.templatePackageItem.delete({ where: { id } });
+
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'SUPERADMIN_DELETE_TEMPLATE_DESIGN',
+      entityType: 'TEMPLATE_PACKAGE_ITEM',
+      entityId: id,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      before: {
+        templateKey: existing.templateKey,
+        name: existing.name,
+        exclusiveTenantId: existing.exclusiveTenantId,
+      },
+    });
+
+    return { deleted: true, id };
   }
 
   async listMigrations() {

@@ -11,6 +11,7 @@ import { StorageService } from '../../core/storage/storage.service';
 export interface RenderPdfOptions {
   format?: PdfPageFormatCode;
   landscape?: boolean;
+  showPageNumbers?: boolean;
   margin?: {
     top?: string;
     right?: string;
@@ -175,15 +176,21 @@ export class PdfRendererService implements OnModuleDestroy {
       });
       await page.emulateMediaType('print');
 
+      const showPageNums = Boolean(options.showPageNumbers);
       const pdfBytes = await page.pdf({
         format: this.toPaperFormat(options.format),
         landscape: Boolean(options.landscape),
         printBackground: true,
         preferCSSPageSize: false,
+        displayHeaderFooter: showPageNums,
+        headerTemplate: showPageNums ? '<div></div>' : undefined,
+        footerTemplate: showPageNums
+          ? `<div style="width:100%;font-size:8px;color:#64748b;text-align:center;font-family:'Segoe UI',Arial,sans-serif;padding:0 12mm;">Página <span class="pageNumber"></span> de <span class="totalPages"></span></div>`
+          : undefined,
         margin: {
           top: options.margin?.top ?? '12mm',
           right: options.margin?.right ?? '12mm',
-          bottom: options.margin?.bottom ?? '14mm',
+          bottom: options.margin?.bottom ?? (showPageNums ? '16mm' : '14mm'),
           left: options.margin?.left ?? '12mm',
         },
       });

@@ -4407,6 +4407,7 @@ export default function SchoolAdminDashboardPage() {
             setSection('INSTITUTION');
             setInstitutionTab('GOVERNANCE');
           }}
+          onNavigateToSignatures={() => setSection('CONFIG_SIGNATURES')}
         />
       )}
 
@@ -4421,6 +4422,7 @@ export default function SchoolAdminDashboardPage() {
             setSection('INSTITUTION');
             setInstitutionTab('GOVERNANCE');
           }}
+          onNavigateToSignatures={() => setSection('CONFIG_SIGNATURES')}
         />
       )}
     </AccordionSidebarShell>

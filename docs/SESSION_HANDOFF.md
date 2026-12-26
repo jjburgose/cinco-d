@@ -1,8 +1,8 @@
 # SESSION HANDOFF — CINCO D (5D)
 
-> **Última actualización:** 2026-12-22 (cierre de sesión: Promoción/Reprobación unificada, Requisitos de Matrícula y Observaciones, Portal Público 2 franjas, Fondo/Layout de Login, Reorganización del Menú Admin, Catálogo de Informes y Tablero Visual de Carga Académica con cambio masivo de docente)  
+> **Última actualización:** 2026-12-26 (cierre de sesión: Bloque 1 — Asignación Anual de Coordinadores por Grupo + `ABAC-09` y Panel Centralizado de Firmas/Autoridades con Autogestión; Bloque 2 — Sistema Modular de Plantillas Documentales en 4 Capas con Variantes por Nivel Educativo, Firmas Independientes, Vista Previa PDF de Muestra y Entrega 2 en SuperAdmin con Plantillas HTML/Mustache Sanitizadas Exclusivas)  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git:** Fases 1–6 + Consola SuperAdmin SaaS + refinamientos operativos de Inscripciones/Promoción/Requisitos/Portal/Login/Catálogo de Informes + Tablero Visual de Carga Académica desplegados en producción (`185.240.88.10`, código en vivo hasta `5a93bc9`).
+> **Estado Git:** Fases 1–6 + Consola SuperAdmin SaaS + refinamientos operativos desplegados en producción (`185.240.88.10`, hasta `5a93bc9`); Bloques 1 (`225d110`) y 2 verificados y commiteados localmente en `main` (pendientes de `git push` cuando el usuario autorice).
 
 ---
 
@@ -10,7 +10,7 @@
 
 - **Fases completadas:** **Fase 1, Fase 2, Fase 3, Fase 4, Fase 5 y Fase 6 de 9 + Consola SuperAdmin SaaS Completa** (100% funcionales, compiladas y verificadas en vivo contra MariaDB 11).
 - **Fase actual lista para iniciar:** **Fase 7 de 9 — Convivencia (Ley 1620), PIAR Cifrado (Decreto 1421), Interoperabilidad SIMAT/SIMPADE y Portal Familias**.
-- **Avance estimado global del proyecto:** **~74%** (6 de 9 fases + Plano de Control SuperAdmin completo; ver [phase-action-plan.md](architecture/phase-action-plan.md)).
+- **Avance estimado global del proyecto:** **~76%** (6 de 9 fases + Plano de Control SuperAdmin completo + Bloques 1 y 2 de Coordinadores, Firmas y Plantillas Modulares; ver [phase-action-plan.md](architecture/phase-action-plan.md) y [coordinators-signatures-and-templates-plan.md](architecture/coordinators-signatures-and-templates-plan.md)).
 
 | Fase | Estado | Resumen |
 | :--- | :--- | :--- |
@@ -190,6 +190,45 @@
 
 ---
 
+## 2.9 Cierre de Sesión (2026-12-26): Bloques 1 y 2 — Coordinadores Anuales (`ABAC-09`), Firmas Centralizadas con Autogestión y Sistema Modular de Plantillas en 4 Capas
+
+Ver especificación completa en [coordinators-signatures-and-templates-plan.md](architecture/coordinators-signatures-and-templates-plan.md).
+
+### Bloque 1 (Commit local `225d110`)
+- **Bloque 1A — Asignación Anual de Coordinadores por Grupo (`aca_asignacion_coordinadores`):**
+  - Tipos `ACADEMIC`, `DISCIPLINE` y `GENERAL` por `(academicYearId, academicGroupId)` con clonación anual (`copyCoordinators` en apertura/clonación de año + `POST /api/academic/coordinators/clone-year`) y solo lectura en años `FINALIZADO`.
+  - Endpoints `GET /api/academic/coordinators/board`, `POST /api/academic/coordinators/batch` y `POST /api/academic/coordinators/clone-year`.
+  - **Regla `ABAC-09` (`FORBIDDEN_COORDINATOR_SCOPE`):** implementada en `abac.service.ts` (`getCoordinatorScopedGroupIds`, `assertCoordinatorGroupAccess`, `resolveGroupCoordinatorUser`) y cableada en `academic.service.ts`, `grading-5d.service.ts`, `attendance.service.ts`, `documents-pdf.service.ts` y `enrollments.service.ts`. Cuando un `ACADEMIC_COORDINATOR` o `DISCIPLINE_COORDINATOR` tiene asignaciones activas en el año consultado, queda filtrado estrictamente a esos grupos (en caso contrario hereda `ABAC-04` por sede).
+  - UI en **`Año Lectivo → Coordinadores por Grupo`** (`coordinators-board.tsx`): tablero visual + asignación masiva por filtros, clonación desde otro año y resumen `DataTable`.
+- **Bloque 1B — Panel Centralizado de Firmas y Autoridades (`seg_usuarios.signature_*` + `cfg_firmantes_documentos`):**
+  - Permiso `signatures:manage` sincronizado en `scripts/lib/default-rbac.ts` y sincronización idempotente con `cfg_colegio` en `scripts/lib/sync-signatures.ts` (`migrate-all-tenants.ts` y `provision-tenant.ts`).
+  - Módulo `SignaturesModule` (`/api/signatures/*`): workspace, autogestión (`/me`), gestión administrativa (`/users/:userId`, `/signatories`), streaming privado autenticado `SCHOOL_INTERNAL` (`GET /api/signatures/files/:fileId` con validación magic bytes) y sincronización bidireccional con `cfg_colegio`.
+  - UI en **`Configuración → Firmas y Autoridades`** (`signatures-manager.tsx`) + modal de captura 3 métodos (`signature-capture-modal.tsx`: subida de archivo, limpieza de fondo blanco + recorte automático en `<canvas>` y pad táctil) + autogestión **Mi Firma Digital** (`my-signature-panel.tsx`) en `/docente` y `/admin` (controlada por `allowStaffSelfSignatureManagement`, `true` por defecto).
+- **Verificación Bloque 1:** `pnpm -r run typecheck` (0 errores), `nest build` (0 errores), `tenant:migrate:all --version=block1-coordinators-signatures` (`SUCCESS 1/1`) y suite E2E en vivo contra MariaDB 11 (**8/8 aprobados**).
+
+### Bloque 2 — Sistema Modular de Plantillas Documentales (Entregas 1 y 2)
+- **Esquema y Catálogos Compartidos (`packages/shared-types`, `packages/shared-validation`, `prisma/master`, `prisma/tenant`):**
+  - `db_cincod.tpl_plantillas` extendido con `description`, `slotType`, `documentKind`, `layoutCode`, `renderEngine` (`BUILTIN_TS` | `CUSTOM_MUSTACHE_SAFE`), `exclusiveTenantId`, `isActive`, `sortOrder` y relación `Tenant.exclusiveTemplates`.
+  - `cfg_plantillas` extendido con `defaultHeaderPreset`, `defaultFooterPreset`, `secondaryLogoFileId`, `headerBannerFileId`, `headerConfigJson`, `footerConfigJson`.
+  - Nueva tabla `cfg_plantillas_documento` (`DocumentTemplateConfig`, clave única `(documentKind, educationLevel)`) con semilla idempotente de las 9 configuraciones base `ALL` en `scripts/lib/default-document-templates.ts` (conectada a `migrate-all-tenants.ts` y `provision-tenant.ts`).
+  - Catálogos compartidos: 6 presets de encabezado (`HEADER_PRESET_CATALOG`), 4 presets de pie (`FOOTER_PRESET_CATALOG`), 14 fuentes de firma (`SIGNATURE_SOURCE_CATALOG`), 20 diseños nativos en los 9 tipos de documento (`BUILTIN_DOCUMENT_LAYOUTS`) y niveles educativos opcionales (`ALL`, `PREESCOLAR`, `BASICA_PRIMARIA`, `BASICA_SECUNDARIA`, `MEDIA`, `CLEI`, `OTRO`).
+- **Motor Backend en 4 Capas (`apps/backend/src/modules/documents-pdf/`):**
+  - `safe-template-engine.ts`: sanitizador estricto HTML/CSS (elimina `<script>`, `<iframe>`, `on*=`, `javascript:`, `@import`, `expression()`, `url(http...)`) + motor Mustache seguro (`{{var}}`, `{{#each}}`, `{{#if}}`, `{{#unless}}`) y renderizador de párrafos editables de certificados.
+  - `document-composition.engine.ts`: composición modular de encabezado (6 presets + doble escudo + membrete gráfico), pie (4 presets + paginación Puppeteer `Página X de Y` en `pdf-renderer.service.ts`), bloque dinámico de firmas (`AUTO`/`2`/`3`/`4` columnas combinando PNG digitales y líneas manuscritas) y 20 layouts de cuerpo (incluyendo boletín cualitativo de Preescolar, boletín comparativo multi-periodo, ficha tipo contrato con cláusula de compromiso y certificados con redacción editable) + generador realista de datos de muestra para vista previa.
+  - `template-studio.service.ts` y `templates.controller.ts`: `GET /api/templates/studio`, `PUT /api/templates/base-config`, `POST /api/templates/base-config/assets`, `PUT /api/templates/documents`, `DELETE /api/templates/documents/:id`, `POST /api/templates/apply-package` y `POST /api/templates/preview` (renderiza PDF real en vivo sin ensuciar `doc_emitidos`). Resolución automática por `GradeLevel.educationLevel` → fallback `ALL` y firmas dinámicas conectadas al Bloque 1 (`RECTOR`, `SECRETARY`, `ACADEMIC_COORDINATOR`, `DISCIPLINE_COORDINATOR`, `GENERAL_COORDINATOR`, `HOMEROOM_TEACHER`, `SUBJECT_TEACHER`, `PRIMARY_GUARDIAN`, `SECONDARY_GUARDIAN`, `STUDENT`, `ISSUER_USER`, `CUSTOM_SIGNATORY`), integrada en los 7 flujos de `documents-pdf.service.ts`.
+  - **Entrega 2 en SuperAdmin (`superadmin.service.ts`, `superadmin.controller.ts`):** CRUD `GET/POST/PATCH/DELETE /api/superadmin/templates/designs` para crear diseños nativos o HTML/Mustache sanitizados globales o exclusivos de un colegio (`exclusiveTenantId`).
+- **Interfaces Frontend (`apps/frontend`):**
+  - **`DocumentTemplateStudio`** (`src/components/documents/document-template-studio.tsx`) integrado en `/admin` (`Informes → Plantillas PDF`, reemplazando el formulario antiguo en `documents-pdf-manager.tsx`): 3 pestañas `FormTabs` (*Diseño y Firmas por Informe* con creación de variantes por nivel educativo, selector visual de diseños, configurador de firmas reordenables, chips `{{variables}}` y vista previa PDF modal en vivo; *Encabezado y Pie Compartidos* con doble escudo/membrete; *Paquetes Presets Rápidos*) y enlace directo a **Firmas y Autoridades**.
+  - **`SuperAdminTemplatesManager`** (`src/components/superadmin/superadmin-templates-manager.tsx`) integrado en `/superadmin` (`Plantillas PDF`): gestión completa de paquetes, diseños HTML/Mustache sanitizados y asignación global o exclusiva por colegio.
+- **Verificación Bloque 2:**
+  - `pnpm -r run typecheck`: **0 errores** en los 5 proyectos del workspace.
+  - Compilación backend (`tsc -p tsconfig.build.json`): **0 errores**.
+  - `pnpm run db:seed:master`: `db_cincod` sincronizado + 3 paquetes/9 ítems actualizados.
+  - `pnpm run tenant:migrate:all -- --version=block2-modular-templates`: `SUCCESS (1/1)` sobre `db_cincod_demo`.
+  - Suite E2E real contra MariaDB 11 + Chromium headless PDF aprobada (**7/7**): estudio con 9 defaults y catálogos, identidad compartida + rechazo magic-bytes en assets, variante `BOLETIN_PERIODO` + `PREESCOLAR` y `FICHA_MATRICULA` independiente, vista previa PDF real sin ensuciar `doc_emitidos`, emisión real con `metadataJson.layoutCode` + detección de nivel educativo + verificación QR SHA-256 `VALID`, Entrega 2 SuperAdmin `CUSTOM_MUSTACHE_SAFE` exclusivo con sanitización `<script>`/`onerror`/`@import` + vista previa PDF, y borrado de variante protegiendo `ALL` (`400`).
+
+---
+
 ## 3. Estado de Base de Datos y Multi-Tenancy
 
 - **BD Maestra:** `db_cincod` (MariaDB 11 en `localhost:3306`).
@@ -202,7 +241,9 @@
   - `est_requisitos_matricula`, `est_matricula_requisitos`, `est_matriculas.observations` y `est_matriculas.requirements_category` (catálogo de requisitos por nivel con 33 ítems base sembrados automáticamente, checklist y observaciones en Ficha PDF).
   - `cfg_colegio.login_background_file_id` (imagen de fondo de pantalla completa para pantallas de login).
   - `cfg_informes` (estado local `is_enabled` y `custom_description` por informe autorizado en el colegio).
-  - `db_cincod.tpl_plantillas` (3 paquetes y 9 plantillas) y `db_cincod.mod_catalogo_informes` (20 informes globales vinculados a módulos, sincronizados con `pnpm run db:seed:master`).
+  - `aca_asignacion_coordinadores`, `seg_usuarios.signature_*` y `cfg_firmantes_documentos` (Bloque 1: coordinadores anuales por grupo `ABAC-09` + banco centralizado de firmas `SCHOOL_INTERNAL` y sincronización `scripts/lib/sync-signatures.ts`).
+  - `cfg_plantillas` (identidad documental compartida: encabezado/pie predeterminados, segundo escudo y banner membrete) y `cfg_plantillas_documento` (Bloque 2: diseño, firmas y opciones independientes por informe y nivel educativo + semilla idempotente `scripts/lib/default-document-templates.ts`).
+  - `db_cincod.tpl_plantillas` (extendido con `document_kind`, `layout_code`, `render_engine`, `exclusive_tenant_id`, `is_active`, `sort_order`; 3 paquetes y 9 plantillas sincronizados) y `db_cincod.mod_catalogo_informes` (20 informes globales vinculados a módulos, sincronizados con `pnpm run db:seed:master`).
 - **Despliegue en producción (`185.240.88.10`):** automatizado mediante `/usr/local/bin/update-cinco-d.sh` (versionado en `scripts/deploy-update.sh`, ejecuta respaldo SQL automático de `db_cincod*`, `git pull --ff-only`, `pnpm install`, build `@cincod/shared-types` / `@cincod/shared-validation`, `prisma:generate`, `prisma db push` maestro + `db:seed:master`, `tenant:migrate:all`, build backend/frontend, reinicio selectivo de `cincod-*` en PM2 y verificación HTTP).
 
 ---
@@ -216,21 +257,6 @@
 ---
 
 ## 5. Siguiente Paso Exacto
-
-### 5.0 Prioridad Inmediata Aprobada (Planeación cerrada el 2026-12-23 — ejecutar en este orden)
-Ver especificación completa en [coordinators-signatures-and-templates-plan.md](architecture/coordinators-signatures-and-templates-plan.md):
-1. **Bloque 1A — Asignación Anual de Coordinadores por Grupo (`aca_asignacion_coordinadores`):**
-   - Tipos `ACADEMIC`, `DISCIPLINE` y `GENERAL` por `academic_group_id` y año lectivo (clonable al abrir nuevo año, solo lectura en `FINALIZADO`).
-   - Tablero visual + asignación por lote en **`Año Lectivo → Coordinadores por Grupo`** (`POST /api/academic/coordinators/batch`) + resumen `DataTable`.
-   - **Regla ABAC confirmada (`ABAC-09`):** cuando un `ACADEMIC_COORDINATOR` o `DISCIPLINE_COORDINATOR` tenga asignaciones activas en el año consultado, sus vistas y operaciones quedan filtradas estrictamente a esos grupos (componiendo con `ABAC-04` por sede).
-2. **Bloque 1B — Panel Centralizado de Firmas y Autoridades (`seg_usuarios.signature_*` + `cfg_firmantes_documentos`):**
-   - Ubicado en **`Configuración → Firmas y Autoridades`** (+ acceso rápido desde *Datos de la Institución* y *Coordinadores por Grupo*).
-   - Cobertura para Rector, Secretaría, Coordinadores, Directores de Grupo, Docentes, Orientación (`COUNSELOR`), Finanzas (`FINANCE_MANAGER`), Admin y firmantes adicionales sin usuario obligatorio.
-   - Modal con 3 métodos: subir PNG/WebP/JPG, limpieza automática de fondo blanco + recorte en `<canvas>`, y pad táctil de firma. Almacenamiento seguro `SCHOOL_INTERNAL` (endpoint autenticado + auditoría `aud_eventos` + sincronización bidireccional con `cfg_colegio`).
-   - **Autogestión confirmada:** cada docente y coordinador puede gestionar su propia firma desde `/docente` o su perfil (`/api/signatures/me`).
-3. **Bloque 2 — Sistema Modular de Plantillas Documentales (Entregas 1 y 2):**
-   - Arquitectura en 4 capas: Base única de datos (`DocumentContext`), Encabezado/Pie compartidos con herencia/excepción (incluyendo imagen membrete y doble escudo), Motor de Firmas independiente por documento conectado al Bloque 1 (firmantes institucionales + dinámicos: Director de Grupo, Coordinador del grupo, Acudiente, Estudiante), y Diseños de cuerpo independientes por informe + **variantes opcionales por nivel educativo** (Preescolar, Primaria, Secundaria, Media, CLEI o `ALL` unificado).
-   - Incluye Entrega 1 (colegio `/admin`, variantes nativas, redacción editable con variables `{{...}}`, vista previa PDF de muestra sin ensuciar `doc_emitidos`) y Entrega 2 (`/superadmin`, gestión de diseños y plantillas HTML/Mustache sanitizadas exclusivas por colegio `exclusive_tenant_id`).
 
 ### 5.1 Mejoras rápidas pendientes (Multi-Tenant Módulos — SuperAdmin & Migraciones)
 1. **Visibilidad real de `cfg_modulos` en `/superadmin`:** extender `GET /api/superadmin/tenants/:id` (o endpoint dedicado en `apps/backend/src/modules/superadmin/`) y `apps/frontend/src/components/superadmin/tenant-manage-panel.tsx` (*Módulos Permitidos*) para mostrar junto al permiso del plan (`ten_modulos_habilitados.is_allowed`) el estado real del interruptor interno en `cfg_modulos.is_enabled` de la BD del colegio (ej. badge *"Permitido por plan · Apagado en el colegio"* vs *"Activo en el colegio"*), eliminando la confusión entre ambos candados.

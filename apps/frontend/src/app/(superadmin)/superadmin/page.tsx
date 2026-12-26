@@ -43,6 +43,7 @@ import {
 } from '@/components/layout/accordion-sidebar-shell';
 import { TenantManagePanel } from '@/components/superadmin/tenant-manage-panel';
 import { GlobalReportsManager } from '@/components/superadmin/global-reports-manager';
+import { SuperAdminTemplatesManager } from '@/components/superadmin/superadmin-templates-manager';
 import { buildTenantPortalUrl } from '@/lib/tenant-url';
 import {
   PLAN_LABELS,
@@ -1271,40 +1272,13 @@ export default function SuperAdminConsolePage() {
         />
       )}
 
-      {/* 5. PAQUETES DE PLANTILLAS PDF */}
-      {section === 'TEMPLATES' && (
-        <div className="space-y-4">
-          <h1 className="flex items-center gap-2 text-lg font-bold text-white">
-            <FileCode2 className="h-5 w-5 text-blue-400" />
-            Paquetes de Plantillas Documentales PDF (Boletines, Certificados QR, Listas)
-          </h1>
-          <div className="grid gap-4 md:grid-cols-3">
-            {templates.map((pkg) => (
-              <div key={pkg.id} className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-                <span className="font-mono text-xs text-cyan-400">{pkg.code}</span>
-                <h2 className="mt-1 text-base font-bold text-white">{pkg.name}</h2>
-                <p className="mt-1 text-xs text-slate-400">{pkg.description}</p>
-                <div className="mt-3 flex gap-2 text-[11px]">
-                  <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-300">
-                    Plan mín: {pkg.minPlan}
-                  </span>
-                  {pkg.isDefault && (
-                    <span className="rounded bg-blue-900/60 px-2 py-0.5 font-bold text-blue-200">
-                      Predeterminado
-                    </span>
-                  )}
-                </div>
-                <ul className="mt-4 space-y-1 text-xs text-slate-300">
-                  {pkg.items.map((item) => (
-                    <li key={item.id}>
-                      • {item.name} ({item.category})
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
-        </div>
+      {/* 5. PAQUETES Y DISEÑOS DE PLANTILLAS PDF (ENTREGA 2 — GLOBALES Y EXCLUSIVOS) */}
+      {section === 'TEMPLATES' && superAdminToken && (
+        <SuperAdminTemplatesManager
+          token={superAdminToken}
+          canOperate={canOperate}
+          onReloadParent={() => loadData(superAdminToken)}
+        />
       )}
 
       {/* 6. MIGRACIONES EN BUCLE (CON DISPARADOR EN 1 CLIC) */}

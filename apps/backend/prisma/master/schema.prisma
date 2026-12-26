@@ -181,6 +181,7 @@ model Tenant {
 
   moduleEntitlements   TenantModuleEntitlement[]
   templateEntitlements TenantTemplateEntitlement[]
+  exclusiveTemplates   TemplatePackageItem[]
   migrationResults     MigrationRunTenantResult[]
 
   @@index([status, subscriptionPlan])
@@ -283,23 +284,34 @@ model TemplatePackage {
 }
 
 model TemplatePackageItem {
-  id            String           @id @default(uuid()) @db.Char(36)
-  packageId     String           @map("package_id") @db.Char(36)
-  category      TemplateCategory
-  templateKey   String           @map("template_key") @db.VarChar(80)
-  name          String           @db.VarChar(120)
-  htmlTemplate  String           @map("html_template") @db.LongText
-  cssTemplate   String           @map("css_template") @db.LongText
-  pageFormat    String           @default("LETTER") @map("page_format") @db.VarChar(24)
-  orientation   String           @default("PORTRAIT") @db.VarChar(16)
-  configSchema  Json?            @map("config_schema")
+  id                String           @id @default(uuid()) @db.Char(36)
+  packageId         String           @map("package_id") @db.Char(36)
+  category          TemplateCategory
+  templateKey       String           @map("template_key") @db.VarChar(80)
+  name              String           @db.VarChar(120)
+  description       String?          @db.Text
+  slotType          String           @default("BODY_LAYOUT") @map("slot_type") @db.VarChar(24)
+  documentKind      String?          @map("document_kind") @db.VarChar(48)
+  layoutCode        String?          @map("layout_code") @db.VarChar(80)
+  renderEngine      String           @default("BUILTIN_TS") @map("render_engine") @db.VarChar(24)
+  exclusiveTenantId String?          @map("exclusive_tenant_id") @db.Char(36)
+  htmlTemplate      String           @map("html_template") @db.LongText
+  cssTemplate       String           @map("css_template") @db.LongText
+  pageFormat        String           @default("LETTER") @map("page_format") @db.VarChar(24)
+  orientation       String           @default("PORTRAIT") @db.VarChar(16)
+  configSchema      Json?            @map("config_schema")
+  isActive          Boolean          @default(true) @map("is_active")
+  sortOrder         Int              @default(0) @map("sort_order")
 
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
 
-  package TemplatePackage @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  package         TemplatePackage @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  exclusiveTenant Tenant?         @relation(fields: [exclusiveTenantId], references: [id], onDelete: Cascade)
 
   @@unique([packageId, category, templateKey])
+  @@index([documentKind, isActive])
+  @@index([exclusiveTenantId, isActive])
   @@map("tpl_plantillas")
 }
 

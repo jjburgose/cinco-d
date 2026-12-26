@@ -10,15 +10,25 @@ import {
   EDUCATION_LEVELS,
   ENROLLMENT_ORIGIN_TYPES,
   ENROLLMENT_STATUSES,
+  FOOTER_PRESET_CODES,
   GRADING_MODEL_TYPES,
   GUARDIAN_RELATIONSHIPS,
+  HEADER_PRESET_CODES,
   MEDIA_CHARACTERS,
   NORMATIVE_PRESETS,
+  PDF_ORIENTATIONS,
   PDF_PAGE_FORMATS,
   ROUNDING_MODES,
   SELF_REGISTER_ALLOWED_ROLES,
   SIGNATORY_CATEGORIES,
+  SIGNATURE_LAYOUT_MODES,
+  SIGNATURE_RENDER_MODES,
+  SIGNATURE_SOURCE_TYPES,
   SIMAT_EDUCATION_MODES,
+  TEMPLATE_CATEGORIES,
+  TEMPLATE_EDUCATION_LEVELS,
+  TEMPLATE_HEADER_FOOTER_MODES,
+  TEMPLATE_RENDER_ENGINES,
 } from '@cincod/shared-types';
 
 export const normalizedEmailSchema = z
@@ -1937,6 +1947,179 @@ export const documentSignatoryUpdateSchema = documentSignatoryCreateSchema
   .omit({ code: true })
   .partial();
 export type DocumentSignatoryUpdateInput = z.infer<typeof documentSignatoryUpdateSchema>;
+
+// =============================================================================
+// BLOQUE 2: SISTEMA MODULAR DE PLANTILLAS DOCUMENTALES (ENTREGAS 1 Y 2)
+// =============================================================================
+
+export const documentHeaderConfigSchema = z.object({
+  showLogo: z.boolean().default(true),
+  showSecondaryLogo: z.boolean().default(false),
+  showSlogan: z.boolean().default(true),
+  showApprovalResolution: z.boolean().default(true),
+  showDaneCode: z.boolean().default(true),
+  showNit: z.boolean().default(true),
+  showIcfesCode: z.boolean().default(true),
+  showAddressContact: z.boolean().default(true),
+  showDocumentBadge: z.boolean().default(true),
+  headerNote: z.string().trim().max(300).nullable().optional(),
+  bannerMaxHeightPx: z.coerce.number().int().min(48).max(200).default(100),
+});
+export type DocumentHeaderConfig = z.infer<typeof documentHeaderConfigSchema>;
+export const DEFAULT_DOCUMENT_HEADER_CONFIG: DocumentHeaderConfig =
+  documentHeaderConfigSchema.parse({});
+
+export function resolveDocumentHeaderConfig(raw: unknown): DocumentHeaderConfig {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const parsed = documentHeaderConfigSchema.safeParse(obj);
+  return parsed.success ? parsed.data : { ...DEFAULT_DOCUMENT_HEADER_CONFIG };
+}
+
+export const documentFooterConfigSchema = z.object({
+  showQrCode: z.boolean().default(true),
+  showPageNumbers: z.boolean().default(true),
+  showContactLine: z.boolean().default(true),
+  showVerificationMetadata: z.boolean().default(true),
+  footerNote: z.string().trim().max(500).nullable().optional(),
+});
+export type DocumentFooterConfig = z.infer<typeof documentFooterConfigSchema>;
+export const DEFAULT_DOCUMENT_FOOTER_CONFIG: DocumentFooterConfig =
+  documentFooterConfigSchema.parse({});
+
+export function resolveDocumentFooterConfig(raw: unknown): DocumentFooterConfig {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const parsed = documentFooterConfigSchema.safeParse(obj);
+  return parsed.success ? parsed.data : { ...DEFAULT_DOCUMENT_FOOTER_CONFIG };
+}
+
+export const documentSignatureBlockItemSchema = z.object({
+  source: z.enum(SIGNATURE_SOURCE_TYPES),
+  signatoryId: z.string().uuid().nullable().optional(),
+  customRoleLabel: z.string().trim().max(120).nullable().optional(),
+  mode: z.enum(SIGNATURE_RENDER_MODES).default('DIGITAL_IMAGE'),
+  showDocumentNumber: z.boolean().default(false),
+  showSubtitle: z.boolean().default(true),
+});
+export type DocumentSignatureBlockItem = z.infer<typeof documentSignatureBlockItemSchema>;
+
+export const documentSignaturesConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  layout: z.enum(SIGNATURE_LAYOUT_MODES).default('AUTO'),
+  items: z.array(documentSignatureBlockItemSchema).max(8).default([]),
+});
+export type DocumentSignaturesConfig = z.infer<typeof documentSignaturesConfigSchema>;
+
+export const documentContentOptionsSchema = z.object({
+  showIndicators: z.boolean().default(true),
+  showAbsences: z.boolean().default(true),
+  showAreaSummary: z.boolean().default(true),
+  showStudentRanking: z.boolean().default(true),
+  showScaleLegend: z.boolean().default(true),
+  showNumericScore: z.boolean().default(true),
+  showTeacherComments: z.boolean().default(true),
+  showHomeroomObservationBox: z.boolean().default(true),
+  cityExpedition: z.string().trim().max(120).nullable().optional(),
+  certificatePurposeDefault: z.string().trim().max(250).nullable().optional(),
+  certificateBodyTemplate: z.string().trim().max(4000).nullable().optional(),
+  commitmentClauseText: z.string().trim().max(4000).nullable().optional(),
+});
+export type DocumentContentOptions = z.infer<typeof documentContentOptionsSchema>;
+export const DEFAULT_DOCUMENT_CONTENT_OPTIONS: DocumentContentOptions =
+  documentContentOptionsSchema.parse({});
+
+export function resolveDocumentContentOptions(raw: unknown): DocumentContentOptions {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const parsed = documentContentOptionsSchema.safeParse(obj);
+  return parsed.success ? parsed.data : { ...DEFAULT_DOCUMENT_CONTENT_OPTIONS };
+}
+
+export const documentBaseConfigUpdateSchema = z.object({
+  masterPackageId: z.string().uuid().optional(),
+  defaultHeaderPreset: z.enum(HEADER_PRESET_CODES).optional(),
+  defaultFooterPreset: z.enum(FOOTER_PRESET_CODES).optional(),
+  secondaryLogoFileId: z.string().uuid().nullable().optional(),
+  headerBannerFileId: z.string().uuid().nullable().optional(),
+  headerConfigJson: documentHeaderConfigSchema.partial().optional(),
+  footerConfigJson: documentFooterConfigSchema.partial().optional(),
+  overridesJson: templateOverridesSchema.partial().optional(),
+});
+export type DocumentBaseConfigUpdateInput = z.infer<typeof documentBaseConfigUpdateSchema>;
+
+export const documentTemplateConfigUpsertSchema = z.object({
+  documentKind: z.enum(DOCUMENT_KINDS),
+  educationLevel: z.enum(TEMPLATE_EDUCATION_LEVELS).default('ALL'),
+  displayName: z.string().trim().max(120).nullable().optional(),
+  layoutCode: z.string().trim().min(2, 'Debe seleccionar un diseño válido').max(80),
+  customTemplateItemId: z.string().uuid().nullable().optional(),
+  themeStyleCode: z.string().trim().min(2).max(64).default('INHERIT'),
+  headerMode: z.enum(TEMPLATE_HEADER_FOOTER_MODES).default('INHERIT_DEFAULT'),
+  headerPresetCode: z.enum(HEADER_PRESET_CODES).nullable().optional(),
+  headerOverridesJson: documentHeaderConfigSchema.partial().nullable().optional(),
+  footerMode: z.enum(TEMPLATE_HEADER_FOOTER_MODES).default('INHERIT_DEFAULT'),
+  footerPresetCode: z.enum(FOOTER_PRESET_CODES).nullable().optional(),
+  footerOverridesJson: documentFooterConfigSchema.partial().nullable().optional(),
+  pageFormat: z.enum(['INHERIT', ...PDF_PAGE_FORMATS] as const).default('INHERIT'),
+  orientation: z.enum(PDF_ORIENTATIONS).default('PORTRAIT'),
+  signaturesJson: documentSignaturesConfigSchema.optional(),
+  contentOptionsJson: documentContentOptionsSchema.partial().optional(),
+  isActive: z.boolean().optional().default(true),
+});
+export type DocumentTemplateConfigUpsertInput = z.infer<typeof documentTemplateConfigUpsertSchema>;
+
+export const documentTemplatePreviewSchema = z.object({
+  documentKind: z.enum(DOCUMENT_KINDS),
+  educationLevel: z.enum(TEMPLATE_EDUCATION_LEVELS).optional().default('ALL'),
+  baseConfigOverride: documentBaseConfigUpdateSchema.optional(),
+  documentConfigOverride: documentTemplateConfigUpsertSchema.partial().optional(),
+});
+export type DocumentTemplatePreviewInput = z.infer<typeof documentTemplatePreviewSchema>;
+
+export const applyTemplatePackagePresetSchema = z.object({
+  masterPackageId: z.string().uuid('Debe seleccionar un paquete válido'),
+  resetDocumentOverrides: z.boolean().optional().default(false),
+});
+export type ApplyTemplatePackagePresetInput = z.infer<typeof applyTemplatePackagePresetSchema>;
+
+// SuperAdmin (Entrega 2): gestión de diseños de catálogo y plantillas a medida exclusivas por colegio
+export const superAdminTemplateDesignCreateSchema = z.object({
+  packageId: z.string().uuid('Debe seleccionar un paquete de plataforma válido'),
+  category: z.enum(TEMPLATE_CATEGORIES).default('REPORT_CARD'),
+  documentKind: z.enum(DOCUMENT_KINDS),
+  templateKey: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(3, 'La clave de plantilla debe tener al menos 3 caracteres')
+    .max(80)
+    .regex(/^[a-z0-9_-]+$/, 'Solo minúsculas, números, guion y guion bajo'),
+  layoutCode: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(3)
+    .max(80)
+    .regex(/^[a-z0-9_-]+$/, 'Solo minúsculas, números, guion y guion bajo'),
+  name: z.string().trim().min(3, 'El nombre es obligatorio').max(120),
+  description: z.string().trim().max(1000).nullable().optional(),
+  renderEngine: z.enum(TEMPLATE_RENDER_ENGINES).default('CUSTOM_MUSTACHE_SAFE'),
+  exclusiveTenantId: z.string().uuid('Colegio exclusivo inválido').nullable().optional(),
+  htmlTemplate: z.string().min(10, 'El cuerpo HTML/Mustache debe tener al menos 10 caracteres').max(200000),
+  cssTemplate: z.string().max(100000).optional().default(''),
+  pageFormat: z.enum(PDF_PAGE_FORMATS).default('LETTER'),
+  orientation: z.enum(PDF_ORIENTATIONS).default('PORTRAIT'),
+  isActive: z.boolean().optional().default(true),
+  sortOrder: z.coerce.number().int().min(0).max(999).optional().default(50),
+});
+export type SuperAdminTemplateDesignCreateInput = z.infer<
+  typeof superAdminTemplateDesignCreateSchema
+>;
+
+export const superAdminTemplateDesignUpdateSchema = superAdminTemplateDesignCreateSchema
+  .omit({ packageId: true, templateKey: true })
+  .partial();
+export type SuperAdminTemplateDesignUpdateInput = z.infer<
+  typeof superAdminTemplateDesignUpdateSchema
+>;
 
 
 
