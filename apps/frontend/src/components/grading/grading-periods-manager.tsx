@@ -63,12 +63,15 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({
     periodNumber: '1',
+    code: 'P1',
     name: '',
     weightPct: '25',
     startsAt: '',
     endsAt: '',
     gradeEntryOpensAt: '',
     gradeEntryClosesAt: '',
+    recoveryOpensAt: '',
+    recoveryClosesAt: '',
     status: 'UPCOMING' as AcademicPeriodStatusType,
   });
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -110,14 +113,18 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
     const remaining = Math.max(1, Number((100 - totalWeightPct).toFixed(2)));
     const now = new Date();
     const in60Days = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);
+    const in67Days = new Date(in60Days.getTime() + 7 * 24 * 60 * 60 * 1000);
     setForm({
       periodNumber: String(nextNum),
+      code: `P${nextNum}`,
       name: `Periodo ${nextNum}`,
       weightPct: String(Math.min(100, remaining)),
       startsAt: toDateTimeLocal(now.toISOString()),
       endsAt: toDateTimeLocal(in60Days.toISOString()),
       gradeEntryOpensAt: toDateTimeLocal(now.toISOString()),
       gradeEntryClosesAt: toDateTimeLocal(in60Days.toISOString()),
+      recoveryOpensAt: toDateTimeLocal(now.toISOString()),
+      recoveryClosesAt: toDateTimeLocal(in67Days.toISOString()),
       status: 'UPCOMING',
     });
   }
@@ -127,12 +134,15 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
     setErrors({});
     setForm({
       periodNumber: String(p.periodNumber),
+      code: p.code ?? `P${p.periodNumber}`,
       name: p.name,
       weightPct: String(p.weightPct),
       startsAt: toDateTimeLocal(p.startsAt),
       endsAt: toDateTimeLocal(p.endsAt),
       gradeEntryOpensAt: toDateTimeLocal(p.gradeEntryOpensAt),
       gradeEntryClosesAt: toDateTimeLocal(p.gradeEntryClosesAt),
+      recoveryOpensAt: toDateTimeLocal(p.recoveryOpensAt ?? p.gradeEntryOpensAt),
+      recoveryClosesAt: toDateTimeLocal(p.recoveryClosesAt ?? p.gradeEntryClosesAt),
       status: p.status,
     });
     setView('FORM');
@@ -182,6 +192,13 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
     ) {
       errs.gradeEntryClosesAt = 'Debe ser posterior a la apertura de digitación.';
     }
+    if (
+      form.recoveryOpensAt &&
+      form.recoveryClosesAt &&
+      Date.parse(form.recoveryClosesAt) <= Date.parse(form.recoveryOpensAt)
+    ) {
+      errs.recoveryClosesAt = 'Debe ser posterior a la apertura de nivelaciones.';
+    }
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
       toast.warning('Revisa las fechas y parámetros del periodo');
@@ -193,12 +210,15 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
     try {
       const payload = {
         periodNumber: Number(form.periodNumber),
+        code: form.code.trim() || `P${form.periodNumber}`,
         name: form.name.trim(),
         weightPct: Number(form.weightPct),
         startsAt: fromDateTimeLocal(form.startsAt),
         endsAt: fromDateTimeLocal(form.endsAt),
         gradeEntryOpensAt: fromDateTimeLocal(form.gradeEntryOpensAt),
         gradeEntryClosesAt: fromDateTimeLocal(form.gradeEntryClosesAt),
+        recoveryOpensAt: form.recoveryOpensAt ? fromDateTimeLocal(form.recoveryOpensAt) : null,
+        recoveryClosesAt: form.recoveryClosesAt ? fromDateTimeLocal(form.recoveryClosesAt) : null,
         status: form.status,
       };
 
@@ -424,7 +444,12 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
               render: (p) => (
                 <div>
                   <p className="font-semibold text-slate-900">
-                    #{p.periodNumber} · {p.name}
+                    #{p.periodNumber} · {p.name}{' '}
+                    {p.code && (
+                      <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                        {p.code}
+                      </span>
+                    )}
                   </p>
                   <p className="text-[11px] text-slate-500">
                     {p.startsAt.slice(0, 10)} → {p.endsAt.slice(0, 10)}
@@ -443,14 +468,37 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
             },
             {
               key: 'window',
-              header: 'Ventana Digitación (ABAC-02)',
+              header: 'Ventanas ABAC (Regular / Nivelación)',
               render: (p) => (
                 <div className="space-y-1">
-                  <div>{renderWindowBadge(p)}</div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {renderWindowBadge(p)}
+                    {p.recoveryWindowStatus === 'WINDOW_OPEN' && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
+                        Nivelación Abierta
+                      </span>
+                    )}
+                    {p.recoveryWindowStatus === 'WINDOW_UPCOMING' && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                        Nivelación Futura
+                      </span>
+                    )}
+                    {p.recoveryWindowStatus === 'WINDOW_EXPIRED' && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                        Nivelación Vencida
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[11px] text-slate-500">
-                    {new Date(p.gradeEntryOpensAt).toLocaleString('es-CO')} —{' '}
+                    <strong>Reg:</strong> {new Date(p.gradeEntryOpensAt).toLocaleString('es-CO')} —{' '}
                     {new Date(p.gradeEntryClosesAt).toLocaleString('es-CO')}
                   </p>
+                  {p.recoveryOpensAt && p.recoveryClosesAt && (
+                    <p className="text-[11px] text-indigo-700">
+                      <strong>Niv:</strong> {new Date(p.recoveryOpensAt).toLocaleString('es-CO')} —{' '}
+                      {new Date(p.recoveryClosesAt).toLocaleString('es-CO')}
+                    </p>
+                  )}
                 </div>
               ),
               exportValue: (p) =>
@@ -528,14 +576,25 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
                 max={12}
                 value={form.periodNumber}
                 onChange={(e) => {
-                  setForm({ ...form, periodNumber: e.target.value });
+                  const val = e.target.value;
+                  setForm({ ...form, periodNumber: val, code: form.code || `P${val}` });
                   setErrors((p) => ({ ...p, periodNumber: '' }));
                 }}
                 className={fieldInputClass(Boolean(errors.periodNumber))}
               />
             </FormField>
 
-            <FormField label="Nombre del Periodo" required error={errors.name} className="sm:col-span-2">
+            <FormField label="Código" error={errors.code}>
+              <input
+                maxLength={24}
+                value={form.code}
+                onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}
+                placeholder="P1"
+                className={`${fieldInputClass(Boolean(errors.code))} font-mono uppercase`}
+              />
+            </FormField>
+
+            <FormField label="Nombre del Periodo" required error={errors.name}>
               <input
                 value={form.name}
                 onChange={(e) => {
@@ -619,6 +678,42 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
                   setErrors((p) => ({ ...p, gradeEntryClosesAt: '' }));
                 }}
                 className={fieldInputClass(Boolean(errors.gradeEntryClosesAt))}
+              />
+            </FormField>
+
+            <FormField
+              label="Apertura Ventana Nivelaciones"
+              icon={LockOpen}
+              error={errors.recoveryOpensAt}
+              hint="Inicio permitido para digitar nivelaciones de reprobados"
+              className="sm:col-span-2"
+            >
+              <input
+                type="datetime-local"
+                value={form.recoveryOpensAt}
+                onChange={(e) => {
+                  setForm({ ...form, recoveryOpensAt: e.target.value });
+                  setErrors((p) => ({ ...p, recoveryOpensAt: '' }));
+                }}
+                className={fieldInputClass(Boolean(errors.recoveryOpensAt))}
+              />
+            </FormField>
+
+            <FormField
+              label="Cierre Ventana Nivelaciones"
+              icon={Lock}
+              error={errors.recoveryClosesAt}
+              hint="Cierre permitido para digitar nivelaciones del periodo"
+              className="sm:col-span-2"
+            >
+              <input
+                type="datetime-local"
+                value={form.recoveryClosesAt}
+                onChange={(e) => {
+                  setForm({ ...form, recoveryClosesAt: e.target.value });
+                  setErrors((p) => ({ ...p, recoveryClosesAt: '' }));
+                }}
+                className={fieldInputClass(Boolean(errors.recoveryClosesAt))}
               />
             </FormField>
 

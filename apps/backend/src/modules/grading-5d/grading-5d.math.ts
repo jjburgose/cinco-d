@@ -1,4 +1,10 @@
-export type RoundingModeValue = 'HALF_UP' | 'TRUNCATE' | 'CEIL';
+import type {
+  AnnualPromotionStatusCode,
+  NationalPerformanceLevelCode,
+  PeriodRecoveryRuleCode,
+} from '@cincod/shared-types';
+
+export type RoundingModeValue = 'HALF_UP' | 'TRUNCATE' | 'CEIL' | 'NONE';
 export type GradingModelValue =
   | 'DIRECT_PERIOD_GRADE'
   | 'WEIGHTED_COMPONENTS'
@@ -12,12 +18,18 @@ export interface ScaleMathConfig {
   roundingMode: RoundingModeValue;
   evaluationModel: GradingModelValue;
   enablePeriodRecovery: boolean;
+  periodRecoveryRule?: PeriodRecoveryRuleCode;
+  allowPartialWeights?: boolean;
+  maxAbsencePercent?: number;
+  enableBehaviorGrading?: boolean;
+  showRecoveryBadgeOnReport?: boolean;
   enableYearEndRecovery: boolean;
   maxFailedAreasToPromote: number;
 }
 
 export interface PerformanceLevelMath {
   id: string;
+  nationalLevel?: NationalPerformanceLevelCode | null;
   code: string;
   label: string;
   minScore: number;
@@ -63,6 +75,9 @@ export function roundScore(
   decimalPlaces: number,
   roundingMode: RoundingModeValue,
 ): number {
+  if (roundingMode === 'NONE') {
+    return Number(value.toFixed(2));
+  }
   const safeDecimals = Math.max(0, Math.min(2, Math.trunc(decimalPlaces)));
   const factor = Math.pow(10, safeDecimals);
   const scaled = value * factor;
@@ -351,4 +366,93 @@ export function computePeriodWindowStatus(
   if (now < period.gradeEntryOpensAt) return 'WINDOW_UPCOMING';
   if (now > period.gradeEntryClosesAt) return 'WINDOW_EXPIRED';
   return 'WINDOW_OPEN';
+}
+
+export function computeRecoveryWindowStatus(
+  period: {
+    status: 'UPCOMING' | 'OPEN' | 'CLOSED';
+    gradeEntryOpensAt: Date;
+    gradeEntryClosesAt: Date;
+    recoveryOpensAt?: Date | null;
+    recoveryClosesAt?: Date | null;
+  },
+  now = new Date(),
+): 'CLOSED' | 'UPCOMING' | 'WINDOW_OPEN' | 'WINDOW_UPCOMING' | 'WINDOW_EXPIRED' {
+  if (period.status === 'CLOSED') return 'CLOSED';
+  if (period.status === 'UPCOMING') return 'UPCOMING';
+  const opensAt = period.recoveryOpensAt ?? period.gradeEntryOpensAt;
+  const closesAt = period.recoveryClosesAt ?? period.gradeEntryClosesAt;
+  if (now < opensAt) return 'WINDOW_UPCOMING';
+  if (now > closesAt) return 'WINDOW_EXPIRED';
+  return 'WINDOW_OPEN';
+}
+
+export function validatePerformanceScaleRanges(
+  levels: Array<{ label: string; minScore: number; maxScore: number }>,
+  scaleMin: number,
+  scaleMax: number,
+  decimalPlaces = 2,
+): { valid: boolean; errors: string[] } {
+  const errors: string[] = [];
+  if (levels.length === 0) {
+    return { valid: false, errors: ['Debe definir al menos un nivel de desempeño.'] };
+  }
+
+  const step = Math.pow(10, -Math.max(0, Math.min(2, Math.trunc(decimalPlaces))));
+  const eps = 1e-6;
+  const sorted = [...levels].sort((a, b) => a.minScore - b.minScore || a.maxScore - b.maxScore);
+
+  for (const lvl of sorted) {
+    if (lvl.minScore < scaleMin - eps || lvl.maxScore > scaleMax + eps) {
+      errors.push(
+        `El nivel "${lvl.label}" [${lvl.minScore}–${lvl.maxScore}] sale de la escala [${scaleMin}–${scaleMax}].`,
+      );
+    }
+    if (lvl.maxScore < lvl.minScore - eps) {
+      errors.push(
+        `El nivel "${lvl.label}" tiene nota máxima (${lvl.maxScore}) menor que la mínima (${lvl.minScore}).`,
+      );
+    }
+  }
+
+  if (Math.abs(sorted[0].minScore - scaleMin) > eps) {
+    errors.push(
+      `El rango inferior debe iniciar exactamente en ${scaleMin.toFixed(decimalPlaces)} (actual: ${sorted[0].minScore}).`,
+    );
+  }
+
+  const last = sorted[sorted.length - 1];
+  if (Math.abs(last.maxScore - scaleMax) > eps) {
+    errors.push(
+      `El rango superior debe cerrar exactamente en ${scaleMax.toFixed(decimalPlaces)} (actual: ${last.maxScore}).`,
+    );
+  }
+
+  for (let i = 1; i < sorted.length; i += 1) {
+    const prev = sorted[i - 1];
+    const curr = sorted[i];
+    if (curr.minScore <= prev.maxScore + eps) {
+      errors.push(
+        `Los niveles "${prev.label}" [${prev.minScore}–${prev.maxScore}] y "${curr.label}" [${curr.minScore}–${curr.maxScore}] se solapan.`,
+      );
+    } else if (curr.minScore - prev.maxScore > step + 1e-4) {
+      errors.push(
+        `Existe un hueco sin cubrir entre "${prev.label}" (termina en ${prev.maxScore}) y "${curr.label}" (inicia en ${curr.minScore}).`,
+      );
+    }
+  }
+
+  return { valid: errors.length === 0, errors };
+}
+
+export function resolveAnnualPromotionStatus(
+  isPassed: boolean,
+  enableYearEndRecovery: boolean,
+  yearEndRecovery: number | null,
+): AnnualPromotionStatusCode {
+  if (isPassed) return 'PROMOTED';
+  if (enableYearEndRecovery && (yearEndRecovery === null || yearEndRecovery === undefined)) {
+    return 'PENDING_RECOVERY';
+  }
+  return 'NOT_PROMOTED';
 }

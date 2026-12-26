@@ -50,6 +50,7 @@ import {
   type PdfPreviewTarget,
 } from '@/components/documents/pdf-preview-modal';
 import type { GeneratedDocumentResult } from '@/components/documents/types';
+import { GradebookDispatcher } from './gradebook-dispatcher';
 
 export type GradebookTabKey = 'SHEET' | 'ACTIVITIES' | 'INDICATORS' | 'CONSOLIDATED';
 
@@ -89,7 +90,11 @@ function matchLevelClient(
   return best;
 }
 
-export function GradebookManager({
+export function GradebookManager(props: GradebookManagerProps) {
+  return <GradebookDispatcher {...props} />;
+}
+
+export function LegacyGradebookManager({
   token,
   schoolName,
   roleMode,

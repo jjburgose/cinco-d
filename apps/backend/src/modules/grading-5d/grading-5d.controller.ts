@@ -22,15 +22,22 @@ import {
   achievementIndicatorCreateSchema,
   achievementIndicatorUpdateSchema,
   activityScoresBatchSchema,
+  behaviorGradesBulkSchema,
   evaluationComponentCreateSchema,
   evaluationComponentUpdateSchema,
   gradeActivityCreateSchema,
   gradeActivityUpdateSchema,
   gradingScaleCreateSchema,
   gradingScaleUpdateSchema,
+  partialAssessmentCreateSchema,
+  partialAssessmentUpdateSchema,
+  partialGradesBulkSchema,
   performanceLevelCreateSchema,
   performanceLevelUpdateSchema,
   periodGradesBatchSchema,
+  periodRecoveryUpsertSchema,
+  sieeConfigPutSchema,
+  sieeScalesPutSchema,
   yearEndRecoveryUpsertSchema,
 } from '@cincod/shared-validation';
 import { DomainException } from '../../core/exceptions/domain.exception';
@@ -482,5 +489,190 @@ export class Grading5dController {
   ) {
     const dto = parseWithZod(yearEndRecoveryUpsertSchema, body);
     return this.gradingService.saveYearEndRecovery(dto, actor, extractMeta(req));
+  }
+
+  // ===========================================================================
+  // FASE 5A — SIEE, PARCIALES ÁGILES (PARTIAL_SIMPLE), NIVELACIONES Y CONVIVENCIA
+  // ===========================================================================
+
+  @Get('siee/config')
+  @RequirePermissions('grades:read')
+  @ApiOperation({ summary: 'Obtiene configuración SIEE adaptativa al perfil y capacidades del colegio' })
+  getSieeConfig(@Query('academicYearId') academicYearId?: string) {
+    return this.gradingService.getSieeConfig(academicYearId);
+  }
+
+  @Put('siee/config')
+  @RequirePermissions('grading_config:manage')
+  @ApiOperation({ summary: 'Guarda configuración SIEE (escala, redondeo, nivelaciones, asistencia y convivencia)' })
+  saveSieeConfig(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(sieeConfigPutSchema, body);
+    return this.gradingService.upsertSieeConfig(dto, actor, extractMeta(req));
+  }
+
+  @Put('siee/scales')
+  @RequirePermissions('grading_config:manage')
+  @ApiOperation({ summary: 'Guarda la Escala Nacional completa validando rangos sin solapamientos ni huecos' })
+  replaceSieeScales(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(sieeScalesPutSchema, body);
+    return this.gradingService.replaceSieePerformanceScales(dto, actor, extractMeta(req));
+  }
+
+  @Post('siee/preset/colombia-men')
+  @RequirePermissions('grading_config:manage')
+  @ApiOperation({ summary: 'Inicializa o sincroniza el preset oficial COLOMBIA_MEN (Decreto 1290)' })
+  seedColombiaMen(
+    @Body() body: { academicYearId?: string; resetExistingScale?: boolean },
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.gradingService.initializeColombiaMenPreset(
+      body?.academicYearId,
+      Boolean(body?.resetExistingScale),
+      actor,
+      extractMeta(req),
+    );
+  }
+
+  @Get('gradebook')
+  @RequirePermissions('grades:read')
+  @ApiOperation({
+    summary: 'Planilla unificada multi-modelo por teachingLoadId + periodId (o academicGroupId + subjectId + academicPeriodId)',
+  })
+  getGradebook(
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Query('teachingLoadId') teachingLoadId?: string,
+    @Query('periodId') periodId?: string,
+    @Query('academicGroupId') academicGroupId?: string,
+    @Query('subjectId') subjectId?: string,
+    @Query('academicPeriodId') academicPeriodId?: string,
+  ) {
+    return this.gradingService.getGradebookByTeachingLoad(
+      { teachingLoadId, periodId, academicGroupId, subjectId, academicPeriodId },
+      actor,
+    );
+  }
+
+  @Get('partial-assessments')
+  @RequirePermissions('grades:read')
+  @ApiOperation({ summary: 'Lista columnas parciales de una carga docente y periodo (PARTIAL_SIMPLE)' })
+  listPartialAssessments(
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Query('teacherAssignmentId') teacherAssignmentId?: string,
+    @Query('teachingLoadId') teachingLoadId?: string,
+    @Query('academicPeriodId') academicPeriodId?: string,
+    @Query('periodId') periodId?: string,
+  ) {
+    return this.gradingService.listPartialAssessments(
+      {
+        teacherAssignmentId: teacherAssignmentId || teachingLoadId,
+        academicPeriodId: academicPeriodId || periodId,
+      },
+      actor,
+    );
+  }
+
+  @Post('partial-assessments')
+  @RequirePermissions('grades:write')
+  @ApiOperation({ summary: 'Crea una columna parcial en planilla PARTIAL_SIMPLE (ABAC-01/02/03)' })
+  createPartialAssessment(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(partialAssessmentCreateSchema, body);
+    return this.gradingService.createPartialAssessment(dto, actor, extractMeta(req));
+  }
+
+  @Patch('partial-assessments/:id')
+  @RequirePermissions('grades:write')
+  @ApiOperation({ summary: 'Actualiza título, peso o fecha de una columna parcial (ABAC-01/02/03)' })
+  updatePartialAssessment(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(partialAssessmentUpdateSchema, body);
+    return this.gradingService.updatePartialAssessment(id, dto, actor, extractMeta(req));
+  }
+
+  @Delete('partial-assessments/:id')
+  @RequirePermissions('grades:write')
+  @ApiOperation({ summary: 'Elimina una columna parcial y recalcula definitivas (ABAC-01/02/03)' })
+  deletePartialAssessment(
+    @Param('id') id: string,
+    @Query('closedModifyReason') closedModifyReason: string | undefined,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.gradingService.deletePartialAssessment(id, closedModifyReason, actor, extractMeta(req));
+  }
+
+  @Put('partial-grades/bulk')
+  @RequirePermissions('grades:write')
+  @ApiOperation({
+    summary: 'Guarda notas parciales en lote y recalcula definitivas de periodo y año vía Strategy',
+  })
+  savePartialGradesBulk(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(partialGradesBulkSchema, body);
+    return this.gradingService.savePartialGradesBulk(dto, actor, extractMeta(req));
+  }
+
+  @Put('period-recovery')
+  @RequirePermissions('grades:write')
+  @ApiOperation({
+    summary:
+      'Registra o actualiza nivelación/recuperación de periodo (capa transversal con regla SIEE y ventana ABAC)',
+  })
+  upsertPeriodRecovery(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(periodRecoveryUpsertSchema, body);
+    return this.gradingService.upsertPeriodRecovery(dto, actor, extractMeta(req));
+  }
+
+  @Get('behavior')
+  @RequirePermissions('grades:read')
+  @ApiOperation({ summary: 'Consulta planilla de convivencia/comportamiento del grupo por periodo' })
+  getBehaviorSheet(
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Query('academicGroupId') academicGroupId?: string,
+    @Query('academicPeriodId') academicPeriodId?: string,
+  ) {
+    if (!academicGroupId || !academicPeriodId) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Los parámetros academicGroupId y academicPeriodId son obligatorios.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    return this.gradingService.getBehaviorGradesSheet({ academicGroupId, academicPeriodId }, actor);
+  }
+
+  @Put('behavior/bulk')
+  @RequirePermissions('grades:write')
+  @ApiOperation({ summary: 'Guarda en lote la valoración de convivencia/comportamiento del periodo' })
+  saveBehaviorBulk(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(behaviorGradesBulkSchema, body);
+    return this.gradingService.saveBehaviorGradesBulk(dto, actor, extractMeta(req));
   }
 }

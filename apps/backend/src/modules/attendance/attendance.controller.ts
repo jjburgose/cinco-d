@@ -92,6 +92,20 @@ export class AttendanceController {
     return this.attendanceService.saveAttendanceBatch(dto, actor, extractMeta(req));
   }
 
+  @Put('bulk')
+  @RequirePermissions('attendance:write')
+  @ApiOperation({
+    summary: 'Alias REST Fase 5A para guardar asistencia en lote sincronizando faltas y alertas en planilla',
+  })
+  saveBulk(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(attendanceBatchUpsertSchema, body);
+    return this.attendanceService.saveAttendanceBatch(dto, actor, extractMeta(req));
+  }
+
   @Get('records')
   @RequirePermissions('attendance:read')
   @ApiOperation({ summary: 'Lista el historial de registros de asistencia con filtros (ABAC-01/04)' })

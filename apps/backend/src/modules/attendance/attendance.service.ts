@@ -46,11 +46,23 @@ export class AttendanceService {
     private readonly abacService: AbacService,
   ) {}
 
+  private assertAttendanceCapabilityEnabled() {
+    const tenant = this.tenantContextStorage.getTenantOrThrow();
+    if (tenant.allowAttendance === false) {
+      throw new DomainException(
+        ErrorCode.ATTENDANCE_CAPABILITY_DISABLED,
+        'La capacidad de control de asistencia se encuentra deshabilitada para esta institución desde SuperAdmin.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+  }
+
   // ===========================================================================
   // 1. CONTEXTO DE TRABAJO PARA ASISTENCIA (/admin y /docente)
   // ===========================================================================
 
   async getWorkspace(actor: TenantAccessJwtPayload) {
+    this.assertAttendanceCapabilityEnabled();
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const [allowedCampuses, coordinatorGroupIds] = await Promise.all([
       this.abacService.getUserAllowedCampusIds(actor.sub),
@@ -454,6 +466,15 @@ export class AttendanceService {
       );
     }
 
+    this.assertAttendanceCapabilityEnabled();
+    const activeScaleRow = await prisma.gradingScaleConfig.findFirst({
+      where: { isActive: true },
+      select: { maxAbsencePercent: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const maxAbsencePercent =
+      activeScaleRow?.maxAbsencePercent !== undefined ? Number(activeScaleRow.maxAbsencePercent) : 25;
+
     const normalizedDate = normalizeDateOnlyUtc(dto.attendanceDate);
     const enrollmentIds = dto.records.map((r) => r.enrollmentId);
 
@@ -530,25 +551,39 @@ export class AttendanceService {
         }
         count += 1;
 
-        // Sincronizar absencesCount en eva_calificaciones_periodo (si está activo en Configuración Global)
+        // Sincronizar absencesCount y absenceAlert en eva_calificaciones_periodo (si está activo en Configuración Global)
         if (instSettings.autoSyncAttendanceToGradebook) {
           if (subjectId) {
-            const totalAbs = await tx.attendanceRecord.count({
-              where: {
-                enrollmentId: item.enrollmentId,
-                academicGroupId: dto.academicGroupId,
-                academicPeriodId: dto.academicPeriodId,
-                status: 'ABSENT',
-                OR: [{ subjectId }, { subjectId: null }],
-              },
-            });
+            const [totalAbs, totalSess] = await Promise.all([
+              tx.attendanceRecord.count({
+                where: {
+                  enrollmentId: item.enrollmentId,
+                  academicGroupId: dto.academicGroupId,
+                  academicPeriodId: dto.academicPeriodId,
+                  status: 'ABSENT',
+                  OR: [{ subjectId }, { subjectId: null }],
+                },
+              }),
+              tx.attendanceRecord.count({
+                where: {
+                  enrollmentId: item.enrollmentId,
+                  academicGroupId: dto.academicGroupId,
+                  academicPeriodId: dto.academicPeriodId,
+                  OR: [{ subjectId }, { subjectId: null }],
+                },
+              }),
+            ]);
+            const absenceAlert =
+              maxAbsencePercent > 0 &&
+              totalSess > 0 &&
+              (totalAbs / totalSess) * 100 > maxAbsencePercent + 1e-6;
             await tx.periodSubjectGrade.updateMany({
               where: {
                 enrollmentId: item.enrollmentId,
                 subjectId,
                 academicPeriodId: dto.academicPeriodId,
               },
-              data: { absencesCount: totalAbs },
+              data: { absencesCount: totalAbs, absenceAlert },
             });
           } else {
             // Asistencia diaria: actualizar todas las notas del periodo de ese estudiante
@@ -560,18 +595,32 @@ export class AttendanceService {
               select: { id: true, subjectId: true },
             });
             for (const pg of existingPeriodGrades) {
-              const totalAbs = await tx.attendanceRecord.count({
-                where: {
-                  enrollmentId: item.enrollmentId,
-                  academicGroupId: dto.academicGroupId,
-                  academicPeriodId: dto.academicPeriodId,
-                  status: 'ABSENT',
-                  OR: [{ subjectId: pg.subjectId }, { subjectId: null }],
-                },
-              });
+              const [totalAbs, totalSess] = await Promise.all([
+                tx.attendanceRecord.count({
+                  where: {
+                    enrollmentId: item.enrollmentId,
+                    academicGroupId: dto.academicGroupId,
+                    academicPeriodId: dto.academicPeriodId,
+                    status: 'ABSENT',
+                    OR: [{ subjectId: pg.subjectId }, { subjectId: null }],
+                  },
+                }),
+                tx.attendanceRecord.count({
+                  where: {
+                    enrollmentId: item.enrollmentId,
+                    academicGroupId: dto.academicGroupId,
+                    academicPeriodId: dto.academicPeriodId,
+                    OR: [{ subjectId: pg.subjectId }, { subjectId: null }],
+                  },
+                }),
+              ]);
+              const absenceAlert =
+                maxAbsencePercent > 0 &&
+                totalSess > 0 &&
+                (totalAbs / totalSess) * 100 > maxAbsencePercent + 1e-6;
               await tx.periodSubjectGrade.update({
                 where: { id: pg.id },
-                data: { absencesCount: totalAbs },
+                data: { absencesCount: totalAbs, absenceAlert },
               });
             }
           }

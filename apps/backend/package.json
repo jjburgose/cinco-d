@@ -8,6 +8,7 @@
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --test src/modules/grading-5d/__tests__/*.spec.ts",
     "prisma:generate:master": "node scripts/run-prisma.cjs generate --schema=prisma/master/schema.prisma",
     "prisma:generate:tenant": "node scripts/run-prisma.cjs generate --schema=prisma/tenant/schema.prisma",
     "prisma:generate": "pnpm run prisma:generate:master && pnpm run prisma:generate:tenant",

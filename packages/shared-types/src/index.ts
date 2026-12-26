@@ -556,6 +556,126 @@ export const GUARDIAN_RELATIONSHIPS = [
 ] as const;
 export type GuardianRelationshipCode = (typeof GUARDIAN_RELATIONSHIPS)[number];
 
+export const GRADING_PROFILES = [
+  'PARTIAL_SIMPLE',
+  'PERFORMANCE_ONLY',
+  'INTEGRAL_5D',
+] as const;
+export type GradingProfileCode = (typeof GRADING_PROFILES)[number];
+
+export interface GradingProfileMeta {
+  code: GradingProfileCode;
+  name: string;
+  shortName: string;
+  phase: '5A' | '5B' | '5C';
+  isReady: boolean;
+  description: string;
+  highlights: string[];
+}
+
+export const GRADING_PROFILE_CATALOG: readonly GradingProfileMeta[] = [
+  {
+    code: 'PARTIAL_SIMPLE',
+    name: 'Módulo 1 — Parciales Ágil',
+    shortName: 'Parciales Ágil',
+    phase: '5A',
+    isReady: true,
+    description:
+      'Calificación ágil mediante notas parciales directas (promedio simple o ponderado), nivelaciones de periodo, asistencia y convivencia opcional.',
+    highlights: [
+      'Columnas parciales dinámicas por docente y periodo',
+      'Equivalencia automática a la Escala Nacional (Superior, Alto, Básico, Bajo)',
+      'Nivelaciones/recuperaciones de periodo con 3 reglas configurables',
+      'Control de asistencia integrado y valoración opcional de convivencia',
+    ],
+  },
+  {
+    code: 'PERFORMANCE_ONLY',
+    name: 'Módulo 2 — Evaluación por Desempeños',
+    shortName: 'Desempeños',
+    phase: '5B',
+    isReady: false,
+    description:
+      'Evaluación estructurada por desempeños de aprendizaje, configuración diferencial por nivel educativo y valoración cualitativa/PIAR.',
+    highlights: [
+      'Banco de desempeños de aprendizaje por asignatura y periodo',
+      'Reglas diferenciadas por nivel educativo (Preescolar, Primaria, Bachillerato)',
+      'Valoración cualitativa y ajustes razonables PIAR',
+    ],
+  },
+  {
+    code: 'INTEGRAL_5D',
+    name: 'Módulo 3 — Integral 5D + Planeaciones',
+    shortName: 'Integral 5D',
+    phase: '5C',
+    isReady: false,
+    description:
+      'Sistema SIEE completo con componentes ponderados en cascada (Global → Nivel → Área → Asignatura → Docente), exámenes de periodo/año y planeaciones docentes.',
+    highlights: [
+      'Herencia de componentes ponderados con validación estricta del 100%',
+      'Evaluación de periodo y evaluación final de año configurable',
+      'Planeaciones docentes integradas con aprobación de coordinación y publicación a planilla',
+    ],
+  },
+] as const;
+
+export const NATIONAL_PERFORMANCE_LEVELS = ['SUPERIOR', 'ALTO', 'BASICO', 'BAJO'] as const;
+export type NationalPerformanceLevelCode = (typeof NATIONAL_PERFORMANCE_LEVELS)[number];
+
+export const NATIONAL_PERFORMANCE_LABELS: Record<NationalPerformanceLevelCode, string> = {
+  SUPERIOR: 'Desempeño Superior',
+  ALTO: 'Desempeño Alto',
+  BASICO: 'Desempeño Básico',
+  BAJO: 'Desempeño Bajo',
+};
+
+export const PERIOD_RECOVERY_RULES = [
+  'CAP_AT_MIN_PASSING',
+  'REPLACE_IF_HIGHER',
+  'AVERAGE',
+] as const;
+export type PeriodRecoveryRuleCode = (typeof PERIOD_RECOVERY_RULES)[number];
+
+export const PERIOD_RECOVERY_RULE_LABELS: Record<
+  PeriodRecoveryRuleCode,
+  { label: string; description: string }
+> = {
+  CAP_AT_MIN_PASSING: {
+    label: 'Tope en nota mínima aprobatoria (Decreto 1290 habitual)',
+    description:
+      'Si el estudiante aprueba la nivelación, su nota definitiva sube máximo hasta la nota mínima aprobatoria (ej. 3.00); si saca menos, conserva la mayor entre original y nivelación.',
+  },
+  REPLACE_IF_HIGHER: {
+    label: 'Reemplazar si la nivelación es superior',
+    description:
+      'La nota definitiva toma el valor más alto entre la nota computada original y la calificación de nivelación (nunca perjudica al estudiante).',
+  },
+  AVERAGE: {
+    label: 'Promedio entre nota original y nivelación',
+    description:
+      'Calcula el promedio entre la nota original y la de nivelación; si el promedio resultara inferior a la nota original, se conserva la nota original.',
+  },
+};
+
+export const GRADE_ACTIVITY_KINDS = ['PARTIAL', 'COMPONENT_ACTIVITY'] as const;
+export type GradeActivityKindCode = (typeof GRADE_ACTIVITY_KINDS)[number];
+
+export const ANNUAL_PROMOTION_STATUSES = [
+  'PROMOTED',
+  'NOT_PROMOTED',
+  'PENDING_RECOVERY',
+] as const;
+export type AnnualPromotionStatusCode = (typeof ANNUAL_PROMOTION_STATUSES)[number];
+
+export interface TenantGradingCapabilities {
+  gradingProfile: GradingProfileCode;
+  allowAttendance: boolean;
+  allowBehaviorModule: boolean;
+  allowPiarAdjustments: boolean;
+  allowQualitativeLevels: boolean;
+  allowLessonPlans: boolean;
+}
+
 export const GRADING_MODEL_TYPES = [
   'DIRECT_PERIOD_GRADE',
   'WEIGHTED_COMPONENTS',
@@ -563,7 +683,7 @@ export const GRADING_MODEL_TYPES = [
 ] as const;
 export type GradingModelTypeCode = (typeof GRADING_MODEL_TYPES)[number];
 
-export const ROUNDING_MODES = ['HALF_UP', 'TRUNCATE', 'CEIL'] as const;
+export const ROUNDING_MODES = ['HALF_UP', 'TRUNCATE', 'CEIL', 'NONE'] as const;
 export type RoundingModeCode = (typeof ROUNDING_MODES)[number];
 
 export const ACADEMIC_PERIOD_STATUSES = ['UPCOMING', 'OPEN', 'CLOSED'] as const;
@@ -1323,7 +1443,10 @@ export enum ErrorCode {
   TENANT_CONTEXT_REQUIRED = 'TENANT_CONTEXT_REQUIRED',
   FORBIDDEN_TEACHER_LOAD = 'FORBIDDEN_TEACHER_LOAD',
   PERIOD_ENTRY_WINDOW_CLOSED = 'PERIOD_ENTRY_WINDOW_CLOSED',
+  RECOVERY_WINDOW_CLOSED = 'RECOVERY_WINDOW_CLOSED',
   GRADE_PERIOD_CLOSED = 'GRADE_PERIOD_CLOSED',
+  BEHAVIOR_MODULE_DISABLED = 'BEHAVIOR_MODULE_DISABLED',
+  ATTENDANCE_CAPABILITY_DISABLED = 'ATTENDANCE_CAPABILITY_DISABLED',
   FORBIDDEN_CAMPUS_SCOPE = 'FORBIDDEN_CAMPUS_SCOPE',
   FORBIDDEN_COORDINATOR_SCOPE = 'FORBIDDEN_COORDINATOR_SCOPE',
   FORBIDDEN_FAMILY_SCOPE = 'FORBIDDEN_FAMILY_SCOPE',
@@ -1403,4 +1526,10 @@ export interface ResolvedTenantContext {
   timezone: string;
   locale: string;
   currencyCode: string;
+  gradingProfile?: GradingProfileCode;
+  allowAttendance?: boolean;
+  allowBehaviorModule?: boolean;
+  allowPiarAdjustments?: boolean;
+  allowQualitativeLevels?: boolean;
+  allowLessonPlans?: boolean;
 }

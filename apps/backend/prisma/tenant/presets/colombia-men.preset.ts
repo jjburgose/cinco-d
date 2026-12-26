@@ -1,4 +1,5 @@
 export interface PresetPerformanceLevel {
+  nationalLevel: 'SUPERIOR' | 'ALTO' | 'BASICO' | 'BAJO';
   code: string;
   label: string;
   minScore: number;
@@ -68,10 +69,10 @@ export const COLOMBIA_MEN_PRESET: NormativePresetDefinition = {
     periodsCount: 4,
     maxFailedAreasToPromote: 2,
     levels: [
-      { code: 'SUPERIOR', label: 'Desempeño Superior', minScore: 4.6, maxScore: 5.0, isPassing: true, badgeColorHex: '#15803D', sortOrder: 1 },
-      { code: 'ALTO', label: 'Desempeño Alto', minScore: 4.0, maxScore: 4.59, isPassing: true, badgeColorHex: '#1D4ED8', sortOrder: 2 },
-      { code: 'BASICO', label: 'Desempeño Básico', minScore: 3.0, maxScore: 3.99, isPassing: true, badgeColorHex: '#D97706', sortOrder: 3 },
-      { code: 'BAJO', label: 'Desempeño Bajo', minScore: 1.0, maxScore: 2.99, isPassing: false, badgeColorHex: '#DC2626', sortOrder: 4 },
+      { nationalLevel: 'SUPERIOR', code: 'SUPERIOR', label: 'Desempeño Superior', minScore: 4.6, maxScore: 5.0, isPassing: true, badgeColorHex: '#15803D', sortOrder: 1 },
+      { nationalLevel: 'ALTO', code: 'ALTO', label: 'Desempeño Alto', minScore: 4.0, maxScore: 4.59, isPassing: true, badgeColorHex: '#1D4ED8', sortOrder: 2 },
+      { nationalLevel: 'BASICO', code: 'BASICO', label: 'Desempeño Básico', minScore: 3.0, maxScore: 3.99, isPassing: true, badgeColorHex: '#D97706', sortOrder: 3 },
+      { nationalLevel: 'BAJO', code: 'BAJO', label: 'Desempeño Bajo', minScore: 1.0, maxScore: 2.99, isPassing: false, badgeColorHex: '#DC2626', sortOrder: 4 },
     ],
     components: [
       { code: 'COGNITIVO', name: 'Componente Cognitivo (Evaluaciones)', weightPct: 50.0, sortOrder: 1 },

@@ -23,10 +23,10 @@ export const GENERIC_LATAM_PRESET: NormativePresetDefinition = {
     periodsCount: 3,
     maxFailedAreasToPromote: 2,
     levels: [
-      { code: 'EXCELENTE', label: 'Excelente', minScore: 90.0, maxScore: 100.0, isPassing: true, badgeColorHex: '#15803D', sortOrder: 1 },
-      { code: 'SOBRESALIENTE', label: 'Sobresaliente', minScore: 80.0, maxScore: 89.9, isPassing: true, badgeColorHex: '#1D4ED8', sortOrder: 2 },
-      { code: 'APROBADO', label: 'Aprobado', minScore: 60.0, maxScore: 79.9, isPassing: true, badgeColorHex: '#D97706', sortOrder: 3 },
-      { code: 'REPROBADO', label: 'No Aprobado', minScore: 0.0, maxScore: 59.9, isPassing: false, badgeColorHex: '#DC2626', sortOrder: 4 },
+      { nationalLevel: 'SUPERIOR', code: 'EXCELENTE', label: 'Excelente', minScore: 90.0, maxScore: 100.0, isPassing: true, badgeColorHex: '#15803D', sortOrder: 1 },
+      { nationalLevel: 'ALTO', code: 'SOBRESALIENTE', label: 'Sobresaliente', minScore: 80.0, maxScore: 89.9, isPassing: true, badgeColorHex: '#1D4ED8', sortOrder: 2 },
+      { nationalLevel: 'BASICO', code: 'APROBADO', label: 'Aprobado', minScore: 60.0, maxScore: 79.9, isPassing: true, badgeColorHex: '#D97706', sortOrder: 3 },
+      { nationalLevel: 'BAJO', code: 'REPROBADO', label: 'No Aprobado', minScore: 0.0, maxScore: 59.9, isPassing: false, badgeColorHex: '#DC2626', sortOrder: 4 },
     ],
     components: [
       { code: 'EXAMENES', name: 'Evaluaciones y Exámenes', weightPct: 50.0, sortOrder: 1 },

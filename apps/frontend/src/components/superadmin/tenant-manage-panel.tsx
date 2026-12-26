@@ -5,6 +5,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeft,
+  Award,
   Blocks,
   Calendar,
   CheckCircle2,
@@ -43,6 +44,7 @@ import {
   type GlobalModuleItem,
   type SubscriptionPlanCode,
   type TemplatePkgItem,
+  type TenantGradingConfigResponse,
   type TenantHealthInfo,
   type TenantItem,
   type TenantModuleEffectiveStatus,
@@ -78,7 +80,7 @@ export function TenantManagePanel({
   onToggleStatus,
 }: TenantManagePanelProps) {
   const toast = useToast();
-  const [tab, setTab] = useState<'SUBSCRIPTION' | 'MODULES' | 'TEMPLATES' | 'HEALTH'>('MODULES');
+  const [tab, setTab] = useState<'SUBSCRIPTION' | 'MODULES' | 'GRADING' | 'TEMPLATES' | 'HEALTH'>('MODULES');
 
   // --- Estado Pestaña 1: Suscripción y Límites ---
   const [subForm, setSubForm] = useState({
@@ -143,6 +145,30 @@ export function TenantManagePanel({
   const [loadingHealth, setLoadingHealth] = useState(false);
   const [refreshingCache, setRefreshingCache] = useState(false);
 
+  // --- Estado Pestaña 5: Evaluación 5D Multi-Modelo (Fase 5A) ---
+  const [gradingConfig, setGradingConfig] = useState<TenantGradingConfigResponse | null>(null);
+  const [loadingGrading, setLoadingGrading] = useState(false);
+  const [savingGrading, setSavingGrading] = useState(false);
+  const [gradingDraft, setGradingDraft] = useState<{
+    gradingProfile: 'PARTIAL_SIMPLE' | 'PERFORMANCE_ONLY' | 'INTEGRAL_5D';
+    allowAttendance: boolean;
+    allowBehaviorModule: boolean;
+    allowPiarAdjustments: boolean;
+    allowQualitativeLevels: boolean;
+    allowLessonPlans: boolean;
+    confirmProfileChangeWithClosedPeriods: boolean;
+    reason: string;
+  }>({
+    gradingProfile: tenant.gradingProfile ?? 'PARTIAL_SIMPLE',
+    allowAttendance: tenant.allowAttendance ?? true,
+    allowBehaviorModule: tenant.allowBehaviorModule ?? true,
+    allowPiarAdjustments: tenant.allowPiarAdjustments ?? false,
+    allowQualitativeLevels: tenant.allowQualitativeLevels ?? false,
+    allowLessonPlans: tenant.allowLessonPlans ?? false,
+    confirmProfileChangeWithClosedPeriods: false,
+    reason: '',
+  });
+
   useEffect(() => {
     setSubForm({
       name: tenant.name,
@@ -193,13 +219,87 @@ export function TenantManagePanel({
     }
   }, [tenant.id, token, toast]);
 
+  const loadGradingConfig = useCallback(async () => {
+    setLoadingGrading(true);
+    try {
+      const res = await apiFetch<TenantGradingConfigResponse>(
+        `/api/superadmin/tenants/${tenant.id}/grading-config`,
+        { token },
+      );
+      setGradingConfig(res);
+      setGradingDraft({
+        gradingProfile: res.gradingProfile,
+        allowAttendance: res.capabilities.allowAttendance,
+        allowBehaviorModule: res.capabilities.allowBehaviorModule,
+        allowPiarAdjustments: res.capabilities.allowPiarAdjustments,
+        allowQualitativeLevels: res.capabilities.allowQualitativeLevels,
+        allowLessonPlans: res.capabilities.allowLessonPlans,
+        confirmProfileChangeWithClosedPeriods: false,
+        reason: '',
+      });
+    } catch (err) {
+      toast.error(
+        'No se pudo consultar la configuración de Evaluación 5D',
+        err instanceof Error ? err.message : '',
+      );
+    } finally {
+      setLoadingGrading(false);
+    }
+  }, [tenant.id, token, toast]);
+
+  async function handleSaveGradingConfig(initializePreset = false) {
+    if (!canOperate) return;
+    setSavingGrading(true);
+    try {
+      const updated = await apiFetch<TenantGradingConfigResponse>(
+        `/api/superadmin/tenants/${tenant.id}/grading-config`,
+        {
+          method: 'PATCH',
+          token,
+          body: {
+            gradingProfile: gradingDraft.gradingProfile,
+            allowAttendance: gradingDraft.allowAttendance,
+            allowBehaviorModule: gradingDraft.allowBehaviorModule,
+            allowPiarAdjustments: gradingDraft.allowPiarAdjustments,
+            allowQualitativeLevels: gradingDraft.allowQualitativeLevels,
+            allowLessonPlans: gradingDraft.allowLessonPlans,
+            initializePreset,
+            confirmProfileChangeWithClosedPeriods:
+              gradingDraft.confirmProfileChangeWithClosedPeriods,
+            reason: gradingDraft.reason.trim() || undefined,
+          },
+        },
+      );
+      setGradingConfig(updated);
+      setGradingDraft((prev) => ({
+        ...prev,
+        confirmProfileChangeWithClosedPeriods: false,
+        reason: '',
+      }));
+      await onUpdated();
+      toast.success(
+        initializePreset ? 'Preset COLOMBIA_MEN inicializado' : 'Perfil de Evaluación 5D guardado',
+        updated.warning || `Perfil activo: ${updated.gradingProfile}. Caché del colegio invalidada.`,
+      );
+    } catch (err) {
+      toast.error(
+        'No se pudo actualizar la configuración de evaluación',
+        err instanceof Error ? err.message : '',
+      );
+    } finally {
+      setSavingGrading(false);
+    }
+  }
+
   useEffect(() => {
     if (tab === 'MODULES') {
       void loadModulesLiveState();
+    } else if (tab === 'GRADING') {
+      void loadGradingConfig();
     } else if (tab === 'HEALTH') {
       void loadHealth();
     }
-  }, [tab, loadHealth, loadModulesLiveState]);
+  }, [tab, loadHealth, loadModulesLiveState, loadGradingConfig]);
 
   const liveModulesByCode = useMemo(() => {
     const map = new Map<string, TenantModuleLiveStateItem>();
@@ -481,6 +581,11 @@ export function TenantManagePanel({
               label: 'Módulos Permitidos',
               icon: Blocks,
               badgeCount: allowedModulesCount,
+            },
+            {
+              id: 'GRADING',
+              label: 'Evaluación 5D',
+              icon: Award,
             },
             {
               id: 'SUBSCRIPTION',
@@ -1074,6 +1179,270 @@ export function TenantManagePanel({
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {/* PESTAÑA: EVALUACIÓN 5D MULTI-MODELO Y CAPACIDADES (FASE 5A) */}
+        {tab === 'GRADING' && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-900/60 bg-indigo-950/30 p-4">
+              <div className="space-y-1 text-xs text-indigo-100">
+                <p className="font-semibold">
+                  Motor de Calificaciones Multi-Modelo (Perfil SIEE + Capacidades por Colegio)
+                </p>
+                <p className="text-indigo-200/80">
+                  Define el perfil de evaluación institucional de{' '}
+                  <code className="text-cyan-300">{tenant.dbName}</code> y controla qué capacidades
+                  operativas verá el Administrador del Colegio.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={loadingGrading}
+                  onClick={() => void loadGradingConfig()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingGrading ? 'animate-spin' : ''}`} />
+                  Recargar estado
+                </button>
+                {canOperate && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={savingGrading}
+                      onClick={() => void handleSaveGradingConfig(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-emerald-900/60 px-3 py-2 text-xs font-semibold text-emerald-100 hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Inicializar Preset COLOMBIA_MEN
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingGrading}
+                      onClick={() => void handleSaveGradingConfig(false)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      {savingGrading ? 'Guardando...' : 'Guardar Perfil y Capacidades'}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {loadingGrading && !gradingConfig ? (
+              <div className="flex items-center justify-center rounded-xl border border-slate-800 bg-slate-950 p-10 text-xs text-slate-400">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Consultando estado SIEE de {tenant.dbName}...
+              </div>
+            ) : gradingConfig ? (
+              <>
+                {/* Estado en vivo en la BD del colegio */}
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5">
+                    <p className="text-[11px] text-slate-400">Escala SIEE en {tenant.dbName}</p>
+                    <p className="mt-1 text-sm font-bold text-white">
+                      {gradingConfig.tenantInspection.activeScale
+                        ? `${gradingConfig.tenantInspection.activeScale.minScore} – ${gradingConfig.tenantInspection.activeScale.maxScore} (Aprueba ${gradingConfig.tenantInspection.activeScale.passingScore})`
+                        : 'Sin escala SIEE inicializada'}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {gradingConfig.tenantInspection.activeScale
+                        ? `${gradingConfig.tenantInspection.activeScale.levelsCount} nivel(es) · Regla: ${gradingConfig.tenantInspection.activeScale.periodRecoveryRule}`
+                        : 'Usa "Inicializar Preset COLOMBIA_MEN" para precargarla.'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5">
+                    <p className="text-[11px] text-slate-400">Periodos Académicos</p>
+                    <p className="mt-1 text-sm font-bold text-white">
+                      {gradingConfig.tenantInspection.periodsCount} periodo(s) configurado(s)
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {gradingConfig.tenantInspection.closedPeriodsCount} cerrado(s) actualmente
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5">
+                    <p className="text-[11px] text-slate-400">Perfil Activo Guardado</p>
+                    <p className="mt-1 font-mono text-sm font-bold text-cyan-300">
+                      {gradingConfig.gradingProfile}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {gradingConfig.tenantInspection.reachable
+                        ? 'BD del colegio accesible en vivo'
+                        : gradingConfig.tenantInspection.error || 'BD no accesible'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Tarjetas de selección de perfil */}
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    1. Perfil de Evaluación Institucional (grading_profile)
+                  </h3>
+                  <div className="grid gap-3 lg:grid-cols-3">
+                    {gradingConfig.catalog.map((profile) => {
+                      const selected = gradingDraft.gradingProfile === profile.code;
+                      return (
+                        <button
+                          key={profile.code}
+                          type="button"
+                          disabled={!canOperate}
+                          onClick={() =>
+                            setGradingDraft((prev) => ({
+                              ...prev,
+                              gradingProfile: profile.code,
+                            }))
+                          }
+                          className={`flex flex-col items-start rounded-xl border p-4 text-left transition ${
+                            selected
+                              ? 'border-blue-500 bg-blue-950/50 ring-1 ring-blue-500'
+                              : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex w-full items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] font-bold text-cyan-300">
+                              {profile.code}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                profile.isReady
+                                  ? 'bg-emerald-900/70 text-emerald-200'
+                                  : 'bg-amber-900/60 text-amber-200'
+                              }`}
+                            >
+                              {profile.isReady ? `Activo (${profile.phase})` : `Fase ${profile.phase}`}
+                            </span>
+                          </div>
+                          <p className="mt-2 text-sm font-bold text-white">{profile.name}</p>
+                          <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                            {profile.description}
+                          </p>
+                          <ul className="mt-3 space-y-1 text-[11px] text-slate-300">
+                            {profile.highlights.map((h) => (
+                              <li key={h} className="flex items-start gap-1.5">
+                                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                                <span>{h}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Advertencia si cambia de perfil con periodos cerrados */}
+                {gradingDraft.gradingProfile !== gradingConfig.gradingProfile &&
+                  gradingConfig.tenantInspection.closedPeriodsCount > 0 && (
+                    <div className="space-y-3 rounded-xl border border-amber-700/80 bg-amber-950/40 p-4 text-xs text-amber-100">
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                        <div>
+                          <p className="font-bold">
+                            Advertencia: existen {gradingConfig.tenantInspection.closedPeriodsCount}{' '}
+                            periodo(s) cerrado(s) en este colegio
+                          </p>
+                          <p className="mt-0.5 text-amber-200/90">
+                            Cambiar el perfil de evaluación (
+                            <code>{gradingConfig.gradingProfile}</code> →{' '}
+                            <code>{gradingDraft.gradingProfile}</code>) quedará auditado en{' '}
+                            <code>aud_plataforma</code>. Las notas cerradas previas no se borran.
+                          </p>
+                        </div>
+                      </div>
+                      <label className="flex items-center gap-2 font-semibold text-amber-50">
+                        <input
+                          type="checkbox"
+                          checked={gradingDraft.confirmProfileChangeWithClosedPeriods}
+                          onChange={(e) =>
+                            setGradingDraft((prev) => ({
+                              ...prev,
+                              confirmProfileChangeWithClosedPeriods: e.target.checked,
+                            }))
+                          }
+                          className="h-4 w-4 rounded"
+                        />
+                        Confirmo el cambio de perfil existiendo periodos cerrados
+                      </label>
+                      <input
+                        type="text"
+                        value={gradingDraft.reason}
+                        onChange={(e) =>
+                          setGradingDraft((prev) => ({ ...prev, reason: e.target.value }))
+                        }
+                        placeholder="Motivo del cambio de perfil para auditoría (opcional)..."
+                        className="w-full rounded-lg border border-amber-700/70 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500"
+                      />
+                    </div>
+                  )}
+
+                {/* Switches de capacidades */}
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    2. Capacidades Habilitadas por SuperAdmin
+                  </h3>
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {[
+                      {
+                        key: 'allowAttendance' as const,
+                        label: 'Control de Asistencia Integrado (allow_attendance)',
+                        desc: 'Habilita el registro de asistencia, conteo de fallas y alertas de inasistencia en planillas y boletines.',
+                        phase: 'Fase 5A',
+                      },
+                      {
+                        key: 'allowBehaviorModule' as const,
+                        label: 'Valoración de Convivencia / Comportamiento (allow_behavior_module)',
+                        desc: 'Permite al colegio activar la calificación opcional de convivencia/comportamiento por periodo.',
+                        phase: 'Fase 5A',
+                      },
+                      {
+                        key: 'allowPiarAdjustments' as const,
+                        label: 'Ajustes Razonables PIAR en Planilla (allow_piar_adjustments)',
+                        desc: 'Capacidad preparada para evaluación diferencial PIAR Decreto 1421 (Fase 5B).',
+                        phase: 'Fase 5B',
+                      },
+                      {
+                        key: 'allowQualitativeLevels' as const,
+                        label: 'Escalas Cualitativas por Nivel (allow_qualitative_levels)',
+                        desc: 'Capacidad preparada para valoración cualitativa en Preescolar / niveles específicos (Fase 5B).',
+                        phase: 'Fase 5B',
+                      },
+                      {
+                        key: 'allowLessonPlans' as const,
+                        label: 'Planeaciones Docentes Integradas (allow_lesson_plans)',
+                        desc: 'Capacidad preparada para fichas de planeación, aprobación de coordinación y publicación a planilla (Fase 5C).',
+                        phase: 'Fase 5C',
+                      },
+                    ].map((cap) => (
+                      <label
+                        key={cap.key}
+                        className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 text-xs"
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={!canOperate}
+                          checked={gradingDraft[cap.key]}
+                          onChange={(e) =>
+                            setGradingDraft((prev) => ({ ...prev, [cap.key]: e.target.checked }))
+                          }
+                          className="mt-0.5 h-4 w-4 rounded"
+                        />
+                        <span className="flex-1">
+                          <span className="flex items-center justify-between gap-2">
+                            <strong className="text-slate-100">{cap.label}</strong>
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+                              {cap.phase}
+                            </span>
+                          </span>
+                          <span className="mt-1 block text-slate-400">{cap.desc}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </>
+            ) : null}
           </div>
         )}
 

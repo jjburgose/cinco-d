@@ -16,6 +16,7 @@ import { syncTenantDefaultEnrollmentRequirements } from './lib/default-enrollmen
 import { syncTenantDefaultEnrollmentStatuses } from './lib/default-enrollment-statuses';
 import { syncTenantDefaultGroupCatalog } from './lib/default-group-catalog';
 import { syncTenantDefaultRbac } from './lib/default-rbac';
+import { syncTenantGradingPhase5A } from './lib/sync-grading-phase5a';
 import { syncTenantModulesFromCatalog } from './lib/sync-tenant-modules';
 
 async function main(): Promise<void> {
@@ -28,9 +29,10 @@ async function main(): Promise<void> {
       fs.statSync(path.join(migrationsDir, entry)).isDirectory(),
     );
 
+  const acceptDataLoss = process.argv.includes('--accept-data-loss');
   const prismaCmd = hasSqlMigrations
     ? 'pnpm exec prisma migrate deploy --schema=prisma/tenant/schema.prisma'
-    : 'pnpm exec prisma db push --schema=prisma/tenant/schema.prisma --skip-generate';
+    : `pnpm exec prisma db push --schema=prisma/tenant/schema.prisma --skip-generate${acceptDataLoss ? ' --accept-data-loss' : ''}`;
 
   const targetVersion =
     process.argv.find((a) => a.startsWith('--version='))?.split('=')[1] ||
@@ -117,6 +119,7 @@ async function main(): Promise<void> {
           await syncTenantAcademicYearStatuses(tenantPrisma);
           await syncTenantInitialSignatures(tenantPrisma);
           await syncTenantDefaultDocumentTemplates(tenantPrisma);
+          await syncTenantGradingPhase5A(tenantPrisma);
           await backfillPublicRegistrationRadicados(tenantPrisma);
         } finally {
           await tenantPrisma.$disconnect();

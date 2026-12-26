@@ -1,4 +1,7 @@
-export type RoundingModeType = 'HALF_UP' | 'TRUNCATE' | 'CEIL';
+export type RoundingModeType = 'HALF_UP' | 'TRUNCATE' | 'CEIL' | 'NONE';
+export type GradingProfileType = 'PARTIAL_SIMPLE' | 'PERFORMANCE_ONLY' | 'INTEGRAL_5D';
+export type NationalPerformanceLevelType = 'SUPERIOR' | 'ALTO' | 'BASICO' | 'BAJO';
+export type PeriodRecoveryRuleType = 'CAP_AT_MIN_PASSING' | 'REPLACE_IF_HIGHER' | 'AVERAGE';
 export type GradingModelType =
   | 'DIRECT_PERIOD_GRADE'
   | 'WEIGHTED_COMPONENTS'
@@ -6,9 +9,19 @@ export type GradingModelType =
 export type AcademicPeriodStatusType = 'UPCOMING' | 'OPEN' | 'CLOSED';
 export type AttendanceStatusType = 'PRESENT' | 'ABSENT' | 'LATE' | 'EXCUSED';
 
+export interface TenantGradingCapabilities {
+  gradingProfile: GradingProfileType;
+  allowAttendance: boolean;
+  allowBehaviorModule: boolean;
+  allowPiarAdjustments: boolean;
+  allowQualitativeLevels: boolean;
+  allowLessonPlans: boolean;
+}
+
 export interface PerformanceLevelItem {
   id: string;
   scaleConfigId: string;
+  nationalLevel?: NationalPerformanceLevelType | null;
   code: string;
   label: string;
   minScore: number;
@@ -29,6 +42,7 @@ export interface EvaluationComponentItem {
 
 export interface GradingScaleItem {
   id: string;
+  academicYearId?: string | null;
   name: string;
   minScore: number;
   maxScore: number;
@@ -37,7 +51,12 @@ export interface GradingScaleItem {
   roundingMode: RoundingModeType;
   evaluationModel: GradingModelType;
   periodsCount: number;
+  maxAbsencePercent: number;
+  allowPartialWeights: boolean;
+  enableBehaviorGrading: boolean;
   enablePeriodRecovery: boolean;
+  periodRecoveryRule: PeriodRecoveryRuleType;
+  showRecoveryBadgeOnReport: boolean;
   enableYearEndRecovery: boolean;
   maxFailedAreasToPromote: number;
   isActive: boolean;
@@ -50,16 +69,21 @@ export interface AcademicPeriodItem {
   id: string;
   academicYearId: string;
   periodNumber: number;
+  code?: string | null;
   name: string;
   weightPct: number;
   startsAt: string;
   endsAt: string;
   gradeEntryOpensAt: string;
   gradeEntryClosesAt: string;
+  recoveryOpensAt?: string | null;
+  recoveryClosesAt?: string | null;
   status: AcademicPeriodStatusType;
   closedAt: string | null;
   windowStatus: 'CLOSED' | 'UPCOMING' | 'WINDOW_OPEN' | 'WINDOW_UPCOMING' | 'WINDOW_EXPIRED';
   isTeacherWindowOpen: boolean;
+  recoveryWindowStatus?: 'CLOSED' | 'UPCOMING' | 'WINDOW_OPEN' | 'WINDOW_UPCOMING' | 'WINDOW_EXPIRED';
+  isRecoveryWindowOpen?: boolean;
   academicYear?: {
     id: string;
     yearCode: number;
@@ -73,6 +97,16 @@ export interface AcademicPeriodItem {
     periodGrades: number;
     attendance: number;
   };
+}
+
+export interface SieeConfigResponse {
+  gradingProfile: GradingProfileType;
+  capabilities: TenantGradingCapabilities;
+  academicYear: SimpleAcademicYear | null;
+  scale: GradingScaleItem | null;
+  rangeValidation: { valid: boolean; errors: string[] };
+  periods: AcademicPeriodItem[];
+  totalPeriodsWeightPct: number;
 }
 
 export interface SimpleAcademicYear {
@@ -120,6 +154,8 @@ export interface WorkspaceAssignment {
 
 export interface GradingWorkspaceResponse {
   mode: 'MANAGER' | 'READER' | 'TEACHER';
+  gradingProfile?: GradingProfileType;
+  capabilities?: TenantGradingCapabilities;
   hasTeacherProfile?: boolean;
   canManageConfig: boolean;
   canManagePeriods: boolean;
@@ -148,6 +184,8 @@ export interface GradeActivityItem {
   teacherAssignmentId: string;
   academicPeriodId: string;
   evaluationComponentId: string | null;
+  activityKind?: 'PARTIAL' | 'COMPONENT_ACTIVITY';
+  orderIndex?: number;
   evaluationComponent: {
     id: string;
     code: string;
@@ -156,9 +194,25 @@ export interface GradeActivityItem {
   } | null;
   title: string;
   description: string | null;
-  weightPct: number;
+  weightPct: number | null;
   dueDate: string | null;
   _count?: { scores: number };
+}
+
+export interface BehaviorGradeItem {
+  id: string;
+  numericScore: number | null;
+  performanceLevelId: string | null;
+  performanceLevel: {
+    id: string;
+    nationalLevel?: NationalPerformanceLevelType | null;
+    code: string;
+    label: string;
+    isPassing: boolean;
+    badgeColorHex: string;
+  } | null;
+  observation: string | null;
+  updatedAt: string;
 }
 
 export interface GradebookRowItem {
@@ -189,44 +243,63 @@ export interface GradebookRowItem {
     id: string;
     numericScore: number;
     recoveryScore: number | null;
+    recoveryDate?: string | null;
+    recoveryObservation?: string | null;
+    isRecovered?: boolean;
     finalPeriodScore: number;
     performanceLevelId: string | null;
     performanceLevel: {
       id: string;
+      nationalLevel?: NationalPerformanceLevelType | null;
       code: string;
       label: string;
       isPassing: boolean;
       badgeColorHex: string;
     } | null;
     absencesCount: number;
+    absenceAlert?: boolean;
     teacherComments: string | null;
     isLocked: boolean;
     closedModifyReason: string | null;
     closedModifiedById: string | null;
     updatedAt: string;
   } | null;
+  behaviorGrade?: BehaviorGradeItem | null;
   trackedAttendanceAbsences: number;
+  trackedAttendanceSessions?: number;
+  absenceAlert?: boolean;
 }
 
 export interface GradebookSheetResponse {
+  gradingProfile?: GradingProfileType;
+  capabilities?: TenantGradingCapabilities;
   scale: GradingScaleItem;
   period: AcademicPeriodItem;
   group: SimpleGroup;
   subject: SimpleSubject;
   teacherAssignment: WorkspaceAssignment | null;
   indicators: AchievementIndicatorItem[];
+  partialWeightsSummary?: {
+    allowPartialWeights: boolean;
+    totalWeightPct: number;
+    isWeightedActive: boolean;
+  };
   activities: GradeActivityItem[];
   permissions: {
     canEditNow: boolean;
+    canEditRecoveryNow?: boolean;
     requiresClosedOverride: boolean;
     isClosedOrLocked: boolean;
     abacReason: string | null;
+    recoveryAbacReason?: string | null;
   };
   summary: {
     totalStudents: number;
     gradedCount: number;
     passingCount: number;
     failingCount: number;
+    recoveredCount?: number;
+    absenceAlertCount?: number;
     averageScore: number | null;
   };
   rows: GradebookRowItem[];

@@ -10,6 +10,7 @@ import {
   superAdminTemplateDesignCreateSchema,
   superAdminTemplateDesignUpdateSchema,
   tenantEntitlementsUpdateSchema,
+  tenantGradingConfigUpdateSchema,
   tenantSubscriptionUpdateSchema,
   tenantTemplatesUpdateSchema,
   updateSuperAdminSchema,
@@ -138,6 +139,30 @@ export class SuperAdminController {
   ) {
     const dto = parseWithZod(tenantTemplatesUpdateSchema, body);
     return this.service.updateTenantTemplates(id, dto.templates, this.actor(admin, req));
+  }
+
+  @Get('tenants/:id/grading-config')
+  @ApiOperation({
+    summary:
+      'Consulta perfil de evaluación Multi-Modelo (PARTIAL_SIMPLE / PERFORMANCE_ONLY / INTEGRAL_5D), capacidades y estado SIEE en vivo del colegio',
+  })
+  getTenantGradingConfig(@Param('id') id: string) {
+    return this.service.getTenantGradingConfig(id);
+  }
+
+  @Patch('tenants/:id/grading-config')
+  @ApiOperation({
+    summary:
+      'Actualiza perfil de evaluación y capacidades del colegio (con auditoría ante periodos cerrados y seeder COLOMBIA_MEN opcional)',
+  })
+  updateTenantGradingConfig(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(tenantGradingConfigUpdateSchema, body);
+    return this.service.updateTenantGradingConfig(id, dto, this.actor(admin, req));
   }
 
   @Get('tenants/:id/health')

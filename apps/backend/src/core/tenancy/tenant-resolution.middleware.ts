@@ -137,6 +137,12 @@ export class TenantResolutionMiddleware implements NestMiddleware {
           timezone: true,
           locale: true,
           currencyCode: true,
+          gradingProfile: true,
+          allowAttendance: true,
+          allowBehaviorModule: true,
+          allowPiarAdjustments: true,
+          allowQualitativeLevels: true,
+          allowLessonPlans: true,
         },
       });
 
@@ -165,6 +171,12 @@ export class TenantResolutionMiddleware implements NestMiddleware {
           timezone: tenant.timezone,
           locale: tenant.locale,
           currencyCode: tenant.currencyCode,
+          gradingProfile: tenant.gradingProfile,
+          allowAttendance: tenant.allowAttendance,
+          allowBehaviorModule: tenant.allowBehaviorModule,
+          allowPiarAdjustments: tenant.allowPiarAdjustments,
+          allowQualitativeLevels: tenant.allowQualitativeLevels,
+          allowLessonPlans: tenant.allowLessonPlans,
         },
       };
 

@@ -719,4 +719,180 @@ export class AbacService {
       closedModifyReason: null,
     };
   }
+
+  /**
+   * ABAC-02R / ABAC-03: Valida ventana de digitación de NIVELACIONES / RECUPERACIONES de periodo.
+   * - Si el periodo está CLOSED o la calificación bloqueada, exige `grades:modify_closed` + motivo (ABAC-03).
+   * - Para docentes, exige periodo `OPEN` y `NOW()` dentro de `[recoveryOpensAt, recoveryClosesAt]`
+   *   (fallback a `[gradeEntryOpensAt, gradeEntryClosesAt]` si las fechas de nivelación no se definieron).
+   */
+  assertRecoveryWriteWindowAndLock(
+    actor: TenantAccessJwtPayload,
+    period: {
+      id: string;
+      name: string;
+      status: 'UPCOMING' | 'OPEN' | 'CLOSED';
+      gradeEntryOpensAt: Date;
+      gradeEntryClosesAt: Date;
+      recoveryOpensAt?: Date | null;
+      recoveryClosesAt?: Date | null;
+    },
+    options?: {
+      hasLockedGrade?: boolean;
+      closedModifyReason?: string | null;
+      minReasonLength?: number;
+      now?: Date;
+    },
+  ): GradeWindowCheckResult {
+    const isClosedOrLocked = period.status === 'CLOSED' || Boolean(options?.hasLockedGrade);
+
+    if (isClosedOrLocked) {
+      const canModifyClosed = actor.permissions.includes('grades:modify_closed');
+      if (!canModifyClosed) {
+        throw new DomainException(
+          ErrorCode.GRADE_PERIOD_CLOSED,
+          `El periodo "${period.name}" está cerrado o la nota bloqueada. Se requiere el permiso grades:modify_closed para modificar nivelaciones (ABAC-03).`,
+          HttpStatus.LOCKED,
+        );
+      }
+
+      const minLen = options?.minReasonLength ?? 15;
+      const reason = (options?.closedModifyReason ?? '').trim();
+      if (reason.length < minLen) {
+        throw new DomainException(
+          ErrorCode.GRADE_PERIOD_CLOSED,
+          `Para registrar o modificar nivelaciones en un periodo cerrado debes ingresar una justificación de al menos ${minLen} caracteres (ABAC-03).`,
+          HttpStatus.LOCKED,
+          [
+            {
+              field: 'closedModifyReason',
+              message: `La justificación obligatoria debe tener al menos ${minLen} caracteres.`,
+            },
+          ],
+        );
+      }
+
+      return {
+        isClosedOverride: true,
+        closedModifyReason: reason,
+      };
+    }
+
+    if (!this.isAcademicManager(actor)) {
+      const now = options?.now ?? new Date();
+      if (period.status !== 'OPEN') {
+        throw new DomainException(
+          ErrorCode.RECOVERY_WINDOW_CLOSED,
+          `El periodo "${period.name}" no está abierto para registrar nivelaciones (estado actual: ${period.status}).`,
+          HttpStatus.LOCKED,
+        );
+      }
+
+      const opensAt = period.recoveryOpensAt ?? period.gradeEntryOpensAt;
+      const closesAt = period.recoveryClosesAt ?? period.gradeEntryClosesAt;
+
+      if (now < opensAt || now > closesAt) {
+        throw new DomainException(
+          ErrorCode.RECOVERY_WINDOW_CLOSED,
+          `La ventana de nivelaciones para "${period.name}" está cerrada. Horario habilitado: ${opensAt.toISOString()} a ${closesAt.toISOString()}.`,
+          HttpStatus.LOCKED,
+        );
+      }
+    }
+
+    return {
+      isClosedOverride: false,
+      closedModifyReason: null,
+    };
+  }
+
+  /**
+   * ABAC-01 + ABAC-04 + ABAC-09: Valida acceso a valoración de Convivencia/Comportamiento del grupo.
+   * Permitido para Admin/Coordinador (con alcance sede/grupo) y docentes directores o con carga activa en el grupo.
+   */
+  async assertBehaviorGroupAccess(
+    actor: TenantAccessJwtPayload,
+    academicGroupId: string,
+    mode: 'read' | 'write',
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const group = await prisma.academicGroup.findFirst({
+      where: { id: academicGroupId, deletedAt: null },
+      include: {
+        academicYear: true,
+        campus: true,
+        shift: true,
+        gradeLevel: true,
+      },
+    });
+
+    if (!group) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'Grupo académico no encontrado.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    await this.assertCampusAccess(actor.sub, group.campusId);
+
+    const isPrivileged =
+      mode === 'read'
+        ? this.hasGlobalAttendanceReadRole(actor) || this.hasGlobalGradesReadRole(actor)
+        : this.hasGlobalAttendanceWriteRole(actor);
+
+    let allowedAsPrivileged = isPrivileged;
+    if (isPrivileged && this.isCoordinatorScopedRole(actor)) {
+      const coordGroups = await this.getCoordinatorScopedGroupIds(
+        actor,
+        group.academicYearId,
+        'ANY',
+      );
+      if (coordGroups !== null && !coordGroups.includes(group.id)) {
+        if (actor.roles.includes('TEACHER')) {
+          allowedAsPrivileged = false;
+        } else {
+          throw new DomainException(
+            ErrorCode.FORBIDDEN_COORDINATOR_SCOPE,
+            'No tienes asignado este grupo en tu coordinación anual para convivencia (ABAC-09).',
+            HttpStatus.FORBIDDEN,
+          );
+        }
+      }
+    }
+
+    if (allowedAsPrivileged) {
+      return { isTeacherScoped: false, group, teacherProfile: null };
+    }
+
+    const teacherProfile = await this.findTeacherProfileByUserId(actor.sub);
+    if (!teacherProfile || !teacherProfile.isActive) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN_TEACHER_LOAD,
+        'Tu cuenta no posee un perfil docente activo para gestionar convivencia en este grupo (ABAC-01).',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    const isHomeroom = group.homeroomTeacherId === teacherProfile.id;
+    if (!isHomeroom) {
+      const teachesInGroup = await prisma.teacherAssignment.findFirst({
+        where: {
+          teacherId: teacherProfile.id,
+          academicGroupId,
+          isActive: true,
+        },
+        select: { id: true },
+      });
+      if (!teachesInGroup) {
+        throw new DomainException(
+          ErrorCode.FORBIDDEN_TEACHER_LOAD,
+          'Solo el director de grupo o docentes con carga activa en este grupo pueden gestionar la valoración de convivencia (ABAC-01).',
+          HttpStatus.FORBIDDEN,
+        );
+      }
+    }
+
+    return { isTeacherScoped: true, group, teacherProfile };
+  }
 }

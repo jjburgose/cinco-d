@@ -16,6 +16,7 @@ import { syncTenantDefaultEnrollmentRequirements } from './lib/default-enrollmen
 import { syncTenantDefaultEnrollmentStatuses } from './lib/default-enrollment-statuses';
 import { syncTenantDefaultGroupCatalog } from './lib/default-group-catalog';
 import { syncTenantDefaultRbac } from './lib/default-rbac';
+import { syncTenantGradingPhase5A } from './lib/sync-grading-phase5a';
 import { hashPasswordForRuntime } from './lib/password-helper';
 
 function parseCliArgs(argv: string[]): Record<string, string> {
@@ -376,12 +377,15 @@ async function main(): Promise<void> {
           data: {
             academicYearId: activeYear.id,
             periodNumber: i + 1,
+            code: `P${i + 1}`,
             name: `Periodo ${i + 1}`,
             weightPct,
             startsAt,
             endsAt,
             gradeEntryOpensAt: opensAt,
             gradeEntryClosesAt: closesAt,
+            recoveryOpensAt: opensAt,
+            recoveryClosesAt: new Date(closesAt.getTime() + 7 * 24 * 60 * 60 * 1000),
             status: i === 0 ? 'OPEN' : 'UPCOMING',
           },
         });
@@ -405,6 +409,7 @@ async function main(): Promise<void> {
     if (!existingScale) {
       const scale = await tenantPrisma.gradingScaleConfig.create({
         data: {
+          academicYearId: activeYear.id,
           name: preset.gradingScale.name,
           minScore: preset.gradingScale.minScore,
           maxScore: preset.gradingScale.maxScore,
@@ -413,6 +418,12 @@ async function main(): Promise<void> {
           roundingMode: preset.gradingScale.roundingMode,
           evaluationModel: preset.gradingScale.evaluationModel,
           periodsCount: preset.gradingScale.periodsCount,
+          maxAbsencePercent: 25.0,
+          allowPartialWeights: false,
+          enableBehaviorGrading: true,
+          enablePeriodRecovery: true,
+          periodRecoveryRule: 'CAP_AT_MIN_PASSING',
+          showRecoveryBadgeOnReport: true,
           maxFailedAreasToPromote: preset.gradingScale.maxFailedAreasToPromote,
         },
       });
@@ -467,6 +478,7 @@ async function main(): Promise<void> {
     await syncTenantAcademicYearStatuses(tenantPrisma);
     await syncTenantInitialSignatures(tenantPrisma);
     await syncTenantDefaultDocumentTemplates(tenantPrisma);
+    await syncTenantGradingPhase5A(tenantPrisma);
 
     // 6. Marcar colegio como ACTIVE y auditar en db_cincod
     await masterPrisma.tenant.update({

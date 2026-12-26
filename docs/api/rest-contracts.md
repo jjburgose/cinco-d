@@ -50,6 +50,7 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | `PATCH` | `/api/superadmin/tenants/:id/modules/:code/tenant-state` | Enciende o apaga directamente un módulo permitido en `db_cincod_{slug}.cfg_modulos` sin modificar su permiso de plan (protegiendo `isCore` y bloqueados por plan, auditado en `aud_master_eventos`) |
 | `PUT` | `/api/superadmin/tenants/:id/entitlements` | Habilita/bloquea módulos por colegio con motivo auditado y **sincroniza en vivo** `db_cincod_{slug}.cfg_modulos` (protegiendo módulos `isCore` y creando filas faltantes sin sobrescribir apagados manuales) |
 | `PUT` | `/api/superadmin/tenants/:id/templates` | Habilita/bloquea paquetes de plantillas PDF por colegio (`ten_plantillas_habilitadas`) |
+| `GET` / `PATCH` | `/api/superadmin/tenants/:id/grading-config` | Consulta y actualiza `grading_profile` (`PARTIAL_SIMPLE` \| `PERFORMANCE_ONLY` \| `INTEGRAL_5D`) y banderas de capacidades (`allow_attendance`, `allow_behavior_module`, `allow_piar_adjustments`, `allow_qualitative_levels`, `allow_lesson_plans`), inspeccionando en vivo el SIEE del colegio, exigiendo confirmación explícita (`409`) si existen periodos cerrados y ejecutando `SieePresetService` (`COLOMBIA_MEN`) cuando falta configuración o se solicita |
 | `GET` | `/api/superadmin/tenants/:id/health` | Telemetría técnica agregada de la BD aislada (conectividad, latencia y conteos técnicos, sin datos académicos/personales) |
 | `POST` | `/api/superadmin/tenants/:id/refresh-cache` | Invalida caché del tenant y reinicia su conexión en el pool LRU |
 | `GET` / `PATCH` | `/api/superadmin/modules` / `:code` | Lista y edita catálogo global `mod_catalogo_global` (`minPlan`, descripción, categoría, `defaultOn`) |
@@ -145,23 +146,32 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 
 ---
 
-## 7. Motor Parametrizable de Calificaciones 5D (`/api/grading`) y Asistencia (`/api/attendance`)
+## 7. Motor Multi-Modelo de Calificaciones 5D (`/api/admin/siee`, `/api/grading`) y Asistencia (`/api/attendance`)
 
-> Protegidos por `ModuleEnabledGuard` (`ABAC-08`: `@RequireModule('grades_5d')` / `@RequireModule('attendance')`) y validación contextual `ABAC-01`, `ABAC-02`, `ABAC-03` y `ABAC-04`.
+> Protegidos por `ModuleEnabledGuard` (`ABAC-08`: `@RequireModule('grades_5d')` / `@RequireModule('attendance')`), capacidades del tenant (`allowAttendance`, `allowBehaviorModule`) y validación contextual `ABAC-01`, `ABAC-02`, `ABAC-02R` (ventana de nivelaciones), `ABAC-03` y `ABAC-04`.
 
 | Método | Ruta | Descripción |
 | --- | --- | --- |
-| `GET` | `/api/grading/workspace` | Contexto de trabajo 5D (escala activa, periodos, grupos y carga filtrados por `ABAC-01`/`ABAC-04`) |
+| `GET` / `PUT` | `/api/admin/siee/config`, `/api/grading/siee/config` | Consulta y actualiza configuración SIEE institucional (`eva_escalas_5d`: escala, redondeo `HALF_UP`/`TRUNCATE`/`CEIL`/`NONE`, `maxAbsencePercent`, `allowPartialWeights`, `enableBehaviorGrading`, `enablePeriodRecovery`, `periodRecoveryRule` `CAP_AT_MIN_PASSING`/`REPLACE_IF_HIGHER`/`AVERAGE`, `showRecoveryBadgeOnReport`) |
+| `PUT` | `/api/admin/siee/scales`, `/api/grading/siee/scales` | Reemplaza los rangos de la Escala Nacional (`SUPERIOR`, `ALTO`, `BASICO`, `BAJO`) validando continuidad estricta sin huecos ni solapamientos (`400`) |
+| `POST` | `/api/admin/siee/preset/colombia-men`, `/api/grading/siee/preset/colombia-men` | Ejecuta `SieePresetService` (`COLOMBIA_MEN` — Decreto 1290: escala `1.00–5.00`, aprobatoria `3.00`, 4 niveles nacionales, 4 periodos 25%, nivelaciones `CAP_AT_MIN_PASSING` y 25% máx. inasistencia) |
+| `CRUD` | `/api/admin/siee/periods` (`POST /generate`, `PATCH /:id/status`) | Alias administrativo SIEE de periodos académicos con ventanas regulares (`gradeEntryOpensAt`/`ClosesAt`) y de nivelaciones (`recoveryOpensAt`/`ClosesAt`) |
+| `GET` | `/api/grading/workspace` | Contexto de trabajo 5D incluyendo `gradingProfile`, `capabilities`, escala activa, periodos, grupos y carga filtrados por `ABAC-01`/`ABAC-04`/`ABAC-09` |
+| `GET` | `/api/grading/gradebook?teachingLoadId=&periodId=` | Planilla unificada multi-modelo por carga docente y periodo (soporta también `academicGroupId` + `subjectId` + `academicPeriodId`), calculando definitivas vía `GradingStrategyFactory` |
+| `CRUD` | `/api/grading/partial-assessments` (`/:id`) | Columnas parciales del docente para `PARTIAL_SIMPLE` (`eva_actividades` con `activityKind = PARTIAL`, peso opcional si `allowPartialWeights = true`, `ABAC-01/02/03`) |
+| `PUT` | `/api/grading/partial-grades/bulk` | Guardado en lote de notas parciales (`eva_notas_actividades`) y recálculo transaccional de `eva_calificaciones_periodo` y `eva_calificaciones_finales` mediante `PartialSimpleStrategy` |
+| `PUT` | `/api/grading/period-recovery` | Capa transversal de nivelación/recuperación de periodo (`PeriodRecoveryService`): valida reprobación (`computedScore < passingScore`), ventana de recuperación (`423 RECOVERY_WINDOW_CLOSED`) y aplica `CAP_AT_MIN_PASSING` / `REPLACE_IF_HIGHER` / `AVERAGE` sin perjudicar nunca la nota original |
+| `GET` / `PUT` | `/api/grading/behavior`, `/api/grading/behavior/bulk` | Consulta y guardado en lote de convivencia/comportamiento por periodo (`eva_convivencia_periodo`), condicionado a `allowBehaviorModule = true` y `enableBehaviorGrading = true` (`403 BEHAVIOR_MODULE_DISABLED`) |
 | `GET` / `POST` / `PATCH` | `/api/grading/scales`, `/scales/active`, `/scales/:id`, `POST /scales/:id/activate` | Gestión y activación atómica de escalas parametrizables (`eva_escalas_5d`, por defecto `1.00–5.00`) |
 | `POST` / `PATCH` / `DELETE` | `/api/grading/performance-levels` (`/performance-levels/:id`) | Niveles de desempeño (`eva_desempenos_5d`) con validación anti-solapamiento (`409`) |
 | `POST` / `PATCH` / `DELETE` | `/api/grading/components` (`/components/:id`) | Componentes evaluativos ponderados (`eva_componentes_5d`, tope máximo 100%) |
-| `GET` / `POST` / `PATCH` / `DELETE` | `/api/grading/periods`, `POST /periods/generate`, `PATCH /periods/:id/status` | Periodos académicos (`eva_periodos`), generación automática, ventanas temporales `ABAC-02` y cierre con bloqueo `ABAC-03` + recálculo anual |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/grading/periods`, `POST /periods/generate`, `PATCH /periods/:id/status` | Periodos académicos (`eva_periodos`), generación automática, ventanas temporales `ABAC-02`/`ABAC-02R` y cierre con bloqueo `ABAC-03` + recálculo anual |
 | `GET` / `POST` / `PATCH` / `DELETE` | `/api/grading/indicators` (`/indicators/:id`) | Logros e indicadores de desempeño (`eva_logros`, sujetos a `ABAC-01`) |
 | `GET` / `POST` / `PATCH` / `DELETE` | `/api/grading/activities` (`/activities/:id`) | Actividades evaluativas (`eva_actividades`, sujetas a `ABAC-01`, `ABAC-02` y `ABAC-03`) |
 | `GET` / `PUT` | `/api/grading/sheet`, `PUT /api/grading/activity-scores` | Planilla 5D completa por grupo/asignatura/periodo y guardado en lote (cálculo ponderado, nivelación de periodo y override auditado `ABAC-03` con `closedModifyReason` ≥ 15 caracteres en `aud_eventos`) |
-| `GET` / `POST` / `PUT` | `/api/grading/consolidated`, `POST /consolidated/:academicGroupId/recalculate`, `PUT /final-grades/recovery` | Consolidado anual definitivo con áreas (`aca_mallas_curriculares`), análisis de promoción y nivelación de fin de año (`eva_calificaciones_finales`) |
-| `GET` | `/api/attendance/workspace` | Contexto de grupos, periodos y asignaturas habilitadas para asistencia (`ABAC-01`/`ABAC-04`) |
-| `GET` / `PUT` | `/api/attendance/sheet` | Toma en lote de asistencia diaria o por asignatura (`asi_asistencias`), sincronización de `absencesCount` en `eva_calificaciones_periodo` y alertas tempranas SSE SIMPADE |
+| `GET` / `POST` / `PUT` | `/api/grading/consolidated`, `POST /consolidated/:academicGroupId/recalculate`, `PUT /final-grades/recovery` | Consolidado anual definitivo con áreas (`aca_mallas_curriculares`), análisis de promoción (`promotionStatus`: `PROMOTED`/`NOT_PROMOTED`/`PENDING_RECOVERY`) y nivelación de fin de año (`eva_calificaciones_finales`) |
+| `GET` | `/api/attendance/workspace` | Contexto de grupos, periodos y asignaturas habilitadas para asistencia (`ABAC-01`/`ABAC-04`, sujeto a `tenant.allowAttendance`) |
+| `GET` / `PUT` | `/api/attendance/sheet`, `PUT /api/attendance/bulk` | Toma en lote de asistencia diaria o por asignatura (`asi_asistencias`), sincronización de `absencesCount` y `absenceAlert` (`> maxAbsencePercent`) en `eva_calificaciones_periodo` y alertas tempranas SSE SIMPADE |
 | `GET` / `PATCH` | `/api/attendance/records`, `/records/:id`, `GET /api/attendance/summary` | Historial de asistencia, registro/edición de excusas con re-sincronización de faltas y resumen de tasas/alertas por grupo |
 
 ---

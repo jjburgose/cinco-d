@@ -5,6 +5,7 @@ import { promisify } from 'util';
 import {
   DEFAULT_GLOBAL_REPORTS,
   ErrorCode,
+  GRADING_PROFILE_CATALOG,
   getReportCategoryLabel,
   type ResolvedTenantContext,
 } from '@cincod/shared-types';
@@ -17,6 +18,7 @@ import type {
   SuperAdminTemplateDesignCreateInput,
   SuperAdminTemplateDesignUpdateInput,
   TenantEntitlementsUpdateInput,
+  TenantGradingConfigUpdateInput,
   TenantSubscriptionUpdateInput,
   TenantTemplatesUpdateInput,
   UpdateSuperAdminInput,
@@ -25,6 +27,7 @@ import {
   sanitizeCustomCssTemplate,
   sanitizeCustomHtmlTemplate,
 } from '../documents-pdf/safe-template-engine';
+import { SieePresetService } from '../grading-5d/siee-preset.service';
 import { AuditService } from '../../core/audit/audit.service';
 import { PasswordService } from '../../core/crypto/password.service';
 import { DomainException } from '../../core/exceptions/domain.exception';
@@ -50,6 +53,7 @@ export class SuperAdminService {
     private readonly tenantCache: TenantCacheService,
     private readonly auditService: AuditService,
     private readonly passwordService: PasswordService,
+    private readonly sieePresetService: SieePresetService,
   ) {}
 
   private assertCanOperate(actor: SuperAdminActor): void {
@@ -1623,5 +1627,202 @@ export class SuperAdminService {
     });
 
     return updated;
+  }
+
+  // ===========================================================================
+  // FASE 5A — PERFIL DE EVALUACIÓN MULTI-MODELO Y CAPACIDADES POR COLEGIO
+  // ===========================================================================
+
+  async getTenantGradingConfig(tenantId: string) {
+    const tenant = await this.masterPrisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant || tenant.deletedAt) {
+      throw new DomainException(ErrorCode.TENANT_NOT_FOUND, 'Colegio no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    let reachable = false;
+    let error: string | undefined;
+    let hasSieeConfig = false;
+    let closedPeriodsCount = 0;
+    let periodsCount = 0;
+    let activeScale: {
+      id: string;
+      name: string;
+      minScore: number;
+      maxScore: number;
+      passingScore: number;
+      levelsCount: number;
+      periodRecoveryRule: string;
+      enableBehaviorGrading: boolean;
+    } | null = null;
+
+    try {
+      const tenantPrisma = this.tenantPrismaManager.getClient(this.toResolvedContext(tenant));
+      const [scale, closedCount, totalPeriods] = await Promise.all([
+        tenantPrisma.gradingScaleConfig.findFirst({
+          where: { isActive: true },
+          include: { _count: { select: { performanceLevels: true } } },
+          orderBy: { createdAt: 'asc' },
+        }),
+        tenantPrisma.academicPeriod.count({ where: { status: 'CLOSED' } }),
+        tenantPrisma.academicPeriod.count(),
+      ]);
+      reachable = true;
+      closedPeriodsCount = closedCount;
+      periodsCount = totalPeriods;
+      if (scale) {
+        hasSieeConfig = true;
+        activeScale = {
+          id: scale.id,
+          name: scale.name,
+          minScore: Number(scale.minScore),
+          maxScore: Number(scale.maxScore),
+          passingScore: Number(scale.passingScore),
+          levelsCount: scale._count.performanceLevels,
+          periodRecoveryRule: scale.periodRecoveryRule,
+          enableBehaviorGrading: scale.enableBehaviorGrading,
+        };
+      }
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'No fue posible consultar la BD del colegio.';
+    }
+
+    return {
+      tenantId: tenant.id,
+      slug: tenant.slug,
+      name: tenant.name,
+      dbName: tenant.dbName,
+      gradingProfile: tenant.gradingProfile,
+      capabilities: {
+        allowAttendance: tenant.allowAttendance,
+        allowBehaviorModule: tenant.allowBehaviorModule,
+        allowPiarAdjustments: tenant.allowPiarAdjustments,
+        allowQualitativeLevels: tenant.allowQualitativeLevels,
+        allowLessonPlans: tenant.allowLessonPlans,
+      },
+      catalog: GRADING_PROFILE_CATALOG,
+      tenantInspection: {
+        reachable,
+        error,
+        hasSieeConfig,
+        closedPeriodsCount,
+        periodsCount,
+        activeScale,
+      },
+    };
+  }
+
+  async updateTenantGradingConfig(
+    tenantId: string,
+    dto: TenantGradingConfigUpdateInput,
+    actor: SuperAdminActor,
+  ) {
+    this.assertCanOperate(actor);
+
+    const tenant = await this.masterPrisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant || tenant.deletedAt) {
+      throw new DomainException(ErrorCode.TENANT_NOT_FOUND, 'Colegio no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const nextProfile = dto.gradingProfile ?? tenant.gradingProfile;
+    const isChangingProfile = nextProfile !== tenant.gradingProfile;
+    const nextCapabilities = {
+      allowAttendance: dto.allowAttendance ?? tenant.allowAttendance,
+      allowBehaviorModule: dto.allowBehaviorModule ?? tenant.allowBehaviorModule,
+      allowPiarAdjustments: dto.allowPiarAdjustments ?? tenant.allowPiarAdjustments,
+      allowQualitativeLevels: dto.allowQualitativeLevels ?? tenant.allowQualitativeLevels,
+      allowLessonPlans: dto.allowLessonPlans ?? tenant.allowLessonPlans,
+    };
+
+    let closedPeriodsCount = 0;
+    let hasSieeConfig = false;
+    let tenantPrisma: ReturnType<TenantPrismaManager['getClient']> | null = null;
+
+    try {
+      tenantPrisma = this.tenantPrismaManager.getClient(this.toResolvedContext(tenant));
+      const [closedCount, scaleCount] = await Promise.all([
+        tenantPrisma.academicPeriod.count({ where: { status: 'CLOSED' } }),
+        tenantPrisma.gradingScaleConfig.count(),
+      ]);
+      closedPeriodsCount = closedCount;
+      hasSieeConfig = scaleCount > 0;
+    } catch {
+      tenantPrisma = null;
+    }
+
+    if (isChangingProfile && closedPeriodsCount > 0 && !dto.confirmProfileChangeWithClosedPeriods) {
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        `El colegio "${tenant.name}" ya tiene ${closedPeriodsCount} periodo(s) cerrado(s). Confirma explícitamente el cambio de perfil (${tenant.gradingProfile} → ${nextProfile}) para continuar y auditar la operación.`,
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    await this.masterPrisma.tenant.update({
+      where: { id: tenantId },
+      data: {
+        gradingProfile: nextProfile,
+        allowAttendance: nextCapabilities.allowAttendance,
+        allowBehaviorModule: nextCapabilities.allowBehaviorModule,
+        allowPiarAdjustments: nextCapabilities.allowPiarAdjustments,
+        allowQualitativeLevels: nextCapabilities.allowQualitativeLevels,
+        allowLessonPlans: nextCapabilities.allowLessonPlans,
+      },
+    });
+
+    this.tenantCache.invalidateTenant(tenant.subdomain, tenant.customDomain);
+
+    let presetSeedResult = null;
+    if (tenantPrisma) {
+      if (dto.initializePreset || !hasSieeConfig) {
+        presetSeedResult = await this.sieePresetService.seedColombiaMen(tenantPrisma, {
+          gradingProfile: nextProfile,
+          resetExistingScale: Boolean(dto.initializePreset),
+        });
+      }
+      if (!nextCapabilities.allowBehaviorModule) {
+        await tenantPrisma.gradingScaleConfig.updateMany({
+          where: { isActive: true },
+          data: { enableBehaviorGrading: false },
+        });
+      }
+    }
+
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: isChangingProfile
+        ? 'TENANT_GRADING_PROFILE_CHANGED'
+        : 'TENANT_GRADING_CONFIG_UPDATED',
+      entityType: 'TENANT',
+      entityId: tenantId,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      before: {
+        gradingProfile: tenant.gradingProfile,
+        allowAttendance: tenant.allowAttendance,
+        allowBehaviorModule: tenant.allowBehaviorModule,
+        allowPiarAdjustments: tenant.allowPiarAdjustments,
+        allowQualitativeLevels: tenant.allowQualitativeLevels,
+        allowLessonPlans: tenant.allowLessonPlans,
+      },
+      after: {
+        gradingProfile: nextProfile,
+        ...nextCapabilities,
+        closedPeriodsCount,
+        confirmedWithClosedPeriods: Boolean(dto.confirmProfileChangeWithClosedPeriods),
+        reason: dto.reason ?? null,
+        presetSeedResult,
+      },
+    });
+
+    const refreshed = await this.getTenantGradingConfig(tenantId);
+    return {
+      ...refreshed,
+      presetSeedResult,
+      warning:
+        isChangingProfile && closedPeriodsCount > 0
+          ? `Cambio de perfil aplicado y auditado existiendo ${closedPeriodsCount} periodo(s) cerrado(s).`
+          : null,
+    };
   }
 }

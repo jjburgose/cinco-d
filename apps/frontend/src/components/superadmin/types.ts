@@ -114,8 +114,56 @@ export interface TenantItem {
   contactPhone?: string | null;
   notes?: string | null;
   createdAt: string;
+  gradingProfile?: 'PARTIAL_SIMPLE' | 'PERFORMANCE_ONLY' | 'INTEGRAL_5D';
+  allowAttendance?: boolean;
+  allowBehaviorModule?: boolean;
+  allowPiarAdjustments?: boolean;
+  allowQualitativeLevels?: boolean;
+  allowLessonPlans?: boolean;
   moduleEntitlements: TenantEntitlementRef[];
   templateEntitlements: TenantTemplateRef[];
+}
+
+export interface TenantGradingConfigResponse {
+  tenantId: string;
+  slug: string;
+  name: string;
+  dbName: string;
+  gradingProfile: 'PARTIAL_SIMPLE' | 'PERFORMANCE_ONLY' | 'INTEGRAL_5D';
+  capabilities: {
+    allowAttendance: boolean;
+    allowBehaviorModule: boolean;
+    allowPiarAdjustments: boolean;
+    allowQualitativeLevels: boolean;
+    allowLessonPlans: boolean;
+  };
+  catalog: Array<{
+    code: 'PARTIAL_SIMPLE' | 'PERFORMANCE_ONLY' | 'INTEGRAL_5D';
+    name: string;
+    shortName: string;
+    phase: '5A' | '5B' | '5C';
+    isReady: boolean;
+    description: string;
+    highlights: string[];
+  }>;
+  tenantInspection: {
+    reachable: boolean;
+    error?: string;
+    hasSieeConfig: boolean;
+    closedPeriodsCount: number;
+    periodsCount: number;
+    activeScale: {
+      id: string;
+      name: string;
+      minScore: number;
+      maxScore: number;
+      passingScore: number;
+      levelsCount: number;
+      periodRecoveryRule: string;
+      enableBehaviorGrading: boolean;
+    } | null;
+  };
+  warning?: string | null;
 }
 
 export interface TenantHealthInfo {

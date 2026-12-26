@@ -34,6 +34,8 @@ import type {
   RoundingModeType,
 } from './types';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import { SieeConfigManager } from './siee-config-manager';
+import type { SieeConfigResponse } from './types';
 
 interface GradingScaleManagerProps {
   token: string;
@@ -50,9 +52,35 @@ const ROUNDING_LABELS: Record<RoundingModeType, string> = {
   HALF_UP: 'Redondeo estándar (HALF_UP)',
   TRUNCATE: 'Truncar decimales (TRUNCATE)',
   CEIL: 'Redondeo hacia arriba (CEIL)',
+  NONE: 'Sin redondeo artificial (NONE)',
 };
 
 export function GradingScaleManager({ token, schoolName }: GradingScaleManagerProps) {
+  const [resolvedProfile, setResolvedProfile] = useState<'LOADING' | 'PARTIAL_SIMPLE' | 'OTHER'>('LOADING');
+
+  useEffect(() => {
+    let active = true;
+    apiFetch<SieeConfigResponse>('/api/admin/siee/config', { token })
+      .then((res) => {
+        if (!active) return;
+        setResolvedProfile(res.gradingProfile === 'PARTIAL_SIMPLE' ? 'PARTIAL_SIMPLE' : 'OTHER');
+      })
+      .catch(() => {
+        if (active) setResolvedProfile('OTHER');
+      });
+    return () => {
+      active = false;
+    };
+  }, [token]);
+
+  if (resolvedProfile === 'PARTIAL_SIMPLE') {
+    return <SieeConfigManager token={token} schoolName={schoolName} />;
+  }
+
+  return <LegacyGradingScaleManager token={token} schoolName={schoolName} />;
+}
+
+function LegacyGradingScaleManager({ token, schoolName }: GradingScaleManagerProps) {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);

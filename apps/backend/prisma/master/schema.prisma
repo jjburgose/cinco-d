@@ -70,6 +70,12 @@ enum TemplateCategory {
   ROSTER_SHEET
 }
 
+enum GradingProfile {
+  PARTIAL_SIMPLE
+  PERFORMANCE_ONLY
+  INTEGRAL_5D
+}
+
 // -----------------------------------------------------------------------------
 // SUPERADMINISTRADORES DE PLATAFORMA (No acceden a notas ni operación escolar)
 // -----------------------------------------------------------------------------
@@ -161,6 +167,14 @@ model Tenant {
   subscriptionEndsAt  DateTime?        @map("subscription_ends_at") @db.DateTime(3)
   maxStudents         Int              @default(1500) @map("max_students")
   storageQuotaMb      Int              @default(10240) @map("storage_quota_mb")
+
+  // Perfil de evaluación institucional (Motor 5D Multi-Modelo) y capacidades gobernadas por SuperAdmin
+  gradingProfile         GradingProfile @default(PARTIAL_SIMPLE) @map("grading_profile")
+  allowAttendance        Boolean        @default(true) @map("allow_attendance")
+  allowBehaviorModule    Boolean        @default(true) @map("allow_behavior_module")
+  allowPiarAdjustments   Boolean        @default(false) @map("allow_piar_adjustments")
+  allowQualitativeLevels Boolean        @default(false) @map("allow_qualitative_levels")
+  allowLessonPlans       Boolean        @default(false) @map("allow_lesson_plans")
 
   // Conexión aislada por colegio (contraseña cifrada con KEK maestra AES-256-GCM)
   dbName              String  @unique @map("db_name") @db.VarChar(100)

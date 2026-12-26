@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Prisma as TenantPrisma, PrismaClient as TenantPrismaClient } from '@prisma/client-tenant';
-import { ErrorCode } from '@cincod/shared-types';
+import { ErrorCode, type GradingProfileCode } from '@cincod/shared-types';
 import {
   compareSimatGroups,
   formatAcademicGroupLabel,
@@ -12,15 +12,22 @@ import {
   type AchievementIndicatorCreateInput,
   type AchievementIndicatorUpdateInput,
   type ActivityScoresBatchInput,
+  type BehaviorGradesBulkInput,
   type EvaluationComponentCreateInput,
   type EvaluationComponentUpdateInput,
   type GradeActivityCreateInput,
   type GradeActivityUpdateInput,
   type GradingScaleCreateInput,
   type GradingScaleUpdateInput,
+  type PartialAssessmentCreateInput,
+  type PartialAssessmentUpdateInput,
+  type PartialGradesBulkInput,
   type PerformanceLevelCreateInput,
   type PerformanceLevelUpdateInput,
   type PeriodGradesBatchInput,
+  type PeriodRecoveryUpsertInput,
+  type SieeConfigPutInput,
+  type SieeScalesPutInput,
   type YearEndRecoveryUpsertInput,
 } from '@cincod/shared-validation';
 import { AuditService } from '../../core/audit/audit.service';
@@ -34,13 +41,20 @@ import {
   computeAnnualSubjectScore,
   computeFinalPeriodScore,
   computePeriodWindowStatus,
+  computeRecoveryWindowStatus,
+  resolveAnnualPromotionStatus,
   resolvePerformanceLevel,
   roundScore,
   toNum,
+  validatePerformanceScaleRanges,
   type EvaluationComponentMath,
   type PerformanceLevelMath,
+  type RoundingModeValue,
   type ScaleMathConfig,
 } from './grading-5d.math';
+import { PeriodRecoveryService } from './period-recovery.service';
+import { SieePresetService } from './siee-preset.service';
+import { GradingStrategyFactory } from './strategies/grading-strategy.factory';
 
 export interface RequestAuditMeta {
   ipAddress?: string;
@@ -56,7 +70,22 @@ export class Grading5dService {
     private readonly auditService: AuditService,
     private readonly notificationsService: NotificationsService,
     private readonly abacService: AbacService,
+    private readonly periodRecoveryService: PeriodRecoveryService,
+    private readonly strategyFactory: GradingStrategyFactory,
+    private readonly sieePresetService: SieePresetService,
   ) {}
+
+  private getCurrentTenantGradingCapabilities() {
+    const tenant = this.tenantContextStorage.getTenantOrThrow();
+    return {
+      gradingProfile: (tenant.gradingProfile ?? 'PARTIAL_SIMPLE') as GradingProfileCode,
+      allowAttendance: tenant.allowAttendance ?? true,
+      allowBehaviorModule: tenant.allowBehaviorModule ?? true,
+      allowPiarAdjustments: tenant.allowPiarAdjustments ?? false,
+      allowQualitativeLevels: tenant.allowQualitativeLevels ?? false,
+      allowLessonPlans: tenant.allowLessonPlans ?? false,
+    };
+  }
 
   private async getClosedJustificationMinLength(): Promise<number> {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
@@ -73,15 +102,21 @@ export class Grading5dService {
 
   private serializeScale(scale: {
     id: string;
+    academicYearId?: string | null;
     name: string;
     minScore: unknown;
     maxScore: unknown;
     passingScore: unknown;
     decimalPlaces: number;
-    roundingMode: 'HALF_UP' | 'TRUNCATE' | 'CEIL';
+    roundingMode: RoundingModeValue;
     evaluationModel: 'DIRECT_PERIOD_GRADE' | 'WEIGHTED_COMPONENTS' | 'ACHIEVEMENT_INDICATORS';
     periodsCount: number;
+    maxAbsencePercent?: unknown;
+    allowPartialWeights?: boolean;
+    enableBehaviorGrading?: boolean;
     enablePeriodRecovery: boolean;
+    periodRecoveryRule?: 'CAP_AT_MIN_PASSING' | 'REPLACE_IF_HIGHER' | 'AVERAGE';
+    showRecoveryBadgeOnReport?: boolean;
     enableYearEndRecovery: boolean;
     maxFailedAreasToPromote: number;
     isActive: boolean;
@@ -90,6 +125,7 @@ export class Grading5dService {
     performanceLevels?: Array<{
       id: string;
       scaleConfigId: string;
+      nationalLevel?: 'SUPERIOR' | 'ALTO' | 'BASICO' | 'BAJO' | null;
       code: string;
       label: string;
       minScore: unknown;
@@ -111,6 +147,7 @@ export class Grading5dService {
       .map((l) => ({
         id: l.id,
         scaleConfigId: l.scaleConfigId,
+        nationalLevel: l.nationalLevel ?? null,
         code: l.code,
         label: l.label,
         minScore: toNum(l.minScore),
@@ -138,6 +175,7 @@ export class Grading5dService {
 
     return {
       id: scale.id,
+      academicYearId: scale.academicYearId ?? null,
       name: scale.name,
       minScore: toNum(scale.minScore),
       maxScore: toNum(scale.maxScore),
@@ -146,7 +184,13 @@ export class Grading5dService {
       roundingMode: scale.roundingMode,
       evaluationModel: scale.evaluationModel,
       periodsCount: scale.periodsCount,
+      maxAbsencePercent:
+        scale.maxAbsencePercent !== undefined ? toNum(scale.maxAbsencePercent) : 25,
+      allowPartialWeights: Boolean(scale.allowPartialWeights),
+      enableBehaviorGrading: scale.enableBehaviorGrading ?? true,
       enablePeriodRecovery: scale.enablePeriodRecovery,
+      periodRecoveryRule: scale.periodRecoveryRule ?? 'CAP_AT_MIN_PASSING',
+      showRecoveryBadgeOnReport: scale.showRecoveryBadgeOnReport ?? true,
       enableYearEndRecovery: scale.enableYearEndRecovery,
       maxFailedAreasToPromote: scale.maxFailedAreasToPromote,
       isActive: scale.isActive,
@@ -196,6 +240,11 @@ export class Grading5dService {
       roundingMode: scale.roundingMode,
       evaluationModel: scale.evaluationModel,
       enablePeriodRecovery: scale.enablePeriodRecovery,
+      periodRecoveryRule: scale.periodRecoveryRule,
+      allowPartialWeights: scale.allowPartialWeights,
+      maxAbsencePercent: scale.maxAbsencePercent,
+      enableBehaviorGrading: scale.enableBehaviorGrading,
+      showRecoveryBadgeOnReport: scale.showRecoveryBadgeOnReport,
       enableYearEndRecovery: scale.enableYearEndRecovery,
       maxFailedAreasToPromote: scale.maxFailedAreasToPromote,
     };
@@ -227,12 +276,15 @@ export class Grading5dService {
       id: string;
       academicYearId: string;
       periodNumber: number;
+      code?: string | null;
       name: string;
       weightPct: unknown;
       startsAt: Date;
       endsAt: Date;
       gradeEntryOpensAt: Date;
       gradeEntryClosesAt: Date;
+      recoveryOpensAt?: Date | null;
+      recoveryClosesAt?: Date | null;
       status: 'UPCOMING' | 'OPEN' | 'CLOSED';
       closedAt: Date | null;
       createdAt: Date;
@@ -248,20 +300,26 @@ export class Grading5dService {
     now = new Date(),
   ) {
     const windowStatus = computePeriodWindowStatus(period, now);
+    const recoveryWindowStatus = computeRecoveryWindowStatus(period, now);
     return {
       id: period.id,
       academicYearId: period.academicYearId,
       periodNumber: period.periodNumber,
+      code: period.code ?? `P${period.periodNumber}`,
       name: period.name,
       weightPct: toNum(period.weightPct),
       startsAt: period.startsAt.toISOString(),
       endsAt: period.endsAt.toISOString(),
       gradeEntryOpensAt: period.gradeEntryOpensAt.toISOString(),
       gradeEntryClosesAt: period.gradeEntryClosesAt.toISOString(),
+      recoveryOpensAt: period.recoveryOpensAt ? period.recoveryOpensAt.toISOString() : null,
+      recoveryClosesAt: period.recoveryClosesAt ? period.recoveryClosesAt.toISOString() : null,
       status: period.status,
       closedAt: period.closedAt ? period.closedAt.toISOString() : null,
       windowStatus,
       isTeacherWindowOpen: windowStatus === 'WINDOW_OPEN',
+      recoveryWindowStatus,
+      isRecoveryWindowOpen: recoveryWindowStatus === 'WINDOW_OPEN',
       academicYear: period.academicYear ?? undefined,
       counts: period._count ?? undefined,
       createdAt: period.createdAt.toISOString(),
@@ -403,8 +461,11 @@ export class Grading5dService {
         });
       });
 
+      const capabilities = this.getCurrentTenantGradingCapabilities();
       return {
         mode: isManager ? 'MANAGER' : 'READER',
+        gradingProfile: capabilities.gradingProfile,
+        capabilities,
         canManageConfig: actor.permissions.includes('grading_config:manage'),
         canManagePeriods: actor.permissions.includes('periods:manage'),
         canModifyClosed: actor.permissions.includes('grades:modify_closed'),
@@ -419,10 +480,13 @@ export class Grading5dService {
     }
 
     // Modo DOCENTE (ABAC-01 estricto)
+    const capabilities = this.getCurrentTenantGradingCapabilities();
     const teacherProfile = await this.abacService.findTeacherProfileByUserId(actor.sub);
     if (!teacherProfile || !teacherProfile.isActive) {
       return {
         mode: 'TEACHER',
+        gradingProfile: capabilities.gradingProfile,
+        capabilities,
         hasTeacherProfile: false,
         canManageConfig: false,
         canManagePeriods: false,
@@ -511,6 +575,8 @@ export class Grading5dService {
 
     return {
       mode: 'TEACHER',
+      gradingProfile: capabilities.gradingProfile,
+      capabilities,
       hasTeacherProfile: true,
       teacherProfile,
       canManageConfig: false,
@@ -562,6 +628,7 @@ export class Grading5dService {
       }
       return tx.gradingScaleConfig.create({
         data: {
+          academicYearId: dto.academicYearId ?? null,
           name: dto.name,
           minScore: dto.minScore,
           maxScore: dto.maxScore,
@@ -570,7 +637,12 @@ export class Grading5dService {
           roundingMode: dto.roundingMode,
           evaluationModel: dto.evaluationModel,
           periodsCount: dto.periodsCount,
+          maxAbsencePercent: dto.maxAbsencePercent ?? 25,
+          allowPartialWeights: dto.allowPartialWeights ?? false,
+          enableBehaviorGrading: dto.enableBehaviorGrading ?? true,
           enablePeriodRecovery: dto.enablePeriodRecovery,
+          periodRecoveryRule: dto.periodRecoveryRule ?? 'CAP_AT_MIN_PASSING',
+          showRecoveryBadgeOnReport: dto.showRecoveryBadgeOnReport ?? true,
           enableYearEndRecovery: dto.enableYearEndRecovery,
           maxFailedAreasToPromote: dto.maxFailedAreasToPromote,
           isActive: dto.isActive,
@@ -643,6 +715,7 @@ export class Grading5dService {
       return tx.gradingScaleConfig.update({
         where: { id },
         data: {
+          ...(dto.academicYearId !== undefined ? { academicYearId: dto.academicYearId } : {}),
           ...(dto.name !== undefined ? { name: dto.name } : {}),
           ...(dto.minScore !== undefined ? { minScore: dto.minScore } : {}),
           ...(dto.maxScore !== undefined ? { maxScore: dto.maxScore } : {}),
@@ -651,8 +724,23 @@ export class Grading5dService {
           ...(dto.roundingMode !== undefined ? { roundingMode: dto.roundingMode } : {}),
           ...(dto.evaluationModel !== undefined ? { evaluationModel: dto.evaluationModel } : {}),
           ...(dto.periodsCount !== undefined ? { periodsCount: dto.periodsCount } : {}),
+          ...(dto.maxAbsencePercent !== undefined
+            ? { maxAbsencePercent: dto.maxAbsencePercent }
+            : {}),
+          ...(dto.allowPartialWeights !== undefined
+            ? { allowPartialWeights: dto.allowPartialWeights }
+            : {}),
+          ...(dto.enableBehaviorGrading !== undefined
+            ? { enableBehaviorGrading: dto.enableBehaviorGrading }
+            : {}),
           ...(dto.enablePeriodRecovery !== undefined
             ? { enablePeriodRecovery: dto.enablePeriodRecovery }
+            : {}),
+          ...(dto.periodRecoveryRule !== undefined
+            ? { periodRecoveryRule: dto.periodRecoveryRule }
+            : {}),
+          ...(dto.showRecoveryBadgeOnReport !== undefined
+            ? { showRecoveryBadgeOnReport: dto.showRecoveryBadgeOnReport }
             : {}),
           ...(dto.enableYearEndRecovery !== undefined
             ? { enableYearEndRecovery: dto.enableYearEndRecovery }
@@ -760,6 +848,7 @@ export class Grading5dService {
     const created = await prisma.performanceLevel.create({
       data: {
         scaleConfigId: dto.scaleConfigId,
+        nationalLevel: dto.nationalLevel ?? null,
         code: dto.code,
         label: dto.label,
         minScore: dto.minScore,
@@ -834,6 +923,7 @@ export class Grading5dService {
     const updated = await prisma.performanceLevel.update({
       where: { id },
       data: {
+        ...(dto.nationalLevel !== undefined ? { nationalLevel: dto.nationalLevel } : {}),
         ...(dto.code !== undefined ? { code: dto.code } : {}),
         ...(dto.label !== undefined ? { label: dto.label } : {}),
         ...(dto.minScore !== undefined ? { minScore: dto.minScore } : {}),
@@ -1159,12 +1249,17 @@ export class Grading5dService {
       data: {
         academicYearId: dto.academicYearId,
         periodNumber: dto.periodNumber,
+        code: dto.code?.trim() || `P${dto.periodNumber}`,
         name: dto.name,
         weightPct: dto.weightPct,
         startsAt: new Date(dto.startsAt),
         endsAt: new Date(dto.endsAt),
         gradeEntryOpensAt: new Date(dto.gradeEntryOpensAt),
         gradeEntryClosesAt: new Date(dto.gradeEntryClosesAt),
+        recoveryOpensAt: dto.recoveryOpensAt ? new Date(dto.recoveryOpensAt) : new Date(dto.gradeEntryOpensAt),
+        recoveryClosesAt: dto.recoveryClosesAt
+          ? new Date(dto.recoveryClosesAt)
+          : new Date(new Date(dto.gradeEntryClosesAt).getTime() + 7 * 24 * 60 * 60 * 1000),
         status: dto.status ?? 'UPCOMING',
         closedAt: dto.status === 'CLOSED' ? new Date() : null,
       },
@@ -1257,12 +1352,15 @@ export class Grading5dService {
           data: {
             academicYearId: year.id,
             periodNumber: i + 1,
+            code: `P${i + 1}`,
             name: `Periodo ${i + 1}`,
             weightPct,
             startsAt,
             endsAt,
             gradeEntryOpensAt,
             gradeEntryClosesAt,
+            recoveryOpensAt: gradeEntryOpensAt,
+            recoveryClosesAt: new Date(gradeEntryClosesAt.getTime() + 7 * 24 * 60 * 60 * 1000),
             status: isFirstOpen ? 'OPEN' : 'UPCOMING',
           },
           include: {
@@ -1374,16 +1472,41 @@ export class Grading5dService {
       );
     }
 
+    const nextRecoveryOpensAt =
+      dto.recoveryOpensAt !== undefined
+        ? dto.recoveryOpensAt
+          ? new Date(dto.recoveryOpensAt)
+          : null
+        : existing.recoveryOpensAt;
+    const nextRecoveryClosesAt =
+      dto.recoveryClosesAt !== undefined
+        ? dto.recoveryClosesAt
+          ? new Date(dto.recoveryClosesAt)
+          : null
+        : existing.recoveryClosesAt;
+
+    if (nextRecoveryOpensAt && nextRecoveryClosesAt && nextRecoveryClosesAt <= nextRecoveryOpensAt) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'El cierre de ventana de nivelaciones debe ser posterior a su apertura.',
+        HttpStatus.BAD_REQUEST,
+        [{ field: 'recoveryClosesAt', message: 'Debe ser posterior a la apertura de nivelaciones.' }],
+      );
+    }
+
     const updated = await prisma.academicPeriod.update({
       where: { id },
       data: {
         ...(dto.periodNumber !== undefined ? { periodNumber: dto.periodNumber } : {}),
+        ...(dto.code !== undefined ? { code: dto.code } : {}),
         ...(dto.name !== undefined ? { name: dto.name } : {}),
         ...(dto.weightPct !== undefined ? { weightPct: dto.weightPct } : {}),
         startsAt: nextStartsAt,
         endsAt: nextEndsAt,
         gradeEntryOpensAt: nextOpensAt,
         gradeEntryClosesAt: nextClosesAt,
+        recoveryOpensAt: nextRecoveryOpensAt,
+        recoveryClosesAt: nextRecoveryClosesAt,
         ...(dto.status !== undefined
           ? {
               status: dto.status,
@@ -1465,6 +1588,12 @@ export class Grading5dService {
           status: dto.status,
           gradeEntryOpensAt: nextOpensAt,
           gradeEntryClosesAt: nextClosesAt,
+          ...(dto.recoveryOpensAt !== undefined
+            ? { recoveryOpensAt: dto.recoveryOpensAt ? new Date(dto.recoveryOpensAt) : null }
+            : {}),
+          ...(dto.recoveryClosesAt !== undefined
+            ? { recoveryClosesAt: dto.recoveryClosesAt ? new Date(dto.recoveryClosesAt) : null }
+            : {}),
           closedAt: dto.status === 'CLOSED' ? new Date() : null,
         },
         include: {
@@ -2244,7 +2373,10 @@ export class Grading5dService {
       orderBy: [{ student: { lastName: 'asc' } }, { student: { firstName: 'asc' } }],
     });
 
-    // Actividades del grupo+asignatura en el periodo
+    // Actividades / Parciales del grupo+asignatura en el periodo
+    const capabilities = this.getCurrentTenantGradingCapabilities();
+    const strategy = this.strategyFactory.getStrategy(capabilities.gradingProfile);
+
     const activitiesRaw = await prisma.gradeActivity.findMany({
       where: {
         academicPeriodId: query.academicPeriodId,
@@ -2261,50 +2393,93 @@ export class Grading5dService {
         evaluationComponent: true,
         scores: true,
       },
-      orderBy: [{ evaluationComponent: { sortOrder: 'asc' } }, { createdAt: 'asc' }],
+      orderBy: [
+        { orderIndex: 'asc' },
+        { evaluationComponent: { sortOrder: 'asc' } },
+        { createdAt: 'asc' },
+      ],
     });
 
     const enrollmentIds = enrollments.map((e) => e.id);
 
-    const [periodGrades, indicators, absenceGroups] = await Promise.all([
-      prisma.periodSubjectGrade.findMany({
-        where: {
-          enrollmentId: { in: enrollmentIds.length > 0 ? enrollmentIds : ['__none__'] },
-          subjectId: query.subjectId,
-          academicPeriodId: query.academicPeriodId,
-        },
-        include: { performanceLevel: true },
-      }),
-      prisma.achievementIndicator.findMany({
-        where: {
-          academicPeriodId: query.academicPeriodId,
-          subjectId: query.subjectId,
-        },
-        orderBy: { code: 'asc' },
-      }),
-      prisma.attendanceRecord.groupBy({
-        by: ['enrollmentId'],
-        where: {
-          academicGroupId: query.academicGroupId,
-          academicPeriodId: query.academicPeriodId,
-          status: 'ABSENT',
-          OR: [{ subjectId: query.subjectId }, { subjectId: null }],
-        },
-        _count: { id: true },
-      }),
-    ]);
+    const [periodGrades, indicators, absenceGroups, attendanceSessionGroups, behaviorGrades] =
+      await Promise.all([
+        prisma.periodSubjectGrade.findMany({
+          where: {
+            enrollmentId: { in: enrollmentIds.length > 0 ? enrollmentIds : ['__none__'] },
+            subjectId: query.subjectId,
+            academicPeriodId: query.academicPeriodId,
+          },
+          include: { performanceLevel: true },
+        }),
+        prisma.achievementIndicator.findMany({
+          where: {
+            academicPeriodId: query.academicPeriodId,
+            subjectId: query.subjectId,
+          },
+          orderBy: { code: 'asc' },
+        }),
+        prisma.attendanceRecord.groupBy({
+          by: ['enrollmentId'],
+          where: {
+            academicGroupId: query.academicGroupId,
+            academicPeriodId: query.academicPeriodId,
+            status: 'ABSENT',
+            OR: [{ subjectId: query.subjectId }, { subjectId: null }],
+          },
+          _count: { id: true },
+        }),
+        prisma.attendanceRecord.groupBy({
+          by: ['enrollmentId'],
+          where: {
+            academicGroupId: query.academicGroupId,
+            academicPeriodId: query.academicPeriodId,
+            OR: [{ subjectId: query.subjectId }, { subjectId: null }],
+          },
+          _count: { id: true },
+        }),
+        capabilities.allowBehaviorModule && activeScale.enableBehaviorGrading
+          ? prisma.behaviorPeriodGrade.findMany({
+              where: {
+                enrollmentId: { in: enrollmentIds.length > 0 ? enrollmentIds : ['__none__'] },
+                academicPeriodId: query.academicPeriodId,
+              },
+              include: { performanceLevel: true },
+            })
+          : Promise.resolve([]),
+      ]);
 
     const gradeByEnrollment = new Map(periodGrades.map((g) => [g.enrollmentId, g]));
     const absencesByEnrollment = new Map(
       absenceGroups.map((row) => [row.enrollmentId, row._count.id]),
     );
+    const sessionsByEnrollment = new Map(
+      attendanceSessionGroups.map((row) => [row.enrollmentId, row._count.id]),
+    );
+    const behaviorByEnrollment = new Map(behaviorGrades.map((b) => [b.enrollmentId, b]));
 
     const scaleMath = this.toScaleMath(activeScale);
     const activitiesMath = activitiesRaw.map((a) => ({
       id: a.id,
       evaluationComponentId: a.evaluationComponentId,
-      weightPct: toNum(a.weightPct),
+      weightPct: a.weightPct !== null && a.weightPct !== undefined ? toNum(a.weightPct) : 0,
     }));
+    const partialAssessmentsMath = activitiesRaw.map((a) => ({
+      id: a.id,
+      weightPct: a.weightPct !== null && a.weightPct !== undefined ? toNum(a.weightPct) : null,
+    }));
+
+    const declaredWeights = partialAssessmentsMath
+      .map((p) => p.weightPct)
+      .filter((w): w is number => w !== null && w > 0);
+    const totalPartialWeightPct = Number(
+      declaredWeights.reduce((acc, w) => acc + w, 0).toFixed(2),
+    );
+    const isPartialWeightedActive =
+      activeScale.allowPartialWeights &&
+      partialAssessmentsMath.length > 0 &&
+      declaredWeights.length === partialAssessmentsMath.length &&
+      Math.abs(totalPartialWeightPct - 100) <= 0.01;
 
     // Mapa actividad -> enrollmentId -> score
     const scoreMatrix = new Map<string, Map<string, { score: number; observations: string | null }>>();
@@ -2332,8 +2507,16 @@ export class Grading5dService {
         ? canModifyClosed
         : isManager || serializedPeriod.isTeacherWindowOpen);
 
+    const canEditRecoveryNow =
+      canWrite &&
+      activeScale.enablePeriodRecovery &&
+      (isClosedOrLocked
+        ? canModifyClosed
+        : isManager || serializedPeriod.isRecoveryWindowOpen);
+
     const rows = enrollments.map((enr) => {
       const saved = gradeByEnrollment.get(enr.id) ?? null;
+      const savedBehavior = behaviorByEnrollment.get(enr.id) ?? null;
       const studentActScores = scoreMatrix.get(enr.id) ?? new Map();
       const numericMap = new Map<string, number>();
       const activityScoresRecord: Record<string, { score: number; observations: string | null }> = {};
@@ -2342,14 +2525,24 @@ export class Grading5dService {
         activityScoresRecord[actId] = entry;
       }
 
-      const computed = computeActivitiesPeriodScore(
-        scaleMath,
-        activeScale.evaluationComponents,
-        activitiesMath,
-        numericMap,
-      );
-
       const trackedAbsences = absencesByEnrollment.get(enr.id) ?? 0;
+      const trackedSessions = sessionsByEnrollment.get(enr.id) ?? 0;
+
+      const calc = strategy.calculatePeriodGrade({
+        scale: scaleMath,
+        performanceLevels: activeScale.performanceLevels as PerformanceLevelMath[],
+        partialAssessments: partialAssessmentsMath,
+        components: activeScale.evaluationComponents as EvaluationComponentMath[],
+        activities: activitiesMath,
+        scoresByAssessmentId: numericMap,
+        directNumericScore: saved ? toNum(saved.numericScore) : null,
+        recoveryScore:
+          saved?.recoveryScore !== null && saved?.recoveryScore !== undefined
+            ? toNum(saved.recoveryScore)
+            : null,
+        absencesCount: saved?.absencesCount ?? trackedAbsences,
+        totalAttendanceSessions: trackedSessions,
+      });
 
       return {
         enrollmentId: enr.id,
@@ -2366,18 +2559,22 @@ export class Grading5dService {
             .join(' '),
         },
         activityScores: activityScoresRecord,
-        componentBreakdown: computed.componentBreakdown,
-        computedNumericScore: computed.numericScore,
+        componentBreakdown: calc.componentBreakdown,
+        computedNumericScore: calc.computedScore,
         grade: saved
           ? {
               id: saved.id,
               numericScore: toNum(saved.numericScore),
               recoveryScore: saved.recoveryScore !== null ? toNum(saved.recoveryScore) : null,
+              recoveryDate: saved.recoveryDate ? saved.recoveryDate.toISOString() : null,
+              recoveryObservation: saved.recoveryObservation ?? null,
+              isRecovered: saved.isRecovered,
               finalPeriodScore: toNum(saved.finalPeriodScore),
               performanceLevelId: saved.performanceLevelId,
               performanceLevel: saved.performanceLevel
                 ? {
                     id: saved.performanceLevel.id,
+                    nationalLevel: saved.performanceLevel.nationalLevel ?? null,
                     code: saved.performanceLevel.code,
                     label: saved.performanceLevel.label,
                     isPassing: saved.performanceLevel.isPassing,
@@ -2385,6 +2582,7 @@ export class Grading5dService {
                   }
                 : null,
               absencesCount: saved.absencesCount,
+              absenceAlert: saved.absenceAlert || calc.absenceAlert,
               teacherComments: saved.teacherComments,
               isLocked: saved.isLocked,
               closedModifyReason: saved.closedModifyReason,
@@ -2392,7 +2590,29 @@ export class Grading5dService {
               updatedAt: saved.updatedAt.toISOString(),
             }
           : null,
+        behaviorGrade: savedBehavior
+          ? {
+              id: savedBehavior.id,
+              numericScore:
+                savedBehavior.numericScore !== null ? toNum(savedBehavior.numericScore) : null,
+              performanceLevelId: savedBehavior.performanceLevelId,
+              performanceLevel: savedBehavior.performanceLevel
+                ? {
+                    id: savedBehavior.performanceLevel.id,
+                    nationalLevel: savedBehavior.performanceLevel.nationalLevel ?? null,
+                    code: savedBehavior.performanceLevel.code,
+                    label: savedBehavior.performanceLevel.label,
+                    isPassing: savedBehavior.performanceLevel.isPassing,
+                    badgeColorHex: savedBehavior.performanceLevel.badgeColorHex,
+                  }
+                : null,
+              observation: savedBehavior.observation,
+              updatedAt: savedBehavior.updatedAt.toISOString(),
+            }
+          : null,
         trackedAttendanceAbsences: trackedAbsences,
+        trackedAttendanceSessions: trackedSessions,
+        absenceAlert: (saved?.absenceAlert ?? false) || calc.absenceAlert,
       };
     });
 
@@ -2411,17 +2631,26 @@ export class Grading5dService {
     ).length;
 
     return {
+      gradingProfile: capabilities.gradingProfile,
+      capabilities,
       scale: activeScale,
       period: serializedPeriod,
       group: access.group,
       subject,
       teacherAssignment: access.teacherAssignment,
       indicators,
+      partialWeightsSummary: {
+        allowPartialWeights: activeScale.allowPartialWeights,
+        totalWeightPct: totalPartialWeightPct,
+        isWeightedActive: isPartialWeightedActive,
+      },
       activities: activitiesRaw.map((a) => ({
         id: a.id,
         teacherAssignmentId: a.teacherAssignmentId,
         academicPeriodId: a.academicPeriodId,
         evaluationComponentId: a.evaluationComponentId,
+        activityKind: a.activityKind,
+        orderIndex: a.orderIndex,
         evaluationComponent: a.evaluationComponent
           ? {
               id: a.evaluationComponent.id,
@@ -2432,11 +2661,12 @@ export class Grading5dService {
           : null,
         title: a.title,
         description: a.description,
-        weightPct: toNum(a.weightPct),
+        weightPct: a.weightPct !== null && a.weightPct !== undefined ? toNum(a.weightPct) : null,
         dueDate: a.dueDate ? a.dueDate.toISOString() : null,
       })),
       permissions: {
         canEditNow,
+        canEditRecoveryNow,
         requiresClosedOverride: isClosedOrLocked && canModifyClosed,
         isClosedOrLocked,
         abacReason: !canEditNow
@@ -2444,12 +2674,21 @@ export class Grading5dService {
             ? 'Periodo cerrado o notas bloqueadas (ABAC-03).'
             : 'Ventana temporal de digitación cerrada para docentes (ABAC-02).'
           : null,
+        recoveryAbacReason: !canEditRecoveryNow
+          ? !activeScale.enablePeriodRecovery
+            ? 'Las nivelaciones de periodo están deshabilitadas en el SIEE.'
+            : isClosedOrLocked
+              ? 'Periodo cerrado o notas bloqueadas (ABAC-03).'
+              : 'Ventana de nivelaciones cerrada para docentes.'
+          : null,
       },
       summary: {
         totalStudents: rows.length,
         gradedCount: gradedRows.length,
         passingCount,
         failingCount: gradedRows.length - passingCount,
+        recoveredCount: gradedRows.filter((r) => r.grade?.isRecovered).length,
+        absenceAlertCount: rows.filter((r) => r.absenceAlert).length,
         averageScore: avgScore,
       },
       rows,
@@ -2851,11 +3090,40 @@ export class Grading5dService {
               ? toNum(existing.recoveryScore)
               : null;
 
-        const computedScores = computeFinalPeriodScore(numericScoreToUse, nextRecovery, scaleMath);
-        const level = resolvePerformanceLevel(
-          computedScores.finalPeriodScore,
+        const baseRoundedScore = roundScore(
+          numericScoreToUse,
+          scaleMath.decimalPlaces,
+          scaleMath.roundingMode,
+        );
+        let finalPeriodScore = baseRoundedScore;
+        let normalizedRecoveryScore: number | null = null;
+        let isRecovered = false;
+        let level = resolvePerformanceLevel(
+          baseRoundedScore,
           activeScale.performanceLevels as PerformanceLevelMath[],
         );
+
+        if (nextRecovery !== null && baseRoundedScore < scaleMath.passingScore) {
+          const recoveryOut = this.periodRecoveryService.apply({
+            computedScore: baseRoundedScore,
+            recoveryScore: nextRecovery,
+            scale: scaleMath,
+            performanceLevels: activeScale.performanceLevels as PerformanceLevelMath[],
+          });
+          finalPeriodScore = recoveryOut.finalScore;
+          normalizedRecoveryScore = recoveryOut.recoveryScore;
+          isRecovered = recoveryOut.isRecovered;
+          level = recoveryOut.performanceLevel;
+        } else if (nextRecovery !== null) {
+          const fallbackScores = computeFinalPeriodScore(numericScoreToUse, nextRecovery, scaleMath);
+          finalPeriodScore = fallbackScores.finalPeriodScore;
+          normalizedRecoveryScore = fallbackScores.recoveryScore;
+          isRecovered = finalPeriodScore > baseRoundedScore;
+          level = resolvePerformanceLevel(
+            finalPeriodScore,
+            activeScale.performanceLevels as PerformanceLevelMath[],
+          );
+        }
 
         const absencesCount =
           entry.absencesCount !== undefined
@@ -2872,9 +3140,16 @@ export class Grading5dService {
           },
           update: {
             teacherAssignmentId: resolvedAssignmentId,
-            numericScore: computedScores.numericScore,
-            recoveryScore: computedScores.recoveryScore,
-            finalPeriodScore: computedScores.finalPeriodScore,
+            numericScore: baseRoundedScore,
+            recoveryScore: normalizedRecoveryScore,
+            isRecovered,
+            recoveryDate:
+              entry.recoveryScore !== undefined
+                ? entry.recoveryScore !== null
+                  ? new Date()
+                  : null
+                : existing?.recoveryDate ?? null,
+            finalPeriodScore,
             performanceLevelId: level?.id ?? null,
             absencesCount,
             ...(entry.teacherComments !== undefined
@@ -2893,9 +3168,11 @@ export class Grading5dService {
             subjectId: dto.subjectId,
             academicPeriodId: dto.academicPeriodId,
             teacherAssignmentId: resolvedAssignmentId,
-            numericScore: computedScores.numericScore,
-            recoveryScore: computedScores.recoveryScore,
-            finalPeriodScore: computedScores.finalPeriodScore,
+            numericScore: baseRoundedScore,
+            recoveryScore: normalizedRecoveryScore,
+            isRecovered,
+            recoveryDate: normalizedRecoveryScore !== null ? new Date() : null,
+            finalPeriodScore,
             performanceLevelId: level?.id ?? null,
             absencesCount,
             teacherComments: entry.teacherComments ?? null,
@@ -2985,6 +3262,7 @@ export class Grading5dService {
     activeScale: ReturnType<Grading5dService['serializeScale']>,
   ) {
     const scaleMath = this.toScaleMath(activeScale);
+    const strategy = this.strategyFactory.resolveForCurrentTenant();
     const activities = await tx.gradeActivity.findMany({
       where: {
         academicPeriodId: params.academicPeriodId,
@@ -2999,43 +3277,67 @@ export class Grading5dService {
     const activitiesMath = activities.map((a) => ({
       id: a.id,
       evaluationComponentId: a.evaluationComponentId,
-      weightPct: toNum(a.weightPct),
+      weightPct: a.weightPct !== null && a.weightPct !== undefined ? toNum(a.weightPct) : 0,
+    }));
+    const partialAssessmentsMath = activities.map((a) => ({
+      id: a.id,
+      weightPct: a.weightPct !== null && a.weightPct !== undefined ? toNum(a.weightPct) : null,
     }));
     const activityIds = activities.map((a) => a.id);
 
     for (const enrollmentId of params.enrollmentIds) {
-      const scores = await tx.activityScore.findMany({
-        where: { enrollmentId, activityId: { in: activityIds } },
-        select: { activityId: true, score: true },
-      });
-      const scoreMap = new Map(scores.map((s) => [s.activityId, toNum(s.score)]));
-      const computed = computeActivitiesPeriodScore(
-        scaleMath,
-        activeScale.evaluationComponents as EvaluationComponentMath[],
-        activitiesMath,
-        scoreMap,
-      );
-      if (computed.numericScore === null) continue;
-
-      const existing = await tx.periodSubjectGrade.findUnique({
-        where: {
-          enrollmentId_subjectId_academicPeriodId: {
-            enrollmentId,
-            subjectId: params.subjectId,
-            academicPeriodId: params.academicPeriodId,
+      const [scores, existing, absCount, totalSessions] = await Promise.all([
+        tx.activityScore.findMany({
+          where: { enrollmentId, activityId: { in: activityIds } },
+          select: { activityId: true, score: true },
+        }),
+        tx.periodSubjectGrade.findUnique({
+          where: {
+            enrollmentId_subjectId_academicPeriodId: {
+              enrollmentId,
+              subjectId: params.subjectId,
+              academicPeriodId: params.academicPeriodId,
+            },
           },
-        },
-      });
+        }),
+        tx.attendanceRecord.count({
+          where: {
+            enrollmentId,
+            academicGroupId: params.academicGroupId,
+            academicPeriodId: params.academicPeriodId,
+            status: 'ABSENT',
+            OR: [{ subjectId: params.subjectId }, { subjectId: null }],
+          },
+        }),
+        tx.attendanceRecord.count({
+          where: {
+            enrollmentId,
+            academicGroupId: params.academicGroupId,
+            academicPeriodId: params.academicPeriodId,
+            OR: [{ subjectId: params.subjectId }, { subjectId: null }],
+          },
+        }),
+      ]);
 
+      const scoreMap = new Map(scores.map((s) => [s.activityId, toNum(s.score)]));
       const recovery =
         existing?.recoveryScore !== null && existing?.recoveryScore !== undefined
           ? toNum(existing.recoveryScore)
           : null;
-      const finalCalc = computeFinalPeriodScore(computed.numericScore, recovery, scaleMath);
-      const level = resolvePerformanceLevel(
-        finalCalc.finalPeriodScore,
-        activeScale.performanceLevels as PerformanceLevelMath[],
-      );
+
+      const calc = strategy.calculatePeriodGrade({
+        scale: scaleMath,
+        performanceLevels: activeScale.performanceLevels as PerformanceLevelMath[],
+        partialAssessments: partialAssessmentsMath,
+        components: activeScale.evaluationComponents as EvaluationComponentMath[],
+        activities: activitiesMath,
+        scoresByAssessmentId: scoreMap,
+        recoveryScore: recovery,
+        absencesCount: existing?.absencesCount ?? absCount,
+        totalAttendanceSessions: totalSessions,
+      });
+
+      if (calc.computedScore === null || calc.finalScore === null) continue;
 
       await tx.periodSubjectGrade.upsert({
         where: {
@@ -3047,9 +3349,12 @@ export class Grading5dService {
         },
         update: {
           teacherAssignmentId: params.teacherAssignmentId,
-          numericScore: finalCalc.numericScore,
-          finalPeriodScore: finalCalc.finalPeriodScore,
-          performanceLevelId: level?.id ?? null,
+          numericScore: calc.computedScore,
+          recoveryScore: calc.recoveryScore,
+          isRecovered: calc.isRecovered,
+          finalPeriodScore: calc.finalScore,
+          performanceLevelId: calc.performanceLevel?.id ?? null,
+          absenceAlert: calc.absenceAlert,
           ...(params.closedOverride
             ? {
                 closedModifyReason: params.closedOverride.reason,
@@ -3062,10 +3367,13 @@ export class Grading5dService {
           subjectId: params.subjectId,
           academicPeriodId: params.academicPeriodId,
           teacherAssignmentId: params.teacherAssignmentId,
-          numericScore: finalCalc.numericScore,
-          recoveryScore: null,
-          finalPeriodScore: finalCalc.finalPeriodScore,
-          performanceLevelId: level?.id ?? null,
+          numericScore: calc.computedScore,
+          recoveryScore: calc.recoveryScore,
+          isRecovered: calc.isRecovered,
+          finalPeriodScore: calc.finalScore,
+          performanceLevelId: calc.performanceLevel?.id ?? null,
+          absencesCount: absCount,
+          absenceAlert: calc.absenceAlert,
           isLocked: params.periodIsClosed,
           closedModifyReason: params.closedOverride?.reason ?? null,
           closedModifiedById: params.closedOverride?.modifiedById ?? null,
@@ -3090,6 +3398,7 @@ export class Grading5dService {
     activeScale: ReturnType<Grading5dService['serializeScale']>,
   ) {
     const scaleMath = this.toScaleMath(activeScale);
+    const strategy = this.strategyFactory.resolveForCurrentTenant();
     const periodGrades = await tx.periodSubjectGrade.findMany({
       where: {
         enrollmentId,
@@ -3114,39 +3423,47 @@ export class Grading5dService {
         ? toNum(existingFinal.yearEndRecovery)
         : null;
 
-    const calc = computeAnnualSubjectScore(
-      periodGrades.map((pg) => ({
+    const finalExamScore =
+      existingFinal?.finalExamScore !== null && existingFinal?.finalExamScore !== undefined
+        ? toNum(existingFinal.finalExamScore)
+        : null;
+
+    const calc = strategy.calculateAnnualGrade({
+      scale: scaleMath,
+      performanceLevels: activeScale.performanceLevels as PerformanceLevelMath[],
+      periodEntries: periodGrades.map((pg) => ({
         periodWeightPct: toNum(pg.academicPeriod.weightPct),
         finalPeriodScore: toNum(pg.finalPeriodScore),
+        absencesCount: pg.absencesCount,
       })),
+      finalExamScore,
       yearEndRecovery,
-      scaleMath,
-    );
-
-    const level = resolvePerformanceLevel(
-      calc.finalScore,
-      activeScale.performanceLevels as PerformanceLevelMath[],
-    );
+    });
 
     return tx.finalSubjectGrade.upsert({
       where: {
         enrollmentId_subjectId_academicYearId: { enrollmentId, subjectId, academicYearId },
       },
       update: {
-        accumulatedScore: calc.accumulatedScore,
+        accumulatedScore: calc.periodsWeightedScore,
         finalScore: calc.finalScore,
-        performanceLevelId: level?.id ?? null,
+        performanceLevelId: calc.performanceLevel?.id ?? null,
+        totalAbsences: calc.totalAbsences,
         isPassed: calc.isPassed,
+        promotionStatus: calc.promotionStatus,
       },
       create: {
         enrollmentId,
         subjectId,
         academicYearId,
-        accumulatedScore: calc.accumulatedScore,
+        accumulatedScore: calc.periodsWeightedScore,
+        finalExamScore: calc.finalExamScore,
         yearEndRecovery: calc.yearEndRecovery,
         finalScore: calc.finalScore,
-        performanceLevelId: level?.id ?? null,
+        performanceLevelId: calc.performanceLevel?.id ?? null,
+        totalAbsences: calc.totalAbsences,
         isPassed: calc.isPassed,
+        promotionStatus: calc.promotionStatus,
       },
     });
   }
@@ -3625,13 +3942,19 @@ export class Grading5dService {
       activeScale.performanceLevels as PerformanceLevelMath[],
     );
 
+    const isPassed = finalScore >= scaleMath.passingScore - 1e-6;
     const updated = await prisma.finalSubjectGrade.update({
       where: { id: existing.id },
       data: {
         yearEndRecovery: roundedRecovery,
         finalScore,
         performanceLevelId: level?.id ?? null,
-        isPassed: finalScore >= scaleMath.passingScore - 1e-6,
+        isPassed,
+        promotionStatus: resolveAnnualPromotionStatus(
+          isPassed,
+          scaleMath.enableYearEndRecovery,
+          roundedRecovery,
+        ),
       },
       include: { performanceLevel: true },
     });
@@ -3654,5 +3977,1379 @@ export class Grading5dService {
       yearEndRecovery: updated.yearEndRecovery !== null ? toNum(updated.yearEndRecovery) : null,
       finalScore: toNum(updated.finalScore),
     };
+  }
+
+  // ===========================================================================
+  // FASE 5A — SIEE ADAPTATIVO, PARCIALES ÁGILES, NIVELACIONES Y CONVIVENCIA
+  // ===========================================================================
+
+  async getSieeConfig(academicYearId?: string) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const capabilities = this.getCurrentTenantGradingCapabilities();
+
+    const targetYear =
+      (academicYearId
+        ? await prisma.academicYear.findFirst({
+            where: { id: academicYearId, deletedAt: null },
+            select: { id: true, yearCode: true, name: true, status: true, isCurrent: true, isClosed: true },
+          })
+        : null) ??
+      (await prisma.academicYear.findFirst({
+        where: { deletedAt: null, status: { in: ['VIGENTE', 'INSCRIPCION'] }, isClosed: false },
+        orderBy: [{ isCurrent: 'desc' }, { yearCode: 'desc' }],
+        select: { id: true, yearCode: true, name: true, status: true, isCurrent: true, isClosed: true },
+      }));
+
+    let scaleRaw =
+      (targetYear
+        ? await prisma.gradingScaleConfig.findFirst({
+            where: { academicYearId: targetYear.id },
+            include: {
+              performanceLevels: { orderBy: { sortOrder: 'asc' } },
+              evaluationComponents: { orderBy: { sortOrder: 'asc' } },
+            },
+          })
+        : null) ??
+      (await prisma.gradingScaleConfig.findFirst({
+        where: { isActive: true },
+        include: {
+          performanceLevels: { orderBy: { sortOrder: 'asc' } },
+          evaluationComponents: { orderBy: { sortOrder: 'asc' } },
+        },
+        orderBy: { createdAt: 'asc' },
+      }));
+
+    if (!scaleRaw) {
+      await this.sieePresetService.seedColombiaMen(prisma, {
+        academicYearId: targetYear?.id ?? null,
+        gradingProfile: capabilities.gradingProfile,
+      });
+      scaleRaw = await prisma.gradingScaleConfig.findFirst({
+        where: { isActive: true },
+        include: {
+          performanceLevels: { orderBy: { sortOrder: 'asc' } },
+          evaluationComponents: { orderBy: { sortOrder: 'asc' } },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+    }
+
+    const periodsRaw = targetYear
+      ? await prisma.academicPeriod.findMany({
+          where: { academicYearId: targetYear.id },
+          include: {
+            academicYear: {
+              select: { id: true, yearCode: true, name: true, isCurrent: true, isClosed: true },
+            },
+            _count: {
+              select: { indicators: true, activities: true, periodGrades: true, attendance: true },
+            },
+          },
+          orderBy: { periodNumber: 'asc' },
+        })
+      : [];
+
+    const periods = periodsRaw.map((p) => this.serializePeriod(p));
+    const totalPeriodsWeightPct = Number(
+      periods.reduce((acc, p) => acc + p.weightPct, 0).toFixed(2),
+    );
+    const serializedScale = scaleRaw ? this.serializeScale(scaleRaw) : null;
+    const rangeValidation = serializedScale
+      ? validatePerformanceScaleRanges(
+          serializedScale.performanceLevels,
+          serializedScale.minScore,
+          serializedScale.maxScore,
+          serializedScale.decimalPlaces,
+        )
+      : { valid: false, errors: ['Sin escala SIEE configurada.'] };
+
+    return {
+      gradingProfile: capabilities.gradingProfile,
+      capabilities,
+      academicYear: targetYear,
+      scale: serializedScale,
+      rangeValidation,
+      periods,
+      totalPeriodsWeightPct,
+    };
+  }
+
+  async upsertSieeConfig(
+    dto: SieeConfigPutInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const capabilities = this.getCurrentTenantGradingCapabilities();
+
+    const effectiveBehaviorGrading = capabilities.allowBehaviorModule
+      ? dto.enableBehaviorGrading
+      : false;
+
+    const existing =
+      (dto.academicYearId
+        ? await prisma.gradingScaleConfig.findFirst({
+            where: { academicYearId: dto.academicYearId },
+            include: {
+              performanceLevels: { orderBy: { sortOrder: 'asc' } },
+              evaluationComponents: { orderBy: { sortOrder: 'asc' } },
+            },
+          })
+        : null) ??
+      (await prisma.gradingScaleConfig.findFirst({
+        where: { isActive: true },
+        include: {
+          performanceLevels: { orderBy: { sortOrder: 'asc' } },
+          evaluationComponents: { orderBy: { sortOrder: 'asc' } },
+        },
+        orderBy: { createdAt: 'asc' },
+      }));
+
+    const evaluationModel =
+      capabilities.gradingProfile === 'PARTIAL_SIMPLE'
+        ? 'DIRECT_PERIOD_GRADE'
+        : capabilities.gradingProfile === 'PERFORMANCE_ONLY'
+          ? 'ACHIEVEMENT_INDICATORS'
+          : 'WEIGHTED_COMPONENTS';
+
+    const saved = existing
+      ? await prisma.gradingScaleConfig.update({
+          where: { id: existing.id },
+          data: {
+            ...(dto.name ? { name: dto.name } : {}),
+            minScore: dto.minScore,
+            maxScore: dto.maxScore,
+            passingScore: dto.passingScore,
+            decimalPlaces: dto.decimalPlaces,
+            roundingMode: dto.roundingMode,
+            evaluationModel,
+            periodsCount: dto.periodsCount,
+            maxAbsencePercent: dto.maxAbsencePercent,
+            allowPartialWeights: dto.allowPartialWeights,
+            enableBehaviorGrading: effectiveBehaviorGrading,
+            enablePeriodRecovery: dto.enablePeriodRecovery,
+            periodRecoveryRule: dto.periodRecoveryRule,
+            showRecoveryBadgeOnReport: dto.showRecoveryBadgeOnReport,
+            ...(dto.enableYearEndRecovery !== undefined
+              ? { enableYearEndRecovery: dto.enableYearEndRecovery }
+              : {}),
+            ...(dto.maxFailedAreasToPromote !== undefined
+              ? { maxFailedAreasToPromote: dto.maxFailedAreasToPromote }
+              : {}),
+          },
+          include: {
+            performanceLevels: { orderBy: { sortOrder: 'asc' } },
+            evaluationComponents: { orderBy: { sortOrder: 'asc' } },
+          },
+        })
+      : await prisma.gradingScaleConfig.create({
+          data: {
+            academicYearId: dto.academicYearId ?? null,
+            name: dto.name || 'Configuración SIEE Institucional',
+            minScore: dto.minScore,
+            maxScore: dto.maxScore,
+            passingScore: dto.passingScore,
+            decimalPlaces: dto.decimalPlaces,
+            roundingMode: dto.roundingMode,
+            evaluationModel,
+            periodsCount: dto.periodsCount,
+            maxAbsencePercent: dto.maxAbsencePercent,
+            allowPartialWeights: dto.allowPartialWeights,
+            enableBehaviorGrading: effectiveBehaviorGrading,
+            enablePeriodRecovery: dto.enablePeriodRecovery,
+            periodRecoveryRule: dto.periodRecoveryRule,
+            showRecoveryBadgeOnReport: dto.showRecoveryBadgeOnReport,
+            enableYearEndRecovery: dto.enableYearEndRecovery ?? true,
+            maxFailedAreasToPromote: dto.maxFailedAreasToPromote ?? 2,
+            isActive: true,
+          },
+          include: {
+            performanceLevels: { orderBy: { sortOrder: 'asc' } },
+            evaluationComponents: { orderBy: { sortOrder: 'asc' } },
+          },
+        });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'SIEE_CONFIG_UPDATED',
+      entityType: 'GradingScaleConfig',
+      entityId: saved.id,
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      before: existing,
+      after: saved,
+    });
+
+    return this.serializeScale(saved);
+  }
+
+  async replaceSieePerformanceScales(
+    dto: SieeScalesPutInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const scale =
+      (dto.scaleConfigId
+        ? await prisma.gradingScaleConfig.findUnique({
+            where: { id: dto.scaleConfigId },
+            include: { performanceLevels: { orderBy: { sortOrder: 'asc' } } },
+          })
+        : null) ??
+      (dto.academicYearId
+        ? await prisma.gradingScaleConfig.findFirst({
+            where: { academicYearId: dto.academicYearId },
+            include: { performanceLevels: { orderBy: { sortOrder: 'asc' } } },
+          })
+        : null) ??
+      (await prisma.gradingScaleConfig.findFirst({
+        where: { isActive: true },
+        include: { performanceLevels: { orderBy: { sortOrder: 'asc' } } },
+        orderBy: { createdAt: 'asc' },
+      }));
+
+    if (!scale) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'No existe una configuración SIEE activa para guardar la escala de desempeños.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const validation = validatePerformanceScaleRanges(
+      dto.levels,
+      toNum(scale.minScore),
+      toNum(scale.maxScore),
+      scale.decimalPlaces,
+    );
+    if (!validation.valid) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        validation.errors[0] || 'Los rangos de la Escala Nacional tienen solapamientos o huecos.',
+        HttpStatus.BAD_REQUEST,
+        validation.errors.map((message, idx) => ({ field: `levels.${idx}`, message })),
+      );
+    }
+
+    // Verificar códigos únicos en el lote
+    const seenCodes = new Set<string>();
+    const normalizedLevels = dto.levels.map((lvl, idx) => {
+      const code = (lvl.code?.trim() || lvl.nationalLevel).toUpperCase();
+      if (seenCodes.has(code)) {
+        throw new DomainException(
+          ErrorCode.CONFLICT,
+          `El código "${code}" está repetido en los niveles de desempeño.`,
+          HttpStatus.CONFLICT,
+          [{ field: `levels.${idx}.code`, message: 'Código duplicado.' }],
+        );
+      }
+      seenCodes.add(code);
+      return {
+        ...lvl,
+        code,
+        sortOrder: lvl.sortOrder ?? idx + 1,
+      };
+    });
+
+    const updatedLevels = await prisma.$transaction(async (tx) => {
+      const existingById = new Map(scale.performanceLevels.map((l) => [l.id, l]));
+      const existingByCode = new Map(scale.performanceLevels.map((l) => [l.code, l]));
+      const keptIds = new Set<string>();
+
+      for (const lvl of normalizedLevels) {
+        const match =
+          (lvl.id ? existingById.get(lvl.id) : undefined) ?? existingByCode.get(lvl.code);
+        if (match) {
+          keptIds.add(match.id);
+          await tx.performanceLevel.update({
+            where: { id: match.id },
+            data: {
+              nationalLevel: lvl.nationalLevel,
+              code: lvl.code,
+              label: lvl.label,
+              minScore: lvl.minScore,
+              maxScore: lvl.maxScore,
+              isPassing: lvl.isPassing,
+              badgeColorHex: lvl.badgeColorHex,
+              sortOrder: lvl.sortOrder,
+            },
+          });
+        } else {
+          const created = await tx.performanceLevel.create({
+            data: {
+              scaleConfigId: scale.id,
+              nationalLevel: lvl.nationalLevel,
+              code: lvl.code,
+              label: lvl.label,
+              minScore: lvl.minScore,
+              maxScore: lvl.maxScore,
+              isPassing: lvl.isPassing,
+              badgeColorHex: lvl.badgeColorHex,
+              sortOrder: lvl.sortOrder,
+            },
+          });
+          keptIds.add(created.id);
+        }
+      }
+
+      const toRemove = scale.performanceLevels
+        .filter((l) => !keptIds.has(l.id))
+        .map((l) => l.id);
+      if (toRemove.length > 0) {
+        await tx.performanceLevel.deleteMany({
+          where: { id: { in: toRemove } },
+        });
+      }
+
+      return tx.performanceLevel.findMany({
+        where: { scaleConfigId: scale.id },
+        orderBy: { sortOrder: 'asc' },
+      });
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'SIEE_SCALES_REPLACED',
+      entityType: 'GradingScaleConfig',
+      entityId: scale.id,
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      before: scale.performanceLevels,
+      after: updatedLevels,
+    });
+
+    return updatedLevels.map((l) => ({
+      id: l.id,
+      scaleConfigId: l.scaleConfigId,
+      nationalLevel: l.nationalLevel ?? null,
+      code: l.code,
+      label: l.label,
+      minScore: toNum(l.minScore),
+      maxScore: toNum(l.maxScore),
+      isPassing: l.isPassing,
+      badgeColorHex: l.badgeColorHex,
+      sortOrder: l.sortOrder,
+    }));
+  }
+
+  async initializeColombiaMenPreset(
+    academicYearId: string | undefined,
+    resetExistingScale: boolean,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const capabilities = this.getCurrentTenantGradingCapabilities();
+    const result = await this.sieePresetService.seedColombiaMen(prisma, {
+      academicYearId: academicYearId ?? null,
+      gradingProfile: capabilities.gradingProfile,
+      resetExistingScale,
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'SIEE_PRESET_INITIALIZED',
+      entityType: 'GradingScaleConfig',
+      entityId: result.scaleId,
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      after: result,
+    });
+
+    return {
+      ...result,
+      siee: await this.getSieeConfig(result.academicYearId ?? academicYearId),
+    };
+  }
+
+  // --- CRUD Parciales Ágiles (PARTIAL_SIMPLE) ---
+
+  async listPartialAssessments(
+    query: { teacherAssignmentId?: string; academicPeriodId?: string },
+    actor: TenantAccessJwtPayload,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    if (!query.teacherAssignmentId) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'El parámetro teacherAssignmentId es obligatorio.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    await this.abacService.assertTeacherAssignmentAccess(actor, query.teacherAssignmentId, 'read');
+
+    const rows = await prisma.gradeActivity.findMany({
+      where: {
+        teacherAssignmentId: query.teacherAssignmentId,
+        deletedAt: null,
+        ...(query.academicPeriodId ? { academicPeriodId: query.academicPeriodId } : {}),
+      },
+      include: { _count: { select: { scores: true } } },
+      orderBy: [{ orderIndex: 'asc' }, { createdAt: 'asc' }],
+    });
+
+    return rows.map((r) => ({
+      id: r.id,
+      teacherAssignmentId: r.teacherAssignmentId,
+      academicPeriodId: r.academicPeriodId,
+      activityKind: r.activityKind,
+      title: r.title,
+      description: r.description,
+      weightPct: r.weightPct !== null && r.weightPct !== undefined ? toNum(r.weightPct) : null,
+      assessmentDate: r.dueDate ? r.dueDate.toISOString() : null,
+      dueDate: r.dueDate ? r.dueDate.toISOString() : null,
+      orderIndex: r.orderIndex,
+      scoresCount: r._count.scores,
+    }));
+  }
+
+  async createPartialAssessment(
+    dto: PartialAssessmentCreateInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const assignment = await this.abacService.assertTeacherAssignmentAccess(
+      actor,
+      dto.teacherAssignmentId,
+      'write',
+    );
+    const [period, activeScale, minReasonLength] = await Promise.all([
+      prisma.academicPeriod.findUnique({ where: { id: dto.academicPeriodId } }),
+      this.getActiveScaleFull(prisma),
+      this.getClosedJustificationMinLength(),
+    ]);
+    if (!period) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Periodo académico no encontrado.', HttpStatus.NOT_FOUND);
+    }
+    if (period.academicYearId !== assignment.academicGroup.academicYearId) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'El periodo académico no pertenece al año lectivo de la carga docente.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const windowCheck = this.abacService.assertGradeWriteWindowAndLock(actor, period, {
+      closedModifyReason: dto.closedModifyReason,
+      minReasonLength,
+    });
+
+    const existingCount = await prisma.gradeActivity.count({
+      where: {
+        teacherAssignmentId: dto.teacherAssignmentId,
+        academicPeriodId: dto.academicPeriodId,
+        deletedAt: null,
+      },
+    });
+
+    const effectiveWeight = activeScale.allowPartialWeights ? (dto.weightPct ?? null) : null;
+    if (activeScale.allowPartialWeights && effectiveWeight !== null) {
+      const existingWeights = await prisma.gradeActivity.findMany({
+        where: {
+          teacherAssignmentId: dto.teacherAssignmentId,
+          academicPeriodId: dto.academicPeriodId,
+          deletedAt: null,
+        },
+        select: { weightPct: true },
+      });
+      const currentSum = existingWeights.reduce(
+        (acc, w) => acc + (w.weightPct !== null ? toNum(w.weightPct) : 0),
+        0,
+      );
+      if (currentSum + effectiveWeight > 100.01) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `La suma de pesos de parciales (${(currentSum + effectiveWeight).toFixed(2)}%) supera el 100%.`,
+          HttpStatus.BAD_REQUEST,
+          [{ field: 'weightPct', message: `Peso disponible: ${(100 - currentSum).toFixed(2)}%.` }],
+        );
+      }
+    }
+
+    const created = await prisma.gradeActivity.create({
+      data: {
+        teacherAssignmentId: dto.teacherAssignmentId,
+        academicPeriodId: dto.academicPeriodId,
+        activityKind: 'PARTIAL',
+        title: dto.title,
+        description: dto.description ?? null,
+        weightPct: effectiveWeight,
+        dueDate: dto.assessmentDate ? new Date(dto.assessmentDate) : null,
+        orderIndex: dto.orderIndex ?? existingCount + 1,
+      },
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: windowCheck.isClosedOverride
+        ? 'PARTIAL_ASSESSMENT_CREATED_CLOSED_PERIOD'
+        : 'PARTIAL_ASSESSMENT_CREATED',
+      entityType: 'GradeActivity',
+      entityId: created.id,
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      after: { ...created, closedModifyReason: windowCheck.closedModifyReason },
+    });
+
+    return {
+      id: created.id,
+      teacherAssignmentId: created.teacherAssignmentId,
+      academicPeriodId: created.academicPeriodId,
+      activityKind: created.activityKind,
+      title: created.title,
+      description: created.description,
+      weightPct: created.weightPct !== null ? toNum(created.weightPct) : null,
+      assessmentDate: created.dueDate ? created.dueDate.toISOString() : null,
+      dueDate: created.dueDate ? created.dueDate.toISOString() : null,
+      orderIndex: created.orderIndex,
+    };
+  }
+
+  async updatePartialAssessment(
+    id: string,
+    dto: PartialAssessmentUpdateInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const existing = await prisma.gradeActivity.findFirst({
+      where: { id, deletedAt: null },
+      include: {
+        academicPeriod: true,
+        teacherAssignment: { include: { academicGroup: true } },
+      },
+    });
+    if (!existing) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Parcial no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    await this.abacService.assertTeacherAssignmentAccess(actor, existing.teacherAssignmentId, 'write');
+    const [activeScale, minReasonLength] = await Promise.all([
+      this.getActiveScaleFull(prisma),
+      this.getClosedJustificationMinLength(),
+    ]);
+
+    const windowCheck = this.abacService.assertGradeWriteWindowAndLock(
+      actor,
+      existing.academicPeriod,
+      {
+        closedModifyReason: dto.closedModifyReason,
+        minReasonLength,
+      },
+    );
+
+    if (activeScale.allowPartialWeights && dto.weightPct !== undefined && dto.weightPct !== null) {
+      const siblings = await prisma.gradeActivity.findMany({
+        where: {
+          teacherAssignmentId: existing.teacherAssignmentId,
+          academicPeriodId: existing.academicPeriodId,
+          deletedAt: null,
+          id: { not: id },
+        },
+        select: { weightPct: true },
+      });
+      const othersSum = siblings.reduce(
+        (acc, w) => acc + (w.weightPct !== null ? toNum(w.weightPct) : 0),
+        0,
+      );
+      if (othersSum + dto.weightPct > 100.01) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `La suma de pesos de parciales (${(othersSum + dto.weightPct).toFixed(2)}%) supera el 100%.`,
+          HttpStatus.BAD_REQUEST,
+          [{ field: 'weightPct', message: `Peso disponible: ${(100 - othersSum).toFixed(2)}%.` }],
+        );
+      }
+    }
+
+    const updated = await prisma.gradeActivity.update({
+      where: { id },
+      data: {
+        ...(dto.title !== undefined ? { title: dto.title } : {}),
+        ...(dto.description !== undefined ? { description: dto.description } : {}),
+        ...(dto.weightPct !== undefined
+          ? { weightPct: activeScale.allowPartialWeights ? dto.weightPct : null }
+          : {}),
+        ...(dto.assessmentDate !== undefined
+          ? { dueDate: dto.assessmentDate ? new Date(dto.assessmentDate) : null }
+          : {}),
+        ...(dto.orderIndex !== undefined ? { orderIndex: dto.orderIndex } : {}),
+      },
+    });
+
+    // Si cambió el peso, recalcular definitivas del periodo para los estudiantes con notas
+    if (dto.weightPct !== undefined) {
+      const scored = await prisma.activityScore.findMany({
+        where: {
+          activity: {
+            teacherAssignmentId: existing.teacherAssignmentId,
+            academicPeriodId: existing.academicPeriodId,
+            deletedAt: null,
+          },
+        },
+        select: { enrollmentId: true },
+        distinct: ['enrollmentId'],
+      });
+      if (scored.length > 0) {
+        await this.recalculatePeriodAndFinalForEnrollments(
+          prisma,
+          {
+            academicGroupId: existing.teacherAssignment.academicGroupId,
+            subjectId: existing.teacherAssignment.subjectId,
+            academicPeriodId: existing.academicPeriodId,
+            academicYearId: existing.teacherAssignment.academicGroup.academicYearId,
+            teacherAssignmentId: existing.teacherAssignmentId,
+            enrollmentIds: scored.map((s) => s.enrollmentId),
+            periodIsClosed: existing.academicPeriod.status === 'CLOSED',
+            closedOverride: windowCheck.isClosedOverride
+              ? { reason: windowCheck.closedModifyReason!, modifiedById: actor.sub }
+              : null,
+          },
+          activeScale,
+        );
+      }
+    }
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'PARTIAL_ASSESSMENT_UPDATED',
+      entityType: 'GradeActivity',
+      entityId: updated.id,
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      before: existing,
+      after: updated,
+    });
+
+    return {
+      id: updated.id,
+      teacherAssignmentId: updated.teacherAssignmentId,
+      academicPeriodId: updated.academicPeriodId,
+      activityKind: updated.activityKind,
+      title: updated.title,
+      description: updated.description,
+      weightPct: updated.weightPct !== null ? toNum(updated.weightPct) : null,
+      assessmentDate: updated.dueDate ? updated.dueDate.toISOString() : null,
+      dueDate: updated.dueDate ? updated.dueDate.toISOString() : null,
+      orderIndex: updated.orderIndex,
+    };
+  }
+
+  async deletePartialAssessment(
+    id: string,
+    closedModifyReason: string | undefined,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const existing = await prisma.gradeActivity.findFirst({
+      where: { id, deletedAt: null },
+      include: {
+        academicPeriod: true,
+        teacherAssignment: { include: { academicGroup: true } },
+      },
+    });
+    if (!existing) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Parcial no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    await this.abacService.assertTeacherAssignmentAccess(actor, existing.teacherAssignmentId, 'write');
+    const [activeScale, minReasonLength] = await Promise.all([
+      this.getActiveScaleFull(prisma),
+      this.getClosedJustificationMinLength(),
+    ]);
+
+    const windowCheck = this.abacService.assertGradeWriteWindowAndLock(
+      actor,
+      existing.academicPeriod,
+      {
+        closedModifyReason,
+        minReasonLength,
+      },
+    );
+
+    const affectedEnrollments = await prisma.activityScore.findMany({
+      where: { activityId: id },
+      select: { enrollmentId: true },
+      distinct: ['enrollmentId'],
+    });
+
+    await prisma.gradeActivity.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+    });
+
+    if (affectedEnrollments.length > 0) {
+      await this.recalculatePeriodAndFinalForEnrollments(
+        prisma,
+        {
+          academicGroupId: existing.teacherAssignment.academicGroupId,
+          subjectId: existing.teacherAssignment.subjectId,
+          academicPeriodId: existing.academicPeriodId,
+          academicYearId: existing.teacherAssignment.academicGroup.academicYearId,
+          teacherAssignmentId: existing.teacherAssignmentId,
+          enrollmentIds: affectedEnrollments.map((s) => s.enrollmentId),
+          periodIsClosed: existing.academicPeriod.status === 'CLOSED',
+          closedOverride: windowCheck.isClosedOverride
+            ? { reason: windowCheck.closedModifyReason!, modifiedById: actor.sub }
+            : null,
+        },
+        activeScale,
+      );
+    }
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'PARTIAL_ASSESSMENT_DELETED',
+      entityType: 'GradeActivity',
+      entityId: id,
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      before: existing,
+    });
+
+    return { id, deleted: true };
+  }
+
+  // --- Guardado en lote de notas parciales (PARTIAL_SIMPLE) ---
+
+  async savePartialGradesBulk(
+    dto: PartialGradesBulkInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const assignment = await this.abacService.assertTeacherAssignmentAccess(
+      actor,
+      dto.teacherAssignmentId,
+      'write',
+    );
+    const [period, activeScale, minReasonLength] = await Promise.all([
+      prisma.academicPeriod.findUnique({ where: { id: dto.academicPeriodId } }),
+      this.getActiveScaleFull(prisma),
+      this.getClosedJustificationMinLength(),
+    ]);
+    if (!period) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Periodo académico no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const scaleMath = this.toScaleMath(activeScale);
+    const assessmentIds = Array.from(new Set(dto.grades.map((g) => g.partialAssessmentId)));
+    const enrollmentIds = Array.from(new Set(dto.grades.map((g) => g.enrollmentId)));
+
+    const [validAssessments, validEnrollments, lockedGradesCount] = await Promise.all([
+      prisma.gradeActivity.findMany({
+        where: {
+          id: { in: assessmentIds },
+          teacherAssignmentId: dto.teacherAssignmentId,
+          academicPeriodId: dto.academicPeriodId,
+          deletedAt: null,
+        },
+        select: { id: true },
+      }),
+      prisma.enrollment.findMany({
+        where: {
+          id: { in: enrollmentIds },
+          academicGroupId: assignment.academicGroupId,
+          academicYearId: assignment.academicGroup.academicYearId,
+          deletedAt: null,
+        },
+        select: { id: true },
+      }),
+      prisma.periodSubjectGrade.count({
+        where: {
+          enrollmentId: { in: enrollmentIds },
+          subjectId: assignment.subjectId,
+          academicPeriodId: dto.academicPeriodId,
+          isLocked: true,
+        },
+      }),
+    ]);
+
+    if (validAssessments.length !== assessmentIds.length) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Uno o más parciales no pertenecen a la carga docente o periodo seleccionado.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    if (validEnrollments.length !== enrollmentIds.length) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Una o más matrículas no pertenecen al grupo académico de esta carga docente.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const windowCheck = this.abacService.assertGradeWriteWindowAndLock(actor, period, {
+      hasLockedGrade: lockedGradesCount > 0,
+      closedModifyReason: dto.closedModifyReason,
+      minReasonLength,
+    });
+
+    for (let i = 0; i < dto.grades.length; i += 1) {
+      const g = dto.grades[i];
+      if (g.score !== null) {
+        this.assertScoreInScaleRange(g.score, scaleMath, `grades.${i}.score`, 'La nota parcial');
+      }
+    }
+
+    await prisma.$transaction(async (tx) => {
+      for (const item of dto.grades) {
+        if (item.score === null) {
+          await tx.activityScore.deleteMany({
+            where: {
+              activityId: item.partialAssessmentId,
+              enrollmentId: item.enrollmentId,
+            },
+          });
+        } else {
+          const rounded = roundScore(item.score, scaleMath.decimalPlaces, scaleMath.roundingMode);
+          await tx.activityScore.upsert({
+            where: {
+              activityId_enrollmentId: {
+                activityId: item.partialAssessmentId,
+                enrollmentId: item.enrollmentId,
+              },
+            },
+            update: {
+              score: rounded,
+              observations: item.observation ?? null,
+              gradedById: actor.sub,
+            },
+            create: {
+              activityId: item.partialAssessmentId,
+              enrollmentId: item.enrollmentId,
+              score: rounded,
+              observations: item.observation ?? null,
+              gradedById: actor.sub,
+            },
+          });
+        }
+      }
+
+      await this.recalculatePeriodAndFinalForEnrollments(
+        tx,
+        {
+          academicGroupId: assignment.academicGroupId,
+          subjectId: assignment.subjectId,
+          academicPeriodId: dto.academicPeriodId,
+          academicYearId: assignment.academicGroup.academicYearId,
+          teacherAssignmentId: dto.teacherAssignmentId,
+          enrollmentIds,
+          periodIsClosed: period.status === 'CLOSED',
+          closedOverride: windowCheck.isClosedOverride
+            ? { reason: windowCheck.closedModifyReason!, modifiedById: actor.sub }
+            : null,
+        },
+        activeScale,
+      );
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: windowCheck.isClosedOverride
+        ? 'GRADE_MODIFIED_IN_CLOSED_PERIOD'
+        : 'PARTIAL_GRADES_BULK_SAVED',
+      entityType: 'PeriodSubjectGrade',
+      entityId: dto.academicPeriodId,
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      after: {
+        teacherAssignmentId: dto.teacherAssignmentId,
+        academicPeriodId: dto.academicPeriodId,
+        savedItems: dto.grades.length,
+        affectedStudents: enrollmentIds.length,
+        closedModifyReason: windowCheck.closedModifyReason,
+      },
+    });
+
+    return {
+      savedItems: dto.grades.length,
+      affectedStudents: enrollmentIds.length,
+      isClosedOverride: windowCheck.isClosedOverride,
+    };
+  }
+
+  // --- Nivelación / Recuperación de Periodo (capa transversal 5A/5B/5C) ---
+
+  async upsertPeriodRecovery(
+    dto: PeriodRecoveryUpsertInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+
+    let academicGroupId = dto.academicGroupId;
+    let subjectId = dto.subjectId;
+    let academicYearId: string;
+
+    if (dto.teacherAssignmentId) {
+      const assignment = await this.abacService.assertTeacherAssignmentAccess(
+        actor,
+        dto.teacherAssignmentId,
+        'write',
+      );
+      academicGroupId = assignment.academicGroupId;
+      subjectId = assignment.subjectId;
+      academicYearId = assignment.academicGroup.academicYearId;
+    } else if (academicGroupId && subjectId) {
+      const access = await this.abacService.assertTeacherLoadAccess(
+        actor,
+        academicGroupId,
+        subjectId,
+        'write',
+      );
+      academicYearId = access.group.academicYearId;
+    } else {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Debes indicar teacherAssignmentId o el par (academicGroupId, subjectId).',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const [period, activeScale, minReasonLength, existingGrade] = await Promise.all([
+      prisma.academicPeriod.findUnique({ where: { id: dto.academicPeriodId } }),
+      this.getActiveScaleFull(prisma),
+      this.getClosedJustificationMinLength(),
+      prisma.periodSubjectGrade.findUnique({
+        where: {
+          enrollmentId_subjectId_academicPeriodId: {
+            enrollmentId: dto.enrollmentId,
+            subjectId,
+            academicPeriodId: dto.academicPeriodId,
+          },
+        },
+        include: { enrollment: { select: { academicGroupId: true } } },
+      }),
+    ]);
+
+    if (!period) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Periodo académico no encontrado.', HttpStatus.NOT_FOUND);
+    }
+    if (!existingGrade || existingGrade.enrollment.academicGroupId !== academicGroupId) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'El estudiante aún no tiene nota computada en este periodo para registrar nivelación.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const windowCheck = this.abacService.assertRecoveryWriteWindowAndLock(actor, period, {
+      hasLockedGrade: existingGrade.isLocked,
+      closedModifyReason: dto.closedModifyReason,
+      minReasonLength,
+    });
+
+    const scaleMath = this.toScaleMath(activeScale);
+    const applied = this.periodRecoveryService.apply({
+      computedScore: toNum(existingGrade.numericScore),
+      recoveryScore: dto.recoveryScore,
+      scale: scaleMath,
+      performanceLevels: activeScale.performanceLevels as PerformanceLevelMath[],
+    });
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const saved = await tx.periodSubjectGrade.update({
+        where: { id: existingGrade.id },
+        data: {
+          recoveryScore: applied.recoveryScore,
+          recoveryDate:
+            applied.recoveryScore !== null
+              ? dto.recoveryDate
+                ? new Date(dto.recoveryDate)
+                : new Date()
+              : null,
+          recoveryObservation:
+            applied.recoveryScore !== null ? (dto.recoveryObservation ?? null) : null,
+          isRecovered: applied.isRecovered,
+          finalPeriodScore: applied.finalScore,
+          performanceLevelId: applied.performanceLevel?.id ?? null,
+          ...(windowCheck.isClosedOverride
+            ? {
+                closedModifyReason: windowCheck.closedModifyReason,
+                closedModifiedById: actor.sub,
+              }
+            : {}),
+        },
+        include: { performanceLevel: true },
+      });
+
+      await this.recalculateSingleFinalGrade(
+        tx,
+        dto.enrollmentId,
+        subjectId!,
+        academicYearId,
+        activeScale,
+      );
+
+      return saved;
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: windowCheck.isClosedOverride
+        ? 'GRADE_MODIFIED_IN_CLOSED_PERIOD'
+        : 'PERIOD_RECOVERY_SAVED',
+      entityType: 'PeriodSubjectGrade',
+      entityId: updated.id,
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      before: {
+        numericScore: toNum(existingGrade.numericScore),
+        recoveryScore:
+          existingGrade.recoveryScore !== null ? toNum(existingGrade.recoveryScore) : null,
+        finalPeriodScore: toNum(existingGrade.finalPeriodScore),
+        isRecovered: existingGrade.isRecovered,
+      },
+      after: {
+        numericScore: toNum(updated.numericScore),
+        recoveryScore: updated.recoveryScore !== null ? toNum(updated.recoveryScore) : null,
+        finalPeriodScore: toNum(updated.finalPeriodScore),
+        isRecovered: updated.isRecovered,
+        recoveryRule: activeScale.periodRecoveryRule,
+        recoveryObservation: updated.recoveryObservation,
+        closedModifyReason: windowCheck.closedModifyReason,
+      },
+    });
+
+    return {
+      id: updated.id,
+      enrollmentId: updated.enrollmentId,
+      computedScore: toNum(updated.numericScore),
+      recoveryScore: updated.recoveryScore !== null ? toNum(updated.recoveryScore) : null,
+      recoveryDate: updated.recoveryDate ? updated.recoveryDate.toISOString() : null,
+      recoveryObservation: updated.recoveryObservation,
+      isRecovered: updated.isRecovered,
+      finalScore: toNum(updated.finalPeriodScore),
+      performanceLevel: updated.performanceLevel
+        ? {
+            id: updated.performanceLevel.id,
+            nationalLevel: updated.performanceLevel.nationalLevel ?? null,
+            code: updated.performanceLevel.code,
+            label: updated.performanceLevel.label,
+            isPassing: updated.performanceLevel.isPassing,
+            badgeColorHex: updated.performanceLevel.badgeColorHex,
+          }
+        : null,
+    };
+  }
+
+  // --- Convivencia / Comportamiento por Periodo (Opcional) ---
+
+  async getBehaviorGradesSheet(
+    query: { academicGroupId: string; academicPeriodId: string },
+    actor: TenantAccessJwtPayload,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const capabilities = this.getCurrentTenantGradingCapabilities();
+    const activeScale = await this.getActiveScaleFull(prisma);
+
+    if (!capabilities.allowBehaviorModule || !activeScale.enableBehaviorGrading) {
+      throw new DomainException(
+        ErrorCode.BEHAVIOR_MODULE_DISABLED,
+        'La valoración de convivencia/comportamiento está deshabilitada para esta institución.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    const access = await this.abacService.assertBehaviorGroupAccess(
+      actor,
+      query.academicGroupId,
+      'read',
+    );
+    const period = await prisma.academicPeriod.findUnique({ where: { id: query.academicPeriodId } });
+    if (!period) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Periodo académico no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const enrollments = await prisma.enrollment.findMany({
+      where: {
+        academicGroupId: query.academicGroupId,
+        academicYearId: access.group.academicYearId,
+        status: { in: ['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO'] },
+        deletedAt: null,
+      },
+      include: {
+        student: {
+          select: {
+            id: true,
+            studentCode: true,
+            documentType: true,
+            documentNumber: true,
+            firstName: true,
+            middleName: true,
+            lastName: true,
+            secondLastName: true,
+          },
+        },
+      },
+      orderBy: [{ student: { lastName: 'asc' } }, { student: { firstName: 'asc' } }],
+    });
+
+    const records = await prisma.behaviorPeriodGrade.findMany({
+      where: {
+        academicGroupId: query.academicGroupId,
+        academicPeriodId: query.academicPeriodId,
+      },
+      include: { performanceLevel: true },
+    });
+    const byEnrollment = new Map(records.map((r) => [r.enrollmentId, r]));
+
+    return {
+      group: access.group,
+      period: this.serializePeriod(period),
+      scale: activeScale,
+      rows: enrollments.map((enr) => {
+        const rec = byEnrollment.get(enr.id) ?? null;
+        return {
+          enrollmentId: enr.id,
+          enrollmentCode: enr.enrollmentCode,
+          student: {
+            ...enr.student,
+            fullName: [
+              enr.student.lastName,
+              enr.student.secondLastName,
+              enr.student.firstName,
+              enr.student.middleName,
+            ]
+              .filter(Boolean)
+              .join(' '),
+          },
+          behaviorGrade: rec
+            ? {
+                id: rec.id,
+                numericScore: rec.numericScore !== null ? toNum(rec.numericScore) : null,
+                performanceLevelId: rec.performanceLevelId,
+                performanceLevel: rec.performanceLevel
+                  ? {
+                      id: rec.performanceLevel.id,
+                      nationalLevel: rec.performanceLevel.nationalLevel ?? null,
+                      code: rec.performanceLevel.code,
+                      label: rec.performanceLevel.label,
+                      isPassing: rec.performanceLevel.isPassing,
+                      badgeColorHex: rec.performanceLevel.badgeColorHex,
+                    }
+                  : null,
+                observation: rec.observation,
+                updatedAt: rec.updatedAt.toISOString(),
+              }
+            : null,
+        };
+      }),
+    };
+  }
+
+  async saveBehaviorGradesBulk(
+    dto: BehaviorGradesBulkInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const capabilities = this.getCurrentTenantGradingCapabilities();
+    const [activeScale, period, minReasonLength] = await Promise.all([
+      this.getActiveScaleFull(prisma),
+      prisma.academicPeriod.findUnique({ where: { id: dto.academicPeriodId } }),
+      this.getClosedJustificationMinLength(),
+    ]);
+
+    if (!capabilities.allowBehaviorModule || !activeScale.enableBehaviorGrading) {
+      throw new DomainException(
+        ErrorCode.BEHAVIOR_MODULE_DISABLED,
+        'La valoración de convivencia/comportamiento está deshabilitada para esta institución.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    if (!period) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Periodo académico no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const access = await this.abacService.assertBehaviorGroupAccess(
+      actor,
+      dto.academicGroupId,
+      'write',
+    );
+    const windowCheck = this.abacService.assertGradeWriteWindowAndLock(actor, period, {
+      closedModifyReason: dto.closedModifyReason,
+      minReasonLength,
+    });
+
+    const scaleMath = this.toScaleMath(activeScale);
+    const validLevelIds = new Set(activeScale.performanceLevels.map((l) => l.id));
+    const enrollmentIds = Array.from(new Set(dto.entries.map((e) => e.enrollmentId)));
+    const validEnrollments = await prisma.enrollment.findMany({
+      where: {
+        id: { in: enrollmentIds },
+        academicGroupId: dto.academicGroupId,
+        academicYearId: access.group.academicYearId,
+        deletedAt: null,
+      },
+      select: { id: true },
+    });
+    if (validEnrollments.length !== enrollmentIds.length) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Una o más matrículas no pertenecen al grupo seleccionado.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    for (let i = 0; i < dto.entries.length; i += 1) {
+      const entry = dto.entries[i];
+      if (entry.numericScore !== null && entry.numericScore !== undefined) {
+        this.assertScoreInScaleRange(
+          entry.numericScore,
+          scaleMath,
+          `entries.${i}.numericScore`,
+          'La nota de convivencia',
+        );
+      }
+      if (entry.performanceLevelId && !validLevelIds.has(entry.performanceLevelId)) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'El nivel de desempeño seleccionado para convivencia no pertenece a la escala activa.',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+    }
+
+    let savedCount = 0;
+    await prisma.$transaction(async (tx) => {
+      for (const entry of dto.entries) {
+        const hasScore = entry.numericScore !== null && entry.numericScore !== undefined;
+        const roundedScore = hasScore
+          ? roundScore(entry.numericScore!, scaleMath.decimalPlaces, scaleMath.roundingMode)
+          : null;
+        const resolvedLevelId = hasScore
+          ? resolvePerformanceLevel(
+              roundedScore!,
+              activeScale.performanceLevels as PerformanceLevelMath[],
+            )?.id ?? entry.performanceLevelId ?? null
+          : entry.performanceLevelId ?? null;
+
+        if (!hasScore && !resolvedLevelId && !entry.observation?.trim()) {
+          await tx.behaviorPeriodGrade.deleteMany({
+            where: {
+              enrollmentId: entry.enrollmentId,
+              academicPeriodId: dto.academicPeriodId,
+            },
+          });
+          continue;
+        }
+
+        await tx.behaviorPeriodGrade.upsert({
+          where: {
+            enrollmentId_academicPeriodId: {
+              enrollmentId: entry.enrollmentId,
+              academicPeriodId: dto.academicPeriodId,
+            },
+          },
+          update: {
+            academicGroupId: dto.academicGroupId,
+            numericScore: roundedScore,
+            performanceLevelId: resolvedLevelId,
+            observation: entry.observation ?? null,
+            gradedById: actor.sub,
+          },
+          create: {
+            enrollmentId: entry.enrollmentId,
+            academicPeriodId: dto.academicPeriodId,
+            academicGroupId: dto.academicGroupId,
+            numericScore: roundedScore,
+            performanceLevelId: resolvedLevelId,
+            observation: entry.observation ?? null,
+            gradedById: actor.sub,
+          },
+        });
+        savedCount += 1;
+      }
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: windowCheck.isClosedOverride
+        ? 'GRADE_MODIFIED_IN_CLOSED_PERIOD'
+        : 'BEHAVIOR_GRADES_SAVED',
+      entityType: 'BehaviorPeriodGrade',
+      entityId: dto.academicPeriodId,
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+      after: {
+        academicGroupId: dto.academicGroupId,
+        academicPeriodId: dto.academicPeriodId,
+        savedCount,
+        closedModifyReason: windowCheck.closedModifyReason,
+      },
+    });
+
+    return { savedCount, isClosedOverride: windowCheck.isClosedOverride };
+  }
+
+  // --- Endpoint unificado GET /api/grading/gradebook?teachingLoadId=&periodId= ---
+
+  async getGradebookByTeachingLoad(
+    query: {
+      teachingLoadId?: string;
+      periodId?: string;
+      academicGroupId?: string;
+      subjectId?: string;
+      academicPeriodId?: string;
+    },
+    actor: TenantAccessJwtPayload,
+  ) {
+    const resolvedPeriodId = query.periodId || query.academicPeriodId;
+    if (!resolvedPeriodId) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'El parámetro periodId (o academicPeriodId) es obligatorio.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    if (query.teachingLoadId) {
+      const assignment = await this.abacService.assertTeacherAssignmentAccess(
+        actor,
+        query.teachingLoadId,
+        'read',
+      );
+      return this.getGradebookSheet(
+        {
+          academicGroupId: assignment.academicGroupId,
+          subjectId: assignment.subjectId,
+          academicPeriodId: resolvedPeriodId,
+        },
+        actor,
+      );
+    }
+
+    if (!query.academicGroupId || !query.subjectId) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Debes indicar teachingLoadId o el par (academicGroupId, subjectId).',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    return this.getGradebookSheet(
+      {
+        academicGroupId: query.academicGroupId,
+        subjectId: query.subjectId,
+        academicPeriodId: resolvedPeriodId,
+      },
+      actor,
+    );
   }
 }
