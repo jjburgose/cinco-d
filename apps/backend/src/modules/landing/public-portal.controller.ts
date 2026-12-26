@@ -15,11 +15,14 @@ import {
   ENROLLMENT_REQUIREMENT_LEVELS,
   ErrorCode,
   getEnrollmentRequirementLevelLabel,
+  type PublicOfferQuotaStatus,
 } from '@cincod/shared-types';
 import {
   compareSimatGrades,
   compareSimatShifts,
+  evaluatePublicAdmissionsWindow,
   pqrsCreateSchema,
+  resolvePublicAdmissionsConfig,
 } from '@cincod/shared-validation';
 import { DomainException } from '../../core/exceptions/domain.exception';
 import { parseWithZod } from '../../core/pipes/zod-validation.pipe';
@@ -80,7 +83,7 @@ export class PublicPortalController {
       }),
       prisma.tenantModule.findMany({
         where: { isEnabled: true },
-        select: { moduleCode: true },
+        select: { moduleCode: true, settingsJson: true },
       }),
       prisma.landingModule.findMany({
         where: { isEnabled: true },
@@ -123,6 +126,9 @@ export class PublicPortalController {
     ]);
 
     const enabledModuleCodes = enabledModules.map((m) => m.moduleCode);
+    const admissionsModuleRow = enabledModules.find((m) => m.moduleCode === 'admissions');
+    const admissionsConfig = resolvePublicAdmissionsConfig(admissionsModuleRow?.settingsJson);
+    const admissionsWindow = evaluatePublicAdmissionsWindow(admissionsConfig);
     const registrationAvailable =
       Boolean(accessConfig?.allowPublicRegistration) &&
       enabledModuleCodes.includes('public_registration');
@@ -190,6 +196,20 @@ export class PublicPortalController {
         : null,
       enabledModules: enabledModuleCodes,
       admissionsEnabled: enabledModuleCodes.includes('admissions'),
+      admissionsConfig: enabledModuleCodes.includes('admissions')
+        ? {
+            enabled: admissionsConfig.enabled,
+            windowStatus: admissionsWindow.status,
+            isOpen: admissionsWindow.isOpen,
+            opensAt: admissionsWindow.opensAt,
+            closesAt: admissionsWindow.closesAt,
+            welcomeTitle: admissionsConfig.welcomeTitle,
+            welcomeMessage: admissionsConfig.welcomeMessage,
+            closedMessage: admissionsWindow.reasonMessage,
+            requireEmailOtp: admissionsConfig.requireEmailOtp,
+            quotaDisplayMode: admissionsConfig.quotaDisplayMode,
+          }
+        : null,
       landingModules,
       recentPosts,
       memories,
@@ -243,18 +263,24 @@ export class PublicPortalController {
       prisma.accessConfig.findFirst({ select: { allowPublicRegistration: true } }),
       prisma.tenantModule.findMany({
         where: { isEnabled: true, moduleCode: { in: ['public_registration', 'admissions'] } },
-        select: { moduleCode: true },
+        select: { moduleCode: true, settingsJson: true },
       }),
     ]);
 
     const enabledSet = new Set(enabledModules.map((m) => m.moduleCode));
+    const admissionsMod = enabledModules.find((m) => m.moduleCode === 'admissions');
+    const admissionsEnabled = enabledSet.has('admissions');
+    const admissionsConfig = resolvePublicAdmissionsConfig(admissionsMod?.settingsJson);
+    const admissionsWindow = evaluatePublicAdmissionsWindow(admissionsConfig);
     const registrationAvailable =
       Boolean(accessConfig?.allowPublicRegistration) && enabledSet.has('public_registration');
 
-    if (!registrationAvailable) {
+    if (!registrationAvailable || (admissionsEnabled && !admissionsWindow.isOpen)) {
       return {
         available: false,
-        admissionsEnabled: enabledSet.has('admissions'),
+        admissionsEnabled,
+        admissionsConfig,
+        window: admissionsWindow,
         academicYears: [],
         campuses: [],
         shifts: [],
@@ -263,7 +289,7 @@ export class PublicPortalController {
       };
     }
 
-    const [openYears, campuses, shifts, grades, inactiveCatalogRows] = await Promise.all([
+    const [openYears, campusesAll, shiftsAll, gradesAll, inactiveCatalogRows] = await Promise.all([
       prisma.academicYear.findMany({
         where: { deletedAt: null, status: { in: ['INSCRIPCION', 'VIGENTE'] }, isClosed: false },
         orderBy: [{ yearCode: 'desc' }],
@@ -295,59 +321,121 @@ export class PublicPortalController {
       }),
     ]);
 
-    // En inscripciones públicas solo aparece el año EN INSCRIPCIÓN; si no existe, el año VIGENTE (nunca FINALIZADO)
-    const targetInscriptionYear =
-      openYears.find((y) => y.status === 'INSCRIPCION') ??
-      openYears.find((y) => y.status === 'VIGENTE' || y.isCurrent) ??
-      null;
-    const academicYears = targetInscriptionYear ? [targetInscriptionYear] : [];
+    // Año EN INSCRIPCIÓN por defecto; si allowCurrentYearTransfers está activo también expone el año VIGENTE
+    const inscriptionYear = openYears.find((y) => y.status === 'INSCRIPCION') ?? null;
+    const currentYear = openYears.find((y) => y.status === 'VIGENTE' || y.isCurrent) ?? null;
+    const academicYears: typeof openYears = [];
+    if (inscriptionYear) academicYears.push(inscriptionYear);
+    if (
+      currentYear &&
+      (!inscriptionYear || (admissionsConfig.allowCurrentYearTransfers && currentYear.id !== inscriptionYear.id))
+    ) {
+      academicYears.push(currentYear);
+    }
 
+    const allowedCampusSet =
+      admissionsConfig.allowedCampusIds.length > 0
+        ? new Set(admissionsConfig.allowedCampusIds)
+        : null;
+    const allowedShiftSet =
+      admissionsConfig.allowedShiftIds.length > 0
+        ? new Set(admissionsConfig.allowedShiftIds)
+        : null;
+    const allowedGradeSet =
+      admissionsConfig.allowedGradeLevelIds.length > 0
+        ? new Set(admissionsConfig.allowedGradeLevelIds)
+        : null;
+
+    const targetYearIds = academicYears.map((y) => y.id);
     const inactiveCatalogCodes = inactiveCatalogRows.map((c) => c.code);
-    const activeGroups = targetInscriptionYear
-      ? await prisma.academicGroup.findMany({
-          where: {
-            deletedAt: null,
-            isActive: true,
-            academicYearId: targetInscriptionYear.id,
-            campus: { deletedAt: null, isActive: true },
-            shift: { isActive: true },
-            gradeLevel: { deletedAt: null, isActive: true },
-            ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
-          },
-          select: {
-            academicYearId: true,
-            campusId: true,
-            shiftId: true,
-            gradeLevelId: true,
-          },
-        })
-      : [];
+    const activeGroups =
+      targetYearIds.length > 0
+        ? await prisma.academicGroup.findMany({
+            where: {
+              deletedAt: null,
+              isActive: true,
+              academicYearId: { in: targetYearIds },
+              campus: { deletedAt: null, isActive: true },
+              shift: { isActive: true },
+              gradeLevel: { deletedAt: null, isActive: true },
+              ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
+            },
+            select: {
+              academicYearId: true,
+              campusId: true,
+              shiftId: true,
+              gradeLevelId: true,
+              maxCapacity: true,
+              enrolledCount: true,
+            },
+          })
+        : [];
 
-    // Deduplicar combinaciones (Año, Sede, Jornada, Grado) sin exponer cupos ni datos personales (Ley 1581)
+    // Agrupar combinaciones permitidas calculando estado orientativo de cupos SIN exponer números exactos (Ley 1581)
     const comboMap = new Map<
       string,
-      { academicYearId: string; campusId: string; shiftId: string; gradeLevelId: string }
+      {
+        academicYearId: string;
+        campusId: string;
+        shiftId: string;
+        gradeLevelId: string;
+        remainingSeats: number;
+      }
     >();
     for (const g of activeGroups) {
+      if (allowedCampusSet && !allowedCampusSet.has(g.campusId)) continue;
+      if (allowedShiftSet && !allowedShiftSet.has(g.shiftId)) continue;
+      if (allowedGradeSet && !allowedGradeSet.has(g.gradeLevelId)) continue;
       const key = `${g.academicYearId}|${g.campusId}|${g.shiftId}|${g.gradeLevelId}`;
-      if (!comboMap.has(key)) {
+      const free = Math.max(0, g.maxCapacity - g.enrolledCount);
+      const prev = comboMap.get(key);
+      if (!prev) {
         comboMap.set(key, {
           academicYearId: g.academicYearId,
           campusId: g.campusId,
           shiftId: g.shiftId,
           gradeLevelId: g.gradeLevelId,
+          remainingSeats: free,
         });
+      } else {
+        prev.remainingSeats += free;
       }
     }
 
+    const offerCombinations = Array.from(comboMap.values()).map((c) => {
+      let quotaStatus: PublicOfferQuotaStatus | null = null;
+      if (admissionsConfig.quotaDisplayMode !== 'HIDDEN') {
+        if (c.remainingSeats <= 0) quotaStatus = 'FULL';
+        else if (c.remainingSeats <= admissionsConfig.lowSeatsThreshold) quotaStatus = 'LOW';
+        else quotaStatus = 'AVAILABLE';
+      }
+      return {
+        academicYearId: c.academicYearId,
+        campusId: c.campusId,
+        shiftId: c.shiftId,
+        gradeLevelId: c.gradeLevelId,
+        quotaStatus,
+      };
+    });
+
+    const usedCampusIds = new Set(offerCombinations.map((c) => c.campusId));
+    const usedShiftIds = new Set(offerCombinations.map((c) => c.shiftId));
+    const usedGradeIds = new Set(offerCombinations.map((c) => c.gradeLevelId));
+
+    const campuses = campusesAll.filter((c) => usedCampusIds.has(c.id));
+    const shifts = shiftsAll.filter((s) => usedShiftIds.has(s.id)).sort(compareSimatShifts);
+    const grades = gradesAll.filter((g) => usedGradeIds.has(g.id)).sort(compareSimatGrades);
+
     return {
       available: true,
-      admissionsEnabled: enabledSet.has('admissions'),
+      admissionsEnabled,
+      admissionsConfig,
+      window: admissionsWindow,
       academicYears,
       campuses,
-      shifts: [...shifts].sort(compareSimatShifts),
-      grades: [...grades].sort(compareSimatGrades),
-      offerCombinations: Array.from(comboMap.values()),
+      shifts,
+      grades,
+      offerCombinations,
     };
   }
 

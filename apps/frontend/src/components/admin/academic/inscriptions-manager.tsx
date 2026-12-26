@@ -11,6 +11,7 @@ import {
   ClipboardList,
   FileCheck2,
   FileText,
+  Globe,
   Layers,
   Loader2,
   Lock,
@@ -18,6 +19,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Star,
   UserCheck,
   UserPlus,
@@ -49,6 +51,8 @@ import { apiFetch } from '@/lib/api';
 import { BulkEnrollmentPanel } from './bulk-enrollment-panel';
 import { EnrollmentRequirementsModal } from './enrollment-requirements-modal';
 import { EnrollmentSheetPreviewModal } from './enrollment-sheet-preview-modal';
+import { PublicAdmissionsConfigPanel } from './public-admissions-config-panel';
+import { WebRegistrationsPanel } from './web-registrations-panel';
 import {
   EMPTY_INLINE_GUARDIAN_DRAFT,
   InlineGuardianPicker,
@@ -107,7 +111,10 @@ export function InscriptionsManager({
   onGoToGroupsConfig,
 }: InscriptionsManagerProps) {
   const toast = useToast();
-  const [view, setView] = useState<'LIST' | 'WIZARD' | 'BULK_ENROLL'>('LIST');
+  const [view, setView] = useState<
+    'LIST' | 'WEB_REQUESTS' | 'WIZARD' | 'BULK_ENROLL' | 'PUBLIC_CONFIG'
+  >('LIST');
+  const [pendingWebRequestsCount, setPendingWebRequestsCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -240,6 +247,22 @@ export function InscriptionsManager({
     }
     onClearInitialRecentlyFormalized?.();
   }, [initialRecentlyFormalizedId, loading, inscriptions, onClearInitialRecentlyFormalized]);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch<Array<{ status: string }>>('/api/admin/registrations', { token })
+      .then((list) => {
+        if (!cancelled) {
+          setPendingWebRequestsCount(list.filter((r) => r.status === 'PENDING').length);
+        }
+      })
+      .catch(() => {
+        // Silencioso si el rol no tiene permiso users:approve_registration
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   function openWizard() {
     const allowedYear =
@@ -953,7 +976,7 @@ export function InscriptionsManager({
       <FormTabs
         activeTab={view}
         onChange={(id) => {
-          const next = id as 'LIST' | 'WIZARD' | 'BULK_ENROLL';
+          const next = id as 'LIST' | 'WEB_REQUESTS' | 'WIZARD' | 'BULK_ENROLL' | 'PUBLIC_CONFIG';
           clearSessionEnrolledFromList();
           if (next === 'WIZARD') openWizard();
           else setView(next);
@@ -964,6 +987,12 @@ export function InscriptionsManager({
             label: 'Bandeja de Inscritos',
             icon: ClipboardList,
             badgeCount: pendingInscriptionsCount,
+          },
+          {
+            id: 'WEB_REQUESTS',
+            label: 'Solicitudes Web',
+            icon: Globe,
+            badgeCount: pendingWebRequestsCount,
           },
           {
             id: 'WIZARD',
@@ -978,6 +1007,11 @@ export function InscriptionsManager({
               (i) =>
                 i.status === 'INSCRITO' && resolveAcademicYearStatus(i.academicYear) !== 'FINALIZADO',
             ).length,
+          },
+          {
+            id: 'PUBLIC_CONFIG',
+            label: 'Configuración Web',
+            icon: SlidersHorizontal,
           },
         ]}
       />
@@ -1715,6 +1749,18 @@ export function InscriptionsManager({
             ]}
           />
         </div>
+      ) : view === 'WEB_REQUESTS' ? (
+        <WebRegistrationsPanel
+          token={token}
+          schoolName={schoolName}
+          defaultUpdateGuardianContact={
+            institutionalSettings?.allowGuardianContactAutoUpdateOnApproval ?? true
+          }
+          onPendingCountChange={setPendingWebRequestsCount}
+          onApprovedInscription={loadAll}
+        />
+      ) : view === 'PUBLIC_CONFIG' ? (
+        <PublicAdmissionsConfigPanel token={token} />
       ) : view === 'BULK_ENROLL' ? (
         <BulkEnrollmentPanel
           token={token}

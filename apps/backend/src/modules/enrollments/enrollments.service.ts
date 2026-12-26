@@ -22,9 +22,12 @@ import {
 import {
   compareSimatGrades,
   compareSimatGroups,
+  compareSimatShifts,
+  evaluatePublicAdmissionsWindow,
   formatAcademicGroupLabel,
   formatAcademicGroupShortLabel,
   resolveInstitutionalSettings,
+  resolvePublicAdmissionsConfig,
   type ApproveRegistrationOptionsInput,
   type BasicStudentInlineInput,
   type EnrollmentBulkFormalizeInput,
@@ -44,6 +47,7 @@ import {
   type InscriptionCreateInput,
   type InscriptionUpdateGroupInput,
   type PromotionExecuteBatchInput,
+  type PublicAdmissionsConfigUpdateInput,
   type SimpadeProfileUpsertInput,
   type StudentCreateInput,
   type StudentGuardianInlineUpsertInput,
@@ -7489,6 +7493,11 @@ export class EnrollmentsService {
             )
           : [];
 
+      const payloadObj =
+        reqItem.payloadJson && typeof reqItem.payloadJson === 'object' && !Array.isArray(reqItem.payloadJson)
+          ? (reqItem.payloadJson as Record<string, unknown>)
+          : {};
+
       enriched.push({
         ...reqItem,
         reconciliation: {
@@ -7497,6 +7506,31 @@ export class EnrollmentsService {
           guardianCandidate,
           existingStudent,
           existingGuardian,
+          extraInfo: {
+            radicadoCode:
+              typeof payloadObj.radicadoCode === 'string' ? payloadObj.radicadoCode : null,
+            waitlisted: Boolean(payloadObj.waitlisted),
+            emailVerified: Boolean(payloadObj.emailVerified),
+            otpBypassed: Boolean(payloadObj.otpBypassedBySchoolConfig),
+            previousSchoolName:
+              typeof payloadObj.previousSchoolName === 'string'
+                ? payloadObj.previousSchoolName
+                : null,
+            previousGradeLabel:
+              typeof payloadObj.previousGradeLabel === 'string'
+                ? payloadObj.previousGradeLabel
+                : null,
+            epsName: typeof payloadObj.epsName === 'string' ? payloadObj.epsName : null,
+            bloodType: typeof payloadObj.bloodType === 'string' ? payloadObj.bloodType : null,
+            needsEducationalSupport:
+              typeof payloadObj.needsEducationalSupport === 'boolean'
+                ? payloadObj.needsEducationalSupport
+                : null,
+            educationalSupportNote:
+              typeof payloadObj.educationalSupportNote === 'string'
+                ? payloadObj.educationalSupportNote
+                : null,
+          },
           desiredOffer: {
             academicYearId: effectiveYearId,
             academicYearName: effectiveYearId ? yearMap.get(effectiveYearId)?.name ?? null : null,
@@ -7564,6 +7598,26 @@ export class EnrollmentsService {
       );
       studentId = resolved.student.id;
       studentCreated = resolved.created;
+
+      // Transferir EPS / RH si fueron capturados en la inscripción web y aún faltan en la ficha
+      const reqPayload =
+        request.payloadJson && typeof request.payloadJson === 'object' && !Array.isArray(request.payloadJson)
+          ? (request.payloadJson as Record<string, unknown>)
+          : {};
+      const epsName = typeof reqPayload.epsName === 'string' ? reqPayload.epsName.trim() : '';
+      const bloodType = typeof reqPayload.bloodType === 'string' ? reqPayload.bloodType.trim() : '';
+      if (epsName || bloodType) {
+        const curSt = await tx.student.findUnique({
+          where: { id: studentId },
+          select: { epsName: true, bloodType: true },
+        });
+        const healthPatch: TenantPrisma.StudentUpdateInput = {};
+        if (epsName && !curSt?.epsName) healthPatch.epsName = epsName.slice(0, 120);
+        if (bloodType && !curSt?.bloodType) healthPatch.bloodType = bloodType.slice(0, 16);
+        if (Object.keys(healthPatch).length > 0) {
+          await tx.student.update({ where: { id: studentId }, data: healthPatch });
+        }
+      }
     }
 
     if (guardianCandidate) {
@@ -7703,6 +7757,39 @@ export class EnrollmentsService {
             targetGroup.academicYear.yearCode,
             'NEW_ADMISSION',
           );
+          const reqPayloadForObs =
+            request.payloadJson && typeof request.payloadJson === 'object' && !Array.isArray(request.payloadJson)
+              ? (request.payloadJson as Record<string, unknown>)
+              : {};
+          const obsParts: string[] = [];
+          if (typeof reqPayloadForObs.radicadoCode === 'string' && reqPayloadForObs.radicadoCode) {
+            obsParts.push(`Radicado web: ${reqPayloadForObs.radicadoCode}`);
+          }
+          if (typeof reqPayloadForObs.previousSchoolName === 'string' && reqPayloadForObs.previousSchoolName.trim()) {
+            obsParts.push(
+              `Procedencia: ${reqPayloadForObs.previousSchoolName.trim()}${
+                typeof reqPayloadForObs.previousGradeLabel === 'string' &&
+                reqPayloadForObs.previousGradeLabel.trim()
+                  ? ` (${reqPayloadForObs.previousGradeLabel.trim()})`
+                  : ''
+              }`,
+            );
+          }
+          if (reqPayloadForObs.waitlisted === true) {
+            obsParts.push('Registrada desde Lista de Espera');
+          }
+          if (reqPayloadForObs.needsEducationalSupport === true) {
+            obsParts.push(
+              `Apoyo educativo/PIAR reportado${
+                typeof reqPayloadForObs.educationalSupportNote === 'string' &&
+                reqPayloadForObs.educationalSupportNote.trim()
+                  ? `: ${reqPayloadForObs.educationalSupportNote.trim()}`
+                  : ''
+              }`,
+            );
+          }
+          const webObservations = obsParts.length > 0 ? obsParts.join(' · ').slice(0, 1000) : null;
+
           enrollmentCode = `INS-${targetGroup.academicYear.yearCode}-${Math.floor(100000 + Math.random() * 900000)}`;
           const ins = dupEnr
             ? await tx.enrollment.update({
@@ -7717,6 +7804,7 @@ export class EnrollmentsService {
                   withdrawnAt: null,
                   withdrawalCauseId: null,
                   withdrawalNotes: null,
+                  ...(webObservations ? { observations: webObservations } : {}),
                   enrolledAt: new Date(),
                   deletedAt: null,
                 },
@@ -7731,6 +7819,7 @@ export class EnrollmentsService {
                   originType: detectedOrigin.originType,
                   previousEnrollmentId: detectedOrigin.previousEnrollmentId,
                   isRepeating: detectedOrigin.inferredRepeating,
+                  ...(webObservations ? { observations: webObservations } : {}),
                 },
               });
           inscriptionId = ins.id;
@@ -7747,5 +7836,143 @@ export class EnrollmentsService {
       inscriptionId,
       enrollmentCode,
     };
+  }
+
+  // ===========================================================================
+  // CONFIGURACIÓN INSTITUCIONAL DE INSCRIPCIONES EN LÍNEA
+  // ===========================================================================
+
+  async getPublicAdmissionsConfigWorkspace() {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const [admissionsMod, publicRegMod, accessConfig, years, campuses, shifts, grades] =
+      await Promise.all([
+        prisma.tenantModule.findUnique({
+          where: { moduleCode: 'admissions' },
+          select: { id: true, isEnabled: true, settingsJson: true },
+        }),
+        prisma.tenantModule.findUnique({
+          where: { moduleCode: 'public_registration' },
+          select: { isEnabled: true },
+        }),
+        prisma.accessConfig.findFirst({
+          select: {
+            id: true,
+            allowPublicRegistration: true,
+            approvalMode: true,
+            allowedSelfRegisterRoles: true,
+          },
+        }),
+        prisma.academicYear.findMany({
+          where: { deletedAt: null, status: { in: ['INSCRIPCION', 'VIGENTE'] }, isClosed: false },
+          orderBy: [{ yearCode: 'desc' }],
+          select: { id: true, yearCode: true, name: true, status: true, isCurrent: true },
+        }),
+        prisma.campus.findMany({
+          where: { deletedAt: null, isActive: true },
+          orderBy: [{ isMain: 'desc' }, { name: 'asc' }],
+          select: { id: true, code: true, name: true, isMain: true },
+        }),
+        prisma.shift.findMany({
+          where: { isActive: true },
+          select: { id: true, code: true, name: true, simatCode: true },
+        }),
+        prisma.gradeLevel.findMany({
+          where: { deletedAt: null, isActive: true },
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            simatGradeCode: true,
+            educationLevel: true,
+            sortOrder: true,
+          },
+        }),
+      ]);
+
+    const config = resolvePublicAdmissionsConfig(admissionsMod?.settingsJson);
+    const window = evaluatePublicAdmissionsWindow(config);
+
+    return {
+      config,
+      window,
+      allowPublicRegistration: Boolean(accessConfig?.allowPublicRegistration),
+      publicRegistrationModuleEnabled: Boolean(publicRegMod?.isEnabled),
+      approvalMode: accessConfig?.approvalMode ?? 'MANUAL_REVIEW',
+      allowedSelfRegisterRoles: Array.isArray(accessConfig?.allowedSelfRegisterRoles)
+        ? (accessConfig!.allowedSelfRegisterRoles as string[])
+        : [],
+      catalogs: {
+        years,
+        campuses,
+        shifts: [...shifts].sort(compareSimatShifts),
+        grades: [...grades].sort(compareSimatGrades),
+      },
+    };
+  }
+
+  async updatePublicAdmissionsConfig(
+    dto: PublicAdmissionsConfigUpdateInput,
+    actor: TenantAccessJwtPayload,
+    meta: { ipAddress?: string; requestId?: string },
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const { allowPublicRegistration, ...configPatch } = dto;
+
+    const existingMod = await prisma.tenantModule.findUnique({
+      where: { moduleCode: 'admissions' },
+      select: { id: true, settingsJson: true },
+    });
+    if (!existingMod) {
+      throw new DomainException(
+        ErrorCode.MODULE_DISABLED,
+        'El módulo de Inscripciones y Admisiones no está inicializado en esta institución.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    const current = resolvePublicAdmissionsConfig(existingMod.settingsJson);
+    const merged = resolvePublicAdmissionsConfig({
+      ...current,
+      ...configPatch,
+    });
+
+    if (merged.opensAt && merged.closesAt && Date.parse(merged.closesAt) <= Date.parse(merged.opensAt)) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'La fecha de cierre debe ser posterior a la fecha de apertura.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.tenantModule.update({
+        where: { id: existingMod.id },
+        data: { settingsJson: merged as unknown as TenantPrisma.InputJsonValue },
+      });
+
+      if (allowPublicRegistration !== undefined) {
+        const acc = await tx.accessConfig.findFirst({ select: { id: true } });
+        if (acc) {
+          await tx.accessConfig.update({
+            where: { id: acc.id },
+            data: { allowPublicRegistration },
+          });
+        }
+      }
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'PUBLIC_ADMISSIONS_CONFIG_UPDATED',
+      entityType: 'TENANT_MODULE',
+      entityId: existingMod.id,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      before: current,
+      after: { ...merged, ...(allowPublicRegistration !== undefined ? { allowPublicRegistration } : {}) },
+    });
+
+    return this.getPublicAdmissionsConfigWorkspace();
   }
 }

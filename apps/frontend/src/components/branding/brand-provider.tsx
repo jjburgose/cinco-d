@@ -93,6 +93,19 @@ export interface PublicBootstrapData {
     habeasDataPolicyText?: string | null;
   } | null;
   enabledModules: string[];
+  admissionsEnabled?: boolean;
+  admissionsConfig?: {
+    enabled: boolean;
+    windowStatus: 'OPEN' | 'NOT_OPEN_YET' | 'CLOSED' | 'DISABLED';
+    isOpen: boolean;
+    opensAt: string | null;
+    closesAt: string | null;
+    welcomeTitle: string | null;
+    welcomeMessage: string | null;
+    closedMessage: string | null;
+    requireEmailOtp: boolean;
+    quotaDisplayMode: 'HIDDEN' | 'STATUS_BADGE' | 'WAITLIST_CAP';
+  } | null;
   landingModules: Array<{
     id: string;
     moduleKey: string;

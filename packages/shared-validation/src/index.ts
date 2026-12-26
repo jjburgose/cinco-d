@@ -18,6 +18,8 @@ import {
   NORMATIVE_PRESETS,
   PDF_ORIENTATIONS,
   PDF_PAGE_FORMATS,
+  PUBLIC_ADMISSIONS_QUOTA_MODES,
+  type PublicAdmissionsWindowStatus,
   ROUNDING_MODES,
   SELF_REGISTER_ALLOWED_ROLES,
   SIGNATORY_CATEGORIES,
@@ -172,6 +174,13 @@ export const publicRegisterSchema = z.object({
   desiredGradeLevelId: z.string().uuid().nullable().optional(),
   guardianData: publicRegisterGuardianPayloadSchema.nullable().optional(),
   studentData: publicRegisterStudentPayloadSchema.nullable().optional(),
+  previousSchoolName: z.string().trim().max(180).nullable().optional(),
+  previousGradeLabel: z.string().trim().max(80).nullable().optional(),
+  epsName: z.string().trim().max(120).nullable().optional(),
+  bloodType: z.string().trim().max(16).nullable().optional(),
+  needsEducationalSupport: z.boolean().nullable().optional(),
+  educationalSupportNote: z.string().trim().max(400).nullable().optional(),
+  websiteHoneypot: z.string().max(120).optional(),
   habeasDataAccepted: z.boolean(),
 });
 export type PublicRegisterInput = z.infer<typeof publicRegisterSchema>;
@@ -2120,6 +2129,140 @@ export const superAdminTemplateDesignUpdateSchema = superAdminTemplateDesignCrea
 export type SuperAdminTemplateDesignUpdateInput = z.infer<
   typeof superAdminTemplateDesignUpdateSchema
 >;
+
+// =============================================================================
+// CONFIGURACIÓN INSTITUCIONAL DE INSCRIPCIONES EN LÍNEA (cfg_modulos['admissions'].settings_json)
+// =============================================================================
+
+const optionalIsoDateTimeString = z
+  .string()
+  .trim()
+  .refine((val) => !val || !Number.isNaN(Date.parse(val)), 'Fecha u hora inválida')
+  .nullable()
+  .optional()
+  .transform((val) => (val && val.length > 0 ? val : null));
+
+export const publicAdmissionsConfigSchema = z.object({
+  // A. Calendario y textos
+  enabled: z.boolean().default(true),
+  opensAt: optionalIsoDateTimeString.default(null),
+  closesAt: optionalIsoDateTimeString.default(null),
+  allowCurrentYearTransfers: z.boolean().default(false),
+  welcomeTitle: z.string().trim().max(150).nullable().optional().default(null),
+  welcomeMessage: z.string().trim().max(1000).nullable().optional().default(null),
+  closedMessage: z.string().trim().max(600).nullable().optional().default(null),
+  postSubmitInstructions: z.string().trim().max(1000).nullable().optional().default(null),
+
+  // B. Verificación de correo (configurable por el colegio)
+  requireEmailOtp: z.boolean().default(true),
+
+  // C. Control fino de oferta pública y cupos
+  allowedCampusIds: z.array(z.string().uuid()).default([]),
+  allowedShiftIds: z.array(z.string().uuid()).default([]),
+  allowedGradeLevelIds: z.array(z.string().uuid()).default([]),
+  quotaDisplayMode: z.enum(PUBLIC_ADMISSIONS_QUOTA_MODES).default('STATUS_BADGE'),
+  lowSeatsThreshold: z.coerce.number().int().min(1).max(50).default(5),
+  blockSubmitWhenFull: z.boolean().default(false),
+
+  // D. Personalización de campos del formulario público
+  requirePrimaryGuardian: z.boolean().default(true),
+  requirePhone: z.boolean().default(true),
+  requireAddress: z.boolean().default(false),
+  collectPreviousSchool: z.boolean().default(true),
+  requirePreviousSchool: z.boolean().default(false),
+  collectHealthAndSupportInfo: z.boolean().default(false),
+});
+
+export type PublicAdmissionsConfig = z.infer<typeof publicAdmissionsConfigSchema>;
+
+export const publicAdmissionsConfigUpdateSchema = publicAdmissionsConfigSchema
+  .partial()
+  .extend({
+    allowPublicRegistration: z.boolean().optional(),
+  })
+  .refine(
+    (d) => {
+      if (d.opensAt && d.closesAt) {
+        return Date.parse(d.closesAt) > Date.parse(d.opensAt);
+      }
+      return true;
+    },
+    {
+      message: 'La fecha de cierre de inscripciones debe ser posterior a la fecha de apertura.',
+      path: ['closesAt'],
+    },
+  );
+export type PublicAdmissionsConfigUpdateInput = z.infer<
+  typeof publicAdmissionsConfigUpdateSchema
+>;
+
+export const DEFAULT_PUBLIC_ADMISSIONS_CONFIG: PublicAdmissionsConfig =
+  publicAdmissionsConfigSchema.parse({});
+
+export function resolvePublicAdmissionsConfig(raw: unknown): PublicAdmissionsConfig {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const parsed = publicAdmissionsConfigSchema.safeParse(obj);
+  return parsed.success ? parsed.data : { ...DEFAULT_PUBLIC_ADMISSIONS_CONFIG };
+}
+
+export function evaluatePublicAdmissionsWindow(
+  cfg: PublicAdmissionsConfig,
+  now: Date = new Date(),
+): {
+  status: PublicAdmissionsWindowStatus;
+  isOpen: boolean;
+  opensAt: string | null;
+  closesAt: string | null;
+  reasonMessage: string | null;
+} {
+  if (!cfg.enabled) {
+    return {
+      status: 'DISABLED',
+      isOpen: false,
+      opensAt: cfg.opensAt ?? null,
+      closesAt: cfg.closesAt ?? null,
+      reasonMessage:
+        cfg.closedMessage?.trim() ||
+        'Las inscripciones en línea se encuentran temporalmente pausadas por la institución.',
+    };
+  }
+  const nowMs = now.getTime();
+  if (cfg.opensAt) {
+    const openMs = Date.parse(cfg.opensAt);
+    if (!Number.isNaN(openMs) && nowMs < openMs) {
+      return {
+        status: 'NOT_OPEN_YET',
+        isOpen: false,
+        opensAt: cfg.opensAt,
+        closesAt: cfg.closesAt ?? null,
+        reasonMessage:
+          cfg.closedMessage?.trim() ||
+          'El proceso de inscripciones en línea aún no ha iniciado. Consulta la fecha de apertura.',
+      };
+    }
+  }
+  if (cfg.closesAt) {
+    const closeMs = Date.parse(cfg.closesAt);
+    if (!Number.isNaN(closeMs) && nowMs > closeMs) {
+      return {
+        status: 'CLOSED',
+        isOpen: false,
+        opensAt: cfg.opensAt ?? null,
+        closesAt: cfg.closesAt,
+        reasonMessage:
+          cfg.closedMessage?.trim() ||
+          'El plazo de inscripciones en línea ha finalizado. Comunícate con Secretaría Académica.',
+      };
+    }
+  }
+  return {
+    status: 'OPEN',
+    isOpen: true,
+    opensAt: cfg.opensAt ?? null,
+    closesAt: cfg.closesAt ?? null,
+    reasonMessage: null,
+  };
+}
 
 
 

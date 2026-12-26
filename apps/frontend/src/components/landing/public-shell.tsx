@@ -71,7 +71,7 @@ const SECTION_NAV_MAP: Record<
     icon: ClipboardCheck,
     order: 3,
   },
-  ADMISSIONS_REGISTER: { href: '/#admisiones', label: 'Admisiones', icon: UserPlus, order: 4 },
+  ADMISSIONS_REGISTER: { href: '/#admisiones', label: 'Inscripciones', icon: UserPlus, order: 4 },
   INSTITUTIONAL_DOCS: { href: '/documentos', label: 'Documentos', icon: FileText, order: 5 },
   MEMORIES: { href: '/memorias', label: 'Memorias', icon: History, order: 6 },
   CONTACT_PQRS: { href: '/contacto', label: 'Contacto y PQRS', icon: MessageSquare, order: 7 },
@@ -174,10 +174,19 @@ export function PublicShell({ children }: { children: ReactNode }) {
           </Link>
 
           <div className="flex shrink-0 items-center gap-2">
+            {allowRegister && bootstrap.admissionsEnabled && (
+              <Link
+                href="/registro"
+                className="hidden items-center gap-1.5 whitespace-nowrap rounded-lg bg-white/15 px-3.5 py-2 text-xs font-semibold transition hover:bg-white/25 sm:inline-flex"
+              >
+                <ClipboardCheck className="h-3.5 w-3.5" />
+                Inscripciones
+              </Link>
+            )}
             {allowRegister && (
               <Link
                 href="/registro"
-                className="hidden items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/30 px-3.5 py-2 text-xs font-medium transition hover:bg-white/10 sm:inline-flex"
+                className="hidden items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/30 px-3.5 py-2 text-xs font-medium transition hover:bg-white/10 md:inline-flex"
               >
                 <UserPlus className="h-3.5 w-3.5" />
                 Registro
@@ -261,6 +270,16 @@ export function PublicShell({ children }: { children: ReactNode }) {
                   </Link>
                 );
               })}
+              {allowRegister && bootstrap.admissionsEnabled && (
+                <Link
+                  href="/registro"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold hover:bg-white/10"
+                >
+                  <ClipboardCheck className="h-4 w-4" />
+                  Inscripciones en línea
+                </Link>
+              )}
               {allowRegister && (
                 <Link
                   href="/registro"

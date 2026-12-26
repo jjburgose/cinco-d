@@ -380,29 +380,82 @@ export function PublicPortal() {
         }
 
         if (section.moduleKey === 'ADMISSIONS_REGISTER') {
+          const admCfg = bootstrap.admissionsConfig;
+          const isAdmOpen = !admCfg || admCfg.isOpen;
+          const fmtDate = (iso: string | null | undefined) => {
+            if (!iso) return null;
+            const d = new Date(iso);
+            return Number.isNaN(d.getTime())
+              ? null
+              : d.toLocaleDateString('es-CO', {
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric',
+                });
+          };
+          const openStr = fmtDate(admCfg?.opensAt);
+          const closeStr = fmtDate(admCfg?.closesAt);
+
           return (
             <div key={section.id}>
               {requirementsSection}
               <section id="admisiones" className="scroll-mt-28 bg-slate-900 py-12 text-white">
                 <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-6 px-6">
-                  <div>
-                    <h2 className="text-2xl font-bold">{section.title}</h2>
-                    <p className="mt-2 max-w-xl text-sm text-slate-300">
-                      {section.subtitle ||
-                        (allowRegister
-                          ? 'El proceso de registro en línea está habilitado para nuevos aspirantes y familias.'
-                          : 'Actualmente el acceso se realiza por asignación institucional de secretaría.')}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-2xl font-bold">
+                        {admCfg?.welcomeTitle || section.title}
+                      </h2>
+                      {allowRegister && admCfg && (
+                        <span
+                          className={`rounded-full px-3 py-0.5 text-xs font-bold ${
+                            admCfg.windowStatus === 'OPEN'
+                              ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/40'
+                              : admCfg.windowStatus === 'NOT_OPEN_YET'
+                                ? 'bg-blue-500/20 text-blue-200 ring-1 ring-blue-400/40'
+                                : 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/40'
+                          }`}
+                        >
+                          {admCfg.windowStatus === 'OPEN'
+                            ? closeStr
+                              ? `Abiertas hasta ${closeStr}`
+                              : 'Inscripciones abiertas'
+                            : admCfg.windowStatus === 'NOT_OPEN_YET'
+                              ? openStr
+                                ? `Apertura: ${openStr}`
+                                : 'Próxima apertura'
+                              : 'Inscripciones cerradas'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="max-w-xl text-sm text-slate-300">
+                      {!isAdmOpen && admCfg?.closedMessage
+                        ? admCfg.closedMessage
+                        : admCfg?.welcomeMessage ||
+                          section.subtitle ||
+                          (allowRegister
+                            ? 'El proceso de inscripciones y registro en línea está habilitado para nuevos aspirantes y familias.'
+                            : 'Actualmente el acceso se realiza por asignación institucional de secretaría.')}
                     </p>
                   </div>
-                  {allowRegister && (
-                    <Link
-                      href="/registro"
-                      className="inline-flex items-center gap-2 rounded-lg px-5 py-3 text-sm font-semibold text-white"
-                      style={{ backgroundColor: 'var(--brand-accent)' }}
-                    >
-                      <UserPlus className="h-4 w-4" />
-                      Ir al formulario de registro
-                    </Link>
+                  {allowRegister && isAdmOpen && (
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <Link
+                        href="/registro"
+                        className="inline-flex items-center gap-2 rounded-lg px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:opacity-95"
+                        style={{ backgroundColor: 'var(--brand-accent)' }}
+                      >
+                        <ClipboardCheck className="h-4 w-4" />
+                        Iniciar inscripción en línea
+                      </Link>
+                      <Link
+                        href="/registro"
+                        className="inline-flex items-center gap-2 rounded-lg border border-white/25 bg-white/10 px-4 py-3 text-sm font-medium text-white transition hover:bg-white/20"
+                      >
+                        <UserPlus className="h-4 w-4" />
+                        Registro público
+                      </Link>
+                    </div>
                   )}
                 </div>
               </section>

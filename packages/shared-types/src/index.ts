@@ -1363,6 +1363,30 @@ export interface ApiErrorResponse {
   meta: ApiMeta;
 }
 
+export const PUBLIC_ADMISSIONS_QUOTA_MODES = [
+  'HIDDEN',
+  'STATUS_BADGE',
+  'WAITLIST_CAP',
+] as const;
+export type PublicAdmissionsQuotaMode = (typeof PUBLIC_ADMISSIONS_QUOTA_MODES)[number];
+
+export const PUBLIC_ADMISSIONS_QUOTA_MODE_LABELS: Record<PublicAdmissionsQuotaMode, string> = {
+  HIDDEN: 'Oculto (no mostrar estado de cupos en línea)',
+  STATUS_BADGE: 'Indicador orientativo (Disponible / Últimos cupos / Sin cupos)',
+  WAITLIST_CAP: 'Control por cupo (Lista de espera o bloqueo en grados llenos)',
+};
+
+export const PUBLIC_ADMISSIONS_WINDOW_STATUSES = [
+  'OPEN',
+  'NOT_OPEN_YET',
+  'CLOSED',
+  'DISABLED',
+] as const;
+export type PublicAdmissionsWindowStatus = (typeof PUBLIC_ADMISSIONS_WINDOW_STATUSES)[number];
+
+export const PUBLIC_OFFER_QUOTA_STATUSES = ['AVAILABLE', 'LOW', 'FULL'] as const;
+export type PublicOfferQuotaStatus = (typeof PUBLIC_OFFER_QUOTA_STATUSES)[number];
+
 export interface ResolvedTenantContext {
   id: string;
   slug: string;

@@ -13,7 +13,11 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ENROLLMENT_STATUSES, ErrorCode } from '@cincod/shared-types';
-import { inscriptionCreateSchema, inscriptionUpdateGroupSchema } from '@cincod/shared-validation';
+import {
+  inscriptionCreateSchema,
+  inscriptionUpdateGroupSchema,
+  publicAdmissionsConfigUpdateSchema,
+} from '@cincod/shared-validation';
 import { DomainException } from '../../core/exceptions/domain.exception';
 import { parseWithZod } from '../../core/pipes/zod-validation.pipe';
 import { TenantRequiredGuard } from '../../core/tenancy/tenant.decorators';
@@ -122,6 +126,31 @@ export class AdmissionsController {
   ) {
     const dto = parseWithZod(inscriptionUpdateGroupSchema, body);
     return this.enrollmentsService.updateInscriptionGroup(id, dto, actor, extractMeta(req));
+  }
+
+  @Get('public-config')
+  @RequirePermissions('enrollments:read')
+  @ApiOperation({
+    summary:
+      'Consulta la configuración institucional de inscripciones públicas (calendario, verificación OTP, oferta permitida, política de cupos y campos del formulario)',
+  })
+  getPublicAdmissionsConfig() {
+    return this.enrollmentsService.getPublicAdmissionsConfigWorkspace();
+  }
+
+  @Patch('public-config')
+  @RequirePermissions('enrollments:manage')
+  @ApiOperation({
+    summary:
+      'Actualiza la configuración institucional de inscripciones en línea (calendario, OTP opcional, oferta permitida, cupos y campos requeridos)',
+  })
+  updatePublicAdmissionsConfig(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(publicAdmissionsConfigUpdateSchema, body);
+    return this.enrollmentsService.updatePublicAdmissionsConfig(dto, actor, extractMeta(req));
   }
 
   @Delete('inscriptions/:id')

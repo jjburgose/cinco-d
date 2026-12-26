@@ -2,8 +2,11 @@ import type {
   AcademicYearStatusCode,
   EnrollmentOriginTypeCode,
   EnrollmentStatusCode,
+  PublicAdmissionsWindowStatus,
+  PublicOfferQuotaStatus,
   StudentConditionCode,
 } from '@cincod/shared-types';
+import type { PublicAdmissionsConfig } from '@cincod/shared-validation';
 
 export interface EnrollmentStatusCatalogItem {
   id: number;
@@ -651,9 +654,41 @@ export interface ContinuityBatchResult {
   }>;
 }
 
+export interface PublicAdmissionsWindowInfo {
+  status: PublicAdmissionsWindowStatus;
+  isOpen: boolean;
+  opensAt: string | null;
+  closesAt: string | null;
+  reasonMessage: string | null;
+}
+
+export interface PublicAdmissionsConfigWorkspace {
+  config: PublicAdmissionsConfig;
+  window: PublicAdmissionsWindowInfo;
+  allowPublicRegistration: boolean;
+  publicRegistrationModuleEnabled: boolean;
+  approvalMode: 'MANUAL_REVIEW' | 'EMAIL_OTP_AUTO';
+  allowedSelfRegisterRoles: string[];
+  catalogs: {
+    years: Array<{ id: string; yearCode: number; name: string; status: string; isCurrent: boolean }>;
+    campuses: Array<{ id: string; code: string; name: string; isMain: boolean }>;
+    shifts: Array<{ id: string; code: string; name: string; simatCode?: string | null }>;
+    grades: Array<{
+      id: string;
+      code: string;
+      name: string;
+      simatGradeCode?: string | null;
+      educationLevel: string;
+      sortOrder: number;
+    }>;
+  };
+}
+
 export interface PublicOfferData {
   available: boolean;
   admissionsEnabled: boolean;
+  admissionsConfig?: PublicAdmissionsConfig;
+  window?: PublicAdmissionsWindowInfo;
   academicYears: Array<{
     id: string;
     yearCode: number;
@@ -690,11 +725,24 @@ export interface PublicOfferData {
     campusId: string;
     shiftId: string;
     gradeLevelId: string;
+    quotaStatus?: PublicOfferQuotaStatus | null;
   }>;
 }
 
 export interface RegistrationReconciliationData {
   admissionsEnabled: boolean;
+  extraInfo?: {
+    radicadoCode: string | null;
+    waitlisted: boolean;
+    emailVerified: boolean;
+    otpBypassed: boolean;
+    previousSchoolName: string | null;
+    previousGradeLabel: string | null;
+    epsName: string | null;
+    bloodType: string | null;
+    needsEducationalSupport: boolean | null;
+    educationalSupportNote: string | null;
+  };
   studentCandidate: {
     documentType: string;
     documentNumber: string;

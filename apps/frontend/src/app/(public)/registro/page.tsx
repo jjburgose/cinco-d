@@ -3,13 +3,17 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Building2,
+  CalendarClock,
   CheckCircle2,
   GraduationCap,
+  HeartPulse,
   Mail,
   MapPin,
   Phone,
+  School,
   ShieldCheck,
   User,
   UserPlus,
@@ -79,6 +83,13 @@ export default function PublicRegisterPage() {
     desiredCampusId: '',
     desiredShiftId: '',
     desiredGradeLevelId: '',
+    previousSchoolName: '',
+    previousGradeLabel: '',
+    epsName: '',
+    bloodType: '',
+    needsEducationalSupport: false,
+    educationalSupportNote: '',
+    websiteHoneypot: '',
     habeasDataAccepted: false,
   });
 
@@ -115,6 +126,9 @@ export default function PublicRegisterPage() {
   const [otpCode, setOtpCode] = useState('');
   const [devOtp, setDevOtp] = useState<string | null>(null);
   const [doneMsg, setDoneMsg] = useState('');
+  const [radicadoCode, setRadicadoCode] = useState<string | null>(null);
+  const [doneWaitlisted, setDoneWaitlisted] = useState(false);
+  const [doneInstructions, setDoneInstructions] = useState<string | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
 
@@ -149,6 +163,9 @@ export default function PublicRegisterPage() {
             ...prev,
             desiredAcademicYearId: prev.desiredAcademicYearId || defaultYear.id,
           }));
+        }
+        if (data.admissionsEnabled && data.admissionsConfig?.requirePrimaryGuardian) {
+          setIncludeGuardian(true);
         }
       })
       .catch(() => {
@@ -204,8 +221,124 @@ export default function PublicRegisterPage() {
     return offer.grades.filter((g) => validIds.has(g.id)).sort(compareSimatGrades);
   }, [offer, form.desiredAcademicYearId, form.desiredCampusId, form.desiredShiftId]);
 
+  const admCfg = offer?.admissionsConfig;
+  const admWindow = offer?.window;
+  const requirePrimaryGuardian = Boolean(
+    offer?.admissionsEnabled && admCfg?.requirePrimaryGuardian,
+  );
+  const requirePhone = Boolean(offer?.admissionsEnabled && admCfg?.requirePhone);
+  const requireAddress = Boolean(offer?.admissionsEnabled && admCfg?.requireAddress);
+  const collectPreviousSchool = Boolean(
+    !offer?.admissionsEnabled ? false : admCfg?.collectPreviousSchool ?? true,
+  );
+  const requirePreviousSchool = Boolean(
+    collectPreviousSchool && admCfg?.requirePreviousSchool,
+  );
+  const collectHealthAndSupport = Boolean(
+    offer?.admissionsEnabled && admCfg?.collectHealthAndSupportInfo,
+  );
+
+  const selectedOfferCombo = useMemo(() => {
+    if (
+      !offer ||
+      !form.desiredAcademicYearId ||
+      !form.desiredCampusId ||
+      !form.desiredShiftId ||
+      !form.desiredGradeLevelId
+    ) {
+      return null;
+    }
+    return (
+      offer.offerCombinations.find(
+        (c) =>
+          c.academicYearId === form.desiredAcademicYearId &&
+          c.campusId === form.desiredCampusId &&
+          c.shiftId === form.desiredShiftId &&
+          c.gradeLevelId === form.desiredGradeLevelId,
+      ) ?? null
+    );
+  }, [
+    offer,
+    form.desiredAcademicYearId,
+    form.desiredCampusId,
+    form.desiredShiftId,
+    form.desiredGradeLevelId,
+  ]);
+
+  const isSelectedGradeBlockedFull = Boolean(
+    selectedOfferCombo?.quotaStatus === 'FULL' &&
+      admCfg?.quotaDisplayMode === 'WAITLIST_CAP' &&
+      admCfg?.blockSubmitWhenFull,
+  );
+
   if (isLoading) {
     return <div className="p-10 text-center text-sm text-slate-500">Cargando...</div>;
+  }
+
+  if (offer?.admissionsEnabled && admWindow && !admWindow.isOpen && step === 'FORM') {
+    const fmtDateTime = (iso: string | null) => {
+      if (!iso) return null;
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime())
+        ? null
+        : d.toLocaleString('es-CO', {
+            day: '2-digit',
+            month: 'long',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+    };
+    const openLabel = fmtDateTime(admWindow.opensAt);
+    const closeLabel = fmtDateTime(admWindow.closesAt);
+
+    return (
+      <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center px-6">
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-800">
+            <CalendarClock className="h-6 w-6" />
+          </div>
+          <h1 className="text-xl font-bold text-slate-900">
+            {admWindow.status === 'NOT_OPEN_YET'
+              ? 'Inscripciones Próximamente'
+              : 'Inscripciones en Línea Cerradas'}
+          </h1>
+          <p className="mt-3 text-sm text-slate-600">
+            {admWindow.reasonMessage ||
+              'El proceso de inscripciones en línea no se encuentra habilitado en este momento.'}
+          </p>
+          {(openLabel || closeLabel) && (
+            <div className="mt-4 space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+              {openLabel && (
+                <p>
+                  <strong>Apertura:</strong> {openLabel}
+                </p>
+              )}
+              {closeLabel && (
+                <p>
+                  <strong>Cierre:</strong> {closeLabel}
+                </p>
+              )}
+            </div>
+          )}
+          <div className="mt-6 flex justify-center gap-3">
+            <Link
+              href="/"
+              className="rounded-lg px-4 py-2 text-sm font-semibold text-white"
+              style={{ backgroundColor: 'var(--brand-primary)' }}
+            >
+              Volver al Portal
+            </Link>
+            <Link
+              href="/login"
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+            >
+              Iniciar Sesión
+            </Link>
+          </div>
+        </div>
+      </main>
+    );
   }
 
   if (!access?.allowPublicRegistration) {
@@ -252,7 +385,20 @@ export default function PublicRegisterPage() {
     if (!isGuardianRole && !form.birthDate) {
       errs.birthDate = 'La fecha de nacimiento es obligatoria para estudiantes.';
     }
-    if (!isGuardianRole && includeGuardian) {
+    if (requirePhone && form.phone.trim().length < 7) {
+      errs.phone = 'El teléfono / celular es obligatorio (mínimo 7 dígitos).';
+    }
+    if (requireAddress && form.address.trim().length < 5) {
+      errs.address = 'La dirección de residencia es obligatoria.';
+    }
+    if (requirePreviousSchool && form.previousSchoolName.trim().length < 2) {
+      errs.previousSchoolName = 'Indica la institución educativa de procedencia.';
+    }
+    if (isSelectedGradeBlockedFull) {
+      errs.desiredGradeLevelId = 'Los cupos para este grado se encuentran agotados.';
+    }
+    const effectiveIncludeGuardian = requirePrimaryGuardian || includeGuardian;
+    if (!isGuardianRole && effectiveIncludeGuardian) {
       if (guardianForm.documentNumber.trim().length < 4) {
         errs.guardianDoc = 'Documento del acudiente mínimo 4 caracteres.';
       }
@@ -302,8 +448,18 @@ export default function PublicRegisterPage() {
         desiredCampusId: form.desiredCampusId || null,
         desiredShiftId: form.desiredShiftId || null,
         desiredGradeLevelId: form.desiredGradeLevelId || null,
+        previousSchoolName: collectPreviousSchool ? form.previousSchoolName.trim() || null : null,
+        previousGradeLabel: collectPreviousSchool ? form.previousGradeLabel.trim() || null : null,
+        epsName: collectHealthAndSupport ? form.epsName.trim() || null : null,
+        bloodType: collectHealthAndSupport ? form.bloodType.trim() || null : null,
+        needsEducationalSupport: collectHealthAndSupport ? form.needsEducationalSupport : null,
+        educationalSupportNote:
+          collectHealthAndSupport && form.needsEducationalSupport
+            ? form.educationalSupportNote.trim() || null
+            : null,
+        websiteHoneypot: form.websiteHoneypot,
         guardianData:
-          !isGuardianRole && includeGuardian
+          !isGuardianRole && (requirePrimaryGuardian || includeGuardian)
             ? {
                 documentType: guardianForm.documentType,
                 documentNumber: guardianForm.documentNumber.trim(),
@@ -340,13 +496,20 @@ export default function PublicRegisterPage() {
         approvalMode: string;
         status: string;
         message: string;
+        radicadoCode?: string | null;
+        waitlisted?: boolean;
+        postSubmitInstructions?: string | null;
         devOtpPreview?: string;
       }>('/api/public/register', {
         method: 'POST',
         body: payload,
       });
 
-      if (res.approvalMode === 'EMAIL_OTP_AUTO') {
+      setRadicadoCode(res.radicadoCode ?? null);
+      setDoneWaitlisted(Boolean(res.waitlisted));
+      setDoneInstructions(res.postSubmitInstructions ?? null);
+
+      if (res.status === 'PENDING_OTP_VERIFICATION') {
         setStep('OTP');
         setDevOtp(res.devOtpPreview ?? null);
         toast.success('Código OTP enviado', res.message);
@@ -373,13 +536,19 @@ export default function PublicRegisterPage() {
     setErrors({});
     setBusy(true);
     try {
-      const res = await apiFetch<{ message: string }>('/api/public/register/verify-otp', {
+      const res = await apiFetch<{
+        message: string;
+        radicadoCode?: string | null;
+        postSubmitInstructions?: string | null;
+      }>('/api/public/register/verify-otp', {
         method: 'POST',
         body: { email: form.email, code: otpCode },
       });
+      if (res.radicadoCode) setRadicadoCode(res.radicadoCode);
+      if (res.postSubmitInstructions) setDoneInstructions(res.postSubmitInstructions);
       setStep('DONE');
       setDoneMsg(res.message);
-      toast.success('Cuenta activada', res.message);
+      toast.success('Correo verificado', res.message);
     } catch (err) {
       setErrors(extractFieldErrors(err));
       toast.error('OTP inválido', err instanceof Error ? err.message : '');
@@ -396,15 +565,28 @@ export default function PublicRegisterPage() {
             {bootstrap?.schoolConfig?.officialName}
           </p>
           <h1 className="mt-1 text-2xl font-bold text-slate-900">
-            {offer?.admissionsEnabled
-              ? 'Inscripción y Registro Público'
-              : 'Registro Público Institucional'}
+            {admCfg?.welcomeTitle ||
+              (offer?.admissionsEnabled
+                ? 'Inscripción y Registro Público'
+                : 'Registro Público Institucional')}
           </h1>
           <p className="mt-1 text-xs text-slate-600">
-            Ingresa los datos básicos de identificación. Por protección de datos (Ley 1581), la
-            verificación con registros previos del colegio se realiza internamente al aprobar tu
-            solicitud.
+            {admCfg?.welcomeMessage ||
+              'Ingresa los datos básicos de identificación. Por protección de datos (Ley 1581), la verificación con registros previos del colegio se realiza internamente al aprobar tu solicitud.'}
           </p>
+          {admWindow?.closesAt && (
+            <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-[11px] font-semibold text-blue-800">
+              <CalendarClock className="h-3.5 w-3.5" />
+              Inscripciones abiertas hasta{' '}
+              {new Date(admWindow.closesAt).toLocaleString('es-CO', {
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </p>
+          )}
         </div>
 
         {step === 'FORM' && (
@@ -585,25 +767,38 @@ export default function PublicRegisterPage() {
                   />
                 </FormField>
 
-                <FormField label="Teléfono / Celular" icon={Phone}>
+                <FormField
+                  label="Teléfono / Celular"
+                  required={requirePhone}
+                  icon={Phone}
+                  error={errors.phone}
+                >
                   <input
                     value={form.phone}
-                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                    onChange={(e) => {
+                      setForm({ ...form, phone: e.target.value });
+                      setErrors((p) => ({ ...p, phone: '' }));
+                    }}
                     placeholder="300 000 0000"
-                    className={fieldInputClass(false)}
+                    className={fieldInputClass(Boolean(errors.phone))}
                   />
                 </FormField>
 
                 <FormField
                   label="Dirección de Residencia"
+                  required={requireAddress}
                   icon={MapPin}
+                  error={errors.address}
                   className={isGuardianRole ? 'sm:col-span-2 lg:col-span-3' : 'sm:col-span-2'}
                 >
                   <input
                     value={form.address}
-                    onChange={(e) => setForm({ ...form, address: e.target.value })}
+                    onChange={(e) => {
+                      setForm({ ...form, address: e.target.value });
+                      setErrors((p) => ({ ...p, address: '' }));
+                    }}
                     placeholder="Calle / Carrera / Barrio / Vereda"
-                    className={fieldInputClass(false)}
+                    className={fieldInputClass(Boolean(errors.address))}
                   />
                 </FormField>
 
@@ -624,28 +819,35 @@ export default function PublicRegisterPage() {
               </div>
             </div>
 
-            {/* 3A. Si es ASPIRANT / STUDENT: bloque opcional de Acudiente */}
+            {/* 3A. Si es ASPIRANT / STUDENT: bloque de Acudiente (obligatorio u opcional según colegio) */}
             {!isGuardianRole && (
               <div className="space-y-3 rounded-xl border border-slate-200 p-4">
-                <label className="flex cursor-pointer items-start gap-2.5 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={includeGuardian}
-                    onChange={(e) => setIncludeGuardian(e.target.checked)}
-                    className="mt-0.5 h-4 w-4"
-                  />
-                  <span>
-                    <strong className="block text-slate-900">
-                      Registrar datos básicos de un acudiente (opcional)
-                    </strong>
-                    <span className="text-slate-600">
-                      Si el acudiente ya existe en el colegio, secretaría actualizará su dirección y
-                      teléfono al aprobar sin duplicar registros.
+                {requirePrimaryGuardian ? (
+                  <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-800">
+                    <Users className="h-4 w-4 text-blue-600" />
+                    Datos del Acudiente Principal (Obligatorio)
+                  </p>
+                ) : (
+                  <label className="flex cursor-pointer items-start gap-2.5 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={includeGuardian}
+                      onChange={(e) => setIncludeGuardian(e.target.checked)}
+                      className="mt-0.5 h-4 w-4"
+                    />
+                    <span>
+                      <strong className="block text-slate-900">
+                        Registrar datos básicos de un acudiente (opcional)
+                      </strong>
+                      <span className="text-slate-600">
+                        Si el acudiente ya existe en el colegio, secretaría actualizará su dirección y
+                        teléfono al aprobar sin duplicar registros.
+                      </span>
                     </span>
-                  </span>
-                </label>
+                  </label>
+                )}
 
-                {includeGuardian && (
+                {(requirePrimaryGuardian || includeGuardian) && (
                   <div className="grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-3">
                     <FormField label="Tipo Documento">
                       <SearchableSelect
@@ -982,13 +1184,14 @@ export default function PublicRegisterPage() {
                       </SearchableSelect>
                     </FormField>
 
-                    <FormField label="Grado / CLEI">
+                    <FormField label="Grado / CLEI" error={errors.desiredGradeLevelId}>
                       <SearchableSelect
                         value={form.desiredGradeLevelId}
-                        onChange={(e) =>
-                          setForm({ ...form, desiredGradeLevelId: e.target.value })
-                        }
-                        className={fieldInputClass(false)}
+                        onChange={(e) => {
+                          setForm({ ...form, desiredGradeLevelId: e.target.value });
+                          setErrors((p) => ({ ...p, desiredGradeLevelId: '' }));
+                        }}
+                        className={fieldInputClass(Boolean(errors.desiredGradeLevelId))}
                       >
                         <option value="">Selecciona grado...</option>
                         {availableGrades.map((g) => (
@@ -999,8 +1202,155 @@ export default function PublicRegisterPage() {
                       </SearchableSelect>
                     </FormField>
                   </div>
+
+                  {selectedOfferCombo?.quotaStatus && (
+                    <div
+                      className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold ${
+                        selectedOfferCombo.quotaStatus === 'AVAILABLE'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : selectedOfferCombo.quotaStatus === 'LOW'
+                            ? 'border-amber-200 bg-amber-50 text-amber-900'
+                            : isSelectedGradeBlockedFull
+                              ? 'border-rose-200 bg-rose-50 text-rose-800'
+                              : 'border-amber-300 bg-amber-50 text-amber-950'
+                      }`}
+                    >
+                      {selectedOfferCombo.quotaStatus === 'AVAILABLE' ? (
+                        <>
+                          <CheckCircle2 className="h-4 w-4 shrink-0" />
+                          Cupos disponibles para esta selección.
+                        </>
+                      ) : selectedOfferCombo.quotaStatus === 'LOW' ? (
+                        <>
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                          Últimos cupos disponibles para este grado y jornada.
+                        </>
+                      ) : isSelectedGradeBlockedFull ? (
+                        <>
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                          Los cupos para este grado se encuentran agotados. Elige otra jornada o
+                          comunícate con Secretaría.
+                        </>
+                      ) : (
+                        <>
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                          Sin cupos inmediatos — puedes enviar tu solicitud y quedará registrada en{' '}
+                          <strong>Lista de Espera</strong>.
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
+
+            {/* 5. Colegio de procedencia (configurable por la institución) */}
+            {collectPreviousSchool && (!isGuardianRole || includeStudent) && (
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
+                <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-800">
+                  <School className="h-4 w-4 text-blue-600" />
+                  Procedencia Académica ({requirePreviousSchool ? 'Obligatorio' : 'Opcional'})
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <FormField
+                    label="Institución Educativa de Procedencia"
+                    required={requirePreviousSchool}
+                    error={errors.previousSchoolName}
+                  >
+                    <input
+                      value={form.previousSchoolName}
+                      onChange={(e) => {
+                        setForm({ ...form, previousSchoolName: e.target.value });
+                        setErrors((p) => ({ ...p, previousSchoolName: '' }));
+                      }}
+                      placeholder="Ej. I.E. San José / Primer ingreso"
+                      className={fieldInputClass(Boolean(errors.previousSchoolName))}
+                    />
+                  </FormField>
+                  <FormField label="Último Grado Cursado">
+                    <input
+                      value={form.previousGradeLabel}
+                      onChange={(e) => setForm({ ...form, previousGradeLabel: e.target.value })}
+                      placeholder="Ej. Quinto (5°)"
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+                </div>
+              </div>
+            )}
+
+            {/* 6. Salud básica y apoyo educativo (opcional si el colegio lo activó) */}
+            {collectHealthAndSupport && (!isGuardianRole || includeStudent) && (
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
+                <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-800">
+                  <HeartPulse className="h-4 w-4 text-rose-600" />
+                  Salud Básica y Apoyo Educativo (Opcional · Ley 1581)
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <FormField label="EPS / Entidad de Salud">
+                    <input
+                      value={form.epsName}
+                      onChange={(e) => setForm({ ...form, epsName: e.target.value })}
+                      placeholder="Ej. Nueva EPS, Sura, Sanitas..."
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+                  <FormField label="Grupo Sanguíneo y RH">
+                    <SearchableSelect
+                      value={form.bloodType}
+                      onValueChange={(v) => setForm({ ...form, bloodType: v })}
+                      options={[
+                        { value: '', label: 'Sin especificar' },
+                        { value: 'O+', label: 'O+' },
+                        { value: 'O-', label: 'O-' },
+                        { value: 'A+', label: 'A+' },
+                        { value: 'A-', label: 'A-' },
+                        { value: 'B+', label: 'B+' },
+                        { value: 'B-', label: 'B-' },
+                        { value: 'AB+', label: 'AB+' },
+                        { value: 'AB-', label: 'AB-' },
+                      ]}
+                    />
+                  </FormField>
+                </div>
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={form.needsEducationalSupport}
+                    onChange={(e) =>
+                      setForm({ ...form, needsEducationalSupport: e.target.checked })
+                    }
+                    className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                  />
+                  El estudiante requiere acompañamiento pedagógico especial o PIAR (Decreto 1421)
+                </label>
+                {form.needsEducationalSupport && (
+                  <FormField label="Observación orientativa (tratada de forma confidencial)">
+                    <textarea
+                      rows={2}
+                      maxLength={400}
+                      value={form.educationalSupportNote}
+                      onChange={(e) =>
+                        setForm({ ...form, educationalSupportNote: e.target.value })
+                      }
+                      placeholder="Indica brevemente qué acompañamiento necesita para que Orientación Escolar lo conozca."
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+                )}
+              </div>
+            )}
+
+            {/* Campo honeypot oculto anti-bots */}
+            <input
+              type="text"
+              name="website"
+              tabIndex={-1}
+              autoComplete="off"
+              value={form.websiteHoneypot}
+              onChange={(e) => setForm({ ...form, websiteHoneypot: e.target.value })}
+              className="hidden"
+              aria-hidden="true"
+            />
 
             {/* Ley 1581 */}
             <div>
@@ -1028,13 +1378,17 @@ export default function PublicRegisterPage() {
             </div>
 
             <button
-              disabled={busy}
+              disabled={busy || isSelectedGradeBlockedFull}
               type="submit"
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-95 disabled:opacity-50"
               style={{ backgroundColor: 'var(--brand-primary)' }}
             >
               <UserPlus className="h-4 w-4" />
-              {busy ? 'Enviando solicitud...' : 'Enviar Solicitud de Registro'}
+              {busy
+                ? 'Enviando solicitud...'
+                : offer?.admissionsEnabled
+                  ? 'Enviar Inscripción en Línea'
+                  : 'Enviar Solicitud de Registro'}
             </button>
           </form>
         )}
@@ -1069,14 +1423,35 @@ export default function PublicRegisterPage() {
               style={{ backgroundColor: 'var(--brand-primary)' }}
             >
               <CheckCircle2 className="h-4 w-4" />
-              {busy ? 'Verificando...' : 'Activar Cuenta'}
+              {busy ? 'Verificando...' : 'Confirmar Código OTP'}
             </button>
           </form>
         )}
 
         {step === 'DONE' && (
           <div className="mt-6 space-y-4">
-            <p className="rounded-lg bg-emerald-50 p-4 text-sm text-emerald-800">{doneMsg}</p>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+              <p className="font-semibold">{doneMsg}</p>
+              {radicadoCode && (
+                <p className="mt-2 text-xs">
+                  Número de radicado:{' '}
+                  <strong className="rounded bg-white px-2 py-0.5 font-mono text-emerald-950 ring-1 ring-emerald-200">
+                    {radicadoCode}
+                  </strong>
+                  {doneWaitlisted && (
+                    <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                      Lista de Espera
+                    </span>
+                  )}
+                </p>
+              )}
+            </div>
+            {doneInstructions && (
+              <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs text-blue-950">
+                <p className="font-bold">Instrucciones de la institución:</p>
+                <p className="mt-1 whitespace-pre-line">{doneInstructions}</p>
+              </div>
+            )}
             <Link
               href="/login"
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white"
