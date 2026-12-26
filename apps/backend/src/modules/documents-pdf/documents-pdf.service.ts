@@ -426,7 +426,10 @@ export class DocumentsPdfService {
   async getWorkspace(actor: TenantAccessJwtPayload) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const isGlobal = this.isGlobalIssuer(actor);
-    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+    const [allowedCampuses, coordinatorGroupIds] = await Promise.all([
+      this.abacService.getUserAllowedCampusIds(actor.sub),
+      this.abacService.getCoordinatorScopedGroupIds(actor, undefined, 'ANY'),
+    ]);
 
     const [templateSelection, years, periods, inactiveCatalogRows] = await Promise.all([
       this.getTemplateSelection(),
@@ -461,6 +464,7 @@ export class DocumentsPdfService {
       gradeLevel: { deletedAt: null, isActive: true },
       ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
       ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
+      ...(coordinatorGroupIds !== null ? { id: { in: coordinatorGroupIds } } : {}),
     };
 
     const serializedPeriods = periods.map((p) => ({
@@ -687,14 +691,35 @@ export class DocumentsPdfService {
     }
 
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+    const [allowedCampuses, coordinatorGroupIds] = await Promise.all([
+      this.abacService.getUserAllowedCampusIds(actor.sub),
+      this.abacService.getCoordinatorScopedGroupIds(actor, query.academicYearId, 'ANY'),
+    ]);
+    if (
+      query.academicGroupId &&
+      coordinatorGroupIds !== null &&
+      !coordinatorGroupIds.includes(query.academicGroupId)
+    ) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN_COORDINATOR_SCOPE,
+        'No tienes asignado este grupo dentro de tu coordinación anual activa (ABAC-09).',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    if (coordinatorGroupIds !== null && coordinatorGroupIds.length === 0) {
+      return [];
+    }
     const search = query.search?.trim();
 
     const enrollments = await prisma.enrollment.findMany({
       where: {
         deletedAt: null,
         ...(query.academicYearId ? { academicYearId: query.academicYearId } : {}),
-        ...(query.academicGroupId ? { academicGroupId: query.academicGroupId } : {}),
+        ...(query.academicGroupId
+          ? { academicGroupId: query.academicGroupId }
+          : coordinatorGroupIds !== null
+            ? { academicGroupId: { in: coordinatorGroupIds } }
+            : {}),
         ...(allowedCampuses !== null
           ? { academicGroup: { campusId: { in: allowedCampuses } } }
           : {}),
@@ -1167,6 +1192,12 @@ export class DocumentsPdfService {
     }
 
     await this.abacService.assertCampusAccess(actor.sub, enrollment.academicGroup.campusId);
+    await this.abacService.assertCoordinatorGroupAccess(
+      actor,
+      enrollment.academicGroupId,
+      enrollment.academicYearId,
+      'ANY',
+    );
 
     const stamp = await createStamp(enrollment.academicYear.yearCode);
     const studentFullName = buildNaturalStudentName(enrollment.student);
@@ -1346,6 +1377,7 @@ export class DocumentsPdfService {
     }
 
     await this.abacService.assertCampusAccess(actor.sub, group.campusId);
+    await this.abacService.assertCoordinatorGroupAccess(actor, group.id, group.academicYearId, 'ANY');
 
     const [{ scale, math, levels, displayLevels }, allGroupEnrollments, curriculumPlans, assignments, indicators] =
       await Promise.all([
@@ -1730,6 +1762,7 @@ export class DocumentsPdfService {
     }
 
     await this.abacService.assertCampusAccess(actor.sub, group.campusId);
+    await this.abacService.assertCoordinatorGroupAccess(actor, group.id, group.academicYearId, 'ANY');
 
     const [{ scale, math, levels, displayLevels }, periods, allGroupEnrollments, curriculumPlans] =
       await Promise.all([
@@ -2145,6 +2178,12 @@ export class DocumentsPdfService {
     }
 
     await this.abacService.assertCampusAccess(actor.sub, enrollment.academicGroup.campusId);
+    await this.abacService.assertCoordinatorGroupAccess(
+      actor,
+      enrollment.academicGroupId,
+      enrollment.academicYearId,
+      'ANY',
+    );
 
     let scaleDisplay:
       | {
@@ -2726,6 +2765,7 @@ export class DocumentsPdfService {
     }
 
     await this.abacService.assertCampusAccess(actor.sub, group.campusId);
+    await this.abacService.assertCoordinatorGroupAccess(actor, group.id, group.academicYearId, 'ANY');
 
     // ABAC-01 para docentes
     if (!this.isGlobalIssuer(actor)) {
@@ -2845,7 +2885,10 @@ export class DocumentsPdfService {
   ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const isGlobal = this.isGlobalIssuer(actor);
-    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+    const [allowedCampuses, coordinatorGroupIds] = await Promise.all([
+      this.abacService.getUserAllowedCampusIds(actor.sub),
+      this.abacService.getCoordinatorScopedGroupIds(actor, undefined, 'ANY'),
+    ]);
 
     const parsedYear = query.academicYearCode ? Number(query.academicYearCode) : undefined;
     const rows = await prisma.issuedDocument.findMany({

@@ -4,6 +4,7 @@ import {
   ACADEMIC_YEAR_STATUSES,
   ATTENDANCE_STATUSES,
   BIOLOGICAL_SEX_VALUES,
+  COORDINATOR_TYPES,
   DOCUMENT_KINDS,
   DOCUMENT_TYPES,
   EDUCATION_LEVELS,
@@ -16,6 +17,7 @@ import {
   PDF_PAGE_FORMATS,
   ROUNDING_MODES,
   SELF_REGISTER_ALLOWED_ROLES,
+  SIGNATORY_CATEGORIES,
   SIMAT_EDUCATION_MODES,
 } from '@cincod/shared-types';
 
@@ -361,6 +363,7 @@ export const academicYearCreateSchema = academicYearBaseSchema
   .extend({
     cloneGroupsFromYearId: z.string().uuid('Año origen para clonar grupos inválido').nullable().optional(),
     copyHomeroomTeachers: z.boolean().optional().default(false),
+    copyCoordinators: z.boolean().optional().default(true),
     clonePeriodsFromYearId: z.string().uuid('Año origen para clonar periodos inválido').nullable().optional(),
   })
   .refine((data) => Date.parse(data.endsAt) > Date.parse(data.startsAt), {
@@ -482,6 +485,7 @@ export const academicGroupCloneYearSchema = z.object({
   targetAcademicYearId: z.string().uuid('Año lectivo destino inválido'),
   campusIds: z.array(z.string().uuid()).optional(),
   copyHomeroomTeachers: z.boolean().optional().default(false),
+  copyCoordinators: z.boolean().optional().default(true),
 });
 export type AcademicGroupCloneYearInput = z.infer<typeof academicGroupCloneYearSchema>;
 
@@ -1369,8 +1373,9 @@ export const institutionalSettingsSchema = z.object({
   promotionFailAreasThreshold: z.coerce.number().int().min(1).max(20).default(3),
   promotionRequireGeneralAverage: z.boolean().default(false),
 
-  // 5. Informes y Presentación en Menú
+  // 5. Informes, Firmas y Presentación en Menú
   reportsPerPage: z.coerce.number().int().min(3).max(25).default(5),
+  allowStaffSelfSignatureManagement: z.boolean().default(true),
 });
 
 export type InstitutionalSettings = z.infer<typeof institutionalSettingsSchema>;
@@ -1844,6 +1849,94 @@ export const tenantReportConfigUpdateSchema = z.object({
     .optional(),
 });
 export type TenantReportConfigUpdateInput = z.infer<typeof tenantReportConfigUpdateSchema>;
+
+// =============================================================================
+// ASIGNACIÓN ANUAL DE COORDINADORES POR GRUPO Y PANEL CENTRALIZADO DE FIRMAS
+// =============================================================================
+
+export const coordinatorAssignmentBatchItemSchema = z.object({
+  academicGroupId: z.string().uuid('Debe seleccionar un grupo académico válido'),
+  coordinatorType: z.enum(COORDINATOR_TYPES),
+  userId: z.string().uuid('Debe seleccionar un usuario coordinador válido').nullable(),
+  notes: z.string().trim().max(255, 'Las notas no deben superar 255 caracteres').nullable().optional(),
+});
+export type CoordinatorAssignmentBatchItemInput = z.infer<
+  typeof coordinatorAssignmentBatchItemSchema
+>;
+
+export const coordinatorAssignmentBatchSaveSchema = z.object({
+  academicYearId: z.string().uuid('Debe seleccionar un año lectivo válido'),
+  assignments: z
+    .array(coordinatorAssignmentBatchItemSchema)
+    .min(1, 'Debe enviar al menos un cambio de asignación de coordinador')
+    .max(600, 'Máximo 600 cambios por guardado'),
+  allowTeachersAsCoordinators: z.boolean().optional().default(true),
+});
+export type CoordinatorAssignmentBatchSaveInput = z.infer<
+  typeof coordinatorAssignmentBatchSaveSchema
+>;
+
+export const coordinatorCloneYearSchema = z
+  .object({
+    sourceAcademicYearId: z.string().uuid('Año lectivo origen inválido'),
+    targetAcademicYearId: z.string().uuid('Año lectivo destino inválido'),
+    overwriteExisting: z.boolean().optional().default(false),
+    coordinatorTypes: z.array(z.enum(COORDINATOR_TYPES)).min(1).max(3).optional(),
+  })
+  .refine((d) => d.sourceAcademicYearId !== d.targetAcademicYearId, {
+    message: 'El año lectivo destino debe ser diferente al año lectivo origen',
+    path: ['targetAcademicYearId'],
+  });
+export type CoordinatorCloneYearInput = z.infer<typeof coordinatorCloneYearSchema>;
+
+export const userSignatureMetadataSchema = z.object({
+  signatureTitle: z
+    .string()
+    .trim()
+    .max(120, 'El cargo o título al firmar no debe superar 120 caracteres')
+    .nullable()
+    .optional(),
+  signatureSubtitle: z
+    .string()
+    .trim()
+    .max(120, 'El subtítulo (documento / tarjeta profesional) no debe superar 120 caracteres')
+    .nullable()
+    .optional(),
+});
+export type UserSignatureMetadataInput = z.infer<typeof userSignatureMetadataSchema>;
+
+export const documentSignatoryCreateSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .min(2, 'El código debe tener al menos 2 caracteres')
+    .max(48, 'Máximo 48 caracteres')
+    .regex(/^[A-Z0-9_-]+$/, 'Solo letras mayúsculas, números, guion o guion bajo')
+    .optional(),
+  category: z.enum(SIGNATORY_CATEGORIES).default('OTHER'),
+  fullName: z
+    .string()
+    .trim()
+    .min(3, 'El nombre completo del firmante es obligatorio (mínimo 3 caracteres)')
+    .max(180),
+  roleTitle: z
+    .string()
+    .trim()
+    .min(2, 'El cargo o título es obligatorio (mínimo 2 caracteres)')
+    .max(120),
+  subtitle: z.string().trim().max(120).nullable().optional(),
+  documentNumber: z.string().trim().max(40).nullable().optional(),
+  userId: z.string().uuid('Usuario vinculado inválido').nullable().optional(),
+  isActive: z.boolean().optional().default(true),
+  sortOrder: z.coerce.number().int().min(0).max(999).optional().default(0),
+});
+export type DocumentSignatoryCreateInput = z.infer<typeof documentSignatoryCreateSchema>;
+
+export const documentSignatoryUpdateSchema = documentSignatoryCreateSchema
+  .omit({ code: true })
+  .partial();
+export type DocumentSignatoryUpdateInput = z.infer<typeof documentSignatoryUpdateSchema>;
 
 
 

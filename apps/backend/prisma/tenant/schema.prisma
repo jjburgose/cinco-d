@@ -118,6 +118,22 @@ enum AcademicYearStatus {
   FINALIZADO
 }
 
+enum CoordinatorType {
+  ACADEMIC
+  DISCIPLINE
+  GENERAL
+}
+
+enum SignatoryCategory {
+  DIRECTIVE
+  COORDINATOR
+  TEACHER
+  WELFARE
+  FINANCE
+  ADMINISTRATIVE
+  OTHER
+}
+
 enum EnrollmentStatus {
   INSCRITO
   MATRICULADO
@@ -332,6 +348,31 @@ model TenantReportConfig {
   @@map("cfg_informes")
 }
 
+model DocumentSignatory {
+  id              String            @id @default(uuid()) @db.Char(36)
+  code            String            @unique @db.VarChar(48)
+  category        SignatoryCategory @default(OTHER)
+  fullName        String            @map("full_name") @db.VarChar(180)
+  roleTitle       String            @map("role_title") @db.VarChar(120)
+  subtitle        String?           @db.VarChar(120)
+  documentNumber  String?           @map("document_number") @db.VarChar(40)
+  userId          String?           @map("user_id") @db.Char(36)
+  signatureFileId String?           @map("signature_file_id") @db.Char(36)
+  isActive        Boolean           @default(true) @map("is_active")
+  sortOrder       Int               @default(0) @map("sort_order")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  user          User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  signatureFile StoredFile? @relation("SignatorySignatureFile", fields: [signatureFileId], references: [id], onDelete: SetNull)
+
+  @@index([category, isActive])
+  @@index([userId])
+  @@index([signatureFileId])
+  @@map("cfg_firmantes_documentos")
+}
+
 // -----------------------------------------------------------------------------
 // 2. PÁGINA INICIAL PÚBLICA MODULAR (landing_modules + contenidos)
 // -----------------------------------------------------------------------------
@@ -460,6 +501,10 @@ model User {
   documentType        DocumentType? @map("document_type")
   documentNumber      String?    @map("document_number") @db.VarChar(40)
   avatarFileId        String?    @map("avatar_file_id") @db.Char(36)
+  signatureFileId     String?    @map("signature_file_id") @db.Char(36)
+  signatureTitle      String?    @map("signature_title") @db.VarChar(120)
+  signatureSubtitle   String?    @map("signature_subtitle") @db.VarChar(120)
+  signatureUpdatedAt  DateTime?  @map("signature_updated_at") @db.DateTime(3)
   status              UserStatus @default(PENDING_APPROVAL)
   emailVerifiedAt     DateTime?  @map("email_verified_at") @db.DateTime(3)
   habeasDataAcceptedAt DateTime? @map("habeas_data_accepted_at") @db.DateTime(3)
@@ -472,6 +517,7 @@ model User {
   deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
 
   avatarFile           StoredFile?                 @relation("UserAvatarFile", fields: [avatarFileId], references: [id], onDelete: SetNull)
+  signatureFile        StoredFile?                 @relation("UserSignatureFile", fields: [signatureFileId], references: [id], onDelete: SetNull)
   userRoles            UserRole[]
   refreshTokens        RefreshToken[]
   emailLoginCodes      EmailLoginCode[]
@@ -490,13 +536,16 @@ model User {
   uploadedFiles        StoredFile[]                @relation("StoredFileUploader")
   auditLogs            AuditLog[]
   notifications        UserNotification[]
-  rectorOfSchools      SchoolConfig[]              @relation("SchoolRectorUser")
-  secretaryOfSchools   SchoolConfig[]              @relation("SchoolSecretaryUser")
-  coordinatedCampuses  Campus[]                    @relation("CampusCoordinatorUser")
+  rectorOfSchools        SchoolConfig[]              @relation("SchoolRectorUser")
+  secretaryOfSchools     SchoolConfig[]              @relation("SchoolSecretaryUser")
+  coordinatedCampuses    Campus[]                    @relation("CampusCoordinatorUser")
+  coordinatorAssignments GroupCoordinatorAssignment[]
+  documentSignatories    DocumentSignatory[]
 
   @@index([status])
   @@index([documentType, documentNumber])
   @@index([avatarFileId])
+  @@index([signatureFileId])
   @@map("seg_usuarios")
 }
 
@@ -649,8 +698,9 @@ model AcademicYear {
   updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
   deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
 
-  groups          AcademicGroup[]
-  curriculumPlans CurriculumPlan[]
+  groups                 AcademicGroup[]
+  coordinatorAssignments GroupCoordinatorAssignment[]
+  curriculumPlans        CurriculumPlan[]
   periods         AcademicPeriod[]
   enrollments     Enrollment[]
   finalGrades     FinalSubjectGrade[]
@@ -768,9 +818,10 @@ model AcademicGroup {
   shift              Shift               @relation(fields: [shiftId], references: [id], onDelete: Restrict)
   gradeLevel         GradeLevel          @relation(fields: [gradeLevelId], references: [id], onDelete: Restrict)
   homeroomTeacher    TeacherProfile?     @relation("GroupHomeroomTeacher", fields: [homeroomTeacherId], references: [id], onDelete: SetNull)
-  enrollments        Enrollment[]
-  teacherAssignments TeacherAssignment[]
-  attendanceRecords  AttendanceRecord[]
+  enrollments            Enrollment[]
+  teacherAssignments     TeacherAssignment[]
+  coordinatorAssignments GroupCoordinatorAssignment[]
+  attendanceRecords      AttendanceRecord[]
 
   @@unique([academicYearId, campusId, shiftId, gradeLevelId, code])
   @@index([campusId])
@@ -778,6 +829,28 @@ model AcademicGroup {
   @@index([gradeLevelId])
   @@index([homeroomTeacherId])
   @@map("aca_grupos")
+}
+
+model GroupCoordinatorAssignment {
+  id              String          @id @default(uuid()) @db.Char(36)
+  academicYearId  String          @map("academic_year_id") @db.Char(36)
+  academicGroupId String          @map("academic_group_id") @db.Char(36)
+  userId          String          @map("user_id") @db.Char(36)
+  coordinatorType CoordinatorType @default(ACADEMIC) @map("coordinator_type")
+  isActive        Boolean         @default(true) @map("is_active")
+  notes           String?         @db.VarChar(255)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  academicYear  AcademicYear  @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  academicGroup AcademicGroup @relation(fields: [academicGroupId], references: [id], onDelete: Cascade)
+  user          User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([academicGroupId, coordinatorType])
+  @@index([academicYearId, userId, isActive])
+  @@index([userId, coordinatorType])
+  @@map("aca_asignacion_coordinadores")
 }
 
 model Area {
@@ -1599,8 +1672,10 @@ model StoredFile {
   secretarySignatures SchoolConfig[]         @relation("SecretarySignatureFile")
   landingCovers      LandingPost[]           @relation("LandingPostCover")
   institutionalDocs  InstitutionalDocument[] @relation("InstitutionalDocFile")
-  userAvatars        User[]                  @relation("UserAvatarFile")
-  attendanceExcuses  AttendanceRecord[]      @relation("AttendanceExcuseFile")
+  userAvatars         User[]                  @relation("UserAvatarFile")
+  userSignatures      User[]                  @relation("UserSignatureFile")
+  signatorySignatures DocumentSignatory[]     @relation("SignatorySignatureFile")
+  attendanceExcuses   AttendanceRecord[]      @relation("AttendanceExcuseFile")
   piarAttachments    CounselingPiarRecord[]  @relation("PiarAttachmentFile")
   issuedDocuments    IssuedDocument[]        @relation("IssuedDocFile")
   syncSourceFiles    SimatSimpadeSyncJob[]   @relation("SyncSourceFile")

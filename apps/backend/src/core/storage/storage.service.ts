@@ -76,24 +76,30 @@ export class StorageService {
     buffer: Buffer;
     originalFilename: string;
     declaredMime: string;
-    category: 'branding' | 'landing' | 'documents' | 'avatars';
+    category: 'branding' | 'landing' | 'documents' | 'avatars' | 'signatures';
     visibility: 'PUBLIC' | 'SCHOOL_INTERNAL' | 'RESTRICTED_SENSITIVE';
     uploadedById?: string;
+    allowedMimes?: string[];
+    maxBytes?: number;
   }) {
-    const MAX_BYTES = 10 * 1024 * 1024; // 10 MiB
+    const MAX_BYTES = params.maxBytes ?? 10 * 1024 * 1024; // 10 MiB por defecto
     if (params.buffer.length === 0 || params.buffer.length > MAX_BYTES) {
+      const maxMb = Math.max(1, Math.round((MAX_BYTES / (1024 * 1024)) * 10) / 10);
       throw new DomainException(
         ErrorCode.VALIDATION_ERROR,
-        'El archivo debe tener un tamaño entre 1 byte y 10 MB.',
+        `El archivo debe tener un tamaño entre 1 byte y ${maxMb} MB.`,
         HttpStatus.BAD_REQUEST,
       );
     }
 
     const detected = this.detectMagicBytes(params.buffer);
-    if (!detected || !ALLOWED_MIMES.has(detected.mime)) {
+    const allowedSet = params.allowedMimes ? new Set(params.allowedMimes) : ALLOWED_MIMES;
+    if (!detected || !allowedSet.has(detected.mime)) {
       throw new DomainException(
         ErrorCode.VALIDATION_ERROR,
-        'Tipo de archivo no permitido o firma binaria (magic bytes) inválida. Solo se admiten PNG, JPEG, WEBP y PDF.',
+        params.allowedMimes
+          ? 'Tipo de archivo no permitido o firma binaria inválida. Solo se admiten imágenes PNG, JPEG o WEBP.'
+          : 'Tipo de archivo no permitido o firma binaria (magic bytes) inválida. Solo se admiten PNG, JPEG, WEBP y PDF.',
         HttpStatus.BAD_REQUEST,
       );
     }

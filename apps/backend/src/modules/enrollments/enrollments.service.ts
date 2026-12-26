@@ -2188,7 +2188,10 @@ export class EnrollmentsService {
   ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const norm = await this.getNormativeFlags();
-    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+    const [allowedCampuses, coordinatorGroupIds] = await Promise.all([
+      this.abacService.getUserAllowedCampusIds(actor.sub),
+      this.abacService.getCoordinatorScopedGroupIds(actor, filters.academicYearId, 'ANY'),
+    ]);
 
     if (filters.campusId && allowedCampuses !== null && !allowedCampuses.includes(filters.campusId)) {
       throw new DomainException(
@@ -2196,6 +2199,22 @@ export class EnrollmentsService {
         'No tienes permisos para consultar matrículas de esta sede.',
         HttpStatus.FORBIDDEN,
       );
+    }
+
+    if (
+      filters.academicGroupId &&
+      coordinatorGroupIds !== null &&
+      !coordinatorGroupIds.includes(filters.academicGroupId)
+    ) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN_COORDINATOR_SCOPE,
+        'No tienes asignado este grupo dentro de tu coordinación anual activa (ABAC-09).',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    if (coordinatorGroupIds !== null && coordinatorGroupIds.length === 0) {
+      return [];
     }
 
     const q = filters.search?.trim();
@@ -2207,7 +2226,11 @@ export class EnrollmentsService {
         where: {
           deletedAt: null,
           ...(filters.academicYearId ? { academicYearId: filters.academicYearId } : {}),
-          ...(filters.academicGroupId ? { academicGroupId: filters.academicGroupId } : {}),
+          ...(filters.academicGroupId
+            ? { academicGroupId: filters.academicGroupId }
+            : coordinatorGroupIds !== null
+              ? { academicGroupId: { in: coordinatorGroupIds } }
+              : {}),
           ...(filters.status ? { status: filters.status as EnrollmentStatusCode } : {}),
           ...(origin ? { originType: origin as EnrollmentOriginTypeCode } : {}),
           ...(cond === 'ANTIGUO'

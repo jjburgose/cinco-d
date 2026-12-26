@@ -698,6 +698,31 @@ export function InstitutionalSettingsManager({
               className={fieldInputClass(false)}
             />
           </FormField>
+
+          <div className="sm:col-span-2 lg:col-span-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={settings.allowStaffSelfSignatureManagement ?? true}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    allowStaffSelfSignatureManagement: e.target.checked,
+                  })
+                }
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+              />
+              <span>
+                <strong className="text-slate-900">
+                  Permitir autogestión de firma digital a docentes y coordinadores
+                </strong>
+                <span className="mt-0.5 block text-[11px] text-slate-500">
+                  Habilita la sección &quot;Mi Firma Digital&quot; en el portal docente y perfil de
+                  coordinadores para cargar o dibujar su propia firma PNG (siempre auditado).
+                </span>
+              </span>
+            </label>
+          </div>
         </div>
       )}
     </form>

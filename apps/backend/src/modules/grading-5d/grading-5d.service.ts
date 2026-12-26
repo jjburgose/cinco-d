@@ -275,7 +275,10 @@ export class Grading5dService {
 
   async getWorkspaceContext(actor: TenantAccessJwtPayload) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+    const [allowedCampuses, coordinatorGroupIds] = await Promise.all([
+      this.abacService.getUserAllowedCampusIds(actor.sub),
+      this.abacService.getCoordinatorScopedGroupIds(actor, undefined, 'ACADEMIC'),
+    ]);
     const isGlobalReader = this.abacService.hasGlobalGradesReadRole(actor);
     const isManager = this.abacService.isAcademicManager(actor);
 
@@ -326,6 +329,7 @@ export class Grading5dService {
       gradeLevel: { deletedAt: null, isActive: true },
       ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
       ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
+      ...(coordinatorGroupIds !== null ? { id: { in: coordinatorGroupIds } } : {}),
     };
 
     if (isGlobalReader) {
@@ -3200,6 +3204,7 @@ export class Grading5dService {
     }
 
     await this.abacService.assertCampusAccess(actor.sub, group.campusId);
+    await this.abacService.assertCoordinatorGroupAccess(actor, group.id, group.academicYearId, 'ACADEMIC');
 
     // ABAC-01 para docentes
     let allowedSubjectIds: string[] | null = null;
@@ -3500,6 +3505,7 @@ export class Grading5dService {
       );
     }
     await this.abacService.assertCampusAccess(actor.sub, group.campusId);
+    await this.abacService.assertCoordinatorGroupAccess(actor, group.id, group.academicYearId, 'ACADEMIC');
 
     const activeScale = await this.getActiveScaleFull(prisma);
     const pairs = await prisma.periodSubjectGrade.findMany({

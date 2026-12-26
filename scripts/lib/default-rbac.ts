@@ -17,7 +17,8 @@ export const ROLE_LABELS: Record<string, string> = {
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
   RECTOR: [
-    'school_config:read',
+    'signatures:manage',
+  'school_config:read',
     'landing:manage',
     'landing:publish',
     'pqrs:read',
@@ -60,6 +61,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'simpade:read',
     'simpade:export',
     'documents:generate',
+    'signatures:manage',
   ],
   DISCIPLINE_COORDINATOR: [
     'pqrs:read',
@@ -94,6 +96,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'simpade:read',
     'simpade:export',
     'documents:generate',
+    'signatures:manage',
   ],
   TEACHER: [
     'academic:read',

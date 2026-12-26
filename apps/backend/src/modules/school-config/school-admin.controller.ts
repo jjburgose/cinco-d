@@ -267,6 +267,26 @@ export class SchoolAdminController {
       },
     });
 
+    // Sincronización bidireccional: reflejar firma de Rectoría/Secretaría hacia seg_usuarios
+    if (dto.rectorSignatureId !== undefined && updated.rectorUserId) {
+      await prisma.user.update({
+        where: { id: updated.rectorUserId },
+        data: {
+          signatureFileId: dto.rectorSignatureId,
+          signatureUpdatedAt: new Date(),
+        },
+      });
+    }
+    if (dto.secretarySignatureId !== undefined && updated.secretaryUserId) {
+      await prisma.user.update({
+        where: { id: updated.secretaryUserId },
+        data: {
+          signatureFileId: dto.secretarySignatureId,
+          signatureUpdatedAt: new Date(),
+        },
+      });
+    }
+
     await this.auditService.logTenant({
       actorId: user.sub,
       actorEmail: user.email,

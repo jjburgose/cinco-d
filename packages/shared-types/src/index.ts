@@ -44,6 +44,49 @@ export const SCHOOL_ROLE_CODES = [
 
 export type SchoolRoleCode = (typeof SCHOOL_ROLE_CODES)[number];
 
+export const STAFF_SIGNATURE_ROLES = [
+  'SCHOOL_ADMIN',
+  'RECTOR',
+  'SECRETARY',
+  'ACADEMIC_COORDINATOR',
+  'DISCIPLINE_COORDINATOR',
+  'TEACHER',
+  'COUNSELOR',
+  'FINANCE_MANAGER',
+] as const;
+
+export type StaffSignatureRoleCode = (typeof STAFF_SIGNATURE_ROLES)[number];
+
+export const COORDINATOR_TYPES = ['ACADEMIC', 'DISCIPLINE', 'GENERAL'] as const;
+export type CoordinatorTypeCode = (typeof COORDINATOR_TYPES)[number];
+
+export const COORDINATOR_TYPE_LABELS: Record<CoordinatorTypeCode, string> = {
+  ACADEMIC: 'Coordinador Académico',
+  DISCIPLINE: 'Coordinador de Convivencia',
+  GENERAL: 'Coordinador General / Integral',
+};
+
+export const SIGNATORY_CATEGORIES = [
+  'DIRECTIVE',
+  'COORDINATOR',
+  'TEACHER',
+  'WELFARE',
+  'FINANCE',
+  'ADMINISTRATIVE',
+  'OTHER',
+] as const;
+export type SignatoryCategoryCode = (typeof SIGNATORY_CATEGORIES)[number];
+
+export const SIGNATORY_CATEGORY_LABELS: Record<SignatoryCategoryCode, string> = {
+  DIRECTIVE: 'Directivos (Rectoría / Secretaría)',
+  COORDINATOR: 'Coordinación',
+  TEACHER: 'Docencia / Dirección de Grupo',
+  WELFARE: 'Orientación y Bienestar (PIAR)',
+  FINANCE: 'Gestión Financiera / Tesorería',
+  ADMINISTRATIVE: 'Administrativo / Registro',
+  OTHER: 'Otros Firmantes',
+};
+
 export const SELF_REGISTER_ALLOWED_ROLES = ['ASPIRANT', 'STUDENT', 'GUARDIAN'] as const;
 export type SelfRegisterAllowedRole = (typeof SELF_REGISTER_ALLOWED_ROLES)[number];
 
@@ -866,6 +909,7 @@ export const PERMISSION_CODES = [
   'modules:toggle',
   'access_policy:update',
   'templates:select',
+  'signatures:manage',
   'landing:manage',
   'landing:publish',
   'pqrs:read',
@@ -928,6 +972,7 @@ export enum ErrorCode {
   PERIOD_ENTRY_WINDOW_CLOSED = 'PERIOD_ENTRY_WINDOW_CLOSED',
   GRADE_PERIOD_CLOSED = 'GRADE_PERIOD_CLOSED',
   FORBIDDEN_CAMPUS_SCOPE = 'FORBIDDEN_CAMPUS_SCOPE',
+  FORBIDDEN_COORDINATOR_SCOPE = 'FORBIDDEN_COORDINATOR_SCOPE',
   FORBIDDEN_FAMILY_SCOPE = 'FORBIDDEN_FAMILY_SCOPE',
   FORBIDDEN_SENSITIVE_RECORD = 'FORBIDDEN_SENSITIVE_RECORD',
   FORBIDDEN_CONFIDENTIAL_OBSERVER = 'FORBIDDEN_CONFIDENTIAL_OBSERVER',

@@ -22,6 +22,8 @@ import {
   academicYearUpdateSchema,
   areaCreateSchema,
   areaUpdateSchema,
+  coordinatorAssignmentBatchSaveSchema,
+  coordinatorCloneYearSchema,
   curriculumPlanCloneSchema,
   curriculumPlanCreateSchema,
   curriculumPlanUpdateSchema,
@@ -731,5 +733,60 @@ export class AcademicController {
   @ApiOperation({ summary: 'Retorna la carga académica del docente autenticado (ABAC-01)' })
   getMyTeacherLoad(@CurrentUser() actor: TenantAccessJwtPayload) {
     return this.academicService.getMyTeacherLoad(actor);
+  }
+
+  // ---------------------------------------------------------------------------
+  // ASIGNACIÓN ANUAL DE COORDINADORES POR GRUPO (aca_asignacion_coordinadores)
+  // ---------------------------------------------------------------------------
+
+  @Get('coordinators/board')
+  @RequirePermissions('academic:read')
+  @ApiOperation({
+    summary:
+      'Retorna el tablero anual de asignación de coordinadores por grupo (Académico, Convivencia, General) y resumen consolidado',
+  })
+  getCoordinatorsBoard(
+    @Query('academicYearId') academicYearId: string | undefined,
+    @Query('campusId') campusId: string | undefined,
+    @Query('shiftId') shiftId: string | undefined,
+    @Query('educationLevel') educationLevel: string | undefined,
+    @Query('gradeLevelId') gradeLevelId: string | undefined,
+    @Query('coordinatorType') coordinatorType: 'ACADEMIC' | 'DISCIPLINE' | 'GENERAL' | undefined,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+  ) {
+    return this.academicService.getCoordinatorsBoard(
+      { academicYearId, campusId, shiftId, educationLevel, gradeLevelId, coordinatorType },
+      actor,
+    );
+  }
+
+  @Post('coordinators/batch')
+  @RequirePermissions('academic:manage')
+  @ApiOperation({
+    summary:
+      'Guarda atómicamente en lote las asignaciones de coordinadores por grupo para un año lectivo (bloqueado en FINALIZADO)',
+  })
+  batchSaveGroupCoordinators(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(coordinatorAssignmentBatchSaveSchema, body);
+    return this.academicService.batchSaveGroupCoordinators(dto, actor, extractMeta(req));
+  }
+
+  @Post('coordinators/clone-year')
+  @RequirePermissions('academic:manage')
+  @ApiOperation({
+    summary:
+      'Copia asignaciones de coordinadores desde un año lectivo origen hacia grupos equivalentes del año destino',
+  })
+  cloneCoordinatorsFromYear(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(coordinatorCloneYearSchema, body);
+    return this.academicService.cloneCoordinatorsFromYear(dto, actor, extractMeta(req));
   }
 }

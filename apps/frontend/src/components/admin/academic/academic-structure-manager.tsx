@@ -225,6 +225,7 @@ export function AcademicStructureManager({
     targetAcademicYearId: '',
     campusIds: [] as string[],
     copyHomeroomTeachers: false,
+    copyCoordinators: true,
   });
 
   // Form Año Lectivo
@@ -242,6 +243,7 @@ export function AcademicStructureManager({
     cloneGroups: boolean;
     cloneSourceYearId: string;
     copyHomeroomTeachers: boolean;
+    copyCoordinators: boolean;
     clonePeriods: boolean;
   }>({
     yearCode: new Date().getFullYear(),
@@ -252,6 +254,7 @@ export function AcademicStructureManager({
     cloneGroups: true,
     cloneSourceYearId: '',
     copyHomeroomTeachers: false,
+    copyCoordinators: true,
     clonePeriods: true,
   });
   const [yearErrors, setYearErrors] = useState<FieldErrors>({});
@@ -382,6 +385,7 @@ export function AcademicStructureManager({
       cloneGroups: Boolean(latestWithGroups),
       cloneSourceYearId: latestWithGroups?.id ?? '',
       copyHomeroomTeachers: false,
+      copyCoordinators: true,
       clonePeriods: Boolean(latestWithGroups),
     });
     setYearErrors({});
@@ -402,6 +406,7 @@ export function AcademicStructureManager({
       cloneGroups: false,
       cloneSourceYearId: '',
       copyHomeroomTeachers: false,
+      copyCoordinators: false,
       clonePeriods: false,
     });
     setYearErrors({});
@@ -458,6 +463,7 @@ export function AcademicStructureManager({
               ? {
                   cloneGroupsFromYearId: yearForm.cloneSourceYearId,
                   copyHomeroomTeachers: yearForm.copyHomeroomTeachers,
+                  copyCoordinators: yearForm.copyCoordinators,
                 }
               : {}),
             ...(shouldClone && yearForm.clonePeriods
@@ -1129,6 +1135,7 @@ export function AcademicStructureManager({
       targetAcademicYearId: target?.id ?? '',
       campusIds: [],
       copyHomeroomTeachers: false,
+      copyCoordinators: true,
     });
     setGroupView('CLONE');
   }
@@ -1288,6 +1295,7 @@ export function AcademicStructureManager({
           targetAcademicYearId: cloneForm.targetAcademicYearId,
           ...(cloneForm.campusIds.length > 0 ? { campusIds: cloneForm.campusIds } : {}),
           copyHomeroomTeachers: cloneForm.copyHomeroomTeachers,
+          copyCoordinators: cloneForm.copyCoordinators,
         },
       });
       toast.success(
@@ -1819,19 +1827,34 @@ export function AcademicStructureManager({
                             </label>
 
                             {yearForm.cloneGroups && (
-                              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:col-span-2">
-                                <input
-                                  type="checkbox"
-                                  checked={yearForm.copyHomeroomTeachers}
-                                  onChange={(e) =>
-                                    setYearForm({ ...yearForm, copyHomeroomTeachers: e.target.checked })
-                                  }
-                                  className="h-4 w-4"
-                                />
-                                <span className="text-slate-700">
-                                  Copiar también los <strong>directores de grupo</strong> activos del año origen
-                                </span>
-                              </label>
+                              <>
+                                <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:col-span-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={yearForm.copyHomeroomTeachers}
+                                    onChange={(e) =>
+                                      setYearForm({ ...yearForm, copyHomeroomTeachers: e.target.checked })
+                                    }
+                                    className="h-4 w-4"
+                                  />
+                                  <span className="text-slate-700">
+                                    Copiar también los <strong>directores de grupo</strong> activos del año origen
+                                  </span>
+                                </label>
+                                <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:col-span-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={yearForm.copyCoordinators}
+                                    onChange={(e) =>
+                                      setYearForm({ ...yearForm, copyCoordinators: e.target.checked })
+                                    }
+                                    className="h-4 w-4"
+                                  />
+                                  <span className="text-slate-700">
+                                    Copiar también la <strong>asignación anual de coordinadores</strong> por grupo
+                                  </span>
+                                </label>
+                              </>
                             )}
                           </div>
                         )}
@@ -3733,6 +3756,25 @@ export function AcademicStructureManager({
                       </strong>
                       <span className="mt-0.5 block text-slate-600">
                         Mantiene el mismo docente director en los grupos clonados (si continúa activo).
+                      </span>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={cloneForm.copyCoordinators}
+                      onChange={(e) =>
+                        setCloneForm({ ...cloneForm, copyCoordinators: e.target.checked })
+                      }
+                      className="mt-0.5 h-4 w-4"
+                    />
+                    <span>
+                      <strong className="block text-slate-900">
+                        Copiar asignación anual de coordinadores por grupo
+                      </strong>
+                      <span className="mt-0.5 block text-slate-600">
+                        Replica los coordinadores académicos, de convivencia y generales asignados al año origen.
                       </span>
                     </span>
                   </label>

@@ -12,6 +12,7 @@ import {
   FileSpreadsheet,
   FileWarning,
   LogOut,
+  PenTool,
   Printer,
   Users,
 } from 'lucide-react';
@@ -25,6 +26,7 @@ import { useBrand } from '@/components/branding/brand-provider';
 import { DocumentsPdfManager } from '@/components/documents/documents-pdf-manager';
 import { AttendanceManager } from '@/components/grading/attendance-manager';
 import { GradebookManager } from '@/components/grading/gradebook-manager';
+import { MySignaturePanel } from '@/components/signatures/my-signature-panel';
 import {
   AccordionSidebarShell,
   type SidebarAccordionGroup,
@@ -48,7 +50,7 @@ export default function TeacherShellPage() {
   const { bootstrap } = useBrand();
   const { tenantToken, tenantUser, setTenantSession, clearTenantSession } = useAuthStore();
 
-  const [active, setActive] = useState<'groups' | 'grades' | 'attendance' | 'rosters'>('groups');
+  const [active, setActive] = useState<'groups' | 'grades' | 'attendance' | 'rosters' | 'signature'>('groups');
   const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(undefined);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
@@ -73,7 +75,13 @@ export default function TeacherShellPage() {
     try {
       const parsed = new URL(targetUrl, window.location.origin);
       const sec = parsed.searchParams.get('section');
-      if (sec === 'grades' || sec === 'attendance' || sec === 'groups' || sec === 'rosters') {
+      if (
+        sec === 'grades' ||
+        sec === 'attendance' ||
+        sec === 'groups' ||
+        sec === 'rosters' ||
+        sec === 'signature'
+      ) {
         setActive(sec);
       }
     } catch {
@@ -163,6 +171,11 @@ export default function TeacherShellPage() {
           label: 'Planillas y Listas PDF',
           icon: FileSpreadsheet,
         },
+        {
+          id: 'signature',
+          label: 'Mi Firma Digital',
+          icon: PenTool,
+        },
       ],
     },
     {
@@ -189,7 +202,9 @@ export default function TeacherShellPage() {
       brandLogoUrl={bootstrap?.schoolConfig?.logoUrl}
       groups={groups}
       activeItemId={active}
-      onSelectItem={(id) => setActive(id as 'groups' | 'grades' | 'attendance' | 'rosters')}
+      onSelectItem={(id) =>
+        setActive(id as 'groups' | 'grades' | 'attendance' | 'rosters' | 'signature')
+      }
       onNotificationNavigate={navigateFromTargetUrl}
       headerActions={
         <>
@@ -384,6 +399,8 @@ export default function TeacherShellPage() {
           initialGroupId={selectedGroupId}
           initialSubjectId={selectedSubjectId}
         />
+      ) : active === 'signature' && tenantToken ? (
+        <MySignaturePanel token={tenantToken} />
       ) : null}
     </AccordionSidebarShell>
   );

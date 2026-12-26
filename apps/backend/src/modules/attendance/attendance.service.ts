@@ -52,7 +52,10 @@ export class AttendanceService {
 
   async getWorkspace(actor: TenantAccessJwtPayload) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+    const [allowedCampuses, coordinatorGroupIds] = await Promise.all([
+      this.abacService.getUserAllowedCampusIds(actor.sub),
+      this.abacService.getCoordinatorScopedGroupIds(actor, undefined, 'ANY'),
+    ]);
     const isGlobalReader = this.abacService.hasGlobalAttendanceReadRole(actor);
     const isGlobalWriter = this.abacService.hasGlobalAttendanceWriteRole(actor);
 
@@ -91,6 +94,7 @@ export class AttendanceService {
       gradeLevel: { deletedAt: null, isActive: true },
       ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
       ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
+      ...(coordinatorGroupIds !== null ? { id: { in: coordinatorGroupIds } } : {}),
     };
 
     if (isGlobalReader) {
@@ -666,7 +670,10 @@ export class AttendanceService {
     actor: TenantAccessJwtPayload,
   ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+    const [allowedCampuses, coordinatorGroupIds] = await Promise.all([
+      this.abacService.getUserAllowedCampusIds(actor.sub),
+      this.abacService.getCoordinatorScopedGroupIds(actor, undefined, 'ANY'),
+    ]);
     const isGlobalReader = this.abacService.hasGlobalAttendanceReadRole(actor);
 
     let allowedGroupIds: string[] | undefined;
@@ -677,6 +684,9 @@ export class AttendanceService {
         filters.subjectId ?? null,
         'read',
       );
+    } else if (isGlobalReader && coordinatorGroupIds !== null) {
+      allowedGroupIds = coordinatorGroupIds;
+      if (allowedGroupIds.length === 0) return [];
     } else if (!isGlobalReader) {
       const teacherProfile = await this.abacService.findTeacherProfileByUserId(actor.sub);
       if (!teacherProfile) return [];

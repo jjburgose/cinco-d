@@ -217,6 +217,21 @@
 
 ## 5. Siguiente Paso Exacto
 
+### 5.0 Prioridad Inmediata Aprobada (Planeación cerrada el 2026-12-23 — ejecutar en este orden)
+Ver especificación completa en [coordinators-signatures-and-templates-plan.md](architecture/coordinators-signatures-and-templates-plan.md):
+1. **Bloque 1A — Asignación Anual de Coordinadores por Grupo (`aca_asignacion_coordinadores`):**
+   - Tipos `ACADEMIC`, `DISCIPLINE` y `GENERAL` por `academic_group_id` y año lectivo (clonable al abrir nuevo año, solo lectura en `FINALIZADO`).
+   - Tablero visual + asignación por lote en **`Año Lectivo → Coordinadores por Grupo`** (`POST /api/academic/coordinators/batch`) + resumen `DataTable`.
+   - **Regla ABAC confirmada (`ABAC-09`):** cuando un `ACADEMIC_COORDINATOR` o `DISCIPLINE_COORDINATOR` tenga asignaciones activas en el año consultado, sus vistas y operaciones quedan filtradas estrictamente a esos grupos (componiendo con `ABAC-04` por sede).
+2. **Bloque 1B — Panel Centralizado de Firmas y Autoridades (`seg_usuarios.signature_*` + `cfg_firmantes_documentos`):**
+   - Ubicado en **`Configuración → Firmas y Autoridades`** (+ acceso rápido desde *Datos de la Institución* y *Coordinadores por Grupo*).
+   - Cobertura para Rector, Secretaría, Coordinadores, Directores de Grupo, Docentes, Orientación (`COUNSELOR`), Finanzas (`FINANCE_MANAGER`), Admin y firmantes adicionales sin usuario obligatorio.
+   - Modal con 3 métodos: subir PNG/WebP/JPG, limpieza automática de fondo blanco + recorte en `<canvas>`, y pad táctil de firma. Almacenamiento seguro `SCHOOL_INTERNAL` (endpoint autenticado + auditoría `aud_eventos` + sincronización bidireccional con `cfg_colegio`).
+   - **Autogestión confirmada:** cada docente y coordinador puede gestionar su propia firma desde `/docente` o su perfil (`/api/signatures/me`).
+3. **Bloque 2 — Sistema Modular de Plantillas Documentales (Entregas 1 y 2):**
+   - Arquitectura en 4 capas: Base única de datos (`DocumentContext`), Encabezado/Pie compartidos con herencia/excepción (incluyendo imagen membrete y doble escudo), Motor de Firmas independiente por documento conectado al Bloque 1 (firmantes institucionales + dinámicos: Director de Grupo, Coordinador del grupo, Acudiente, Estudiante), y Diseños de cuerpo independientes por informe + **variantes opcionales por nivel educativo** (Preescolar, Primaria, Secundaria, Media, CLEI o `ALL` unificado).
+   - Incluye Entrega 1 (colegio `/admin`, variantes nativas, redacción editable con variables `{{...}}`, vista previa PDF de muestra sin ensuciar `doc_emitidos`) y Entrega 2 (`/superadmin`, gestión de diseños y plantillas HTML/Mustache sanitizadas exclusivas por colegio `exclusive_tenant_id`).
+
 ### 5.1 Mejoras rápidas pendientes (Multi-Tenant Módulos — SuperAdmin & Migraciones)
 1. **Visibilidad real de `cfg_modulos` en `/superadmin`:** extender `GET /api/superadmin/tenants/:id` (o endpoint dedicado en `apps/backend/src/modules/superadmin/`) y `apps/frontend/src/components/superadmin/tenant-manage-panel.tsx` (*Módulos Permitidos*) para mostrar junto al permiso del plan (`ten_modulos_habilitados.is_allowed`) el estado real del interruptor interno en `cfg_modulos.is_enabled` de la BD del colegio (ej. badge *"Permitido por plan · Apagado en el colegio"* vs *"Activo en el colegio"*), eliminando la confusión entre ambos candados.
 2. **Sincronización idempotente de módulos nuevos en `scripts/migrate-all-tenants.ts`:** al correr `pnpm run tenant:migrate:all`, crear automáticamente en `cfg_modulos` cualquier módulo presente en `db_cincod.mod_catalogo_global` que todavía no exista en colegios ya aprovisionados (respetando `ten_modulos_habilitados.is_allowed` y `defaultOn` solo al insertar la fila por primera vez, sin sobrescribir cambios manuales de módulos existentes).

@@ -34,6 +34,8 @@ import { PublicRegistrationService } from './modules/public-registration/public-
 import { AbacService } from './modules/rbac/abac.service';
 import { SchoolAdminController } from './modules/school-config/school-admin.controller';
 import { SchoolDashboardService } from './modules/school-config/school-dashboard.service';
+import { SignaturesController } from './modules/signatures/signatures.controller';
+import { SignaturesService } from './modules/signatures/signatures.service';
 import { SuperAdminController } from './modules/superadmin/superadmin.controller';
 import { SuperAdminService } from './modules/superadmin/superadmin.service';
 
@@ -97,6 +99,7 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
     AttendanceController,
     TemplatesController,
     DocumentsPdfController,
+    SignaturesController,
   ],
   providers: [
     AbacService,
@@ -112,6 +115,7 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
     AttendanceService,
     PdfRendererService,
     DocumentsPdfService,
+    SignaturesService,
   ],
 })
 export class AppModule implements NestModule {

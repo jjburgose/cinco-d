@@ -1,5 +1,10 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { ErrorCode, resolveAcademicYearStatus } from '@cincod/shared-types';
+import {
+  COORDINATOR_TYPE_LABELS,
+  ErrorCode,
+  resolveAcademicYearStatus,
+  type CoordinatorTypeCode,
+} from '@cincod/shared-types';
 import {
   compareGroupCatalogItems,
   compareSimatGrades,
@@ -18,6 +23,8 @@ import {
   type AcademicYearUpdateInput,
   type AreaCreateInput,
   type AreaUpdateInput,
+  type CoordinatorAssignmentBatchSaveInput,
+  type CoordinatorCloneYearInput,
   type CurriculumPlanCloneInput,
   type CurriculumPlanCreateInput,
   type CurriculumPlanUpdateInput,
@@ -352,6 +359,7 @@ export class AcademicService {
           sourceAcademicYearId: dto.cloneGroupsFromYearId,
           targetAcademicYearId: created.id,
           copyHomeroomTeachers: Boolean(dto.copyHomeroomTeachers),
+          copyCoordinators: dto.copyCoordinators ?? true,
         },
         actor,
         meta,
@@ -1485,7 +1493,10 @@ export class AcademicService {
     actor: TenantAccessJwtPayload,
   ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+    const [allowedCampuses, coordinatorGroupIds] = await Promise.all([
+      this.abacService.getUserAllowedCampusIds(actor.sub),
+      this.abacService.getCoordinatorScopedGroupIds(actor, filters.academicYearId, 'ANY'),
+    ]);
 
     if (filters.campusId && allowedCampuses !== null && !allowedCampuses.includes(filters.campusId)) {
       throw new DomainException(
@@ -1495,12 +1506,17 @@ export class AcademicService {
       );
     }
 
+    if (coordinatorGroupIds !== null && coordinatorGroupIds.length === 0) {
+      return [];
+    }
+
     const inactiveCatalogCodes = await this.getInactiveCatalogCodes();
     const inactiveCodeSet = new Set(inactiveCatalogCodes.map((c) => c.trim().toUpperCase()));
 
     const groups = await prisma.academicGroup.findMany({
       where: {
         deletedAt: null,
+        ...(coordinatorGroupIds !== null ? { id: { in: coordinatorGroupIds } } : {}),
         ...(filters.onlyActive
           ? {
               isActive: true,
@@ -2353,11 +2369,18 @@ export class AcademicService {
       },
       include: {
         homeroomTeacher: { select: { id: true, isActive: true, deletedAt: true } },
+        coordinatorAssignments: {
+          where: { isActive: true },
+          include: {
+            user: { select: { id: true, status: true, deletedAt: true } },
+          },
+        },
       },
     });
 
     let createdCount = 0;
     let skippedCount = 0;
+    let copiedCoordinatorsCount = 0;
 
     await prisma.$transaction(async (tx) => {
       for (const src of sourceGroups) {
@@ -2383,8 +2406,9 @@ export class AcademicService {
             ? src.homeroomTeacher.id
             : null;
 
+        let targetGroupId: string;
         if (existing && existing.deletedAt) {
-          await tx.academicGroup.update({
+          const restored = await tx.academicGroup.update({
             where: { id: existing.id },
             data: {
               name: src.name,
@@ -2394,8 +2418,9 @@ export class AcademicService {
               deletedAt: null,
             },
           });
+          targetGroupId = restored.id;
         } else {
-          await tx.academicGroup.create({
+          const created = await tx.academicGroup.create({
             data: {
               academicYearId: targetYear.id,
               campusId: src.campusId,
@@ -2409,8 +2434,38 @@ export class AcademicService {
               isActive: true,
             },
           });
+          targetGroupId = created.id;
         }
         createdCount += 1;
+
+        if (dto.copyCoordinators !== false && src.coordinatorAssignments.length > 0) {
+          for (const ca of src.coordinatorAssignments) {
+            if (!ca.user || ca.user.deletedAt || ca.user.status !== 'ACTIVE') continue;
+            await tx.groupCoordinatorAssignment.upsert({
+              where: {
+                academicGroupId_coordinatorType: {
+                  academicGroupId: targetGroupId,
+                  coordinatorType: ca.coordinatorType,
+                },
+              },
+              update: {
+                academicYearId: targetYear.id,
+                userId: ca.userId,
+                isActive: true,
+                notes: ca.notes,
+              },
+              create: {
+                academicYearId: targetYear.id,
+                academicGroupId: targetGroupId,
+                userId: ca.userId,
+                coordinatorType: ca.coordinatorType,
+                isActive: true,
+                notes: ca.notes,
+              },
+            });
+            copiedCoordinatorsCount += 1;
+          }
+        }
       }
     });
 
@@ -2428,6 +2483,8 @@ export class AcademicService {
         createdCount,
         skippedCount,
         copyHomeroomTeachers: dto.copyHomeroomTeachers ?? false,
+        copyCoordinators: dto.copyCoordinators ?? true,
+        copiedCoordinatorsCount,
       },
     });
 
@@ -2436,6 +2493,7 @@ export class AcademicService {
       targetAcademicYearId: targetYear.id,
       createdCount,
       skippedCount,
+      copiedCoordinatorsCount,
       totalSource: sourceGroups.length,
     };
   }
@@ -4317,6 +4375,827 @@ export class AcademicService {
       totalWeeklyHours: assignments.reduce((acc, a) => acc + a.weeklyHours, 0),
       assignments,
       homeroomGroups,
+    };
+  }
+
+  // ===========================================================================
+  // 9. ASIGNACIÓN ANUAL DE COORDINADORES POR GRUPO (aca_asignacion_coordinadores)
+  // ===========================================================================
+
+  async getCoordinatorsBoard(
+    filters: {
+      academicYearId?: string;
+      campusId?: string;
+      shiftId?: string;
+      educationLevel?: string;
+      gradeLevelId?: string;
+      coordinatorType?: CoordinatorTypeCode;
+    },
+    actor: TenantAccessJwtPayload,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+
+    if (filters.campusId && allowedCampuses !== null && !allowedCampuses.includes(filters.campusId)) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN_CAMPUS_SCOPE,
+        'No tienes permisos para consultar coordinadores de esta sede.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    const [years, campuses, shifts, grades, inactiveCatalogRows, staffUsers] = await Promise.all([
+      prisma.academicYear.findMany({
+        where: { deletedAt: null },
+        orderBy: [{ yearCode: 'desc' }],
+        select: {
+          id: true,
+          yearCode: true,
+          name: true,
+          status: true,
+          isCurrent: true,
+          isClosed: true,
+        },
+      }),
+      prisma.campus.findMany({
+        where: {
+          deletedAt: null,
+          isActive: true,
+          ...(allowedCampuses !== null ? { id: { in: allowedCampuses } } : {}),
+        },
+        orderBy: [{ isMain: 'desc' }, { name: 'asc' }],
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          isMain: true,
+          coordinatorUserId: true,
+          coordinatorUser: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              signatureFileId: true,
+            },
+          },
+        },
+      }),
+      prisma.shift.findMany({
+        where: { isActive: true },
+        select: { id: true, code: true, name: true, simatCode: true },
+      }),
+      prisma.gradeLevel.findMany({
+        where: { deletedAt: null, isActive: true },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          simatGradeCode: true,
+          educationLevel: true,
+          sortOrder: true,
+        },
+      }),
+      prisma.groupCatalog.findMany({
+        where: { isActive: false },
+        select: { code: true },
+      }),
+      prisma.user.findMany({
+        where: {
+          deletedAt: null,
+          status: 'ACTIVE',
+          userRoles: {
+            some: {
+              role: {
+                code: {
+                  in: [
+                    'ACADEMIC_COORDINATOR',
+                    'DISCIPLINE_COORDINATOR',
+                    'RECTOR',
+                    'SCHOOL_ADMIN',
+                    'TEACHER',
+                  ],
+                },
+              },
+            },
+          },
+        },
+        select: {
+          id: true,
+          email: true,
+          firstName: true,
+          lastName: true,
+          phone: true,
+          signatureFileId: true,
+          signatureTitle: true,
+          userRoles: {
+            select: {
+              campusId: true,
+              role: { select: { code: true, name: true } },
+            },
+          },
+        },
+        orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
+      }),
+    ]);
+
+    shifts.sort(compareSimatShifts);
+    grades.sort(compareSimatGrades);
+
+    const normalizedYears = years.map((y) => ({
+      ...y,
+      status: resolveAcademicYearStatus(y),
+    }));
+
+    const selectedYear =
+      (filters.academicYearId
+        ? normalizedYears.find((y) => y.id === filters.academicYearId)
+        : null) ??
+      normalizedYears.find((y) => y.status === 'VIGENTE') ??
+      normalizedYears.find((y) => y.status === 'INSCRIPCION') ??
+      normalizedYears[0] ??
+      null;
+
+    const inactiveCatalogCodes = inactiveCatalogRows.map((r) => r.code);
+    const coordinatorGroupIds = selectedYear
+      ? await this.abacService.getCoordinatorScopedGroupIds(actor, selectedYear.id, 'ANY')
+      : null;
+
+    const groupsRaw = selectedYear
+      ? coordinatorGroupIds !== null && coordinatorGroupIds.length === 0
+        ? []
+        : await prisma.academicGroup.findMany({
+            where: {
+              academicYearId: selectedYear.id,
+              deletedAt: null,
+              isActive: true,
+              campus: { deletedAt: null, isActive: true },
+              shift: { isActive: true },
+              gradeLevel: {
+                deletedAt: null,
+                isActive: true,
+                ...(filters.educationLevel ? { educationLevel: filters.educationLevel } : {}),
+              },
+              ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
+              ...(filters.campusId
+                ? { campusId: filters.campusId }
+                : allowedCampuses !== null
+                  ? { campusId: { in: allowedCampuses } }
+                  : {}),
+              ...(filters.shiftId ? { shiftId: filters.shiftId } : {}),
+              ...(filters.gradeLevelId ? { gradeLevelId: filters.gradeLevelId } : {}),
+              ...(coordinatorGroupIds !== null ? { id: { in: coordinatorGroupIds } } : {}),
+            },
+            include: {
+              academicYear: {
+                select: { id: true, yearCode: true, name: true, status: true, isCurrent: true, isClosed: true },
+              },
+              campus: {
+                select: {
+                  id: true,
+                  code: true,
+                  name: true,
+                  isMain: true,
+                  coordinatorUserId: true,
+                  coordinatorUser: {
+                    select: {
+                      id: true,
+                      firstName: true,
+                      lastName: true,
+                      email: true,
+                      signatureFileId: true,
+                    },
+                  },
+                },
+              },
+              shift: { select: { id: true, code: true, name: true, simatCode: true } },
+              gradeLevel: {
+                select: {
+                  id: true,
+                  code: true,
+                  name: true,
+                  simatGradeCode: true,
+                  educationLevel: true,
+                  sortOrder: true,
+                },
+              },
+              homeroomTeacher: {
+                include: {
+                  user: {
+                    select: {
+                      id: true,
+                      firstName: true,
+                      lastName: true,
+                      email: true,
+                      signatureFileId: true,
+                    },
+                  },
+                },
+              },
+              coordinatorAssignments: {
+                where: {
+                  isActive: true,
+                  ...(filters.coordinatorType ? { coordinatorType: filters.coordinatorType } : {}),
+                },
+                include: {
+                  user: {
+                    select: {
+                      id: true,
+                      email: true,
+                      firstName: true,
+                      lastName: true,
+                      signatureFileId: true,
+                      signatureTitle: true,
+                    },
+                  },
+                },
+              },
+            },
+          })
+      : [];
+
+    groupsRaw.sort(compareSimatGroups);
+
+    const eligibleUsers = staffUsers.map((u) => {
+      const roleCodes = Array.from(new Set(u.userRoles.map((ur) => ur.role.code)));
+      const hasCoordinatorOrDirectiveRole = roleCodes.some(
+        (c) =>
+          c === 'ACADEMIC_COORDINATOR' ||
+          c === 'DISCIPLINE_COORDINATOR' ||
+          c === 'RECTOR' ||
+          c === 'SCHOOL_ADMIN',
+      );
+      return {
+        id: u.id,
+        email: u.email,
+        firstName: u.firstName,
+        lastName: u.lastName,
+        fullName: `${u.firstName} ${u.lastName}`.trim(),
+        phone: u.phone,
+        roles: roleCodes,
+        roleLabels: Array.from(new Set(u.userRoles.map((ur) => ur.role.name))),
+        isTeacherOnly: !hasCoordinatorOrDirectiveRole && roleCodes.includes('TEACHER'),
+        hasSignature: Boolean(u.signatureFileId),
+        signatureTitle: u.signatureTitle,
+      };
+    });
+
+    const groups = groupsRaw.map((g) => {
+      const byType: Record<
+        CoordinatorTypeCode,
+        {
+          id: string;
+          userId: string;
+          fullName: string;
+          email: string;
+          hasSignature: boolean;
+          signatureTitle: string | null;
+          notes: string | null;
+        } | null
+      > = {
+        ACADEMIC: null,
+        DISCIPLINE: null,
+        GENERAL: null,
+      };
+
+      for (const ca of g.coordinatorAssignments) {
+        byType[ca.coordinatorType] = {
+          id: ca.id,
+          userId: ca.userId,
+          fullName: `${ca.user.firstName} ${ca.user.lastName}`.trim(),
+          email: ca.user.email,
+          hasSignature: Boolean(ca.user.signatureFileId),
+          signatureTitle: ca.user.signatureTitle,
+          notes: ca.notes,
+        };
+      }
+
+      return {
+        id: g.id,
+        academicYearId: g.academicYearId,
+        code: g.code,
+        name: g.name,
+        shortLabel: formatAcademicGroupShortLabel(g),
+        enrolledCount: g.enrolledCount,
+        maxCapacity: g.maxCapacity,
+        campus: {
+          id: g.campus.id,
+          code: g.campus.code,
+          name: g.campus.name,
+          isMain: g.campus.isMain,
+          fallbackCoordinator: g.campus.coordinatorUser
+            ? {
+                id: g.campus.coordinatorUser.id,
+                fullName: `${g.campus.coordinatorUser.firstName} ${g.campus.coordinatorUser.lastName}`.trim(),
+                hasSignature: Boolean(g.campus.coordinatorUser.signatureFileId),
+              }
+            : null,
+        },
+        shift: g.shift,
+        gradeLevel: g.gradeLevel,
+        homeroomTeacher: g.homeroomTeacher
+          ? {
+              teacherId: g.homeroomTeacher.id,
+              userId: g.homeroomTeacher.user.id,
+              fullName: `${g.homeroomTeacher.user.firstName} ${g.homeroomTeacher.user.lastName}`.trim(),
+              hasSignature: Boolean(g.homeroomTeacher.user.signatureFileId),
+            }
+          : null,
+        coordinators: byType,
+        hasAnyCoordinator: Boolean(byType.ACADEMIC || byType.DISCIPLINE || byType.GENERAL),
+      };
+    });
+
+    // Resumen consolidado por coordinador asignado en el año seleccionado
+    const summaryMap = new Map<
+      string,
+      {
+        userId: string;
+        fullName: string;
+        email: string;
+        hasSignature: boolean;
+        signatureTitle: string | null;
+        roles: string[];
+        coordinatorTypes: Set<CoordinatorTypeCode>;
+        groupIds: Set<string>;
+        groupLabels: string[];
+        totalStudents: number;
+        campuses: Set<string>;
+        educationLevels: Set<string>;
+      }
+    >();
+
+    const userRolesLookup = new Map(eligibleUsers.map((u) => [u.id, u.roleLabels]));
+
+    for (const g of groups) {
+      const types: CoordinatorTypeCode[] = ['ACADEMIC', 'DISCIPLINE', 'GENERAL'];
+      for (const t of types) {
+        const assigned = g.coordinators[t];
+        if (!assigned) continue;
+        let entry = summaryMap.get(assigned.userId);
+        if (!entry) {
+          entry = {
+            userId: assigned.userId,
+            fullName: assigned.fullName,
+            email: assigned.email,
+            hasSignature: assigned.hasSignature,
+            signatureTitle: assigned.signatureTitle,
+            roles: userRolesLookup.get(assigned.userId) ?? [],
+            coordinatorTypes: new Set<CoordinatorTypeCode>(),
+            groupIds: new Set<string>(),
+            groupLabels: [],
+            totalStudents: 0,
+            campuses: new Set<string>(),
+            educationLevels: new Set<string>(),
+          };
+          summaryMap.set(assigned.userId, entry);
+        }
+        entry.coordinatorTypes.add(t);
+        if (!entry.groupIds.has(g.id)) {
+          entry.groupIds.add(g.id);
+          entry.groupLabels.push(`${g.gradeLevel.name} ${g.shortLabel}`);
+          entry.totalStudents += g.enrolledCount;
+        }
+        entry.campuses.add(g.campus.name);
+        entry.educationLevels.add(g.gradeLevel.educationLevel);
+      }
+    }
+
+    const summary = Array.from(summaryMap.values())
+      .map((s) => ({
+        userId: s.userId,
+        fullName: s.fullName,
+        email: s.email,
+        hasSignature: s.hasSignature,
+        signatureTitle: s.signatureTitle,
+        roles: s.roles,
+        coordinatorTypes: Array.from(s.coordinatorTypes),
+        coordinatorTypeLabels: Array.from(s.coordinatorTypes).map(
+          (t) => COORDINATOR_TYPE_LABELS[t],
+        ),
+        groupsCount: s.groupIds.size,
+        groupLabels: s.groupLabels,
+        totalStudents: s.totalStudents,
+        campuses: Array.from(s.campuses),
+        educationLevels: Array.from(s.educationLevels),
+      }))
+      .sort((a, b) => a.fullName.localeCompare(b.fullName, 'es', { sensitivity: 'base' }));
+
+    const stats = {
+      totalGroups: groups.length,
+      groupsWithAcademic: groups.filter((g) => Boolean(g.coordinators.ACADEMIC || g.coordinators.GENERAL)).length,
+      groupsWithDiscipline: groups.filter((g) => Boolean(g.coordinators.DISCIPLINE || g.coordinators.GENERAL)).length,
+      groupsUnassigned: groups.filter((g) => !g.hasAnyCoordinator).length,
+      activeCoordinatorsCount: summary.length,
+      coordinatorsWithSignature: summary.filter((s) => s.hasSignature).length,
+    };
+
+    return {
+      selectedYear,
+      isReadOnly: selectedYear ? selectedYear.status === 'FINALIZADO' || selectedYear.isClosed : true,
+      years: normalizedYears,
+      campuses,
+      shifts,
+      grades,
+      eligibleUsers,
+      groups,
+      summary,
+      stats,
+    };
+  }
+
+  async batchSaveGroupCoordinators(
+    dto: CoordinatorAssignmentBatchSaveInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+
+    const year = await prisma.academicYear.findFirst({
+      where: { id: dto.academicYearId, deletedAt: null },
+    });
+    if (!year) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Año lectivo no encontrado.', HttpStatus.NOT_FOUND);
+    }
+    const yearStatus = resolveAcademicYearStatus(year);
+    if (yearStatus === 'FINALIZADO' || year.isClosed) {
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        `El año lectivo ${year.name} se encuentra finalizado (solo lectura) y no permite modificar coordinadores.`,
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    // Deduplicar por (academicGroupId, coordinatorType) conservando el último cambio enviado
+    const dedupMap = new Map<string, (typeof dto.assignments)[number]>();
+    for (const item of dto.assignments) {
+      dedupMap.set(`${item.academicGroupId}::${item.coordinatorType}`, item);
+    }
+    const ops = Array.from(dedupMap.values());
+    const groupIds = Array.from(new Set(ops.map((o) => o.academicGroupId)));
+    const userIds = Array.from(
+      new Set(ops.map((o) => o.userId).filter((id): id is string => Boolean(id))),
+    );
+
+    const [allowedCampuses, coordScopedGroups, targetGroups, targetUsers] = await Promise.all([
+      this.abacService.getUserAllowedCampusIds(actor.sub),
+      this.abacService.getCoordinatorScopedGroupIds(actor, year.id, 'ANY'),
+      prisma.academicGroup.findMany({
+        where: { id: { in: groupIds }, deletedAt: null },
+        select: {
+          id: true,
+          academicYearId: true,
+          campusId: true,
+          code: true,
+          name: true,
+          gradeLevel: { select: { name: true } },
+        },
+      }),
+      userIds.length > 0
+        ? prisma.user.findMany({
+            where: { id: { in: userIds }, deletedAt: null, status: 'ACTIVE' },
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              signatureFileId: true,
+              signatureTitle: true,
+              userRoles: { select: { role: { select: { code: true } } } },
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const groupById = new Map(targetGroups.map((g) => [g.id, g]));
+    for (const gId of groupIds) {
+      const grp = groupById.get(gId);
+      if (!grp || grp.academicYearId !== year.id) {
+        throw new DomainException(
+          ErrorCode.NOT_FOUND,
+          'Uno o más grupos seleccionados no existen o no pertenecen al año lectivo indicado.',
+          HttpStatus.NOT_FOUND,
+        );
+      }
+      if (allowedCampuses !== null && !allowedCampuses.includes(grp.campusId)) {
+        throw new DomainException(
+          ErrorCode.FORBIDDEN_CAMPUS_SCOPE,
+          'No tienes permisos para modificar coordinadores en grupos de esa sede (ABAC-04).',
+          HttpStatus.FORBIDDEN,
+        );
+      }
+      if (coordScopedGroups !== null && !coordScopedGroups.includes(grp.id)) {
+        throw new DomainException(
+          ErrorCode.FORBIDDEN_COORDINATOR_SCOPE,
+          'No tienes permisos sobre uno de los grupos seleccionados (ABAC-09).',
+          HttpStatus.FORBIDDEN,
+        );
+      }
+    }
+
+    const userById = new Map(targetUsers.map((u) => [u.id, u]));
+    const allowedRoles = new Set([
+      'ACADEMIC_COORDINATOR',
+      'DISCIPLINE_COORDINATOR',
+      'RECTOR',
+      'SCHOOL_ADMIN',
+      ...(dto.allowTeachersAsCoordinators !== false ? ['TEACHER'] : []),
+    ]);
+
+    for (const uId of userIds) {
+      const usr = userById.get(uId);
+      if (!usr) {
+        throw new DomainException(
+          ErrorCode.NOT_FOUND,
+          'Uno o más usuarios seleccionados como coordinadores no existen o no están activos.',
+          HttpStatus.NOT_FOUND,
+        );
+      }
+      const hasValidRole = usr.userRoles.some((ur) => allowedRoles.has(ur.role.code));
+      if (!hasValidRole) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `El usuario ${usr.firstName} ${usr.lastName} no posee un rol habilitado para asignación de coordinación.`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+    }
+
+    const existingRows = await prisma.groupCoordinatorAssignment.findMany({
+      where: { academicGroupId: { in: groupIds } },
+    });
+    const existingByKey = new Map(
+      existingRows.map((r) => [`${r.academicGroupId}::${r.coordinatorType}`, r]),
+    );
+
+    let createdCount = 0;
+    let updatedCount = 0;
+    let removedCount = 0;
+    const assignedCountByUser = new Map<string, number>();
+
+    await prisma.$transaction(async (tx) => {
+      for (const op of ops) {
+        const key = `${op.academicGroupId}::${op.coordinatorType}`;
+        const existing = existingByKey.get(key);
+
+        if (op.userId === null) {
+          if (existing) {
+            await tx.groupCoordinatorAssignment.delete({ where: { id: existing.id } });
+            removedCount += 1;
+          }
+          continue;
+        }
+
+        if (existing) {
+          const changed =
+            existing.userId !== op.userId ||
+            !existing.isActive ||
+            (op.notes !== undefined && existing.notes !== op.notes);
+          if (changed) {
+            await tx.groupCoordinatorAssignment.update({
+              where: { id: existing.id },
+              data: {
+                academicYearId: year.id,
+                userId: op.userId,
+                isActive: true,
+                ...(op.notes !== undefined ? { notes: op.notes } : {}),
+              },
+            });
+            updatedCount += 1;
+            if (existing.userId !== op.userId) {
+              assignedCountByUser.set(op.userId, (assignedCountByUser.get(op.userId) ?? 0) + 1);
+            }
+          }
+        } else {
+          await tx.groupCoordinatorAssignment.create({
+            data: {
+              academicYearId: year.id,
+              academicGroupId: op.academicGroupId,
+              userId: op.userId,
+              coordinatorType: op.coordinatorType,
+              isActive: true,
+              notes: op.notes ?? null,
+            },
+          });
+          createdCount += 1;
+          assignedCountByUser.set(op.userId, (assignedCountByUser.get(op.userId) ?? 0) + 1);
+        }
+      }
+    });
+
+    const refreshedRows = await prisma.groupCoordinatorAssignment.findMany({
+      where: { academicGroupId: { in: groupIds }, isActive: true },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            signatureFileId: true,
+            signatureTitle: true,
+          },
+        },
+      },
+    });
+
+    const notificationPromises = Array.from(assignedCountByUser.entries())
+      .filter(([uId]) => uId !== actor.sub)
+      .map(([uId, count]) =>
+        this.notificationsService
+          .notifyUser(uId, {
+            category: 'ACADEMIC_COORDINATORS',
+            severity: 'INFO',
+            title: `Coordinación anual asignada (${year.name})`,
+            message: `Se te asignaron ${count} grupo(s) en la coordinación del año lectivo ${year.name}.`,
+            targetUrl: '/admin?section=ACADEMIC_COORDINATORS',
+            entityType: 'ACADEMIC_YEAR',
+            entityId: year.id,
+          })
+          .catch(() => {}),
+      );
+
+    await Promise.all([
+      this.auditService.logTenant({
+        actorId: actor.sub,
+        actorEmail: actor.email,
+        action: 'GROUP_COORDINATORS_BATCH_SAVED',
+        entityType: 'GROUP_COORDINATOR_ASSIGNMENT',
+        entityId: year.id,
+        ipAddress: meta.ipAddress,
+        requestId: meta.requestId,
+        after: {
+          academicYearId: year.id,
+          academicYearName: year.name,
+          createdCount,
+          updatedCount,
+          removedCount,
+          affectedGroupsCount: groupIds.length,
+        },
+      }),
+      ...notificationPromises,
+    ]);
+
+    return {
+      academicYearId: year.id,
+      createdCount,
+      updatedCount,
+      removedCount,
+      affectedGroupIds: groupIds,
+      updatedAssignments: refreshedRows.map((r) => ({
+        id: r.id,
+        academicGroupId: r.academicGroupId,
+        coordinatorType: r.coordinatorType,
+        userId: r.userId,
+        fullName: `${r.user.firstName} ${r.user.lastName}`.trim(),
+        email: r.user.email,
+        hasSignature: Boolean(r.user.signatureFileId),
+        signatureTitle: r.user.signatureTitle,
+        notes: r.notes,
+      })),
+    };
+  }
+
+  async cloneCoordinatorsFromYear(
+    dto: CoordinatorCloneYearInput,
+    actor: TenantAccessJwtPayload,
+    meta: RequestAuditMeta,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+
+    const [sourceYear, targetYear] = await Promise.all([
+      prisma.academicYear.findFirst({ where: { id: dto.sourceAcademicYearId, deletedAt: null } }),
+      prisma.academicYear.findFirst({ where: { id: dto.targetAcademicYearId, deletedAt: null } }),
+    ]);
+
+    if (!sourceYear || !targetYear) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'Año lectivo origen o destino no encontrado.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const targetStatus = resolveAcademicYearStatus(targetYear);
+    if (targetStatus === 'FINALIZADO' || targetYear.isClosed) {
+      throw new DomainException(
+        ErrorCode.CONFLICT,
+        `El año destino ${targetYear.name} está finalizado y no admite clonación de coordinadores.`,
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    const [sourceAssignments, targetGroups, existingTargetAssignments] = await Promise.all([
+      prisma.groupCoordinatorAssignment.findMany({
+        where: {
+          academicYearId: sourceYear.id,
+          isActive: true,
+          ...(dto.coordinatorTypes?.length
+            ? { coordinatorType: { in: dto.coordinatorTypes } }
+            : {}),
+          academicGroup: {
+            deletedAt: null,
+            ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
+          },
+          user: { deletedAt: null, status: 'ACTIVE' },
+        },
+        include: {
+          academicGroup: {
+            select: { campusId: true, shiftId: true, gradeLevelId: true, code: true },
+          },
+        },
+      }),
+      prisma.academicGroup.findMany({
+        where: {
+          academicYearId: targetYear.id,
+          deletedAt: null,
+          isActive: true,
+          ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
+        },
+        select: { id: true, campusId: true, shiftId: true, gradeLevelId: true, code: true },
+      }),
+      prisma.groupCoordinatorAssignment.findMany({
+        where: { academicYearId: targetYear.id },
+        select: { id: true, academicGroupId: true, coordinatorType: true },
+      }),
+    ]);
+
+    const targetGroupBySig = new Map(
+      targetGroups.map((g) => [`${g.campusId}::${g.shiftId}::${g.gradeLevelId}::${g.code}`, g]),
+    );
+    const existingTargetKeys = new Set(
+      existingTargetAssignments.map((a) => `${a.academicGroupId}::${a.coordinatorType}`),
+    );
+
+    let copiedCount = 0;
+    let skippedExistingCount = 0;
+    let unmatchedGroupCount = 0;
+
+    await prisma.$transaction(async (tx) => {
+      for (const src of sourceAssignments) {
+        const sig = `${src.academicGroup.campusId}::${src.academicGroup.shiftId}::${src.academicGroup.gradeLevelId}::${src.academicGroup.code}`;
+        const targetGroup = targetGroupBySig.get(sig);
+        if (!targetGroup) {
+          unmatchedGroupCount += 1;
+          continue;
+        }
+        const key = `${targetGroup.id}::${src.coordinatorType}`;
+        if (existingTargetKeys.has(key) && !dto.overwriteExisting) {
+          skippedExistingCount += 1;
+          continue;
+        }
+
+        await tx.groupCoordinatorAssignment.upsert({
+          where: {
+            academicGroupId_coordinatorType: {
+              academicGroupId: targetGroup.id,
+              coordinatorType: src.coordinatorType,
+            },
+          },
+          update: {
+            academicYearId: targetYear.id,
+            userId: src.userId,
+            isActive: true,
+            notes: src.notes,
+          },
+          create: {
+            academicYearId: targetYear.id,
+            academicGroupId: targetGroup.id,
+            userId: src.userId,
+            coordinatorType: src.coordinatorType,
+            isActive: true,
+            notes: src.notes,
+          },
+        });
+        copiedCount += 1;
+      }
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'GROUP_COORDINATORS_CLONED',
+      entityType: 'GROUP_COORDINATOR_ASSIGNMENT',
+      entityId: targetYear.id,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      after: {
+        sourceAcademicYearId: sourceYear.id,
+        targetAcademicYearId: targetYear.id,
+        copiedCount,
+        skippedExistingCount,
+        unmatchedGroupCount,
+        overwriteExisting: Boolean(dto.overwriteExisting),
+      },
+    });
+
+    return {
+      sourceAcademicYearId: sourceYear.id,
+      targetAcademicYearId: targetYear.id,
+      copiedCount,
+      skippedExistingCount,
+      unmatchedGroupCount,
     };
   }
 }

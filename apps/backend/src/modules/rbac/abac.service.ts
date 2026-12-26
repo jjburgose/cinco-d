@@ -89,6 +89,164 @@ export class AbacService {
   }
 
   // ===========================================================================
+  // ABAC-09: ALCANCE ANUAL POR GRUPOS COORDINADOS (aca_asignacion_coordinadores)
+  // ===========================================================================
+
+  isCoordinatorScopedRole(actor: TenantAccessJwtPayload): boolean {
+    if (
+      actor.roles.includes('SCHOOL_ADMIN') ||
+      actor.roles.includes('RECTOR') ||
+      actor.roles.includes('SECRETARY')
+    ) {
+      return false;
+    }
+    return (
+      actor.roles.includes('ACADEMIC_COORDINATOR') ||
+      actor.roles.includes('DISCIPLINE_COORDINATOR')
+    );
+  }
+
+  /**
+   * ABAC-09: Retorna `null` si el usuario no está acotado por coordinación anual
+   * (ej. SCHOOL_ADMIN/RECTOR/SECRETARY o un coordinador sin asignaciones activas en el año),
+   * o el arreglo exacto de `academicGroupId` que tiene asignados en `aca_asignacion_coordinadores`.
+   */
+  async getCoordinatorScopedGroupIds(
+    actor: TenantAccessJwtPayload,
+    academicYearId?: string | null,
+    context: 'ACADEMIC' | 'DISCIPLINE' | 'ANY' = 'ANY',
+  ): Promise<string[] | null> {
+    if (!this.isCoordinatorScopedRole(actor)) {
+      return null;
+    }
+
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const rows = await prisma.groupCoordinatorAssignment.findMany({
+      where: {
+        userId: actor.sub,
+        isActive: true,
+        ...(academicYearId ? { academicYearId } : {}),
+        academicGroup: { deletedAt: null },
+      },
+      select: {
+        academicGroupId: true,
+        coordinatorType: true,
+      },
+    });
+
+    if (rows.length === 0) {
+      return null;
+    }
+
+    const filtered = rows.filter((r) => {
+      if (context === 'ANY') return true;
+      if (r.coordinatorType === 'GENERAL') return true;
+      return r.coordinatorType === context;
+    });
+
+    return Array.from(new Set(filtered.map((r) => r.academicGroupId)));
+  }
+
+  /**
+   * ABAC-09: Valida que un coordinador con asignación anual activa solo opere sobre sus grupos.
+   */
+  async assertCoordinatorGroupAccess(
+    actor: TenantAccessJwtPayload,
+    academicGroupId: string,
+    academicYearId?: string | null,
+    context: 'ACADEMIC' | 'DISCIPLINE' | 'ANY' = 'ANY',
+  ): Promise<void> {
+    if (!this.isCoordinatorScopedRole(actor)) {
+      return;
+    }
+
+    let resolvedYearId = academicYearId ?? null;
+    if (!resolvedYearId) {
+      const prisma = this.tenantContextStorage.getPrismaOrThrow();
+      const group = await prisma.academicGroup.findUnique({
+        where: { id: academicGroupId },
+        select: { academicYearId: true },
+      });
+      resolvedYearId = group?.academicYearId ?? null;
+    }
+
+    const allowedGroups = await this.getCoordinatorScopedGroupIds(actor, resolvedYearId, context);
+    if (allowedGroups !== null && !allowedGroups.includes(academicGroupId)) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN_COORDINATOR_SCOPE,
+        'No tienes asignado este grupo dentro de tu coordinación anual activa (ABAC-09).',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+  }
+
+  /**
+   * Resuelve el coordinador efectivo de un grupo según orden de precedencia:
+   * 1. Asignación específica (ACADEMIC o DISCIPLINE) en `aca_asignacion_coordinadores`
+   * 2. Asignación GENERAL en `aca_asignacion_coordinadores`
+   * 3. Fallback `aca_sedes.coordinator_user_id`
+   */
+  async resolveGroupCoordinatorUser(
+    academicGroupId: string,
+    preference: 'ACADEMIC' | 'DISCIPLINE' = 'ACADEMIC',
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const [assignments, group] = await Promise.all([
+      prisma.groupCoordinatorAssignment.findMany({
+        where: { academicGroupId, isActive: true },
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              firstName: true,
+              lastName: true,
+              documentType: true,
+              documentNumber: true,
+              signatureFileId: true,
+              signatureTitle: true,
+              signatureSubtitle: true,
+              signatureFile: { select: { id: true, storageKey: true, detectedMime: true } },
+            },
+          },
+        },
+      }),
+      prisma.academicGroup.findUnique({
+        where: { id: academicGroupId },
+        select: {
+          campus: {
+            select: {
+              coordinatorUser: {
+                select: {
+                  id: true,
+                  email: true,
+                  firstName: true,
+                  lastName: true,
+                  documentType: true,
+                  documentNumber: true,
+                  signatureFileId: true,
+                  signatureTitle: true,
+                  signatureSubtitle: true,
+                  signatureFile: { select: { id: true, storageKey: true, detectedMime: true } },
+                },
+              },
+            },
+          },
+        },
+      }),
+    ]);
+
+    const exact = assignments.find((a) => a.coordinatorType === preference);
+    if (exact?.user) return { user: exact.user, source: exact.coordinatorType };
+    const general = assignments.find((a) => a.coordinatorType === 'GENERAL');
+    if (general?.user) return { user: general.user, source: 'GENERAL' as const };
+    if (group?.campus?.coordinatorUser) {
+      return { user: group.campus.coordinatorUser, source: 'CAMPUS_FALLBACK' as const };
+    }
+    return null;
+  }
+
+  // ===========================================================================
   // ABAC-01: CARGA ACADÉMICA DOCENTE Y DIRECCIÓN DE GRUPO
   // ===========================================================================
 
@@ -148,7 +306,28 @@ export class AbacService {
     const isPrivileged =
       mode === 'read' ? this.hasGlobalGradesReadRole(actor) : this.isAcademicManager(actor);
 
-    if (isPrivileged) {
+    let allowedAsPrivileged = isPrivileged;
+    if (isPrivileged && this.isCoordinatorScopedRole(actor)) {
+      const coordGroups = await this.getCoordinatorScopedGroupIds(
+        actor,
+        group.academicYearId,
+        'ACADEMIC',
+      );
+      if (coordGroups !== null && !coordGroups.includes(group.id)) {
+        // Si además es docente, permite caer a validación ABAC-01 para sus propias asignaturas
+        if (actor.roles.includes('TEACHER')) {
+          allowedAsPrivileged = false;
+        } else {
+          throw new DomainException(
+            ErrorCode.FORBIDDEN_COORDINATOR_SCOPE,
+            'No tienes asignado este grupo en tu coordinación académica anual (ABAC-09).',
+            HttpStatus.FORBIDDEN,
+          );
+        }
+      }
+    }
+
+    if (allowedAsPrivileged) {
       const assignment = await prisma.teacherAssignment.findFirst({
         where: { academicGroupId, subjectId, isActive: true },
         include: {
@@ -254,7 +433,27 @@ export class AbacService {
     const isPrivileged =
       mode === 'read' ? this.hasGlobalGradesReadRole(actor) : this.isAcademicManager(actor);
 
-    if (!isPrivileged) {
+    let allowedAsPrivileged = isPrivileged;
+    if (isPrivileged && this.isCoordinatorScopedRole(actor)) {
+      const coordGroups = await this.getCoordinatorScopedGroupIds(
+        actor,
+        assignment.academicGroup.academicYearId,
+        'ACADEMIC',
+      );
+      if (coordGroups !== null && !coordGroups.includes(assignment.academicGroupId)) {
+        if (actor.roles.includes('TEACHER')) {
+          allowedAsPrivileged = false;
+        } else {
+          throw new DomainException(
+            ErrorCode.FORBIDDEN_COORDINATOR_SCOPE,
+            'No tienes asignado este grupo en tu coordinación académica anual (ABAC-09).',
+            HttpStatus.FORBIDDEN,
+          );
+        }
+      }
+    }
+
+    if (!allowedAsPrivileged) {
       const teacherProfile = await this.findTeacherProfileByUserId(actor.sub);
       if (
         !teacherProfile ||
@@ -357,7 +556,27 @@ export class AbacService {
         ? this.hasGlobalAttendanceReadRole(actor)
         : this.hasGlobalAttendanceWriteRole(actor);
 
-    if (isPrivileged) {
+    let allowedAsPrivileged = isPrivileged;
+    if (isPrivileged && this.isCoordinatorScopedRole(actor)) {
+      const coordGroups = await this.getCoordinatorScopedGroupIds(
+        actor,
+        group.academicYearId,
+        'ANY',
+      );
+      if (coordGroups !== null && !coordGroups.includes(group.id)) {
+        if (actor.roles.includes('TEACHER')) {
+          allowedAsPrivileged = false;
+        } else {
+          throw new DomainException(
+            ErrorCode.FORBIDDEN_COORDINATOR_SCOPE,
+            'No tienes asignado este grupo en tu coordinación anual para gestionar asistencia (ABAC-09).',
+            HttpStatus.FORBIDDEN,
+          );
+        }
+      }
+    }
+
+    if (allowedAsPrivileged) {
       return { isTeacherScoped: false, group, teacherProfile: null };
     }
 
