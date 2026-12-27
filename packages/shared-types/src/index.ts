@@ -950,6 +950,27 @@ export const LESSON_PLAN_TARGET_SCOPE_LABELS: Record<LessonPlanTargetScopeCode, 
   GRADE_SUBJECT: 'Todos mis grupos del mismo grado en esta asignatura',
 };
 
+export const LESSON_PLAN_APPROVAL_MODES = ['COORDINATOR_REVIEW', 'AUTO_APPROVE'] as const;
+export type LessonPlanApprovalModeCode = (typeof LESSON_PLAN_APPROVAL_MODES)[number];
+
+export const LESSON_PLAN_APPROVAL_MODE_LABELS: Record<
+  LessonPlanApprovalModeCode,
+  { label: string; shortLabel: string; description: string }
+> = {
+  COORDINATOR_REVIEW: {
+    label: 'Envío y revisión por Coordinación Académica (Método actual)',
+    shortLabel: 'Revisión Coordinación',
+    description:
+      'El docente redacta y envía su planeación; el Coordinador Académico asignado a esos grupos la revisa, puede devolverla con observaciones o aprobarla y publicarla.',
+  },
+  AUTO_APPROVE: {
+    label: 'Aprobación automática sin revisión previa',
+    shortLabel: 'Aprobación Automática',
+    description:
+      'Al finalizar y enviar la planeación, el sistema la aprueba y publica automáticamente en la planilla sin esperar revisión de Coordinación (siempre auditado).',
+  },
+};
+
 export const QUESTION_TYPES = [
   'MULTIPLE_CHOICE_SINGLE',
   'MULTIPLE_CHOICE_MULTI',

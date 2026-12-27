@@ -1,7 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_QUALITATIVE_SCALE_PREESCOLAR } from '@cincod/shared-types';
-import { componentSchemeUpsertSchema } from '@cincod/shared-validation';
+import {
+  componentSchemeUpsertSchema,
+  resolveInstitutionalSettings,
+} from '@cincod/shared-validation';
 import type { PerformanceLevelMath, ScaleMathConfig } from '../grading-5d.math';
 import { PeriodRecoveryService } from '../period-recovery.service';
 import { Integral5dStrategy } from '../strategies/integral-5d.strategy';
@@ -127,6 +130,17 @@ describe('Fase 5C-1 — Esquemas de Componentes en Cascada (Validación 100%)', 
       components: [{ code: 'UNICO', name: 'Único', weightPct: 100 }],
     });
     assert.equal(okLevel.success, true);
+  });
+
+  it('resuelve lessonPlanApprovalMode con valor predeterminado COORDINATOR_REVIEW y acepta AUTO_APPROVE', () => {
+    const def = resolveInstitutionalSettings({}, 'COLOMBIA_MEN');
+    assert.equal(def.lessonPlanApprovalMode, 'COORDINATOR_REVIEW');
+
+    const auto = resolveInstitutionalSettings(
+      { lessonPlanApprovalMode: 'AUTO_APPROVE' },
+      'COLOMBIA_MEN',
+    );
+    assert.equal(auto.lessonPlanApprovalMode, 'AUTO_APPROVE');
   });
 });
 

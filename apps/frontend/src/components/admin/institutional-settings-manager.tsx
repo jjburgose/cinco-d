@@ -16,12 +16,15 @@ import {
 import {
   ANNUAL_EXAM_MODES,
   ANNUAL_EXAM_MODE_LABELS,
+  LESSON_PLAN_APPROVAL_MODES,
+  LESSON_PLAN_APPROVAL_MODE_LABELS,
   PERIOD_RECOVERY_RULES,
   PERIOD_RECOVERY_RULE_LABELS,
   PROMOTION_RULE_CATALOG,
   formatPromotionRuleSummary,
   getPromotionRuleMeta,
   type AnnualExamModeCode,
+  type LessonPlanApprovalModeCode,
   type PromotionRuleTypeCode,
 } from '@cincod/shared-types';
 import {
@@ -69,7 +72,8 @@ export function InstitutionalSettingsManager({
     gradingProfile?: string;
     allowAttendance?: boolean;
     allowBehaviorModule?: boolean;
-  }>({ allowAttendance: true, allowBehaviorModule: true });
+    allowLessonPlans?: boolean;
+  }>({ allowAttendance: true, allowBehaviorModule: true, allowLessonPlans: false });
 
   useEffect(() => {
     let cancelled = false;
@@ -79,6 +83,7 @@ export function InstitutionalSettingsManager({
           gradingProfile?: string;
           allowAttendance?: boolean;
           allowBehaviorModule?: boolean;
+          allowLessonPlans?: boolean;
         };
       }
     >('/api/admin/institutional-settings', { token })
@@ -977,6 +982,60 @@ export function InstitutionalSettingsManager({
                 </span>
               </label>
             </div>
+          </div>
+
+          {/* Bloque 5: Aprobación de Planeaciones Docentes */}
+          <div className="space-y-4 rounded-xl border border-teal-200 bg-teal-50/40 p-4">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                5. Flujo de Aprobación de Planeaciones Docentes
+              </h2>
+              <p className="text-[11px] text-slate-600">
+                Elige si las planeaciones que crean los docentes requieren revisión y aprobación de
+                Coordinación Académica (asignada a cada grupo) o si se aprueban y publican
+                automáticamente al enviarlas.
+              </p>
+            </div>
+
+            {capabilities.allowLessonPlans ? (
+              <div className="grid gap-3 md:grid-cols-2">
+                {LESSON_PLAN_APPROVAL_MODES.map((modeCode) => {
+                  const meta = LESSON_PLAN_APPROVAL_MODE_LABELS[modeCode];
+                  const selected =
+                    (settings.lessonPlanApprovalMode ?? 'COORDINATOR_REVIEW') === modeCode;
+                  return (
+                    <button
+                      key={modeCode}
+                      type="button"
+                      onClick={() =>
+                        setSettings({
+                          ...settings,
+                          lessonPlanApprovalMode: modeCode as LessonPlanApprovalModeCode,
+                        })
+                      }
+                      className={`rounded-xl border p-3.5 text-left transition ${
+                        selected
+                          ? 'border-teal-600 bg-teal-100/70 ring-1 ring-teal-600'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <p className="font-mono text-[10px] font-bold text-teal-800">{meta.shortLabel}</p>
+                      <p className="mt-1 text-xs font-bold text-slate-900">{meta.label}</p>
+                      <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                        {meta.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs text-slate-500">
+                <strong className="block text-slate-700">Módulo de Planeaciones Docentes desactivado</strong>
+                Activa la capacidad de Planeaciones Docentes desde la consola SuperAdmin para
+                habilitar este módulo en el colegio. Esta preferencia quedará guardada si decides
+                activarlo más adelante.
+              </div>
+            )}
           </div>
 
           {/* Bloque 3: Valoración Complementaria */}

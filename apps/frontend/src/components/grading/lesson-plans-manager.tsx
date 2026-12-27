@@ -28,6 +28,7 @@ import {
   ACTIVITY_CATEGORY_LABELS,
   ACTIVITY_DELIVERY_MODES,
   ACTIVITY_DELIVERY_MODE_LABELS,
+  LESSON_PLAN_APPROVAL_MODE_LABELS,
   LESSON_PLAN_STATUS_LABELS,
   LESSON_PLAN_TARGET_SCOPES,
   LESSON_PLAN_TARGET_SCOPE_LABELS,
@@ -35,6 +36,7 @@ import {
   PERFORMANCE_DIMENSION_LABELS,
   type ActivityCategoryCode,
   type ActivityDeliveryModeCode,
+  type LessonPlanApprovalModeCode,
   type LessonPlanStatusCode,
   type LessonPlanTargetScopeCode,
   type PerformanceDimensionCode,
@@ -48,6 +50,9 @@ import { apiFetch } from '@/lib/api';
 
 interface LessonPlanWorkspace {
   gradingProfile: 'PARTIAL_SIMPLE' | 'PERFORMANCE_ONLY' | 'INTEGRAL_5D';
+  lessonPlanApprovalMode?: LessonPlanApprovalModeCode;
+  isCoordinatorScoped?: boolean;
+  assignedGroups?: Array<{ id: string; code: string; name: string | null; gradeName: string }>;
   mode: 'MANAGER' | 'READER' | 'TEACHER';
   canReview: boolean;
   canPublish: boolean;
@@ -482,11 +487,25 @@ export function LessonPlansManager({ token, roleMode }: LessonPlansManagerProps)
       }
 
       if (andSubmit && savedId) {
-        await apiFetch(`/api/lesson-plans/${savedId}/submit`, { method: 'POST', token });
-        toast.success(
-          'Planeación enviada a Coordinación Académica',
-          'El coordinador recibió una notificación en vivo para revisarla.',
+        const submitted = await apiFetch<{ autoApproved?: boolean; status?: string }>(
+          `/api/lesson-plans/${savedId}/submit`,
+          { method: 'POST', token },
         );
+        if (submitted.autoApproved || workspace?.lessonPlanApprovalMode === 'AUTO_APPROVE') {
+          toast.success(
+            submitted.status === 'PUBLISHED'
+              ? 'Planeación aprobada y publicada automáticamente'
+              : 'Planeación aprobada automáticamente',
+            submitted.status === 'PUBLISHED'
+              ? 'Los desempeños y actividades ya están visibles en tu planilla según la configuración institucional.'
+              : 'La planeación quedó aprobada según la configuración institucional.',
+          );
+        } else {
+          toast.success(
+            'Planeación enviada a Coordinación Académica',
+            'El coordinador asignado a tus grupos recibió una notificación en vivo para revisarla.',
+          );
+        }
         setMainTab('LIST');
       } else {
         toast.success('Planeación guardada como borrador');
@@ -606,9 +625,30 @@ export function LessonPlansManager({ token, roleMode }: LessonPlansManagerProps)
             Planeaciones Docentes ({workspace.gradingProfile})
           </h1>
           <p className="mt-1 text-xs text-slate-500">
-            Diseña planeaciones alineadas a estándares/DBA MEN, envíalas a revisión de Coordinación
-            Académica y publícalas automáticamente en la planilla de calificaciones.
+            {workspace.lessonPlanApprovalMode === 'AUTO_APPROVE'
+              ? 'Modo activo: Aprobación automática. Al enviar tu planeación queda aprobada y publicada automáticamente en la planilla.'
+              : 'Diseña planeaciones alineadas a estándares/DBA MEN, envíalas a revisión de Coordinación Académica y publícalas automáticamente en la planilla de calificaciones.'}
           </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                workspace.lessonPlanApprovalMode === 'AUTO_APPROVE'
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'bg-blue-100 text-blue-800'
+              }`}
+            >
+              {
+                LESSON_PLAN_APPROVAL_MODE_LABELS[
+                  workspace.lessonPlanApprovalMode ?? 'COORDINATOR_REVIEW'
+                ].shortLabel
+              }
+            </span>
+            {workspace.isCoordinatorScoped && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-900">
+                Alcance Coordinación: {workspace.assignedGroups?.length ?? 0} grupo(s) asignado(s)
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -634,6 +674,32 @@ export function LessonPlansManager({ token, roleMode }: LessonPlansManagerProps)
         </div>
       </div>
 
+      {workspace.isCoordinatorScoped && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-xs ${
+            (workspace.assignedGroups?.length ?? 0) === 0
+              ? 'border-amber-300 bg-amber-50 text-amber-950'
+              : 'border-blue-200 bg-blue-50/70 text-blue-950'
+          }`}
+        >
+          {(workspace.assignedGroups?.length ?? 0) === 0 ? (
+            <p>
+              <strong>Sin grupos asignados en Coordinación:</strong> aún no tienes grupos asignados
+              para el año lectivo en <em>Coordinadores por Grupo</em>. Solicita al Administrador
+              asignar tus grupos para visualizar y aprobar sus planeaciones.
+            </p>
+          ) : (
+            <p>
+              <strong>Grupos bajo tu coordinación ({workspace.assignedGroups?.length}):</strong>{' '}
+              {workspace.assignedGroups
+                ?.map((g) => `${g.gradeName} ${g.code}${g.name ? ` (${g.name})` : ''}`)
+                .join(' · ')}
+              . Solo se muestran y aprueban las planeaciones correspondientes a estos grupos.
+            </p>
+          )}
+        </div>
+      )}
+
       <FormTabs
         activeTab={mainTab}
         onChange={(id) => setMainTab(id as typeof mainTab)}
@@ -650,7 +716,12 @@ export function LessonPlansManager({ token, roleMode }: LessonPlansManagerProps)
             : []),
           {
             id: 'LIST',
-            label: roleMode === 'TEACHER' ? 'Mis Planeaciones' : 'Todas las Planeaciones',
+            label:
+              roleMode === 'TEACHER'
+                ? 'Mis Planeaciones'
+                : workspace.isCoordinatorScoped
+                  ? 'Planeaciones de Mis Grupos'
+                  : 'Todas las Planeaciones',
             icon: List,
             badgeCount: plans.length,
           },
@@ -1324,7 +1395,9 @@ export function LessonPlansManager({ token, roleMode }: LessonPlansManagerProps)
                 style={{ backgroundColor: 'var(--brand-primary)' }}
               >
                 <Send className="h-4 w-4" />
-                Guardar y Enviar a Coordinación
+                {workspace.lessonPlanApprovalMode === 'AUTO_APPROVE'
+                  ? 'Guardar, Aprobar y Publicar'
+                  : 'Guardar y Enviar a Coordinación'}
               </button>
             </div>
           </div>

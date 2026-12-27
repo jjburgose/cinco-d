@@ -3,10 +3,12 @@ import type { Prisma, PrismaClient as TenantPrismaClient } from '@prisma/client-
 import {
   ErrorCode,
   type GradingProfileCode,
+  type LessonPlanApprovalModeCode,
   type TenantGradingCapabilities,
 } from '@cincod/shared-types';
 import {
   extractPerformanceCodeSortOrder,
+  resolveInstitutionalSettings,
   type LessonPlanActivityItemInput,
   type LessonPlanCloneInput,
   type LessonPlanCreateInput,
@@ -66,6 +68,193 @@ export class LessonPlansService {
     return caps;
   }
 
+  private async getLessonPlanApprovalMode(prisma: PrismaLike): Promise<LessonPlanApprovalModeCode> {
+    const cfg = await prisma.schoolConfig.findFirst({
+      select: { normativePresetCode: true, normativeRulesJson: true },
+    });
+    return resolveInstitutionalSettings(cfg?.normativeRulesJson, cfg?.normativePresetCode)
+      .lessonPlanApprovalMode;
+  }
+
+  /**
+   * Alcance estricto ABAC-09 para Planeaciones Docentes:
+   * - SCHOOL_ADMIN / RECTOR / SECRETARY -> `null` (pueden consultar todas las planeaciones del colegio).
+   * - ACADEMIC_COORDINATOR / DISCIPLINE_COORDINATOR (sin rol directivo global) ->
+   *   retorna SIEMPRE la lista exacta de grupos asignados en `aca_asignacion_coordinadores`
+   *   (incluso `[]` si no tiene grupos asignados, NUNCA `null`, evitando fugas a todo el colegio).
+   */
+  private async getStrictCoordinatorLessonPlanScope(
+    prisma: PrismaLike,
+    actor: TenantAccessJwtPayload,
+    academicYearIds?: string[] | null,
+  ): Promise<{
+    isCoordinatorScoped: boolean;
+    groupIds: string[] | null;
+    assignedGroups: Array<{ id: string; code: string; name: string | null; gradeName: string }>;
+  }> {
+    if (!this.abacService.isCoordinatorScopedRole(actor)) {
+      return { isCoordinatorScoped: false, groupIds: null, assignedGroups: [] };
+    }
+
+    const rows = await prisma.groupCoordinatorAssignment.findMany({
+      where: {
+        userId: actor.sub,
+        isActive: true,
+        coordinatorType: { in: ['ACADEMIC', 'GENERAL'] },
+        ...(academicYearIds && academicYearIds.length > 0
+          ? { academicYearId: { in: academicYearIds } }
+          : {}),
+        academicGroup: { deletedAt: null },
+      },
+      select: {
+        academicGroupId: true,
+        academicGroup: {
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            gradeLevel: { select: { name: true, sortOrder: true } },
+          },
+        },
+      },
+      orderBy: [
+        { academicGroup: { gradeLevel: { sortOrder: 'asc' } } },
+        { academicGroup: { code: 'asc' } },
+      ],
+    });
+
+    const seen = new Set<string>();
+    const assignedGroups: Array<{ id: string; code: string; name: string | null; gradeName: string }> =
+      [];
+    for (const r of rows) {
+      if (seen.has(r.academicGroupId)) continue;
+      seen.add(r.academicGroupId);
+      assignedGroups.push({
+        id: r.academicGroup.id,
+        code: r.academicGroup.code,
+        name: r.academicGroup.name,
+        gradeName: r.academicGroup.gradeLevel.name,
+      });
+    }
+
+    return {
+      isCoordinatorScoped: true,
+      groupIds: Array.from(seen),
+      assignedGroups,
+    };
+  }
+
+  /**
+   * Construye la lista exacta de IDs de planeaciones visibles para un coordinador acotado por grupos.
+   * Valida coincidencia exacta de grupo para `TEACHING_LOAD` y coincidencia exacta de
+   * `(teacherProfileId, subjectId, gradeLevelId, academicYearId)` en sus grupos asignados para `GRADE_SUBJECT`.
+   */
+  private async filterPlansForCoordinatorGroups<
+    T extends {
+      targetScope: string;
+      teacherAssignmentId: string | null;
+      teacherProfileId: string;
+      subjectId: string;
+      gradeLevelId: string;
+      academicYearId: string;
+    },
+  >(prisma: PrismaLike, plans: T[], coordGroupIds: string[]): Promise<T[]> {
+    if (coordGroupIds.length === 0 || plans.length === 0) return [];
+
+    const coordAssignments = await prisma.teacherAssignment.findMany({
+      where: {
+        isActive: true,
+        academicGroupId: { in: coordGroupIds },
+        academicGroup: { deletedAt: null },
+      },
+      select: {
+        id: true,
+        teacherId: true,
+        subjectId: true,
+        academicGroup: { select: { academicYearId: true, gradeLevelId: true } },
+      },
+    });
+
+    const allowedAssignIds = new Set(coordAssignments.map((a) => a.id));
+    const allowedGradeSubjectKeys = new Set(
+      coordAssignments.map(
+        (a) =>
+          `${a.teacherId}|${a.subjectId}|${a.academicGroup.gradeLevelId}|${a.academicGroup.academicYearId}`,
+      ),
+    );
+
+    return plans.filter((plan) => {
+      if (plan.targetScope === 'TEACHING_LOAD' && plan.teacherAssignmentId) {
+        return allowedAssignIds.has(plan.teacherAssignmentId);
+      }
+      const key = `${plan.teacherProfileId}|${plan.subjectId}|${plan.gradeLevelId}|${plan.academicYearId}`;
+      return allowedGradeSubjectKeys.has(key);
+    });
+  }
+
+  private async assertCoordinatorPlanScope(
+    prisma: PrismaLike,
+    plan: {
+      academicYearId: string;
+      targetScope: string;
+      teacherAssignmentId: string | null;
+      teacherProfileId: string;
+      subjectId: string;
+      gradeLevelId: string;
+      teacherAssignment?: { academicGroupId: string } | null;
+    },
+    actor: TenantAccessJwtPayload,
+  ): Promise<void> {
+    if (!this.abacService.isCoordinatorScopedRole(actor)) return;
+
+    const scope = await this.getStrictCoordinatorLessonPlanScope(prisma, actor, [
+      plan.academicYearId,
+    ]);
+    const allowedGroupIds = scope.groupIds ?? [];
+
+    if (allowedGroupIds.length === 0) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN_COORDINATOR_SCOPE,
+        'No tienes grupos asignados bajo tu coordinación académica para este año lectivo (ABAC-09).',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    if (plan.targetScope === 'TEACHING_LOAD' && plan.teacherAssignment) {
+      if (!allowedGroupIds.includes(plan.teacherAssignment.academicGroupId)) {
+        throw new DomainException(
+          ErrorCode.FORBIDDEN_COORDINATOR_SCOPE,
+          'Esta planeación corresponde a un grupo que no está asignado a tu coordinación académica (ABAC-09).',
+          HttpStatus.FORBIDDEN,
+        );
+      }
+      return;
+    }
+
+    const matchingCoordLoad = await prisma.teacherAssignment.findFirst({
+      where: {
+        isActive: true,
+        teacherId: plan.teacherProfileId,
+        subjectId: plan.subjectId,
+        academicGroupId: { in: allowedGroupIds },
+        academicGroup: {
+          academicYearId: plan.academicYearId,
+          gradeLevelId: plan.gradeLevelId,
+          deletedAt: null,
+        },
+      },
+      select: { id: true },
+    });
+
+    if (!matchingCoordLoad) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN_COORDINATOR_SCOPE,
+        'Esta planeación no corresponde a ningún grupo asignado a tu coordinación académica (ABAC-09).',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+  }
+
   async getWorkspace(actor: TenantAccessJwtPayload) {
     const caps = this.assertLessonPlansEnabled();
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
@@ -105,11 +294,11 @@ export class LessonPlansService {
         })
       : [];
 
-    const coordGroupIds = await this.abacService.getCoordinatorScopedGroupIds(
-      actor,
-      years[0]?.id ?? null,
-      'ACADEMIC',
-    );
+    const [lessonPlanApprovalMode, coordScope] = await Promise.all([
+      this.getLessonPlanApprovalMode(prisma),
+      this.getStrictCoordinatorLessonPlanScope(prisma, actor, yearIds.length > 0 ? yearIds : null),
+    ]);
+    const coordGroupIds = coordScope.groupIds;
 
     const assignments = await prisma.teacherAssignment.findMany({
       where: {
@@ -146,37 +335,42 @@ export class LessonPlansService {
       ],
     });
 
-    const pendingReviewCount = canReview
-      ? await prisma.lessonPlan.count({
-          where: {
-            deletedAt: null,
-            status: 'SUBMITTED',
-            academicYearId: { in: yearIds.length > 0 ? yearIds : ['__none__'] },
-            ...(coordGroupIds !== null
-              ? {
-                  OR: [
-                    { teacherAssignment: { academicGroupId: { in: coordGroupIds.length > 0 ? coordGroupIds : ['__none__'] } } },
-                    {
-                      targetScope: 'GRADE_SUBJECT',
-                      teacherProfile: {
-                        teacherAssignments: {
-                          some: {
-                            isActive: true,
-                            academicGroupId: { in: coordGroupIds.length > 0 ? coordGroupIds : ['__none__'] },
-                          },
-                        },
-                      },
-                    },
-                  ],
-                }
-              : {}),
-          },
-        })
-      : 0;
+    let pendingReviewCount = 0;
+    if (canReview) {
+      const submittedPlans = await prisma.lessonPlan.findMany({
+        where: {
+          deletedAt: null,
+          status: 'SUBMITTED',
+          academicYearId: { in: yearIds.length > 0 ? yearIds : ['__none__'] },
+        },
+        select: {
+          id: true,
+          targetScope: true,
+          teacherAssignmentId: true,
+          teacherProfileId: true,
+          subjectId: true,
+          gradeLevelId: true,
+          academicYearId: true,
+        },
+      });
+      if (coordGroupIds !== null) {
+        const scopedPending = await this.filterPlansForCoordinatorGroups(
+          prisma,
+          submittedPlans,
+          coordGroupIds,
+        );
+        pendingReviewCount = scopedPending.length;
+      } else {
+        pendingReviewCount = submittedPlans.length;
+      }
+    }
 
     return {
       gradingProfile: caps.gradingProfile,
       capabilities: caps,
+      lessonPlanApprovalMode,
+      isCoordinatorScoped: coordScope.isCoordinatorScoped,
+      assignedGroups: coordScope.assignedGroups,
       mode: isManager ? 'MANAGER' : isReader ? 'READER' : 'TEACHER',
       canReview,
       canPublish,
@@ -308,13 +502,18 @@ export class LessonPlansService {
       return [];
     }
 
-    const coordGroupIds = isReader
-      ? await this.abacService.getCoordinatorScopedGroupIds(
+    const coordScope = isReader
+      ? await this.getStrictCoordinatorLessonPlanScope(
+          prisma,
           actor,
-          filters.academicYearId ?? null,
-          'ACADEMIC',
+          filters.academicYearId ? [filters.academicYearId] : null,
         )
-      : null;
+      : { isCoordinatorScoped: false, groupIds: null, assignedGroups: [] };
+    const coordGroupIds = coordScope.groupIds;
+
+    if (coordGroupIds !== null && coordGroupIds.length === 0) {
+      return [];
+    }
 
     const plans = await prisma.lessonPlan.findMany({
       where: {
@@ -329,30 +528,6 @@ export class LessonPlansService {
             ? { status: filters.status as Prisma.EnumLessonPlanStatusFilter }
             : {}),
         ...(!isReader && teacherProfile ? { teacherProfileId: teacherProfile.id } : {}),
-        ...(coordGroupIds !== null
-          ? {
-              OR: [
-                {
-                  teacherAssignment: {
-                    academicGroupId: { in: coordGroupIds.length > 0 ? coordGroupIds : ['__none__'] },
-                  },
-                },
-                {
-                  targetScope: 'GRADE_SUBJECT',
-                  teacherProfile: {
-                    teacherAssignments: {
-                      some: {
-                        isActive: true,
-                        academicGroupId: {
-                          in: coordGroupIds.length > 0 ? coordGroupIds : ['__none__'],
-                        },
-                      },
-                    },
-                  },
-                },
-              ],
-            }
-          : {}),
       },
       include: {
         academicYear: { select: { id: true, yearCode: true, name: true } },
@@ -380,7 +555,12 @@ export class LessonPlansService {
       orderBy: [{ updatedAt: 'desc' }],
     });
 
-    return plans.map((p) => this.serializePlanSummary(p));
+    const visiblePlans =
+      coordGroupIds !== null
+        ? await this.filterPlansForCoordinatorGroups(prisma, plans, coordGroupIds)
+        : plans;
+
+    return visiblePlans.map((p) => this.serializePlanSummary(p));
   }
 
   private async loadPlanAndAssertAccess(
@@ -451,39 +631,24 @@ export class LessonPlansService {
       }
       if (plan.teacherAssignment) {
         await this.abacService.assertCampusAccess(actor.sub, plan.teacherAssignment.academicGroup.campusId);
-        await this.abacService.assertCoordinatorGroupAccess(
-          actor,
-          plan.teacherAssignment.academicGroupId,
-          plan.academicYearId,
-          'ACADEMIC',
-        );
       }
+      await this.assertCoordinatorPlanScope(prisma, plan, actor);
       return plan;
     }
 
     if (mode === 'read' && isReader) {
       if (plan.teacherAssignment) {
         await this.abacService.assertCampusAccess(actor.sub, plan.teacherAssignment.academicGroup.campusId);
-        await this.abacService.assertCoordinatorGroupAccess(
-          actor,
-          plan.teacherAssignment.academicGroupId,
-          plan.academicYearId,
-          'ACADEMIC',
-        );
       }
+      await this.assertCoordinatorPlanScope(prisma, plan, actor);
       return plan;
     }
 
     if (mode === 'write' && isManager) {
       if (plan.teacherAssignment) {
         await this.abacService.assertCampusAccess(actor.sub, plan.teacherAssignment.academicGroup.campusId);
-        await this.abacService.assertCoordinatorGroupAccess(
-          actor,
-          plan.teacherAssignment.academicGroupId,
-          plan.academicYearId,
-          'ACADEMIC',
-        );
       }
+      await this.assertCoordinatorPlanScope(prisma, plan, actor);
       return plan;
     }
 
@@ -504,6 +669,11 @@ export class LessonPlansService {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const plan = await this.loadPlanAndAssertAccess(prisma, id, actor, 'read');
 
+    const coordScope = await this.getStrictCoordinatorLessonPlanScope(prisma, actor, [
+      plan.academicYearId,
+    ]);
+    const coordGroupIds = coordScope.groupIds;
+
     const [effectiveComponents, eligibleAssignments] = await Promise.all([
       this.componentCascadeService.resolveEffectiveComponents(prisma, {
         educationLevel: plan.gradeLevel.educationLevel,
@@ -516,6 +686,9 @@ export class LessonPlansService {
           isActive: true,
           teacherId: plan.teacherProfileId,
           subjectId: plan.subjectId,
+          ...(coordGroupIds !== null
+            ? { academicGroupId: { in: coordGroupIds.length > 0 ? coordGroupIds : ['__none__'] } }
+            : {}),
           academicGroup: {
             academicYearId: plan.academicYearId,
             gradeLevelId: plan.gradeLevelId,
@@ -878,7 +1051,68 @@ export class LessonPlansService {
     }
 
     const nextVersion = plan.status === 'CHANGES_REQUESTED' ? plan.version + 1 : plan.version;
+    const approvalMode = await this.getLessonPlanApprovalMode(prisma);
 
+    // MODO APROBACIÓN AUTOMÁTICA (configuración interna del colegio)
+    if (approvalMode === 'AUTO_APPROVE') {
+      const now = new Date();
+      await prisma.$transaction(async (tx) => {
+        await tx.lessonPlan.update({
+          where: { id: plan.id },
+          data: {
+            status: 'APPROVED',
+            version: nextVersion,
+            submittedAt: now,
+            reviewedAt: now,
+            reviewedById: actor.sub,
+            reviewNotes: 'Aprobada automáticamente según la configuración interna del colegio.',
+          },
+        });
+        await tx.lessonPlanReviewLog.create({
+          data: {
+            lessonPlanId: plan.id,
+            actorUserId: actor.sub,
+            action: 'APPROVED',
+            fromStatus: plan.status,
+            toStatus: 'APPROVED',
+            version: nextVersion,
+            notes: 'Aprobación automática habilitada en Configuración Global del colegio.',
+          },
+        });
+      });
+
+      let publishResult = null;
+      const canAutoPublish =
+        plan.academicPeriod.status !== 'CLOSED' ||
+        actor.permissions.includes('grades:modify_closed');
+      if (canAutoPublish) {
+        const refreshedPlan = await this.loadPlanAndAssertAccess(prisma, plan.id, actor, 'write');
+        publishResult = await this.publishPlanInternal(prisma, refreshedPlan, {}, actor);
+      }
+
+      await this.auditService.logTenant({
+        actorId: actor.sub,
+        actorEmail: actor.email,
+        action: publishResult
+          ? 'LESSON_PLAN_AUTO_APPROVED_AND_PUBLISHED'
+          : 'LESSON_PLAN_AUTO_APPROVED',
+        entityType: 'LessonPlan',
+        entityId: plan.id,
+        ipAddress: meta.ipAddress,
+        requestId: meta.requestId,
+        after: {
+          approvalMode,
+          status: publishResult ? 'PUBLISHED' : 'APPROVED',
+          version: nextVersion,
+          publishResult,
+        },
+      });
+
+      const detail = await this.getLessonPlan(plan.id, actor);
+      return { ...detail, autoApproved: true, publishResult };
+    }
+
+    // MODO REVISIÓN POR COORDINACIÓN ACADÉMICA (método predeterminado)
     await prisma.$transaction(async (tx) => {
       await tx.lessonPlan.update({
         where: { id: plan.id },
@@ -901,28 +1135,46 @@ export class LessonPlansService {
       });
     });
 
-    // Notificar al Coordinador Académico del grupo o a los gestores académicos
+    // Notificar exclusivamente a los Coordinadores Académicos asignados a los grupos de esta planeación
     const recipientIds = new Set<string>();
-    if (plan.teacherAssignment?.academicGroupId) {
-      const resolvedCoord = await this.abacService.resolveGroupCoordinatorUser(
-        plan.teacherAssignment.academicGroupId,
-        'ACADEMIC',
-      );
+    const targetGroupIds = new Set<string>();
+    if (plan.targetScope === 'TEACHING_LOAD' && plan.teacherAssignment?.academicGroupId) {
+      targetGroupIds.add(plan.teacherAssignment.academicGroupId);
+    } else {
+      const matchingLoads = await prisma.teacherAssignment.findMany({
+        where: {
+          isActive: true,
+          teacherId: plan.teacherProfileId,
+          subjectId: plan.subjectId,
+          academicGroup: {
+            academicYearId: plan.academicYearId,
+            gradeLevelId: plan.gradeLevelId,
+            deletedAt: null,
+          },
+        },
+        select: { academicGroupId: true },
+      });
+      matchingLoads.forEach((l) => targetGroupIds.add(l.academicGroupId));
+    }
+
+    for (const groupId of targetGroupIds) {
+      const resolvedCoord = await this.abacService.resolveGroupCoordinatorUser(groupId, 'ACADEMIC');
       if (resolvedCoord?.user.id) recipientIds.add(resolvedCoord.user.id);
     }
+
     if (recipientIds.size === 0) {
-      const managers = await prisma.user.findMany({
+      const admins = await prisma.user.findMany({
         where: {
           status: 'ACTIVE',
           deletedAt: null,
           userRoles: {
-            some: { role: { code: { in: ['ACADEMIC_COORDINATOR', 'SCHOOL_ADMIN'] } } },
+            some: { role: { code: { in: ['SCHOOL_ADMIN'] } } },
           },
         },
         select: { id: true },
         take: 10,
       });
-      managers.forEach((m) => recipientIds.add(m.id));
+      admins.forEach((m) => recipientIds.add(m.id));
     }
     recipientIds.delete(actor.sub);
 
@@ -971,12 +1223,20 @@ export class LessonPlansService {
       );
     }
 
-    // Resolver cargas docentes destino
+    // Resolver cargas docentes destino (si publica un coordinador acotado, limitar a sus grupos asignados)
+    const coordScope = await this.getStrictCoordinatorLessonPlanScope(prisma, actor, [
+      plan.academicYearId,
+    ]);
+    const coordGroupIds = coordScope.groupIds;
+
     const candidateAssignments = await prisma.teacherAssignment.findMany({
       where: {
         isActive: true,
         teacherId: plan.teacherProfileId,
         subjectId: plan.subjectId,
+        ...(coordGroupIds !== null
+          ? { academicGroupId: { in: coordGroupIds.length > 0 ? coordGroupIds : ['__none__'] } }
+          : {}),
         academicGroup: {
           academicYearId: plan.academicYearId,
           gradeLevelId: plan.gradeLevelId,
