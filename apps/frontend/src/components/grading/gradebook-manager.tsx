@@ -168,8 +168,12 @@ export function LegacyGradebookManager({
       const ws = await apiFetch<GradingWorkspaceResponse>('/api/grading/workspace', { token });
       setWorkspace(ws);
 
-      const defaultYear = ws.years.find((y) => y.isCurrent) ?? ws.years[0];
-      const nextYearId = selectedYearId || defaultYear?.id || '';
+      const defaultYear =
+        ws.years.find((y) => y.status === 'VIGENTE' || y.isCurrent) ?? ws.years[0];
+      const nextYearId =
+        selectedYearId && ws.years.some((y) => y.id === selectedYearId)
+          ? selectedYearId
+          : defaultYear?.id || '';
       setSelectedYearId(nextYearId);
 
       // Si viene initialGroupId/initialSubjectId desde /docente
@@ -236,9 +240,9 @@ export function LegacyGradebookManager({
           shiftId: selectedShiftId,
           gradeLevelId: selectedGradeId,
         },
-        { onlyActive: true },
+        { onlyActive: roleMode === 'TEACHER' },
       ),
-    [workspace, selectedYearId, selectedCampusId, selectedShiftId, selectedGradeId],
+    [workspace, selectedYearId, selectedCampusId, selectedShiftId, selectedGradeId, roleMode],
   );
 
   const filteredGroups = cascade.groups;
@@ -871,7 +875,12 @@ export function LegacyGradebookManager({
             >
               {(workspace?.years ?? []).map((y) => (
                 <option key={y.id} value={y.id}>
-                  {y.name} ({y.yearCode}) {y.isCurrent ? '★' : ''}
+                  {y.name} ({y.yearCode}){' '}
+                  {y.status === 'VIGENTE' || y.isCurrent
+                    ? '★ Vigente'
+                    : y.status === 'FINALIZADO' || y.isClosed
+                      ? '(Finalizado · Histórico)'
+                      : ''}
                 </option>
               ))}
             </SearchableSelect>

@@ -344,10 +344,17 @@ export class Grading5dService {
     const isGlobalReader = this.abacService.hasGlobalGradesReadRole(actor);
     const isManager = this.abacService.isAcademicManager(actor);
 
-    const [activeScale, years, periodsRaw] = await Promise.all([
+    // Regla de visibilidad de años lectivos en planillas:
+    // - Docentes: únicamente el año VIGENTE (sin FINALIZADO ni INSCRIPCION).
+    // - Admin / Coordinadores / Lectores: VIGENTE (predeterminado) + FINALIZADO para correcciones históricas (sin INSCRIPCION).
+    const allowedYearWhere = isGlobalReader
+      ? { deletedAt: null, status: { in: ['VIGENTE' as const, 'FINALIZADO' as const] } }
+      : { deletedAt: null, status: 'VIGENTE' as const, isClosed: false };
+
+    const [activeScale, yearsRaw, periodsRaw] = await Promise.all([
       this.getActiveScaleFull(prisma),
       prisma.academicYear.findMany({
-        where: { deletedAt: null, status: { not: 'FINALIZADO' }, isClosed: false },
+        where: allowedYearWhere,
         orderBy: [{ isCurrent: 'desc' }, { yearCode: 'desc' }],
         select: {
           id: true,
@@ -361,7 +368,7 @@ export class Grading5dService {
         },
       }),
       prisma.academicPeriod.findMany({
-        where: { academicYear: { deletedAt: null, status: { not: 'FINALIZADO' }, isClosed: false } },
+        where: { academicYear: allowedYearWhere },
         include: {
           academicYear: {
             select: { id: true, yearCode: true, name: true, status: true, isCurrent: true, isClosed: true },
@@ -374,6 +381,14 @@ export class Grading5dService {
       }),
     ]);
 
+    // Garantizar que el año VIGENTE aparezca siempre primero en el listado
+    const years = [...yearsRaw].sort((a, b) => {
+      const aVig = a.status === 'VIGENTE' || a.isCurrent ? 1 : 0;
+      const bVig = b.status === 'VIGENTE' || b.isCurrent ? 1 : 0;
+      if (aVig !== bVig) return bVig - aVig;
+      return b.yearCode - a.yearCode;
+    });
+
     const now = new Date();
     const instSettings = await this.getInstitutionalGradingSettings();
     const periods = periodsRaw.map((p) => this.serializePeriod(p, now));
@@ -385,12 +400,16 @@ export class Grading5dService {
     ).map((c) => c.code);
     const activeGroupScopeWhere = {
       deletedAt: null,
-      isActive: true,
-      academicYear: { deletedAt: null, status: { not: 'FINALIZADO' as const }, isClosed: false },
-      campus: { deletedAt: null, isActive: true },
-      shift: { isActive: true },
-      gradeLevel: { deletedAt: null, isActive: true },
-      ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
+      academicYear: allowedYearWhere,
+      ...(isGlobalReader
+        ? {}
+        : {
+            isActive: true,
+            campus: { deletedAt: null, isActive: true },
+            shift: { isActive: true },
+            gradeLevel: { deletedAt: null, isActive: true },
+            ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
+          }),
       ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
       ...(coordinatorGroupIds !== null ? { id: { in: coordinatorGroupIds } } : {}),
     };
@@ -2397,6 +2416,22 @@ export class Grading5dService {
       );
     }
 
+    const groupYear = access.group.academicYear;
+    if (groupYear.status === 'INSCRIPCION') {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `El año lectivo ${groupYear.name} se encuentra en estado de inscripción y aún no admite planillas de calificación.`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    if ((groupYear.status === 'FINALIZADO' || groupYear.isClosed) && !this.abacService.hasGlobalGradesReadRole(actor)) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        `El año lectivo ${groupYear.name} está finalizado. Los docentes solo pueden operar planillas del año lectivo vigente.`,
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
     // Matrículas activas del grupo
     const enrollments = await prisma.enrollment.findMany({
       where: {
@@ -2546,7 +2581,8 @@ export class Grading5dService {
 
     const serializedPeriod = this.serializePeriod(period);
     const anyLocked = periodGrades.some((g) => g.isLocked);
-    const isClosedOrLocked = period.status === 'CLOSED' || anyLocked;
+    const isYearClosed = groupYear.status === 'FINALIZADO' || groupYear.isClosed;
+    const isClosedOrLocked = period.status === 'CLOSED' || anyLocked || isYearClosed;
     const isManager = this.abacService.isAcademicManager(actor);
     const canModifyClosed = actor.permissions.includes('grades:modify_closed');
     const canWrite = actor.permissions.includes('grades:write');

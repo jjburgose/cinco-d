@@ -71,14 +71,18 @@ export class AttendanceService {
     const isGlobalReader = this.abacService.hasGlobalAttendanceReadRole(actor);
     const isGlobalWriter = this.abacService.hasGlobalAttendanceWriteRole(actor);
 
-    const [years, periods, inactiveCatalogRows, schoolCfg] = await Promise.all([
+    const allowedYearWhere = isGlobalReader
+      ? { deletedAt: null, status: { in: ['VIGENTE' as const, 'FINALIZADO' as const] } }
+      : { deletedAt: null, status: 'VIGENTE' as const, isClosed: false };
+
+    const [yearsRaw, periods, inactiveCatalogRows, schoolCfg] = await Promise.all([
       prisma.academicYear.findMany({
-        where: { deletedAt: null, status: { not: 'FINALIZADO' }, isClosed: false },
+        where: allowedYearWhere,
         orderBy: [{ isCurrent: 'desc' }, { yearCode: 'desc' }],
         select: { id: true, yearCode: true, name: true, status: true, isCurrent: true, isClosed: true },
       }),
       prisma.academicPeriod.findMany({
-        where: { academicYear: { deletedAt: null, status: { not: 'FINALIZADO' }, isClosed: false } },
+        where: { academicYear: allowedYearWhere },
         orderBy: [{ academicYear: { yearCode: 'desc' } }, { periodNumber: 'asc' }],
         select: {
           id: true,
@@ -106,6 +110,13 @@ export class AttendanceService {
       }),
     ]);
 
+    const years = [...yearsRaw].sort((a, b) => {
+      const aVig = a.status === 'VIGENTE' || a.isCurrent ? 1 : 0;
+      const bVig = b.status === 'VIGENTE' || b.isCurrent ? 1 : 0;
+      if (aVig !== bVig) return bVig - aVig;
+      return b.yearCode - a.yearCode;
+    });
+
     const periodClosingAlertDays = resolveInstitutionalSettings(
       schoolCfg?.normativeRulesJson,
       schoolCfg?.normativePresetCode,
@@ -114,12 +125,16 @@ export class AttendanceService {
     const inactiveCatalogCodes = inactiveCatalogRows.map((c) => c.code);
     const activeGroupScopeWhere = {
       deletedAt: null,
-      isActive: true,
-      academicYear: { deletedAt: null, status: { not: 'FINALIZADO' as const }, isClosed: false },
-      campus: { deletedAt: null, isActive: true },
-      shift: { isActive: true },
-      gradeLevel: { deletedAt: null, isActive: true },
-      ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
+      academicYear: allowedYearWhere,
+      ...(isGlobalReader
+        ? {}
+        : {
+            isActive: true,
+            campus: { deletedAt: null, isActive: true },
+            shift: { isActive: true },
+            gradeLevel: { deletedAt: null, isActive: true },
+            ...(inactiveCatalogCodes.length > 0 ? { code: { notIn: inactiveCatalogCodes } } : {}),
+          }),
       ...(allowedCampuses !== null ? { campusId: { in: allowedCampuses } } : {}),
       ...(coordinatorGroupIds !== null ? { id: { in: coordinatorGroupIds } } : {}),
     };

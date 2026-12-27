@@ -205,17 +205,22 @@ export function PartialSimpleGradebook({
   const [consolidated, setConsolidated] = useState<ConsolidatedResponse | null>(null);
   const [loadingConsolidated, setLoadingConsolidated] = useState(false);
 
-  // Inicializar selección desde workspace
+  // Inicializar selección desde workspace — siempre priorizar año VIGENTE como predeterminado
   useEffect(() => {
+    const initialGroup = initialGroupId
+      ? workspace.groups.find((g) => g.id === initialGroupId) ?? null
+      : null;
+    const vigenteYear =
+      workspace.years.find((y) => y.status === 'VIGENTE' || y.isCurrent) ??
+      workspace.years[0] ??
+      null;
+    const defaultYear = initialGroup?.academicYearId || vigenteYear?.id || '';
     const defaultGroup =
-      (initialGroupId ? workspace.groups.find((g) => g.id === initialGroupId) : null) ??
+      initialGroup ??
+      workspace.groups.find((g) => g.academicYearId === defaultYear) ??
       workspace.groups[0] ??
       null;
-    const defaultYear =
-      defaultGroup?.academicYearId ||
-      workspace.years.find((y) => y.isCurrent)?.id ||
-      workspace.years[0]?.id ||
-      '';
+
     setSelectedYearId(defaultYear);
     if (defaultGroup) {
       setSelectedCampusId(defaultGroup.campus.id);
@@ -241,23 +246,40 @@ export function PartialSimpleGradebook({
     if (selectedYearId && workspace.years.some((y) => y.id === selectedYearId)) {
       return selectedYearId;
     }
-    return workspace.years.find((y) => y.isCurrent)?.id ?? workspace.years[0]?.id ?? '';
+    return (
+      workspace.years.find((y) => y.status === 'VIGENTE' || y.isCurrent)?.id ??
+      workspace.years[0]?.id ??
+      ''
+    );
   }, [workspace.years, selectedYearId]);
+
+  const selectedYearObj = useMemo(
+    () => workspace.years.find((y) => y.id === effectiveYearId) ?? null,
+    [workspace.years, effectiveYearId],
+  );
+  const isViewingHistoricalYear = Boolean(
+    selectedYearObj && (selectedYearObj.status === 'FINALIZADO' || selectedYearObj.isClosed),
+  );
 
   const cascade = useMemo(
     () =>
-      deriveAcademicCascade(workspace.groups, {
-        academicYearId: effectiveYearId || undefined,
-        campusId: selectedCampusId || undefined,
-        shiftId: selectedShiftId || undefined,
-        gradeLevelId: selectedGradeId || undefined,
-      }),
+      deriveAcademicCascade(
+        workspace.groups,
+        {
+          academicYearId: effectiveYearId || undefined,
+          campusId: selectedCampusId || undefined,
+          shiftId: selectedShiftId || undefined,
+          gradeLevelId: selectedGradeId || undefined,
+        },
+        { onlyActive: roleMode === 'TEACHER' },
+      ),
     [
       workspace.groups,
       effectiveYearId,
       selectedCampusId,
       selectedShiftId,
       selectedGradeId,
+      roleMode,
     ],
   );
 
@@ -770,7 +792,12 @@ export function PartialSimpleGradebook({
           >
             {workspace.years.map((y) => (
               <option key={y.id} value={y.id}>
-                {y.yearCode} — {y.name}
+                {y.yearCode} — {y.name}{' '}
+                {y.status === 'VIGENTE' || y.isCurrent
+                  ? '★ Vigente'
+                  : y.status === 'FINALIZADO' || y.isClosed
+                    ? '(Finalizado · Histórico)'
+                    : ''}
               </option>
             ))}
           </SearchableSelect>
@@ -874,6 +901,18 @@ export function PartialSimpleGradebook({
           </div>
         )}
       </div>
+
+      {/* Aviso si el Administrador está consultando un año histórico/finalizado */}
+      {isViewingHistoricalYear && selectedYearObj && (
+        <div className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-950">
+          <ShieldAlert className="h-4 w-4 shrink-0 text-amber-700" />
+          <span>
+            Estás consultando el año histórico <strong>{selectedYearObj.name}</strong>{' '}
+            (Finalizado). Cualquier corrección de notas requiere permiso{' '}
+            <code>grades:modify_closed</code> y justificación auditada (<strong>ABAC-03</strong>).
+          </span>
+        </div>
+      )}
 
       {/* Alerta visual de calendario académico, cuenta regresiva de cierre y ventana de nivelaciones */}
       <PeriodCalendarAlertBanner

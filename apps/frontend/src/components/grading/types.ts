@@ -113,6 +113,7 @@ export interface SimpleAcademicYear {
   id: string;
   yearCode: number;
   name: string;
+  status?: 'INSCRIPCION' | 'VIGENTE' | 'FINALIZADO';
   startsAt?: string;
   endsAt?: string;
   isCurrent: boolean;

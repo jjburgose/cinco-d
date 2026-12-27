@@ -127,8 +127,12 @@ export function AttendanceManager({
       const ws = await apiFetch<AttendanceWorkspaceResponse>('/api/attendance/workspace', { token });
       setWorkspace(ws);
 
-      const defaultYear = ws.years.find((y) => y.isCurrent) ?? ws.years[0];
-      const nextYearId = selectedYearId || defaultYear?.id || '';
+      const defaultYear =
+        ws.years.find((y) => y.status === 'VIGENTE' || y.isCurrent) ?? ws.years[0];
+      const nextYearId =
+        selectedYearId && ws.years.some((y) => y.id === selectedYearId)
+          ? selectedYearId
+          : defaultYear?.id || '';
       setSelectedYearId(nextYearId);
 
       const yearGroups = ws.groups.filter((g) => !nextYearId || g.academicYearId === nextYearId);
@@ -492,7 +496,12 @@ export function AttendanceManager({
             >
               {(workspace?.years ?? []).map((y) => (
                 <option key={y.id} value={y.id}>
-                  {y.name} ({y.yearCode})
+                  {y.name} ({y.yearCode}){' '}
+                  {y.status === 'VIGENTE' || y.isCurrent
+                    ? '★ Vigente'
+                    : y.status === 'FINALIZADO' || y.isClosed
+                      ? '(Finalizado · Histórico)'
+                      : ''}
                 </option>
               ))}
             </SearchableSelect>
