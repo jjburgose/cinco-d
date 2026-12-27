@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  Award,
   CalendarCheck,
   GraduationCap,
   Hash,
@@ -32,7 +33,8 @@ export type InstitutionalSettingsTab =
   | 'ADMISSIONS'
   | 'PROMOTION'
   | 'ATTENDANCE_SIMPADE'
-  | 'EVALUATION_CODES';
+  | 'EVALUATION_5D'
+  | 'REPORTS_CODES';
 
 interface InstitutionalSettingsManagerProps {
   token: string;
@@ -183,7 +185,8 @@ export function InstitutionalSettingsManager({
           { id: 'ADMISSIONS', label: 'Inscripciones, Matrículas y Cupos', icon: Users },
           { id: 'PROMOTION', label: 'Promoción y Reprobación', icon: GraduationCap },
           { id: 'ATTENDANCE_SIMPADE', label: 'Asistencia, SIMAT y SIMPADE', icon: CalendarCheck },
-          { id: 'EVALUATION_CODES', label: 'Evaluación 5D, Informes y Códigos', icon: Hash },
+          { id: 'EVALUATION_5D', label: 'Evaluación 5D y Periodos', icon: Award },
+          { id: 'REPORTS_CODES', label: 'Informes, Firmas y Códigos', icon: Hash },
         ]}
       />
 
@@ -687,7 +690,7 @@ export function InstitutionalSettingsManager({
         </div>
       )}
 
-      {tab === 'EVALUATION_CODES' && (
+      {tab === 'EVALUATION_5D' && (
         <div className="space-y-4">
           <div className="grid gap-4 rounded-xl border border-blue-200 bg-blue-50/40 p-4 sm:grid-cols-2">
             <FormField
@@ -713,62 +716,9 @@ export function InstitutionalSettingsManager({
               </SearchableSelect>
             </FormField>
 
-            <div className="flex items-center">
-              {capabilities.allowBehaviorModule !== false ? (
-                <label className="flex w-full cursor-pointer items-start gap-2.5 rounded-xl border border-indigo-200 bg-white p-3.5 text-xs text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={settings.enableBehaviorGrading ?? true}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        enableBehaviorGrading: e.target.checked,
-                      })
-                    }
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600"
-                  />
-                  <span>
-                    <strong className="text-slate-900">
-                      Activar Valoración de Convivencia / Comportamiento por Periodo
-                    </strong>
-                    <span className="mt-0.5 block text-[11px] text-slate-500">
-                      Habilita la pestaña de Convivencia en las planillas docentes para registrar
-                      valoración comportamental y observaciones por periodo.
-                    </span>
-                  </span>
-                </label>
-              ) : (
-                <div className="w-full rounded-xl border border-slate-200 bg-slate-100/80 p-3.5 text-xs text-slate-500">
-                  <strong className="block text-slate-700">Convivencia / Comportamiento</strong>
-                  Esta capacidad está deshabilitada para la institución desde el plano SuperAdmin.
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
-            <FormField
-              label="Informes por página en menú"
-              hint="Cantidad de informes mostrados por página en la categoría Informes del menú lateral (3–25, predeterminado: 5)."
-            >
-              <input
-                type="number"
-                min={3}
-                max={25}
-                value={settings.reportsPerPage ?? 5}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    reportsPerPage: Math.max(3, Math.min(25, Number(e.target.value) || 5)),
-                  })
-                }
-                className={fieldInputClass(false)}
-              />
-            </FormField>
-
             <FormField
               label="Mínimo caracteres justificación periodo cerrado (ABAC-03)"
-              hint="Longitud mínima obligatoria al modificar notas en periodos cerrados (5–100)."
+              hint="Longitud mínima obligatoria cuando un Administrador o Coordinador modifica notas en un periodo ya cerrado (5–100)."
             >
               <input
                 type="number"
@@ -784,65 +734,120 @@ export function InstitutionalSettingsManager({
                 className={fieldInputClass(false)}
               />
             </FormField>
+          </div>
 
-            <FormField
-              label="Prefijo Códigos de Matrícula"
-              hint="Ej. MAT, SJ-MAT (se genera PREFIJO-AÑO-XXXXXX)."
-            >
-              <input
-                maxLength={10}
-                value={settings.enrollmentCodePrefix}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    enrollmentCodePrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''),
-                  })
-                }
-                className={fieldInputClass(false)}
-              />
-            </FormField>
-
-            <FormField
-              label="Prefijo Códigos de Inscripción"
-              hint="Ej. INS, ADM (se genera PREFIJO-AÑO-XXXXXX)."
-            >
-              <input
-                maxLength={10}
-                value={settings.inscriptionCodePrefix}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    inscriptionCodePrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''),
-                  })
-                }
-                className={fieldInputClass(false)}
-              />
-            </FormField>
-
-            <div className="sm:col-span-2 lg:col-span-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-              <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-700">
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            {capabilities.allowBehaviorModule !== false ? (
+              <label className="flex w-full cursor-pointer items-start gap-2.5 text-xs text-slate-700">
                 <input
                   type="checkbox"
-                  checked={settings.allowStaffSelfSignatureManagement ?? true}
+                  checked={settings.enableBehaviorGrading ?? true}
                   onChange={(e) =>
                     setSettings({
                       ...settings,
-                      allowStaffSelfSignatureManagement: e.target.checked,
+                      enableBehaviorGrading: e.target.checked,
                     })
                   }
-                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600"
                 />
                 <span>
                   <strong className="text-slate-900">
-                    Permitir autogestión de firma digital a docentes y coordinadores
+                    Activar Valoración de Convivencia / Comportamiento por Periodo
                   </strong>
                   <span className="mt-0.5 block text-[11px] text-slate-500">
-                    Habilita la sección &quot;Mi Firma Digital&quot; en el portal docente y perfil de
-                    coordinadores para cargar o dibujar su propia firma PNG (siempre auditado).
+                    Habilita la pestaña de Convivencia en las planillas docentes para registrar
+                    valoración comportamental y observaciones por periodo.
                   </span>
                 </span>
               </label>
-            </div>
+            ) : (
+              <div className="text-xs text-slate-500">
+                <strong className="block text-slate-700">Convivencia / Comportamiento</strong>
+                Esta capacidad está deshabilitada para la institución desde el plano SuperAdmin.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'REPORTS_CODES' && (
+        <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-3">
+          <FormField
+            label="Informes por página en menú"
+            hint="Cantidad de informes mostrados por página en la categoría Informes del menú lateral (3–25, predeterminado: 5)."
+          >
+            <input
+              type="number"
+              min={3}
+              max={25}
+              value={settings.reportsPerPage ?? 5}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  reportsPerPage: Math.max(3, Math.min(25, Number(e.target.value) || 5)),
+                })
+              }
+              className={fieldInputClass(false)}
+            />
+          </FormField>
+
+          <FormField
+            label="Prefijo Códigos de Matrícula"
+            hint="Ej. MAT, SJ-MAT (se genera PREFIJO-AÑO-XXXXXX)."
+          >
+            <input
+              maxLength={10}
+              value={settings.enrollmentCodePrefix}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  enrollmentCodePrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''),
+                })
+              }
+              className={fieldInputClass(false)}
+            />
+          </FormField>
+
+          <FormField
+            label="Prefijo Códigos de Inscripción"
+            hint="Ej. INS, ADM (se genera PREFIJO-AÑO-XXXXXX)."
+          >
+            <input
+              maxLength={10}
+              value={settings.inscriptionCodePrefix}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  inscriptionCodePrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''),
+                })
+              }
+              className={fieldInputClass(false)}
+            />
+          </FormField>
+
+          <div className="sm:col-span-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={settings.allowStaffSelfSignatureManagement ?? true}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    allowStaffSelfSignatureManagement: e.target.checked,
+                  })
+                }
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+              />
+              <span>
+                <strong className="text-slate-900">
+                  Permitir autogestión de firma digital a docentes y coordinadores
+                </strong>
+                <span className="mt-0.5 block text-[11px] text-slate-500">
+                  Habilita la sección &quot;Mi Firma Digital&quot; en el portal docente y perfil de
+                  coordinadores para cargar o dibujar su propia firma PNG (siempre auditado).
+                </span>
+              </span>
+            </label>
           </div>
         </div>
       )}

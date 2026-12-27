@@ -38,7 +38,7 @@ interface SieeConfigManagerProps {
   token: string;
   schoolName?: string;
   onOpenGlobalSettings?: (
-    tab: 'ADMISSIONS' | 'PROMOTION' | 'ATTENDANCE_SIMPADE' | 'EVALUATION_CODES',
+    tab: 'ADMISSIONS' | 'PROMOTION' | 'ATTENDANCE_SIMPADE' | 'EVALUATION_5D' | 'REPORTS_CODES',
   ) => void;
   onOpenPeriods?: () => void;
 }
@@ -812,7 +812,7 @@ export function SieeConfigManager({
                 {onOpenGlobalSettings && (
                   <button
                     type="button"
-                    onClick={() => onOpenGlobalSettings('EVALUATION_CODES')}
+                    onClick={() => onOpenGlobalSettings('EVALUATION_5D')}
                     className="mt-2 text-[11px] font-semibold text-blue-700 hover:underline"
                   >
                     Cambiar en Config. Global →
@@ -848,7 +848,7 @@ export function SieeConfigManager({
                 {onOpenGlobalSettings && allowBehavior && (
                   <button
                     type="button"
-                    onClick={() => onOpenGlobalSettings('EVALUATION_CODES')}
+                    onClick={() => onOpenGlobalSettings('EVALUATION_5D')}
                     className="mt-2 text-[11px] font-semibold text-blue-700 hover:underline"
                   >
                     Configurar en Global →

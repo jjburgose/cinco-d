@@ -41,7 +41,7 @@ interface GradingScaleManagerProps {
   token: string;
   schoolName?: string;
   onOpenGlobalSettings?: (
-    tab: 'ADMISSIONS' | 'PROMOTION' | 'ATTENDANCE_SIMPADE' | 'EVALUATION_CODES',
+    tab: 'ADMISSIONS' | 'PROMOTION' | 'ATTENDANCE_SIMPADE' | 'EVALUATION_5D' | 'REPORTS_CODES',
   ) => void;
   onOpenPeriods?: () => void;
 }

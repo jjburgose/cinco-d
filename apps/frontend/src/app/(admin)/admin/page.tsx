@@ -4464,7 +4464,7 @@ export default function SchoolAdminDashboardPage() {
           token={tenantToken}
           schoolName={schoolConfig?.officialName}
           onNavigateToGlobalSettings={() => {
-            setGlobalSettingsTab('EVALUATION_CODES');
+            setGlobalSettingsTab('REPORTS_CODES');
             setSection('GLOBAL_SETTINGS');
           }}
           onNavigateToCoordinators={() => setSection('ACADEMIC_COORDINATORS')}
@@ -4580,7 +4580,7 @@ export default function SchoolAdminDashboardPage() {
           token={tenantToken}
           schoolName={schoolConfig?.officialName}
           onOpenGlobalSettings={() => {
-            setGlobalSettingsTab('EVALUATION_CODES');
+            setGlobalSettingsTab('EVALUATION_5D');
             setSection('GLOBAL_SETTINGS');
           }}
         />
