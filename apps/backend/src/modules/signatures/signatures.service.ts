@@ -26,7 +26,6 @@ export interface SignatureAuditMeta {
 
 const SIGNATURE_ALLOWED_MIMES = ['image/png', 'image/jpeg', 'image/webp'];
 const SIGNATURE_MAX_BYTES = 2 * 1024 * 1024; // 2 MiB
-const STAFF_ROLE_SET = new Set<string>(STAFF_SIGNATURE_ROLES);
 
 function defaultTitleForRoles(roleCodes: string[]): string {
   if (roleCodes.includes('RECTOR')) return 'Rector(a)';
@@ -37,7 +36,9 @@ function defaultTitleForRoles(roleCodes: string[]): string {
   if (roleCodes.includes('FINANCE_MANAGER')) return 'Tesorería / Gestión Financiera';
   if (roleCodes.includes('TEACHER')) return 'Docente';
   if (roleCodes.includes('SCHOOL_ADMIN')) return 'Dirección Administrativa';
-  return 'Funcionario(a)';
+  if (roleCodes.includes('GUARDIAN')) return 'Acudiente / Familia';
+  if (roleCodes.includes('STUDENT')) return 'Estudiante';
+  return 'Usuario Institucional';
 }
 
 function buildSignatoryCode(fullName: string, roleTitle: string): string {
@@ -61,12 +62,11 @@ export class SignaturesService {
     private readonly abacService: AbacService,
   ) {}
 
-  private assertCanSelfManageRole(actor: TenantAccessJwtPayload): void {
-    const isStaff = actor.roles.some((r) => STAFF_ROLE_SET.has(r));
-    if (!isStaff) {
+  private assertNotPreviewMutation(actor: TenantAccessJwtPayload): void {
+    if (actor.previewMode) {
       throw new DomainException(
         ErrorCode.FORBIDDEN,
-        'Solo el personal institucional (directivos, coordinadores, docentes, orientación o finanzas) puede registrar firma digital.',
+        'En modo Vista Previa de Rol no puedes modificar ni eliminar la firma digital de otro usuario. Regresa a tu sesión de Administrador.',
         HttpStatus.FORBIDDEN,
       );
     }
@@ -454,7 +454,6 @@ export class SignaturesService {
   // ===========================================================================
 
   async getMySignature(actor: TenantAccessJwtPayload) {
-    this.assertCanSelfManageRole(actor);
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
 
     const [allowSelfManagement, user, cfg, years] = await Promise.all([
@@ -587,7 +586,7 @@ export class SignaturesService {
     }
 
     if (isSelf) {
-      this.assertCanSelfManageRole(actor);
+      this.assertNotPreviewMutation(actor);
       const allowed = await this.getSelfManagementFlag();
       if (!allowed && !actor.permissions.includes('signatures:manage')) {
         throw new DomainException(
@@ -703,7 +702,7 @@ export class SignaturesService {
     isSelf: boolean,
   ) {
     if (isSelf) {
-      this.assertCanSelfManageRole(actor);
+      this.assertNotPreviewMutation(actor);
       const allowed = await this.getSelfManagementFlag();
       if (!allowed && !actor.permissions.includes('signatures:manage')) {
         throw new DomainException(
@@ -777,7 +776,7 @@ export class SignaturesService {
     isSelf: boolean,
   ) {
     if (isSelf) {
-      this.assertCanSelfManageRole(actor);
+      this.assertNotPreviewMutation(actor);
       const allowed = await this.getSelfManagementFlag();
       if (!allowed && !actor.permissions.includes('signatures:manage')) {
         throw new DomainException(

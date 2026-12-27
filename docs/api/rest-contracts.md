@@ -96,7 +96,10 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | `POST` | `/api/auth/password/setup` | Define o restablece contraseña validando código OTP de propósito `PASSWORD_SETUP` |
 | `POST` | `/api/auth/refresh` | Rota Refresh Token opaco; si detecta reuso en la misma `family_id`, revoca toda la familia de sesiones |
 | `POST` | `/api/auth/logout` | Revoca la familia de Refresh Token actual y limpia cookie |
-| `GET` | `/api/auth/me` | Retorna perfil, roles, sedes asignadas y permisos efectivos (`modulo:accion`) |
+| `GET` | `/api/auth/me` | Retorna perfil completo (`avatarFileId`, documento, contacto, perfiles docente/acudiente/estudiante, roles, sedes, permisos efectivos y `isPreviewMode`) |
+| `PATCH` | `/api/auth/me` | Actualiza campos editables de contacto/perfil (`phone`, `specialty`, `address`, `occupation`); datos oficiales bloqueados para Secretaría Académica (`403` en `previewMode`) |
+| `POST` / `DELETE` | `/api/auth/me/avatar` | Sube (PNG/JPG/WEBP ≤ 2 MB, validación *magic bytes*, categoría `avatars`) o retira la fotografía de perfil del usuario autenticado (`403` en `previewMode`) |
+| `GET` | `/api/auth/avatars/:fileId` | Entrega binaria privada (`SCHOOL_INTERNAL`, requiere JWT) de la fotografía de perfil con `Cache-Control: private` |
 | `GET` | `/api/auth/preview-options` | Lista roles y usuarios activos (docentes con carga del año vigente) para vista previa de portales (exclusivo `SCHOOL_ADMIN` sin `previewMode`) |
 | `POST` | `/api/auth/preview-role` | Emite Access JWT temporal (30 min) auditado (`ROLE_PREVIEW_STARTED`) para previsualizar cualquier rol (`/admin`, `/docente`, `/familia`) sin alterar la cookie Refresh del Administrador |
 
@@ -115,7 +118,7 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | `GET` / `PATCH` | `/api/admin/landing/modules` | Activa, ordena (`sort_order`) y edita configuración de las secciones de la página inicial |
 | `CRUD` | `/api/admin/landing/posts`, `memories`, `documents`, `pqrs` | Gestión de contenidos públicos y respuesta de PQRS |
 | `GET` / `POST` / `PATCH` | `/api/admin/users` | Creación y gestión de usuarios internos con asignación multi-rol RBAC y regla de único `RECTOR` activo (`409`) |
-| `GET` / `POST` / `PATCH` / `DELETE` | `/api/signatures/*` (`/workspace`, `/me`, `/users/:userId`, `/signatories`, `/files/:fileId`) | Panel centralizado de firmas digitales y autoridades (`signatures:manage`), autogestión de firma docente/coordinador (`/me`) y streaming privado `SCHOOL_INTERNAL` |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/signatures/*` (`/workspace`, `/me`, `/users/:userId`, `/signatories`, `/files/:fileId`) | Panel centralizado de firmas del personal (`signatures:manage`), autogestión de firma digital para cualquier usuario autenticado (`/me`, bloqueada con `403` en `previewMode`) y streaming privado `SCHOOL_INTERNAL` |
 | `GET` / `POST` | `/api/admin/registrations` (`/:id/approve`, `/:id/reject`) | Bandeja de solicitudes pendientes con vista previa de reconciliación (estudiante/acudiente existente y diff de contacto/residencia Ley 1581) y aprobación transaccional |
 | `GET` | `/api/admin/audit` | Consulta de `aud_eventos` y `aud_datos_sensibles` |
 

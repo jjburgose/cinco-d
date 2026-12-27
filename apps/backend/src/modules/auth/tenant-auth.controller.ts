@@ -1,5 +1,19 @@
-import { Body, Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Req,
+  Res,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import {
   emailOtpRequestSchema,
@@ -7,6 +21,7 @@ import {
   loginPasswordSchema,
   passwordSetupSchema,
   rolePreviewRequestSchema,
+  userProfileUpdateSchema,
 } from '@cincod/shared-validation';
 import { parseWithZod } from '../../core/pipes/zod-validation.pipe';
 import { TenantRequiredGuard } from '../../core/tenancy/tenant.decorators';
@@ -125,9 +140,67 @@ export class TenantAuthController {
   @Get('me')
   @UseGuards(TenantJwtAuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Retorna perfil autenticado, roles y permisos efectivos RBAC' })
+  @ApiOperation({ summary: 'Retorna perfil autenticado completo, avatar, roles y permisos efectivos RBAC' })
   async me(@CurrentUser() user: TenantAccessJwtPayload) {
-    return this.authService.getCurrentProfile(user.sub);
+    return this.authService.getCurrentProfile(user);
+  }
+
+  @Patch('me')
+  @UseGuards(TenantJwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Actualiza datos editables de contacto/perfil del usuario autenticado (datos oficiales de identidad bloqueados para Secretaría)',
+  })
+  async updateMyProfile(
+    @Body() body: unknown,
+    @CurrentUser() user: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(userProfileUpdateSchema, body);
+    return this.authService.updateMyProfile(user, dto, this.extractMeta(req));
+  }
+
+  @Post('me/avatar')
+  @UseGuards(TenantJwtAuthGuard)
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiBearerAuth()
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Sube o reemplaza la fotografía de perfil del usuario autenticado (PNG/JPG/WEBP, máx. 2 MB)' })
+  async uploadMyAvatar(
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @CurrentUser() user: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.authService.uploadMyAvatar(user, file, this.extractMeta(req));
+  }
+
+  @Delete('me/avatar')
+  @UseGuards(TenantJwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Elimina la fotografía de perfil del usuario autenticado' })
+  async deleteMyAvatar(
+    @CurrentUser() user: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.authService.deleteMyAvatar(user, this.extractMeta(req));
+  }
+
+  @Get('avatars/:fileId')
+  @UseGuards(TenantJwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Devuelve la imagen binaria de una fotografía de perfil institucional (requiere JWT)' })
+  async streamAvatarFile(@Param('fileId') fileId: string, @Res() res: Response) {
+    const { buffer, mime, filename } = await this.authService.getAvatarFileBuffer(fileId);
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Length', String(buffer.length));
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${filename.replace(/[^a-zA-Z0-9._-]/g, '_')}"`,
+    );
+    res.send(buffer);
   }
 
   @Get('preview-options')

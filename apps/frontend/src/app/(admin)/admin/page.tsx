@@ -57,6 +57,7 @@ import {
   Trash2,
   Upload,
   UserCheck,
+  UserCircle,
   UserCog,
   UserPlus,
   Users,
@@ -80,7 +81,6 @@ import {
   type TenantReportItem,
 } from '@/components/admin/tenant-reports-config-manager';
 import { CoordinatorsBoard } from '@/components/academic/coordinators-board';
-import { MySignaturePanel } from '@/components/signatures/my-signature-panel';
 import { AuthenticatedSignatureImage } from '@/components/signatures/signature-image';
 import {
   formatAcademicGroupShortLabel,
@@ -134,10 +134,9 @@ import {
   AccordionSidebarShell,
   type SidebarAccordionGroup,
 } from '@/components/layout/accordion-sidebar-shell';
-import {
-  RoleSwitcherMenu,
-  getRoleDisplayLabel,
-} from '@/components/layout/role-switcher-menu';
+import { RoleSwitcherMenu } from '@/components/layout/role-switcher-menu';
+import { UserProfileChip } from '@/components/profile/user-profile-menu';
+import { UserProfilePanel, type ProfileTabKey } from '@/components/profile/user-profile-panel';
 import { DataTable } from '@/components/ui/data-table';
 import {
   FormField,
@@ -310,6 +309,7 @@ type AdminSection =
   | 'ENROLLMENT_REQUIREMENTS'
   | 'CONFIG_SIGNATURES'
   | 'CONFIG_REPORTS'
+  | 'MY_PROFILE'
   | 'MY_SIGNATURE'
   | 'ENROLLMENT_INSCRIPTIONS'
   | 'ENROLLMENT_STUDENTS'
@@ -348,6 +348,7 @@ export default function SchoolAdminDashboardPage() {
   const { tenantToken, tenantUser, setTenantSession, clearTenantSession } = useAuthStore();
 
   const [section, setSection] = useState<AdminSection>('DASHBOARD');
+  const [profileInitialTab, setProfileInitialTab] = useState<ProfileTabKey>('PROFILE');
   const [documentsTab, setDocumentsTab] = useState<DocumentsTabKey>('REPORT_CARDS');
   const [inscriptionsTab, setInscriptionsTab] = useState<InscriptionsTabKey>('LIST');
   const [institutionTab, setInstitutionTab] = useState<'GENERAL' | 'GOVERNANCE' | 'LOGO'>('GENERAL');
@@ -561,6 +562,7 @@ export default function SchoolAdminDashboardPage() {
             'ENROLLMENT_REQUIREMENTS',
             'CONFIG_SIGNATURES',
             'CONFIG_REPORTS',
+            'MY_PROFILE',
             'MY_SIGNATURE',
             'ENROLLMENT_INSCRIPTIONS',
             'ENROLLMENT_STUDENTS',
@@ -597,7 +599,15 @@ export default function SchoolAdminDashboardPage() {
         }
 
         if (sec) {
-          setSection(sec);
+          if (sec === 'MY_SIGNATURE') {
+            setProfileInitialTab('SIGNATURE');
+            setSection('MY_PROFILE');
+          } else {
+            if (sec === 'MY_PROFILE') {
+              setProfileInitialTab(tab === 'SIGNATURE' ? 'SIGNATURE' : 'PROFILE');
+            }
+            setSection(sec);
+          }
           setPostsView('LIST');
           setMemoriesView('LIST');
           setDocsView('LIST');
@@ -1617,12 +1627,18 @@ export default function SchoolAdminDashboardPage() {
           : []),
       ],
     },
+    {
+      id: 'my-profile',
+      label: 'Mi Perfil',
+      icon: UserCircle,
+      directItemId: 'MY_PROFILE',
+      items: [],
+    },
   ];
 
   const sidebarGroups: SidebarAccordionGroup[] = rawSidebarGroups.filter(
     (g) => Boolean(g.directItemId) || g.items.length > 0 || Boolean(g.subItems?.length),
   );
-  const activeRoleLabel = getRoleDisplayLabel(tenantUser?.roles[0]);
 
   const activeStructureTab: StructureTabKey | null =
     section === 'ACADEMIC_YEARS'
@@ -1686,17 +1702,28 @@ export default function SchoolAdminDashboardPage() {
   return (
     <AccordionSidebarShell
       brandTitle={schoolConfig?.officialName ?? bootstrap?.schoolConfig?.officialName ?? 'Panel Institucional'}
-      brandSubtitle={`${tenantUser?.email ?? ''} · ${activeRoleLabel}`}
+      brandSubtitle={
+        schoolConfig?.slogan?.trim() ||
+        bootstrap?.schoolConfig?.slogan?.trim() ||
+        'Plataforma Educativa 5D'
+      }
       brandLogoUrl={bootstrap?.schoolConfig?.logoUrl}
       groups={sidebarGroups}
       activeItemId={
-        section === 'REPORT_DETAIL' && selectedReport ? `REPORT:${selectedReport.code}` : section
+        section === 'REPORT_DETAIL' && selectedReport
+          ? `REPORT:${selectedReport.code}`
+          : section === 'MY_SIGNATURE'
+            ? 'MY_PROFILE'
+            : section
       }
       onSelectItem={(id) => {
         if (id.startsWith('REPORT:')) {
           setSelectedReportCode(id.slice(7));
           setSection('REPORT_DETAIL');
           return;
+        }
+        if (id === 'MY_PROFILE') {
+          setProfileInitialTab('PROFILE');
         }
         setSection(id as AdminSection);
         if (id === 'ENROLLMENT_INSCRIPTIONS') {
@@ -1710,32 +1737,30 @@ export default function SchoolAdminDashboardPage() {
       headerActions={
         <>
           <RoleSwitcherMenu />
-          <button
-            type="button"
-            onClick={() => setSection('MY_SIGNATURE')}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-              section === 'MY_SIGNATURE'
-                ? 'border-blue-600 bg-blue-50 text-blue-800'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            <PenTool className="h-3.5 w-3.5" />
-            Mi Firma
-          </button>
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+            title="Ir al Portal Público"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            Portal Público
+            <span className="hidden lg:inline">Portal Público</span>
           </Link>
+          <span aria-hidden="true" className="hidden h-5 w-px bg-slate-200 sm:inline-block" />
+          <UserProfileChip
+            active={section === 'MY_PROFILE' || section === 'MY_SIGNATURE'}
+            onOpenProfile={() => {
+              setProfileInitialTab('PROFILE');
+              setSection('MY_PROFILE');
+            }}
+          />
           <button
             type="button"
             onClick={handleLogout}
+            title="Cerrar sesión"
             className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
           >
             <LogOut className="h-3.5 w-3.5" />
-            Salir
+            <span className="hidden sm:inline">Salir</span>
           </button>
         </>
       }
@@ -4603,7 +4628,12 @@ export default function SchoolAdminDashboardPage() {
         />
       )}
 
-      {section === 'MY_SIGNATURE' && tenantToken && <MySignaturePanel token={tenantToken} />}
+      {(section === 'MY_PROFILE' || section === 'MY_SIGNATURE') && tenantToken && (
+        <UserProfilePanel
+          key={`${tenantToken}:${section === 'MY_SIGNATURE' ? 'SIGNATURE' : profileInitialTab}`}
+          initialTab={section === 'MY_SIGNATURE' ? 'SIGNATURE' : profileInitialTab}
+        />
+      )}
 
       {section === 'ACADEMIC_COORDINATORS' && tenantToken && (
         <CoordinatorsBoard

@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   LogOut,
   ShieldAlert,
+  UserCircle,
 } from 'lucide-react';
 import { useBrand } from '@/components/branding/brand-provider';
 import { RoleDashboardPlaceholder } from '@/components/dashboards/role-dashboard-dispatcher';
@@ -21,11 +22,13 @@ import {
   type SidebarAccordionGroup,
 } from '@/components/layout/accordion-sidebar-shell';
 import { RoleSwitcherMenu } from '@/components/layout/role-switcher-menu';
+import { UserProfileChip } from '@/components/profile/user-profile-menu';
+import { UserProfilePanel } from '@/components/profile/user-profile-panel';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore, type TenantSessionUser } from '@/stores/auth.store';
 
-type FamilySection = 'dashboard' | 'reports' | 'grades' | 'attendance' | 'observer';
+type FamilySection = 'dashboard' | 'reports' | 'grades' | 'attendance' | 'observer' | 'profile';
 
 export default function FamilyShellPage() {
   const router = useRouter();
@@ -65,9 +68,7 @@ export default function FamilyShellPage() {
     (!rolePreview && Boolean(tenantUser?.roles.includes('STUDENT')));
 
   const portalLabel = isStudentRole ? 'Portal Estudiante' : 'Portal Acudiente / Familias';
-  const subtitleLabel = isStudentRole
-    ? `${tenantUser?.email ?? ''} · Estudiante`
-    : `${tenantUser?.email ?? ''} · Acudiente / Familia`;
+  const schoolSlogan = bootstrap?.schoolConfig?.slogan?.trim() || portalLabel;
 
   const groups: SidebarAccordionGroup[] = [
     {
@@ -115,6 +116,13 @@ export default function FamilyShellPage() {
         },
       ],
     },
+    {
+      id: 'my-profile',
+      label: 'Mi Perfil',
+      icon: UserCircle,
+      directItemId: 'profile',
+      items: [],
+    },
   ];
 
   const userFullName = tenantUser
@@ -124,7 +132,7 @@ export default function FamilyShellPage() {
   return (
     <AccordionSidebarShell
       brandTitle={bootstrap?.schoolConfig?.officialName ?? portalLabel}
-      brandSubtitle={subtitleLabel}
+      brandSubtitle={schoolSlogan}
       brandLogoUrl={bootstrap?.schoolConfig?.logoUrl}
       groups={groups}
       activeItemId={active}
@@ -134,18 +142,25 @@ export default function FamilyShellPage() {
           <RoleSwitcherMenu />
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            title="Ir al Portal Público"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            Portal Público
+            <span className="hidden lg:inline">Portal Público</span>
           </Link>
+          <span aria-hidden="true" className="hidden h-5 w-px bg-slate-200 sm:inline-block" />
+          <UserProfileChip
+            active={active === 'profile'}
+            onOpenProfile={() => setActive('profile')}
+          />
           <button
             type="button"
             onClick={handleLogout}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+            title="Cerrar sesión"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
           >
             <LogOut className="h-3.5 w-3.5" />
-            Salir
+            <span className="hidden sm:inline">Salir</span>
           </button>
         </>
       }
@@ -159,6 +174,8 @@ export default function FamilyShellPage() {
             if (target === 'reports') setActive('reports');
           }}
         />
+      ) : active === 'profile' ? (
+        <UserProfilePanel key={tenantToken ?? 'profile'} />
       ) : (
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex items-center justify-between gap-2">

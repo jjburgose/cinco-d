@@ -35,9 +35,15 @@ interface MySignatureResponse {
 
 interface MySignaturePanelProps {
   token: string;
+  embedded?: boolean;
+  readOnly?: boolean;
 }
 
-export function MySignaturePanel({ token }: MySignaturePanelProps) {
+export function MySignaturePanel({
+  token,
+  embedded = false,
+  readOnly = false,
+}: MySignaturePanelProps) {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<MySignatureResponse | null>(null);
@@ -113,7 +119,13 @@ export function MySignaturePanel({ token }: MySignaturePanelProps) {
 
   if (loading) {
     return (
-      <div className="flex justify-center rounded-2xl border border-slate-200 bg-white p-12 shadow-sm">
+      <div
+        className={
+          embedded
+            ? 'flex justify-center py-10'
+            : 'flex justify-center rounded-2xl border border-slate-200 bg-white p-12 shadow-sm'
+        }
+      >
         <div className="h-8 w-8 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
       </div>
     );
@@ -127,27 +139,39 @@ export function MySignaturePanel({ token }: MySignaturePanelProps) {
     );
   }
 
+  const canManageSignature = data.allowSelfManagement && !readOnly;
+  const isStaffUser = data.roles.some(
+    (r) => !['STUDENT', 'GUARDIAN', 'ASPIRANT'].includes(r.code),
+  );
+
   return (
-    <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+    <div
+      className={
+        embedded
+          ? 'space-y-4'
+          : 'space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm'
+      }
+    >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="flex items-center gap-2 text-lg font-bold text-slate-900">
-            <PenTool className="h-5 w-5 text-blue-700" />
+          <h1 className="flex items-center gap-2 text-base font-bold text-slate-900">
+            <PenTool className="h-4 w-4 text-blue-700" />
             Mi Firma Digital
           </h1>
           <p className="mt-0.5 text-xs text-slate-500">
-            Tu firma digital se utiliza automáticamente en boletines, planillas, certificados y
-            actas donde aparezcas como autoridad, coordinador o director de grupo.
+            {isStaffUser
+              ? 'Tu firma digital se utiliza automáticamente en boletines, planillas, certificados y actas donde aparezcas como autoridad, coordinador o director de grupo.'
+              : 'Tu firma digital se utiliza en matrículas, actas, compromisos académicos o de convivencia y constancias institucionales que requieran tu respaldo.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {data.allowSelfManagement ? (
+          {canManageSignature ? (
             <>
               <button
                 type="button"
                 onClick={() => setModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold text-white shadow-xs hover:opacity-90"
+                className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold text-white shadow-sm hover:opacity-90"
                 style={{ backgroundColor: 'var(--brand-primary)' }}
               >
                 <PenTool className="h-3.5 w-3.5" />
@@ -165,6 +189,11 @@ export function MySignaturePanel({ token }: MySignaturePanelProps) {
                 </button>
               )}
             </>
+          ) : readOnly ? (
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900">
+              <AlertTriangle className="h-3.5 w-3.5" />
+              Solo lectura en Vista Previa
+            </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900">
               <AlertTriangle className="h-3.5 w-3.5" />
@@ -191,7 +220,7 @@ export function MySignaturePanel({ token }: MySignaturePanelProps) {
             )}
           </div>
 
-          <div className="mt-2 flex w-full max-w-xs flex-col items-center rounded-xl border border-slate-200 bg-white px-6 py-5 shadow-2xs">
+          <div className="mt-2 flex w-full max-w-xs flex-col items-center rounded-xl border border-slate-200 bg-white px-6 py-5 shadow-sm">
             <div className="flex h-16 items-end justify-center">
               {data.hasSignature && data.signatureFileId ? (
                 <AuthenticatedSignatureImage

@@ -20,9 +20,9 @@ import {
   LayoutGrid,
   LogOut,
   MapPin,
-  PenTool,
   Printer,
   Table2,
+  UserCircle,
   Users,
 } from 'lucide-react';
 import { formatAcademicGroupLabel } from '@cincod/shared-validation';
@@ -42,7 +42,8 @@ import {
   type SidebarAccordionGroup,
 } from '@/components/layout/accordion-sidebar-shell';
 import { RoleSwitcherMenu } from '@/components/layout/role-switcher-menu';
-import { MySignaturePanel } from '@/components/signatures/my-signature-panel';
+import { UserProfileChip } from '@/components/profile/user-profile-menu';
+import { UserProfilePanel, type ProfileTabKey } from '@/components/profile/user-profile-panel';
 import { DataTable } from '@/components/ui/data-table';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useToast } from '@/components/ui/toast-provider';
@@ -72,9 +73,10 @@ export default function TeacherShellPage() {
   const { bootstrap } = useBrand();
   const { tenantToken, tenantUser, setTenantSession, clearTenantSession } = useAuthStore();
 
-  const [active, setActive] = useState<'groups' | 'grades' | 'attendance' | 'rosters' | 'signature'>(
+  const [active, setActive] = useState<'groups' | 'grades' | 'attendance' | 'rosters' | 'profile'>(
     'groups',
   );
+  const [profileInitialTab, setProfileInitialTab] = useState<ProfileTabKey>('PROFILE');
   const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(undefined);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
@@ -127,14 +129,14 @@ export default function TeacherShellPage() {
     try {
       const parsed = new URL(targetUrl, window.location.origin);
       const sec = parsed.searchParams.get('section');
-      if (
-        sec === 'grades' ||
-        sec === 'attendance' ||
-        sec === 'groups' ||
-        sec === 'rosters' ||
-        sec === 'signature'
-      ) {
+      if (sec === 'grades' || sec === 'attendance' || sec === 'groups' || sec === 'rosters') {
         setActive(sec);
+      } else if (sec === 'signature') {
+        setProfileInitialTab('SIGNATURE');
+        setActive('profile');
+      } else if (sec === 'profile') {
+        setProfileInitialTab(parsed.searchParams.get('tab') === 'SIGNATURE' ? 'SIGNATURE' : 'PROFILE');
+        setActive('profile');
       }
     } catch {
       // Ignorar URL externa
@@ -312,11 +314,6 @@ export default function TeacherShellPage() {
           label: 'Planillas y Listas PDF',
           icon: FileSpreadsheet,
         },
-        {
-          id: 'signature',
-          label: 'Mi Firma Digital',
-          icon: PenTool,
-        },
       ],
     },
     {
@@ -334,36 +331,56 @@ export default function TeacherShellPage() {
         },
       ],
     },
+    {
+      id: 'my-profile',
+      label: 'Mi Perfil',
+      icon: UserCircle,
+      directItemId: 'profile',
+      items: [],
+    },
   ];
 
   return (
     <AccordionSidebarShell
       brandTitle={bootstrap?.schoolConfig?.officialName ?? 'Portal Docente 5D'}
-      brandSubtitle={`${teacherDisplayName} · Docente`}
+      brandSubtitle={bootstrap?.schoolConfig?.slogan?.trim() || 'Portal Docente 5D'}
       brandLogoUrl={bootstrap?.schoolConfig?.logoUrl}
       groups={groups}
       activeItemId={active}
-      onSelectItem={(id) =>
-        setActive(id as 'groups' | 'grades' | 'attendance' | 'rosters' | 'signature')
-      }
+      onSelectItem={(id) => {
+        if (id === 'profile') {
+          setProfileInitialTab('PROFILE');
+        }
+        setActive(id as 'groups' | 'grades' | 'attendance' | 'rosters' | 'profile');
+      }}
       onNotificationNavigate={navigateFromTargetUrl}
       headerActions={
         <>
           <RoleSwitcherMenu />
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            title="Ir al Portal Público"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            Portal Público
+            <span className="hidden lg:inline">Portal Público</span>
           </Link>
+          <span aria-hidden="true" className="hidden h-5 w-px bg-slate-200 sm:inline-block" />
+          <UserProfileChip
+            active={active === 'profile'}
+            onOpenProfile={() => {
+              setProfileInitialTab('PROFILE');
+              setActive('profile');
+            }}
+          />
           <button
             type="button"
             onClick={handleLogout}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+            title="Cerrar sesión"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
           >
             <LogOut className="h-3.5 w-3.5" />
-            Salir
+            <span className="hidden sm:inline">Salir</span>
           </button>
         </>
       }
@@ -906,8 +923,11 @@ export default function TeacherShellPage() {
           initialGroupId={selectedGroupId}
           initialSubjectId={selectedSubjectId}
         />
-      ) : active === 'signature' && tenantToken ? (
-        <MySignaturePanel key={tenantToken} token={tenantToken} />
+      ) : active === 'profile' && tenantToken ? (
+        <UserProfilePanel
+          key={`${tenantToken}:${profileInitialTab}`}
+          initialTab={profileInitialTab}
+        />
       ) : null}
     </AccordionSidebarShell>
   );

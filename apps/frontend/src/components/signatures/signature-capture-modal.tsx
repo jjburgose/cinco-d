@@ -401,7 +401,7 @@ export function SignatureCaptureModal({
   const livePreviewSrc = mode === 'UPLOAD' ? processedPreviewUrl : padPreviewUrl;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
       <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         {/* Cabecera */}
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">

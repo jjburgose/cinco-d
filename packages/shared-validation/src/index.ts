@@ -105,6 +105,39 @@ export const rolePreviewRequestSchema = z.object({
 });
 export type RolePreviewRequestInput = z.infer<typeof rolePreviewRequestSchema>;
 
+/**
+ * Campos editables por autogestión del usuario en "Mi Perfil".
+ * Los datos oficiales de identidad (nombres, apellidos, tipo/número de documento y correo de acceso)
+ * quedan bloqueados en servidor y solo pueden actualizarse en Secretaría Académica con soportes.
+ */
+export const userProfileUpdateSchema = z.object({
+  phone: z
+    .string()
+    .trim()
+    .max(40, 'El teléfono no debe superar 40 caracteres')
+    .nullable()
+    .optional(),
+  specialty: z
+    .string()
+    .trim()
+    .max(160, 'La especialidad no debe superar 160 caracteres')
+    .nullable()
+    .optional(),
+  address: z
+    .string()
+    .trim()
+    .max(255, 'La dirección no debe superar 255 caracteres')
+    .nullable()
+    .optional(),
+  occupation: z
+    .string()
+    .trim()
+    .max(120, 'La ocupación no debe superar 120 caracteres')
+    .nullable()
+    .optional(),
+});
+export type UserProfileUpdateInput = z.infer<typeof userProfileUpdateSchema>;
+
 export const accessConfigUpdateSchema = z.object({
   allowPublicRegistration: z.boolean(),
   allowedSelfRegisterRoles: z.array(z.enum(SELF_REGISTER_ALLOWED_ROLES)).default([]),

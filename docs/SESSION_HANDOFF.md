@@ -1,8 +1,8 @@
 # SESSION HANDOFF — CINCO D (5D)
 
-> **Última actualización:** 2026-12-27 (corrección cascada inicial + «Parcial 1» por defecto en `PARTIAL_SIMPLE` y **Fase 5B completada** — Motor Multi-Modelo Módulo 2 `PERFORMANCE_ONLY`: Banco de Desempeños `eva_desempenos_aprendizaje`, Niveles Educativos Cualitativos/Mixtos `eva_siee_niveles`, Ajustes Razonables PIAR Decreto 1421 `eva_ajustes_piar_periodo`, `PerformanceOnlyStrategy`, integración PDF Boletines y `PerformanceOnlyGradebook`)  
+> **Última actualización:** 2026-12-27 (Fases 5A y 5B Multi-Modelo + Selector de Roles + Rediseño Portal Docente + Arquitectura de Dashboards por Rol + **Módulo Mi Perfil unificado** con fotografía de perfil, datos oficiales protegidos para Secretaría, firma digital para todos los roles, entrada fija en menú lateral izquierdo y lema institucional bajo el nombre del colegio)  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git:** Commits locales limpios en `main` (pendiente de `git push` cuando el usuario autorice). Bases de datos locales migradas y verificadas (`21/21` unit tests + `6/6` E2E cascada/Parcial 1 + `10/10` E2E Fase 5B con PDF Chromium).
+> **Estado Git y Producción:** Sincronizado con `origin/main` y desplegado en producción (`185.240.88.10`, tenant `santajuliana` con perfil predeterminado `PERFORMANCE_ONLY` y 431 desempeños de prueba). Bases de datos verificadas (`22/22` unit tests + suites E2E completas en verde).
 
 ---
 
@@ -349,6 +349,11 @@ Evolucionando limpiamente las tablas existentes de CINCO D (`ten_colegios`, `eva
 - **Arquitectura preparada de Dashboards iniciales por Rol (`apps/frontend/src/components/dashboards/role-dashboard-dispatcher.tsx`):**
   - Cada rol inicia ahora en su propio Dashboard (`Dashboard` / `Dashboard Coordinación` / `Dashboard Convivencia` / `Dashboard Secretaría` / `Dashboard Orientación` / `Dashboard Docente` / `Mi Dashboard` / `Dashboard Familiar`).
   - `RoleDashboardDispatcher` mantiene `SchoolExecutiveDashboard` para `SCHOOL_ADMIN` y `RECTOR`, y provee ranuras dedicadas listas para enchufar los dashboards especializados (con accesos directos reales a los módulos ya operativos) para **Coordinador Académico**, **Coordinador de Convivencia**, **Secretaría Académica**, **Orientación / PIAR**, **Estudiante** y **Acudiente**, cuya implementación completa de KPIs queda programada al cierre de los módulos operativos.
+- **Módulo Mi Perfil unificado (Fotografía, Datos Editables/Restringidos, Firma Digital y Cabecera) (`tenant-auth.controller.ts`, `tenant-auth.service.ts`, `signatures.service.ts`, `user-avatar.tsx`, `user-profile-panel.tsx`, `user-profile-menu.tsx`):**
+  - Esquema Zod estricto `userProfileUpdateSchema` (`phone`, `specialty`, `address`, `occupation`) y endpoints `GET/PATCH /api/auth/me`, `POST/DELETE /api/auth/me/avatar` y `GET /api/auth/avatars/:fileId` (`SCHOOL_INTERNAL` privado por colegio, validación *magic bytes*, auditoría y bloqueo `403` en modo Vista Previa de Rol).
+  - Habilitada la autogestión de **Mi Firma Digital** (`/api/signatures/me`) para **todos los roles activos** (personal institucional, docentes, acudientes y estudiantes), con bloqueo `403` de mutaciones en Vista Previa de Rol.
+  - Nueva vista integrada **Mi Perfil** con `FormTabs` (**Foto y Datos Personales** con recorte cuadrado automático `512×512` + campos oficiales bloqueados para Secretaría Académica, y **Mi Firma Digital** en la segunda pestaña).
+  - Entrada fija **Mi Perfil** en el menú lateral izquierdo en `/admin`, `/docente` (reemplazando el ítem suelto *Mi Firma Digital*) y `/familia`; chip `[Avatar + Nombre completo + Rol]` en la barra superior al lado de **Salir** con redirección directa a **Mi Perfil**; y subtítulo bajo el nombre del colegio en el menú lateral actualizado para mostrar el **lema institucional (`slogan`)**.
 
 ---
 

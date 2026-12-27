@@ -8,6 +8,8 @@ export interface TenantSessionUser {
   email: string;
   firstName: string;
   lastName: string;
+  phone?: string | null;
+  avatarFileId?: string | null;
   status: string;
   hasPassword: boolean;
   roles: string[];
@@ -40,6 +42,7 @@ interface AuthState {
   superAdminToken: string | null;
   superAdmin: SuperAdminSessionUser | null;
   setTenantSession: (token: string, user: TenantSessionUser) => void;
+  updateTenantUser: (patch: Partial<TenantSessionUser>) => void;
   startRolePreview: (
     previewToken: string,
     previewUser: TenantSessionUser,
@@ -65,6 +68,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       originalAdminSession: null,
       rolePreview: null,
     }),
+  updateTenantUser: (patch) =>
+    set((state) => ({
+      tenantUser: state.tenantUser ? { ...state.tenantUser, ...patch } : null,
+    })),
   startRolePreview: (previewToken, previewUser, previewMeta) =>
     set((state) => {
       const preservedAdmin =

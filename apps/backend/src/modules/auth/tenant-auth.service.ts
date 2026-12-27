@@ -7,12 +7,14 @@ import {
   PREVIEWABLE_TENANT_ROLES,
   type PreviewableTenantRoleCode,
   type RolePreviewRequestInput,
+  type UserProfileUpdateInput,
 } from '@cincod/shared-validation';
 import type { EnvConfig } from '../../config/env.config';
 import { AuditService } from '../../core/audit/audit.service';
 import { PasswordService } from '../../core/crypto/password.service';
 import { DomainException } from '../../core/exceptions/domain.exception';
 import { MailService } from '../../core/mail/mail.service';
+import { StorageService } from '../../core/storage/storage.service';
 import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage';
 import type { TenantAccessJwtPayload } from '../rbac/auth.types';
 
@@ -36,6 +38,7 @@ export class TenantAuthService {
     private readonly passwordService: PasswordService,
     private readonly mailService: MailService,
     private readonly auditService: AuditService,
+    private readonly storageService: StorageService,
   ) {
     this.jwtSecret = this.configService.get('JWT_ACCESS_SECRET', { infer: true });
     this.jwtTtl = this.configService.get('JWT_ACCESS_TTL', { infer: true });
@@ -146,6 +149,8 @@ export class TenantAuthService {
         email: user.email,
         firstName: user.firstName,
         lastName: user.lastName,
+        phone: user.phone,
+        avatarFileId: user.avatarFileId ?? null,
         status: user.status,
         hasPassword: Boolean(user.passwordHash),
         roles,
@@ -543,19 +548,316 @@ export class TenantAuthService {
     return { loggedOut: true };
   }
 
-  async getCurrentProfile(userId: string) {
-    const { user, roles, permissions, campuses } = await this.loadUserRbac(userId);
+  async getCurrentProfile(actor: TenantAccessJwtPayload) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const user = await prisma.user.findUnique({
+      where: { id: actor.sub },
+      include: {
+        userRoles: {
+          include: {
+            role: {
+              include: {
+                rolePermissions: { include: { permission: true } },
+              },
+            },
+            campus: { select: { id: true, code: true, name: true } },
+          },
+        },
+        teacherProfile: {
+          select: {
+            id: true,
+            employeeCode: true,
+            specialty: true,
+            scalingGrade: true,
+            isActive: true,
+          },
+        },
+        guardianProfile: {
+          select: {
+            id: true,
+            address: true,
+            occupation: true,
+            phone: true,
+          },
+        },
+        studentProfile: {
+          select: {
+            id: true,
+            studentCode: true,
+            residenceAddress: true,
+          },
+        },
+      },
+    });
+
+    if (!user || user.deletedAt) {
+      throw new DomainException(
+        ErrorCode.UNAUTHORIZED,
+        'Usuario no encontrado.',
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+
+    const dbRoles = Array.from(new Set(user.userRoles.map((ur) => ur.role.code)));
+    const dbRoleDetails = Array.from(
+      new Map(user.userRoles.map((ur) => [ur.role.code, { code: ur.role.code, name: ur.role.name }])).values(),
+    );
+    const dbPermissions = Array.from(
+      new Set(
+        user.userRoles.flatMap((ur) => ur.role.rolePermissions.map((rp) => rp.permission.code)),
+      ),
+    );
+    const campuses = user.userRoles.filter((ur) => ur.campus).map((ur) => ur.campus!);
+
+    const effectiveRoles = actor.previewMode ? actor.roles : dbRoles;
+    const effectivePermissions = actor.previewMode ? actor.permissions : dbPermissions;
+
     return {
       id: user.id,
       email: user.email,
       firstName: user.firstName,
       lastName: user.lastName,
-      phone: user.phone,
+      documentType: user.documentType ?? null,
+      documentNumber: user.documentNumber ?? null,
+      phone: user.phone ?? null,
+      avatarFileId: user.avatarFileId ?? null,
       status: user.status,
       hasPassword: Boolean(user.passwordHash),
-      roles,
-      permissions,
+      lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
+      roles: effectiveRoles,
+      roleDetails: actor.previewMode
+        ? effectiveRoles.map((code) => ({ code, name: code }))
+        : dbRoleDetails,
+      permissions: effectivePermissions,
       campuses,
+      teacherProfile: user.teacherProfile
+        ? {
+            employeeCode: user.teacherProfile.employeeCode,
+            specialty: user.teacherProfile.specialty,
+            scalingGrade: user.teacherProfile.scalingGrade,
+          }
+        : null,
+      guardianProfile: user.guardianProfile
+        ? {
+            address: user.guardianProfile.address,
+            occupation: user.guardianProfile.occupation,
+          }
+        : null,
+      studentProfile: user.studentProfile
+        ? {
+            studentCode: user.studentProfile.studentCode,
+            residenceAddress: user.studentProfile.residenceAddress,
+          }
+        : null,
+      isPreviewMode: Boolean(actor.previewMode),
+      lockedFieldsReason:
+        'Los datos oficiales de identidad (nombres, apellidos, documento y correo de acceso) están protegidos. Para modificarlos, acércate a la Secretaría Académica de la institución presentando los soportes oficiales correspondientes.',
+    };
+  }
+
+  private assertNotPreviewMutation(actor: TenantAccessJwtPayload): void {
+    if (actor.previewMode) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        'En modo Vista Previa de Rol el perfil es de solo lectura. Regresa a tu sesión de Administrador para editar tu propio perfil.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+  }
+
+  async updateMyProfile(
+    actor: TenantAccessJwtPayload,
+    dto: UserProfileUpdateInput,
+    meta: SessionMetadata,
+  ) {
+    this.assertNotPreviewMutation(actor);
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+
+    const existing = await prisma.user.findUnique({
+      where: { id: actor.sub },
+      include: {
+        teacherProfile: { select: { id: true, specialty: true } },
+        guardianProfile: { select: { id: true, address: true, occupation: true, phone: true } },
+      },
+    });
+    if (!existing || existing.deletedAt) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Usuario no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const nextPhone = dto.phone !== undefined ? (dto.phone?.trim() || null) : existing.phone;
+
+    await prisma.$transaction(async (tx) => {
+      if (dto.phone !== undefined) {
+        await tx.user.update({
+          where: { id: existing.id },
+          data: { phone: nextPhone },
+        });
+      }
+
+      if (existing.teacherProfile && dto.specialty !== undefined) {
+        await tx.teacherProfile.update({
+          where: { id: existing.teacherProfile.id },
+          data: { specialty: dto.specialty?.trim() || null },
+        });
+      }
+
+      if (
+        existing.guardianProfile &&
+        (dto.address !== undefined || dto.occupation !== undefined || dto.phone !== undefined)
+      ) {
+        await tx.guardian.update({
+          where: { id: existing.guardianProfile.id },
+          data: {
+            ...(dto.address !== undefined ? { address: dto.address?.trim() || null } : {}),
+            ...(dto.occupation !== undefined ? { occupation: dto.occupation?.trim() || null } : {}),
+            ...(dto.phone !== undefined ? { phone: nextPhone } : {}),
+          },
+        });
+      }
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'USER_PROFILE_UPDATED',
+      entityType: 'USER',
+      entityId: actor.sub,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      before: {
+        phone: existing.phone,
+        specialty: existing.teacherProfile?.specialty ?? null,
+        address: existing.guardianProfile?.address ?? null,
+        occupation: existing.guardianProfile?.occupation ?? null,
+      },
+      after: {
+        phone: nextPhone,
+        specialty: dto.specialty !== undefined ? (dto.specialty?.trim() || null) : existing.teacherProfile?.specialty ?? null,
+        address: dto.address !== undefined ? (dto.address?.trim() || null) : existing.guardianProfile?.address ?? null,
+        occupation: dto.occupation !== undefined ? (dto.occupation?.trim() || null) : existing.guardianProfile?.occupation ?? null,
+      },
+    });
+
+    return this.getCurrentProfile(actor);
+  }
+
+  async uploadMyAvatar(
+    actor: TenantAccessJwtPayload,
+    file: Express.Multer.File | undefined,
+    meta: SessionMetadata,
+  ) {
+    this.assertNotPreviewMutation(actor);
+    if (!file || !file.buffer || file.buffer.length === 0) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Debes adjuntar una imagen de perfil en formato PNG, JPEG o WEBP.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const existing = await prisma.user.findUnique({
+      where: { id: actor.sub },
+      select: { id: true, avatarFileId: true, deletedAt: true },
+    });
+    if (!existing || existing.deletedAt) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Usuario no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const savedFile = await this.storageService.saveTenantFile({
+      buffer: file.buffer,
+      originalFilename: file.originalname || 'avatar.webp',
+      declaredMime: file.mimetype || 'image/webp',
+      category: 'avatars',
+      visibility: 'SCHOOL_INTERNAL',
+      uploadedById: actor.sub,
+      allowedMimes: ['image/png', 'image/jpeg', 'image/webp'],
+      maxBytes: 2 * 1024 * 1024, // 2 MiB
+    });
+
+    await prisma.user.update({
+      where: { id: actor.sub },
+      data: { avatarFileId: savedFile.id },
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'USER_AVATAR_UPDATED',
+      entityType: 'USER',
+      entityId: actor.sub,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      before: { avatarFileId: existing.avatarFileId },
+      after: { avatarFileId: savedFile.id, mime: savedFile.detectedMime, sizeBytes: savedFile.sizeBytes },
+    });
+
+    const profile = await this.getCurrentProfile(actor);
+    return { avatarFileId: savedFile.id, profile };
+  }
+
+  async deleteMyAvatar(actor: TenantAccessJwtPayload, meta: SessionMetadata) {
+    this.assertNotPreviewMutation(actor);
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const existing = await prisma.user.findUnique({
+      where: { id: actor.sub },
+      select: { id: true, avatarFileId: true, deletedAt: true },
+    });
+    if (!existing || existing.deletedAt) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Usuario no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    await prisma.user.update({
+      where: { id: actor.sub },
+      data: { avatarFileId: null },
+    });
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'USER_AVATAR_REMOVED',
+      entityType: 'USER',
+      entityId: actor.sub,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      before: { avatarFileId: existing.avatarFileId },
+      after: { avatarFileId: null },
+    });
+
+    const profile = await this.getCurrentProfile(actor);
+    return { avatarFileId: null, profile };
+  }
+
+  async getAvatarFileBuffer(fileId: string) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const tenant = this.tenantContextStorage.getTenantOrThrow();
+
+    const file = await prisma.storedFile.findUnique({ where: { id: fileId } });
+    if (!file || !file.storageKey.startsWith(`${tenant.slug}/avatars/`)) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'Fotografía de perfil no encontrada.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const ownerExists = await prisma.user.findFirst({
+      where: { avatarFileId: fileId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!ownerExists) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        'Fotografía de perfil no disponible.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const buffer = await this.storageService.readTenantFile(file.storageKey);
+    return {
+      buffer,
+      mime: file.detectedMime || 'image/webp',
+      filename: file.originalFilename || 'avatar.webp',
     };
   }
 
@@ -718,6 +1020,8 @@ export class TenantAuthService {
           email: user.email,
           firstName: user.firstName,
           lastName: user.lastName,
+          phone: user.phone,
+          avatarFileId: user.avatarFileId ?? null,
           status: user.status,
           hasPassword: Boolean(user.passwordHash),
           roles,
@@ -753,6 +1057,8 @@ export class TenantAuthService {
       email: string;
       firstName: string;
       lastName: string;
+      phone: string | null;
+      avatarFileId: string | null;
       status: string;
       passwordHash: string | null;
     } | null = null;
@@ -770,6 +1076,8 @@ export class TenantAuthService {
           email: true,
           firstName: true,
           lastName: true,
+          phone: true,
+          avatarFileId: true,
           status: true,
           passwordHash: true,
         },
@@ -806,6 +1114,8 @@ export class TenantAuthService {
               email: true,
               firstName: true,
               lastName: true,
+              phone: true,
+              avatarFileId: true,
               status: true,
               passwordHash: true,
             },
@@ -837,6 +1147,8 @@ export class TenantAuthService {
           email: true,
           firstName: true,
           lastName: true,
+          phone: true,
+          avatarFileId: true,
           status: true,
           passwordHash: true,
         },
@@ -855,6 +1167,8 @@ export class TenantAuthService {
             email: true,
             firstName: true,
             lastName: true,
+            phone: true,
+            avatarFileId: true,
             status: true,
             passwordHash: true,
           },
@@ -910,6 +1224,8 @@ export class TenantAuthService {
         email: effectiveUser.email,
         firstName: effectiveUser.firstName,
         lastName: effectiveUser.lastName,
+        phone: effectiveUser.phone,
+        avatarFileId: effectiveUser.avatarFileId ?? null,
         status: effectiveUser.status,
         hasPassword: Boolean(effectiveUser.passwordHash),
         roles: [dto.roleCode],
