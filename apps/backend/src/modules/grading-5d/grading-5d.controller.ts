@@ -29,15 +29,20 @@ import {
   gradeActivityUpdateSchema,
   gradingScaleCreateSchema,
   gradingScaleUpdateSchema,
+  learningPerformanceCloneSchema,
+  learningPerformanceCreateSchema,
+  learningPerformanceUpdateSchema,
   partialAssessmentCreateSchema,
   partialAssessmentUpdateSchema,
   partialGradesBulkSchema,
+  performanceGradesBulkSchema,
   performanceLevelCreateSchema,
   performanceLevelUpdateSchema,
   periodGradesBatchSchema,
   periodRecoveryUpsertSchema,
   sieeConfigPutSchema,
   sieeScalesPutSchema,
+  studentPiarSubjectAdjustmentUpsertSchema,
   yearEndRecoveryUpsertSchema,
 } from '@cincod/shared-validation';
 import { DomainException } from '../../core/exceptions/domain.exception';
@@ -53,6 +58,7 @@ import {
   TenantJwtAuthGuard,
 } from '../rbac/guards';
 import { Grading5dService, type RequestAuditMeta } from './grading-5d.service';
+import { PerformanceOnlyService } from './performance-only.service';
 
 function extractMeta(req: AuthenticatedTenantRequest): RequestAuditMeta {
   return {
@@ -67,7 +73,10 @@ function extractMeta(req: AuthenticatedTenantRequest): RequestAuditMeta {
 @UseGuards(TenantRequiredGuard, TenantJwtAuthGuard, ModuleEnabledGuard, PermissionsGuard)
 @RequireModule('grades_5d')
 export class Grading5dController {
-  constructor(private readonly gradingService: Grading5dService) {}
+  constructor(
+    private readonly gradingService: Grading5dService,
+    private readonly performanceOnlyService: PerformanceOnlyService,
+  ) {}
 
   // ===========================================================================
   // CONTEXTO DE TRABAJO (/admin y /docente)
@@ -695,5 +704,162 @@ export class Grading5dController {
   ) {
     const dto = parseWithZod(behaviorGradesBulkSchema, body);
     return this.gradingService.saveBehaviorGradesBulk(dto, actor, extractMeta(req));
+  }
+
+  // ===========================================================================
+  // FASE 5B — MÓDULO 2: PERFORMANCE_ONLY (BANCO DE DESEMPEÑOS, NOTAS Y PIAR)
+  // ===========================================================================
+
+  @Get('performances')
+  @RequirePermissions('grades:read')
+  @ApiOperation({
+    summary: 'Lista el banco de desempeños de aprendizaje por asignatura, grado, carga y periodo',
+  })
+  listLearningPerformances(
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Query('academicPeriodId') academicPeriodId?: string,
+    @Query('periodId') periodId?: string,
+    @Query('subjectId') subjectId?: string,
+    @Query('gradeLevelId') gradeLevelId?: string,
+    @Query('teacherAssignmentId') teacherAssignmentId?: string,
+    @Query('teachingLoadId') teachingLoadId?: string,
+    @Query('includePiar') includePiar?: string,
+    @Query('onlyActive') onlyActive?: string,
+  ) {
+    return this.performanceOnlyService.listLearningPerformances(
+      {
+        academicPeriodId: academicPeriodId || periodId,
+        subjectId,
+        gradeLevelId,
+        teacherAssignmentId: teacherAssignmentId || teachingLoadId,
+        includePiar: includePiar === undefined ? true : includePiar !== 'false' && includePiar !== '0',
+        onlyActive: onlyActive === 'true' || onlyActive === '1',
+      },
+      actor,
+    );
+  }
+
+  @Post('performances')
+  @RequirePermissions('grades:write')
+  @ApiOperation({
+    summary: 'Crea un desempeño de aprendizaje en el banco (por grado o por carga docente)',
+  })
+  createLearningPerformance(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(learningPerformanceCreateSchema, body);
+    return this.performanceOnlyService.createLearningPerformance(dto, actor, extractMeta(req));
+  }
+
+  @Patch('performances/:id')
+  @RequirePermissions('grades:write')
+  @ApiOperation({ summary: 'Actualiza un desempeño de aprendizaje y recalcula si cambia el peso' })
+  updateLearningPerformance(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(learningPerformanceUpdateSchema, body);
+    return this.performanceOnlyService.updateLearningPerformance(id, dto, actor, extractMeta(req));
+  }
+
+  @Delete('performances/:id')
+  @RequirePermissions('grades:write')
+  @ApiOperation({ summary: 'Elimina (soft-delete) un desempeño de aprendizaje y recalcula definitivas' })
+  deleteLearningPerformance(
+    @Param('id') id: string,
+    @Query('closedModifyReason') closedModifyReason: string | undefined,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.performanceOnlyService.deleteLearningPerformance(
+      id,
+      closedModifyReason,
+      actor,
+      extractMeta(req),
+    );
+  }
+
+  @Post('performances/clone')
+  @RequirePermissions('grades:write')
+  @ApiOperation({ summary: 'Clona desempeños de aprendizaje desde otro periodo académico' })
+  cloneLearningPerformances(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(learningPerformanceCloneSchema, body);
+    return this.performanceOnlyService.cloneLearningPerformances(dto, actor, extractMeta(req));
+  }
+
+  @Put('performance-grades/bulk')
+  @RequirePermissions('grades:write')
+  @ApiOperation({
+    summary:
+      'Guarda valoraciones por desempeño en lote (numérico, cualitativo o mixto + PIAR) y recalcula definitivas',
+  })
+  savePerformanceGradesBulk(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(performanceGradesBulkSchema, body);
+    return this.performanceOnlyService.savePerformanceGradesBulk(dto, actor, extractMeta(req));
+  }
+
+  @Get('piar-adjustments')
+  @RequirePermissions('grades:read')
+  @ApiOperation({ summary: 'Lista ajustes razonables PIAR de un grupo, asignatura y periodo' })
+  listPiarAdjustments(
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Query('academicGroupId') academicGroupId?: string,
+    @Query('subjectId') subjectId?: string,
+    @Query('academicPeriodId') academicPeriodId?: string,
+  ) {
+    if (!academicGroupId || !subjectId || !academicPeriodId) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Los parámetros academicGroupId, subjectId y academicPeriodId son obligatorios.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    return this.performanceOnlyService.listPiarAdjustments(
+      { academicGroupId, subjectId, academicPeriodId },
+      actor,
+    );
+  }
+
+  @Put('piar-adjustments')
+  @RequirePermissions('grades:write')
+  @ApiOperation({
+    summary: 'Registra o actualiza un ajuste razonable PIAR (Decreto 1421) por estudiante y asignatura',
+  })
+  upsertPiarAdjustment(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(studentPiarSubjectAdjustmentUpsertSchema, body);
+    return this.performanceOnlyService.upsertPiarAdjustment(dto, actor, extractMeta(req));
+  }
+
+  @Delete('piar-adjustments/:id')
+  @RequirePermissions('grades:write')
+  @ApiOperation({ summary: 'Elimina un ajuste razonable PIAR de periodo y recalcula la asignatura' })
+  deletePiarAdjustment(
+    @Param('id') id: string,
+    @Query('closedModifyReason') closedModifyReason: string | undefined,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.performanceOnlyService.deletePiarAdjustment(
+      id,
+      closedModifyReason,
+      actor,
+      extractMeta(req),
+    );
   }
 }

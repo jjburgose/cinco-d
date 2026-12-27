@@ -52,6 +52,7 @@ import {
   type RoundingModeValue,
   type ScaleMathConfig,
 } from './grading-5d.math';
+import { PerformanceOnlyService } from './performance-only.service';
 import { PeriodRecoveryService } from './period-recovery.service';
 import { SieePresetService } from './siee-preset.service';
 import { GradingStrategyFactory } from './strategies/grading-strategy.factory';
@@ -73,6 +74,7 @@ export class Grading5dService {
     private readonly periodRecoveryService: PeriodRecoveryService,
     private readonly strategyFactory: GradingStrategyFactory,
     private readonly sieePresetService: SieePresetService,
+    private readonly performanceOnlyService: PerformanceOnlyService,
   ) {}
 
   private getCurrentTenantGradingCapabilities() {
@@ -428,6 +430,7 @@ export class Grading5dService {
                 id: true,
                 code: true,
                 name: true,
+                educationLevel: true,
                 simatGradeCode: true,
                 sortOrder: true,
                 isActive: true,
@@ -475,6 +478,7 @@ export class Grading5dService {
                     id: true,
                     code: true,
                     name: true,
+                    educationLevel: true,
                     simatGradeCode: true,
                     sortOrder: true,
                     isActive: true,
@@ -577,6 +581,7 @@ export class Grading5dService {
                   id: true,
                   code: true,
                   name: true,
+                  educationLevel: true,
                   simatGradeCode: true,
                   sortOrder: true,
                   isActive: true,
@@ -612,6 +617,7 @@ export class Grading5dService {
               id: true,
               code: true,
               name: true,
+              educationLevel: true,
               simatGradeCode: true,
               sortOrder: true,
               isActive: true,
@@ -2708,6 +2714,27 @@ export class Grading5dService {
       }
     }
 
+    const perfContext =
+      capabilities.gradingProfile === 'PERFORMANCE_ONLY'
+        ? await this.performanceOnlyService.getGradebookPerformanceContext(prisma, {
+            scaleConfigId: activeScale.id,
+            educationLevel: access.group.gradeLevel.educationLevel,
+            academicPeriodId: query.academicPeriodId,
+            subjectId: query.subjectId,
+            gradeLevelId: access.group.gradeLevelId,
+            teacherAssignmentId: access.teacherAssignment?.id ?? null,
+            enrollmentIds,
+          })
+        : null;
+
+    const perfMathList = perfContext
+      ? perfContext.learningPerformances.map((p) => ({
+          id: p.id,
+          weightPct: p.weightPct,
+          isPiarAdapted: p.isPiarAdapted,
+        }))
+      : [];
+
     const rows = enrollments.map((enr) => {
       const saved = gradeByEnrollment.get(enr.id) ?? null;
       const savedBehavior = behaviorByEnrollment.get(enr.id) ?? null;
@@ -2719,6 +2746,17 @@ export class Grading5dService {
         activityScoresRecord[actId] = entry;
       }
 
+      const studentPerfScores = perfContext?.scoresByEnrollment.get(enr.id) ?? {};
+      const studentPiarAdj = perfContext?.piarByEnrollment.get(enr.id) ?? null;
+      const perfNumericMap = new Map<string, number>();
+      const perfQualMap = new Map<string, string>();
+      let hasAnyPiarCell = false;
+      for (const [perfId, ps] of Object.entries(studentPerfScores)) {
+        if (ps.numericScore !== null) perfNumericMap.set(perfId, ps.numericScore);
+        if (ps.qualitativeCode) perfQualMap.set(perfId, ps.qualitativeCode);
+        if (ps.isPiarAdjusted) hasAnyPiarCell = true;
+      }
+
       const trackedAbsences = absencesByEnrollment.get(enr.id) ?? 0;
       const trackedSessions = sessionsByEnrollment.get(enr.id) ?? 0;
 
@@ -2726,14 +2764,24 @@ export class Grading5dService {
         scale: scaleMath,
         performanceLevels: activeScale.performanceLevels as PerformanceLevelMath[],
         partialAssessments: partialAssessmentsMath,
+        learningPerformances: perfMathList,
+        levelConfig: perfContext?.levelConfig ?? null,
         components: activeScale.evaluationComponents as EvaluationComponentMath[],
         activities: activitiesMath,
-        scoresByAssessmentId: numericMap,
+        scoresByAssessmentId: perfContext ? perfNumericMap : numericMap,
+        qualitativeCodesByAssessmentId: perfContext ? perfQualMap : undefined,
         directNumericScore: saved ? toNum(saved.numericScore) : null,
         recoveryScore:
           saved?.recoveryScore !== null && saved?.recoveryScore !== undefined
             ? toNum(saved.recoveryScore)
             : null,
+        piarCustomPassingScore:
+          studentPiarAdj?.hasReasonableAdjustment ? studentPiarAdj.customPassingScore : null,
+        isPiarEvaluated: Boolean(
+          enr.student.hasPiar &&
+            capabilities.allowPiarAdjustments &&
+            (hasAnyPiarCell || studentPiarAdj?.hasReasonableAdjustment),
+        ),
         absencesCount: saved?.absencesCount ?? trackedAbsences,
         totalAttendanceSessions: trackedSessions,
       });
@@ -2753,6 +2801,8 @@ export class Grading5dService {
             .join(' '),
         },
         activityScores: activityScoresRecord,
+        performanceScores: studentPerfScores,
+        piarAdjustment: studentPiarAdj,
         componentBreakdown: calc.componentBreakdown,
         computedNumericScore: calc.computedScore,
         grade: saved
@@ -2765,6 +2815,10 @@ export class Grading5dService {
               isRecovered: saved.isRecovered,
               finalPeriodScore: toNum(saved.finalPeriodScore),
               performanceLevelId: saved.performanceLevelId,
+              isQualitative: saved.isQualitative,
+              qualitativeCode: saved.qualitativeCode ?? null,
+              qualitativeLabel: saved.qualitativeLabel ?? null,
+              isPiarEvaluated: saved.isPiarEvaluated,
               performanceLevel: saved.performanceLevel
                 ? {
                     id: saved.performanceLevel.id,
@@ -2820,14 +2874,21 @@ export class Grading5dService {
             activeScale.roundingMode,
           )
         : null;
-    const passingCount = gradedRows.filter(
-      (r) => (r.grade?.finalPeriodScore ?? 0) >= activeScale.passingScore - 1e-6,
-    ).length;
+    const passingCount = gradedRows.filter((r) => {
+      const effectivePass =
+        r.piarAdjustment?.hasReasonableAdjustment && r.piarAdjustment.customPassingScore !== null
+          ? r.piarAdjustment.customPassingScore
+          : perfContext?.levelConfig.passingScoreOverride ?? activeScale.passingScore;
+      return (r.grade?.finalPeriodScore ?? 0) >= effectivePass - 1e-6;
+    }).length;
 
     return {
       gradingProfile: capabilities.gradingProfile,
       capabilities,
       scale: activeScale,
+      levelConfig: perfContext?.levelConfig ?? null,
+      performanceWeightsSummary: perfContext?.performanceWeightsSummary ?? null,
+      learningPerformances: perfContext?.learningPerformances ?? [],
       period: serializedPeriod,
       group: access.group,
       subject,
@@ -4257,11 +4318,16 @@ export class Grading5dService {
         )
       : { valid: false, errors: ['Sin escala SIEE configurada.'] };
 
+    const levelConfigsResp = serializedScale
+      ? await this.performanceOnlyService.listSieeLevelConfigs(serializedScale.id)
+      : { levelConfigs: [] };
+
     return {
       gradingProfile: capabilities.gradingProfile,
       capabilities,
       academicYear: targetYear,
       scale: serializedScale,
+      levelConfigs: levelConfigsResp.levelConfigs,
       rangeValidation,
       periods,
       totalPeriodsWeightPct,
@@ -5199,12 +5265,57 @@ export class Grading5dService {
     });
 
     const scaleMath = this.toScaleMath(activeScale);
+    const piarAdj = await prisma.studentPiarSubjectAdjustment.findUnique({
+      where: {
+        enrollmentId_subjectId_academicPeriodId: {
+          enrollmentId: dto.enrollmentId,
+          subjectId: subjectId!,
+          academicPeriodId: dto.academicPeriodId,
+        },
+      },
+    });
+    const groupForLevel = await prisma.academicGroup.findUnique({
+      where: { id: academicGroupId },
+      include: { gradeLevel: { select: { educationLevel: true } } },
+    });
+    const levelCfg = groupForLevel
+      ? await this.performanceOnlyService.resolveEffectiveLevelConfig(
+          prisma,
+          activeScale.id,
+          groupForLevel.gradeLevel.educationLevel,
+        )
+      : null;
+    const effectivePassingScore =
+      piarAdj?.hasReasonableAdjustment &&
+      piarAdj.customPassingScore !== null &&
+      piarAdj.customPassingScore !== undefined
+        ? toNum(piarAdj.customPassingScore)
+        : levelCfg?.passingScoreOverride ?? scaleMath.passingScore;
+
     const applied = this.periodRecoveryService.apply({
       computedScore: toNum(existingGrade.numericScore),
       recoveryScore: dto.recoveryScore,
-      scale: scaleMath,
+      scale: { ...scaleMath, passingScore: effectivePassingScore },
       performanceLevels: activeScale.performanceLevels as PerformanceLevelMath[],
     });
+
+    let updatedQualCode = existingGrade.qualitativeCode;
+    let updatedQualLabel = existingGrade.qualitativeLabel;
+    if (
+      (existingGrade.isQualitative || levelCfg?.evaluationMode === 'MIXED') &&
+      levelCfg &&
+      levelCfg.qualitativeScale.length > 0
+    ) {
+      const targetNat = applied.performanceLevel?.nationalLevel;
+      const qualMatch =
+        (targetNat
+          ? levelCfg.qualitativeScale.find((q) => q.nationalLevel === targetNat)
+          : null) ?? levelCfg.qualitativeScale[0];
+      if (qualMatch) {
+        updatedQualCode = qualMatch.code;
+        updatedQualLabel = qualMatch.label;
+      }
+    }
 
     const updated = await prisma.$transaction(async (tx) => {
       const saved = await tx.periodSubjectGrade.update({
@@ -5222,6 +5333,8 @@ export class Grading5dService {
           isRecovered: applied.isRecovered,
           finalPeriodScore: applied.finalScore,
           performanceLevelId: applied.performanceLevel?.id ?? null,
+          qualitativeCode: updatedQualCode,
+          qualitativeLabel: updatedQualLabel,
           ...(windowCheck.isClosedOverride
             ? {
                 closedModifyReason: windowCheck.closedModifyReason,

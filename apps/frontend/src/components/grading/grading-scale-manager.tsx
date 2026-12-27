@@ -65,14 +65,18 @@ export function GradingScaleManager({
   onOpenGlobalSettings,
   onOpenPeriods,
 }: GradingScaleManagerProps) {
-  const [resolvedProfile, setResolvedProfile] = useState<'LOADING' | 'PARTIAL_SIMPLE' | 'OTHER'>('LOADING');
+  const [resolvedProfile, setResolvedProfile] = useState<'LOADING' | 'SIEE_ADAPTIVE' | 'OTHER'>('LOADING');
 
   useEffect(() => {
     let active = true;
     apiFetch<SieeConfigResponse>('/api/admin/siee/config', { token })
       .then((res) => {
         if (!active) return;
-        setResolvedProfile(res.gradingProfile === 'PARTIAL_SIMPLE' ? 'PARTIAL_SIMPLE' : 'OTHER');
+        setResolvedProfile(
+          res.gradingProfile === 'PARTIAL_SIMPLE' || res.gradingProfile === 'PERFORMANCE_ONLY'
+            ? 'SIEE_ADAPTIVE'
+            : 'OTHER',
+        );
       })
       .catch(() => {
         if (active) setResolvedProfile('OTHER');
@@ -82,7 +86,7 @@ export function GradingScaleManager({
     };
   }, [token]);
 
-  if (resolvedProfile === 'PARTIAL_SIMPLE') {
+  if (resolvedProfile === 'SIEE_ADAPTIVE') {
     return (
       <SieeConfigManager
         token={token}

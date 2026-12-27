@@ -594,13 +594,14 @@ export const GRADING_PROFILE_CATALOG: readonly GradingProfileMeta[] = [
     name: 'Módulo 2 — Evaluación por Desempeños',
     shortName: 'Desempeños',
     phase: '5B',
-    isReady: false,
+    isReady: true,
     description:
       'Evaluación estructurada por desempeños de aprendizaje, configuración diferencial por nivel educativo y valoración cualitativa/PIAR.',
     highlights: [
-      'Banco de desempeños de aprendizaje por asignatura y periodo',
-      'Reglas diferenciadas por nivel educativo (Preescolar, Primaria, Bachillerato)',
-      'Valoración cualitativa y ajustes razonables PIAR',
+      'Banco de desempeños de aprendizaje por asignatura, grado y periodo',
+      'Reglas diferenciadas por nivel educativo (Preescolar cualitativo, Primaria/Bachillerato numérico o mixto)',
+      'Valoración cualitativa y ajustes razonables PIAR (Decreto 1421)',
+      'Nivelaciones de periodo, asistencia integrada y convivencia opcional',
     ],
   },
   {
@@ -666,6 +667,117 @@ export const ANNUAL_PROMOTION_STATUSES = [
   'PENDING_RECOVERY',
 ] as const;
 export type AnnualPromotionStatusCode = (typeof ANNUAL_PROMOTION_STATUSES)[number];
+
+export const LEVEL_EVALUATION_MODES = ['NUMERIC', 'QUALITATIVE', 'MIXED'] as const;
+export type LevelEvaluationModeCode = (typeof LEVEL_EVALUATION_MODES)[number];
+
+export const LEVEL_EVALUATION_MODE_LABELS: Record<
+  LevelEvaluationModeCode,
+  { label: string; shortLabel: string; description: string }
+> = {
+  NUMERIC: {
+    label: 'Numérico + Escala Nacional',
+    shortLabel: 'Numérico',
+    description:
+      'Calificación cuantitativa por desempeño dentro del rango numérico SIEE con equivalencia automática a la Escala Nacional.',
+  },
+  QUALITATIVE: {
+    label: 'Cualitativo (Sin nota numérica)',
+    shortLabel: 'Cualitativo',
+    description:
+      'Valoración descriptiva por escala cualitativa institucional (ideal para Preescolar — Decreto 2247). El boletín muestra el nivel cualitativo sin número.',
+  },
+  MIXED: {
+    label: 'Mixto (Numérico + Descriptor Cualitativo)',
+    shortLabel: 'Mixto',
+    description:
+      'Registra nota numérica y proyecta simultáneamente el descriptor cualitativo personalizado del nivel educativo.',
+  },
+};
+
+export const PERFORMANCE_DIMENSIONS = [
+  'COGNITIVO',
+  'PROCEDIMENTAL',
+  'ACTITUDINAL',
+  'COMUNICATIVO',
+  'SOCIOAFECTIVO',
+  'CORPORAL',
+  'ESTETICO',
+  'ETICO',
+  'GENERAL',
+] as const;
+export type PerformanceDimensionCode = (typeof PERFORMANCE_DIMENSIONS)[number];
+
+export const PERFORMANCE_DIMENSION_LABELS: Record<PerformanceDimensionCode, string> = {
+  COGNITIVO: 'Cognitivo (Saber)',
+  PROCEDIMENTAL: 'Procedimental (Hacer)',
+  ACTITUDINAL: 'Actitudinal (Ser)',
+  COMUNICATIVO: 'Dimensión Comunicativa',
+  SOCIOAFECTIVO: 'Dimensión Socioafectiva',
+  CORPORAL: 'Dimensión Corporal',
+  ESTETICO: 'Dimensión Estética',
+  ETICO: 'Dimensión Ética y Valores',
+  GENERAL: 'Desempeño General',
+};
+
+export interface QualitativeScaleItem {
+  nationalLevel: NationalPerformanceLevelCode;
+  code: string;
+  shortCode: string;
+  label: string;
+  description?: string | null;
+  colorHex: string;
+  numericEquivalent: number;
+  isPassing: boolean;
+  sortOrder: number;
+}
+
+export const DEFAULT_QUALITATIVE_SCALE_PREESCOLAR: readonly QualitativeScaleItem[] = [
+  {
+    nationalLevel: 'SUPERIOR',
+    code: 'SUPERIOR',
+    shortCode: 'S',
+    label: 'Alcanzado con Excelencia',
+    description: 'Evidencia dominio sobresaliente y autónomo de la dimensión o desempeño.',
+    colorHex: '#15803D',
+    numericEquivalent: 4.8,
+    isPassing: true,
+    sortOrder: 1,
+  },
+  {
+    nationalLevel: 'ALTO',
+    code: 'ALTO',
+    shortCode: 'A',
+    label: 'Alcanzado',
+    description: 'Alcanza satisfactoriamente los logros esperados para el periodo.',
+    colorHex: '#1D4ED8',
+    numericEquivalent: 4.25,
+    isPassing: true,
+    sortOrder: 2,
+  },
+  {
+    nationalLevel: 'BASICO',
+    code: 'BASICO',
+    shortCode: 'B',
+    label: 'En Proceso',
+    description: 'Avanza progresivamente en el desarrollo de la habilidad con acompañamiento.',
+    colorHex: '#D97706',
+    numericEquivalent: 3.5,
+    isPassing: true,
+    sortOrder: 3,
+  },
+  {
+    nationalLevel: 'BAJO',
+    code: 'BAJO',
+    shortCode: 'RA',
+    label: 'Requiere Apoyo',
+    description: 'Requiere estrategias pedagógicas de refuerzo y acompañamiento continuo.',
+    colorHex: '#DC2626',
+    numericEquivalent: 2.0,
+    isPassing: false,
+    sortOrder: 4,
+  },
+] as const;
 
 export interface TenantGradingCapabilities {
   gradingProfile: GradingProfileCode;
@@ -1447,6 +1559,8 @@ export enum ErrorCode {
   GRADE_PERIOD_CLOSED = 'GRADE_PERIOD_CLOSED',
   BEHAVIOR_MODULE_DISABLED = 'BEHAVIOR_MODULE_DISABLED',
   ATTENDANCE_CAPABILITY_DISABLED = 'ATTENDANCE_CAPABILITY_DISABLED',
+  QUALITATIVE_LEVELS_DISABLED = 'QUALITATIVE_LEVELS_DISABLED',
+  PIAR_ADJUSTMENTS_DISABLED = 'PIAR_ADJUSTMENTS_DISABLED',
   FORBIDDEN_CAMPUS_SCOPE = 'FORBIDDEN_CAMPUS_SCOPE',
   FORBIDDEN_COORDINATOR_SCOPE = 'FORBIDDEN_COORDINATOR_SCOPE',
   FORBIDDEN_FAMILY_SCOPE = 'FORBIDDEN_FAMILY_SCOPE',

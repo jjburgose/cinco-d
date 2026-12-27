@@ -6,6 +6,7 @@ import {
   Award,
   CalendarClock,
   CheckCircle2,
+  GraduationCap,
   Loader2,
   Palette,
   RefreshCw,
@@ -31,6 +32,7 @@ import { FormTabs } from '@/components/ui/form-tabs';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+import { SieeLevelConfigsPanel } from './siee-level-configs-panel';
 import type { RoundingModeType, SieeConfigResponse } from './types';
 
 interface SieeConfigManagerProps {
@@ -153,7 +155,7 @@ export function SieeConfigManager({
   const [savingScales, setSavingScales] = useState(false);
   const [seedingPreset, setSeedingPreset] = useState(false);
 
-  const [tab, setTab] = useState<'SCALES' | 'RULES'>('SCALES');
+  const [tab, setTab] = useState<'SCALES' | 'LEVELS' | 'RULES'>('SCALES');
   const [data, setData] = useState<SieeConfigResponse | null>(null);
   const [configErrors, setConfigErrors] = useState<FieldErrors>({});
 
@@ -408,7 +410,9 @@ export function SieeConfigManager({
               <Award className="h-3.5 w-3.5" />
               {data.gradingProfile === 'PARTIAL_SIMPLE'
                 ? 'Módulo 1 · Parciales Ágil'
-                : data.gradingProfile}
+                : data.gradingProfile === 'PERFORMANCE_ONLY'
+                  ? 'Módulo 2 · Evaluación por Desempeños'
+                  : data.gradingProfile}
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500">
@@ -449,7 +453,7 @@ export function SieeConfigManager({
         </div>
       </div>
 
-      {/* Pestañas adaptativas exclusivas de PARTIAL_SIMPLE (Fases 5B/5C sumarán aquí sus pestañas de modelo) */}
+      {/* Pestañas adaptativas al perfil SIEE (5A Parciales / 5B Desempeños y Niveles Cualitativos) */}
       <FormTabs
         activeTab={tab}
         onChange={(id) => setTab(id as typeof tab)}
@@ -460,6 +464,16 @@ export function SieeConfigManager({
             icon: Award,
             hasError: liveRangeErrors.length > 0 || Object.values(configErrors).some(Boolean),
           },
+          ...(data.gradingProfile === 'PERFORMANCE_ONLY' || data.capabilities.allowQualitativeLevels
+            ? [
+                {
+                  id: 'LEVELS',
+                  label: 'Niveles Educativos y Cualitativo',
+                  icon: GraduationCap,
+                  badgeCount: data.levelConfigs?.length,
+                },
+              ]
+            : []),
           {
             id: 'RULES',
             label: 'Resumen de Políticas Globales',
@@ -715,7 +729,20 @@ export function SieeConfigManager({
         </div>
       )}
 
-      {/* PESTAÑA 2: RESUMEN DE POLÍTICAS TRANSVERSALES ADMINISTRADAS EN CONFIGURACIÓN GLOBAL */}
+      {/* PESTAÑA 2 (FASE 5B): NIVELES EDUCATIVOS Y ESCALAS CUALITATIVAS */}
+      {tab === 'LEVELS' && (
+        <SieeLevelConfigsPanel
+          token={token}
+          scaleConfigId={data.scale?.id}
+          minScore={Number(configForm.minScore) || 1}
+          maxScore={Number(configForm.maxScore) || 5}
+          allowQualitativeLevels={data.capabilities.allowQualitativeLevels}
+          levelConfigs={data.levelConfigs ?? []}
+          onChanged={loadConfig}
+        />
+      )}
+
+      {/* PESTAÑA 3: RESUMEN DE POLÍTICAS TRANSVERSALES ADMINISTRADAS EN CONFIGURACIÓN GLOBAL */}
       {tab === 'RULES' && (
         <div className="space-y-4">
           <div className="space-y-4 rounded-xl border border-blue-200 bg-blue-50/40 p-5 text-xs">

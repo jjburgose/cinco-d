@@ -1488,16 +1488,50 @@ export class DocumentsPdfService {
       );
     }
 
-    const periodGrades = await prisma.periodSubjectGrade.findMany({
-      where: {
-        enrollmentId: { in: enrollmentIds },
-        academicPeriodId: period.id,
-      },
-      include: {
-        subject: { include: { area: true } },
-        performanceLevel: true,
-      },
-    });
+    const [periodGrades, learningPerformances, piarAdjustments, levelConfig] = await Promise.all([
+      prisma.periodSubjectGrade.findMany({
+        where: {
+          enrollmentId: { in: enrollmentIds },
+          academicPeriodId: period.id,
+        },
+        include: {
+          subject: { include: { area: true } },
+          performanceLevel: true,
+        },
+      }),
+      prisma.learningPerformance.findMany({
+        where: {
+          academicPeriodId: period.id,
+          deletedAt: null,
+          isActive: true,
+          OR: [
+            { gradeLevelId: group.gradeLevelId },
+            { gradeLevelId: null },
+            { teacherAssignment: { academicGroupId: group.id } },
+          ],
+        },
+        orderBy: [{ isPiarAdapted: 'asc' }, { sortOrder: 'asc' }, { code: 'asc' }],
+      }),
+      prisma.studentPiarSubjectAdjustment.findMany({
+        where: {
+          enrollmentId: { in: enrollmentIds },
+          academicPeriodId: period.id,
+          hasReasonableAdjustment: true,
+          showPiarNoteOnReport: true,
+        },
+      }),
+      prisma.sieeLevelConfig.findFirst({
+        where: {
+          scaleConfigId: scale.id,
+          educationLevel: group.gradeLevel.educationLevel,
+          isActive: true,
+        },
+      }),
+    ]);
+
+    const piarAdjustmentByEnrSubject = new Map(
+      piarAdjustments.map((adj) => [`${adj.enrollmentId}|${adj.subjectId}`, adj]),
+    );
 
     // Catálogo consolidado de asignaturas (Malla + Notas existentes)
     const subjectMetaMap = new Map<
@@ -1553,7 +1587,15 @@ export class DocumentsPdfService {
     }
 
     const indicatorsBySubject = new Map<string, Array<{ code: string; description: string }>>();
+    const piarIndicatorsBySubject = new Map<string, Array<{ code: string; description: string }>>();
+    for (const lp of learningPerformances) {
+      const targetMap = lp.isPiarAdapted ? piarIndicatorsBySubject : indicatorsBySubject;
+      const list = targetMap.get(lp.subjectId) ?? [];
+      list.push({ code: lp.code, description: `${lp.title}: ${lp.description}` });
+      targetMap.set(lp.subjectId, list);
+    }
     for (const ind of indicators) {
+      if ((indicatorsBySubject.get(ind.subjectId)?.length ?? 0) > 0) continue;
       const list = indicatorsBySubject.get(ind.subjectId) ?? [];
       list.push({ code: ind.code, description: ind.description });
       indicatorsBySubject.set(ind.subjectId, list);
@@ -1651,6 +1693,20 @@ export class DocumentsPdfService {
           bucket.weightSum += w;
         }
 
+        const piarAdj = piarAdjustmentByEnrSubject.get(`${enr.id}|${sm.subjectId}`) ?? null;
+        const baseIndicators = indicatorsBySubject.get(sm.subjectId) ?? [];
+        const piarIndicators = piarAdj ? piarIndicatorsBySubject.get(sm.subjectId) ?? [] : [];
+        const subjectIndicators =
+          piarIndicators.length > 0 ? [...baseIndicators, ...piarIndicators] : baseIndicators;
+        const piarReportNote = piarAdj
+          ? `Ajuste razonable PIAR (Decreto 1421): ${piarAdj.adjustmentSummary}`
+          : null;
+        const combinedComments = [g?.teacherComments?.trim(), piarReportNote]
+          .filter(Boolean)
+          .join(' · ') || null;
+        const resolvedPerfLabel =
+          g?.qualitativeLabel?.trim() || level?.label || null;
+
         bucket.subjects.push({
           subjectCode: sm.subjectCode,
           subjectName: sm.subjectName,
@@ -1659,11 +1715,11 @@ export class DocumentsPdfService {
           numericScore: g ? toNum(g.numericScore) : null,
           recoveryScore: g && g.recoveryScore !== null ? toNum(g.recoveryScore) : null,
           finalPeriodScore: finalScore,
-          performanceLabel: level?.label ?? null,
+          performanceLabel: resolvedPerfLabel,
           performanceColorHex: level?.badgeColorHex ?? null,
           absencesCount: absences,
-          teacherComments: g?.teacherComments ?? null,
-          indicators: indicatorsBySubject.get(sm.subjectId) ?? [],
+          teacherComments: combinedComments,
+          indicators: subjectIndicators,
         });
 
         areaMap.set(sm.areaId, bucket);
@@ -1749,6 +1805,17 @@ export class DocumentsPdfService {
       periodHistory = {
         periodNumbers: allYearPeriods.map((p) => p.periodNumber),
         scoresByKey,
+      };
+    }
+
+    if (
+      levelConfig &&
+      levelConfig.evaluationMode === 'QUALITATIVE' &&
+      !levelConfig.showNumericScoreOnReport
+    ) {
+      periodSpec.contentOptions = {
+        ...periodSpec.contentOptions,
+        showNumericScore: false,
       };
     }
 

@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import type { PrismaClient as TenantPrismaClient } from '@prisma/client-tenant';
-import type { GradingProfileCode, NationalPerformanceLevelCode } from '@cincod/shared-types';
+import {
+  DEFAULT_QUALITATIVE_SCALE_PREESCOLAR,
+  type GradingProfileCode,
+  type NationalPerformanceLevelCode,
+} from '@cincod/shared-types';
+import type { Prisma as TenantPrisma } from '@prisma/client-tenant';
 
 const COLOMBIA_MEN_SIEE_DEFAULTS = {
   scaleName: 'Escala Nacional 5D — Decreto 1290 de 2009',
@@ -52,9 +57,54 @@ export interface SeedColombiaMenResult {
   scaleId: string;
   scaleCreated: boolean;
   levelsCreated: number;
+  levelConfigsCreated: number;
   periodsCreated: number;
   academicYearId: string | null;
 }
+
+const DEFAULT_SIEE_LEVEL_CONFIGS = [
+  {
+    educationLevel: 'PREESCOLAR',
+    evaluationMode: 'QUALITATIVE' as const,
+    showNumericScoreOnReport: false,
+    allowPerformanceWeights: false,
+    qualitativeScaleJson: DEFAULT_QUALITATIVE_SCALE_PREESCOLAR as unknown as TenantPrisma.InputJsonValue,
+    narrativeTemplate:
+      'Valoración cualitativa de dimensiones del desarrollo infantil (Decreto 2247 de 1997).',
+  },
+  {
+    educationLevel: 'BASICA_PRIMARIA',
+    evaluationMode: 'NUMERIC' as const,
+    showNumericScoreOnReport: true,
+    allowPerformanceWeights: false,
+    qualitativeScaleJson: null,
+    narrativeTemplate: null,
+  },
+  {
+    educationLevel: 'BASICA_SECUNDARIA',
+    evaluationMode: 'NUMERIC' as const,
+    showNumericScoreOnReport: true,
+    allowPerformanceWeights: false,
+    qualitativeScaleJson: null,
+    narrativeTemplate: null,
+  },
+  {
+    educationLevel: 'MEDIA',
+    evaluationMode: 'NUMERIC' as const,
+    showNumericScoreOnReport: true,
+    allowPerformanceWeights: false,
+    qualitativeScaleJson: null,
+    narrativeTemplate: null,
+  },
+  {
+    educationLevel: 'CLEI',
+    evaluationMode: 'NUMERIC' as const,
+    showNumericScoreOnReport: true,
+    allowPerformanceWeights: false,
+    qualitativeScaleJson: null,
+    narrativeTemplate: null,
+  },
+];
 
 /**
  * Seeder idempotente `SieePresetService` (COLOMBIA_MEN — Decreto 1290 de 2009).
@@ -271,10 +321,36 @@ export class SieePresetService {
       }
     }
 
+    // Asegurar configuraciones por nivel educativo (eva_siee_niveles) de forma idempotente
+    const existingLevelConfigs = await prisma.sieeLevelConfig.findMany({
+      where: { scaleConfigId: scaleId },
+      select: { educationLevel: true },
+    });
+    const existingLevelSet = new Set(existingLevelConfigs.map((c) => c.educationLevel));
+    let levelConfigsCreated = 0;
+    for (const cfg of DEFAULT_SIEE_LEVEL_CONFIGS) {
+      if (!existingLevelSet.has(cfg.educationLevel)) {
+        await prisma.sieeLevelConfig.create({
+          data: {
+            scaleConfigId: scaleId,
+            educationLevel: cfg.educationLevel,
+            evaluationMode: cfg.evaluationMode,
+            showNumericScoreOnReport: cfg.showNumericScoreOnReport,
+            allowPerformanceWeights: cfg.allowPerformanceWeights,
+            qualitativeScaleJson: cfg.qualitativeScaleJson ?? undefined,
+            narrativeTemplate: cfg.narrativeTemplate,
+            isActive: true,
+          },
+        });
+        levelConfigsCreated += 1;
+      }
+    }
+
     return {
       scaleId,
       scaleCreated,
       levelsCreated,
+      levelConfigsCreated,
       periodsCreated,
       academicYearId: targetYear?.id ?? null,
     };

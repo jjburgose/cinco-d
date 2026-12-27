@@ -17,6 +17,7 @@ import { syncTenantDefaultEnrollmentStatuses } from './lib/default-enrollment-st
 import { syncTenantDefaultGroupCatalog } from './lib/default-group-catalog';
 import { syncTenantDefaultRbac } from './lib/default-rbac';
 import { syncTenantGradingPhase5A } from './lib/sync-grading-phase5a';
+import { syncTenantGradingPhase5B } from './lib/sync-grading-phase5b';
 import { hashPasswordForRuntime } from './lib/password-helper';
 
 function parseCliArgs(argv: string[]): Record<string, string> {
@@ -479,6 +480,7 @@ async function main(): Promise<void> {
     await syncTenantInitialSignatures(tenantPrisma);
     await syncTenantDefaultDocumentTemplates(tenantPrisma);
     await syncTenantGradingPhase5A(tenantPrisma);
+    await syncTenantGradingPhase5B(tenantPrisma);
 
     // 6. Marcar colegio como ACTIVE y auditar en db_cincod
     await masterPrisma.tenant.update({

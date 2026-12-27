@@ -5,6 +5,7 @@ import {
   ATTENDANCE_STATUSES,
   BIOLOGICAL_SEX_VALUES,
   COORDINATOR_TYPES,
+  DEFAULT_QUALITATIVE_SCALE_PREESCOLAR,
   DOCUMENT_KINDS,
   DOCUMENT_TYPES,
   EDUCATION_LEVELS,
@@ -16,14 +17,17 @@ import {
   GRADING_PROFILES,
   GUARDIAN_RELATIONSHIPS,
   HEADER_PRESET_CODES,
+  LEVEL_EVALUATION_MODES,
   MEDIA_CHARACTERS,
   NATIONAL_PERFORMANCE_LEVELS,
   NORMATIVE_PRESETS,
   PDF_ORIENTATIONS,
   PDF_PAGE_FORMATS,
+  PERFORMANCE_DIMENSIONS,
   PERIOD_RECOVERY_RULES,
   PUBLIC_ADMISSIONS_QUOTA_MODES,
   type PublicAdmissionsWindowStatus,
+  type QualitativeScaleItem,
   ROUNDING_MODES,
   SELF_REGISTER_ALLOWED_ROLES,
   SIGNATORY_CATEGORIES,
@@ -1509,6 +1513,139 @@ export const behaviorGradesBulkSchema = z.object({
     .min(1, 'Debe enviar al menos una valoración de convivencia'),
 });
 export type BehaviorGradesBulkInput = z.infer<typeof behaviorGradesBulkSchema>;
+
+// =============================================================================
+// FASE 5B — MÓDULO 2: PERFORMANCE_ONLY (DESEMPEÑOS, NIVELES CUALITATIVOS Y PIAR)
+// =============================================================================
+
+export const qualitativeScaleItemSchema = z.object({
+  nationalLevel: z.enum(NATIONAL_PERFORMANCE_LEVELS),
+  code: upperCodeSchema,
+  shortCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .min(1, 'El código corto es obligatorio')
+    .max(8, 'Máximo 8 caracteres'),
+  label: z.string().trim().min(2, 'La etiqueta cualitativa es obligatoria').max(120),
+  description: z.string().trim().max(500).nullable().optional(),
+  colorHex: hexColorSchema.default('#1E3A8A'),
+  numericEquivalent: z.coerce.number().min(0).max(1000),
+  isPassing: z.boolean(),
+  sortOrder: z.coerce.number().int().min(0).max(99).default(1),
+});
+export type QualitativeScaleItemInput = z.infer<typeof qualitativeScaleItemSchema>;
+
+export function resolveQualitativeScale(raw: unknown): QualitativeScaleItem[] {
+  if (!Array.isArray(raw)) {
+    return DEFAULT_QUALITATIVE_SCALE_PREESCOLAR.map((item) => ({ ...item }));
+  }
+  const parsed = z.array(qualitativeScaleItemSchema).safeParse(raw);
+  if (!parsed.success || parsed.data.length === 0) {
+    return DEFAULT_QUALITATIVE_SCALE_PREESCOLAR.map((item) => ({ ...item }));
+  }
+  return [...parsed.data].sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+export const sieeLevelConfigUpsertSchema = z.object({
+  scaleConfigId: z.string().uuid('Escala SIEE inválida').optional(),
+  educationLevel: z.enum(EDUCATION_LEVELS),
+  evaluationMode: z.enum(LEVEL_EVALUATION_MODES).default('NUMERIC'),
+  showNumericScoreOnReport: z.boolean().default(true),
+  allowPerformanceWeights: z.boolean().default(false),
+  passingScoreOverride: z.coerce.number().min(0).max(1000).nullable().optional(),
+  qualitativeScaleJson: z.array(qualitativeScaleItemSchema).min(2).max(10).nullable().optional(),
+  narrativeTemplate: z.string().trim().max(2000).nullable().optional(),
+  isActive: z.boolean().optional().default(true),
+});
+export type SieeLevelConfigUpsertInput = z.infer<typeof sieeLevelConfigUpsertSchema>;
+
+export const learningPerformanceCreateSchema = z.object({
+  academicPeriodId: z.string().uuid('Debe seleccionar un periodo académico válido'),
+  subjectId: z.string().uuid('Debe seleccionar una asignatura válida'),
+  gradeLevelId: z.string().uuid('Grado inválido').nullable().optional(),
+  teacherAssignmentId: z.string().uuid('Carga docente inválida').nullable().optional(),
+  code: upperCodeSchema.optional(),
+  title: z.string().trim().min(3, 'El título del desempeño debe tener al menos 3 caracteres').max(180),
+  description: z
+    .string()
+    .trim()
+    .min(5, 'La descripción pedagógica del desempeño debe tener al menos 5 caracteres')
+    .max(3000),
+  dimension: z.enum(PERFORMANCE_DIMENSIONS).nullable().optional(),
+  weightPct: z.coerce.number().min(0.01, 'El peso debe ser mayor a 0%').max(100).nullable().optional(),
+  isPiarAdapted: z.boolean().optional().default(false),
+  piarNotes: z.string().trim().max(1500).nullable().optional(),
+  sortOrder: z.coerce.number().int().min(0).max(999).optional(),
+  isActive: z.boolean().optional().default(true),
+  closedModifyReason: z.string().trim().max(1000).optional(),
+});
+export type LearningPerformanceCreateInput = z.infer<typeof learningPerformanceCreateSchema>;
+
+export const learningPerformanceUpdateSchema = z.object({
+  code: upperCodeSchema.optional(),
+  title: z.string().trim().min(3).max(180).optional(),
+  description: z.string().trim().min(5).max(3000).optional(),
+  dimension: z.enum(PERFORMANCE_DIMENSIONS).nullable().optional(),
+  weightPct: z.coerce.number().min(0.01).max(100).nullable().optional(),
+  isPiarAdapted: z.boolean().optional(),
+  piarNotes: z.string().trim().max(1500).nullable().optional(),
+  sortOrder: z.coerce.number().int().min(0).max(999).optional(),
+  isActive: z.boolean().optional(),
+  closedModifyReason: z.string().trim().max(1000).optional(),
+});
+export type LearningPerformanceUpdateInput = z.infer<typeof learningPerformanceUpdateSchema>;
+
+export const learningPerformanceCloneSchema = z.object({
+  sourceAcademicPeriodId: z.string().uuid('Periodo origen inválido'),
+  targetAcademicPeriodId: z.string().uuid('Periodo destino inválido'),
+  subjectId: z.string().uuid('Asignatura inválida'),
+  gradeLevelId: z.string().uuid('Grado inválido').nullable().optional(),
+  teacherAssignmentId: z.string().uuid('Carga docente inválida').nullable().optional(),
+  includePiarAdapted: z.boolean().optional().default(true),
+});
+export type LearningPerformanceCloneInput = z.infer<typeof learningPerformanceCloneSchema>;
+
+export const performanceGradesBulkSchema = z.object({
+  teacherAssignmentId: z.string().uuid('Carga docente inválida'),
+  academicPeriodId: z.string().uuid('Periodo académico inválido'),
+  closedModifyReason: z.string().trim().max(1000).optional(),
+  grades: z
+    .array(
+      z.object({
+        enrollmentId: z.string().uuid('Matrícula inválida'),
+        learningPerformanceId: z.string().uuid('Desempeño inválido'),
+        numericScore: z.coerce.number().min(0).max(1000).nullable().optional(),
+        qualitativeCode: z.string().trim().toUpperCase().max(40).nullable().optional(),
+        performanceLevelId: z.string().uuid().nullable().optional(),
+        isPiarAdjusted: z.boolean().optional().default(false),
+        piarAdjustmentNote: z.string().trim().max(1000).nullable().optional(),
+        observation: z.string().trim().max(500).nullable().optional(),
+      }),
+    )
+    .min(1, 'Debe enviar al menos una valoración por desempeño'),
+});
+export type PerformanceGradesBulkInput = z.infer<typeof performanceGradesBulkSchema>;
+
+export const studentPiarSubjectAdjustmentUpsertSchema = z.object({
+  enrollmentId: z.string().uuid('Matrícula inválida'),
+  subjectId: z.string().uuid('Asignatura inválida'),
+  academicPeriodId: z.string().uuid('Periodo académico inválido'),
+  hasReasonableAdjustment: z.boolean().default(true),
+  adjustmentSummary: z
+    .string()
+    .trim()
+    .min(5, 'Describe brevemente el ajuste razonable pedagógico (mínimo 5 caracteres)')
+    .max(3000),
+  adaptedObjectives: z.string().trim().max(3000).nullable().optional(),
+  evaluationAccommodations: z.string().trim().max(2000).nullable().optional(),
+  customPassingScore: z.coerce.number().min(0).max(1000).nullable().optional(),
+  showPiarNoteOnReport: z.boolean().optional().default(true),
+  closedModifyReason: z.string().trim().max(1000).optional(),
+});
+export type StudentPiarSubjectAdjustmentUpsertInput = z.infer<
+  typeof studentPiarSubjectAdjustmentUpsertSchema
+>;
 
 // 7. Notas de actividades (eva_notas_actividades) y Calificaciones de periodo (eva_calificaciones_periodo)
 export const activityScoresBatchSchema = z.object({

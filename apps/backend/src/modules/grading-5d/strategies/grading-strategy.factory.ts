@@ -18,6 +18,7 @@ import type {
   PeriodCalculationOutput,
 } from './grading-strategy.interface';
 import { PartialSimpleStrategy } from './partial-simple.strategy';
+import { PerformanceOnlyStrategy } from './performance-only.strategy';
 
 /**
  * Estrategia de transición compatible con escuelas configuradas en perfiles de Fases 5B/5C
@@ -148,13 +149,11 @@ export class GradingStrategyFactory {
   constructor(
     private readonly tenantContextStorage: TenantContextStorage,
     partialSimpleStrategy: PartialSimpleStrategy,
+    performanceOnlyStrategy: PerformanceOnlyStrategy,
     periodRecoveryService: PeriodRecoveryService,
   ) {
     this.strategies.set('PARTIAL_SIMPLE', partialSimpleStrategy);
-    this.strategies.set(
-      'PERFORMANCE_ONLY',
-      new LegacyWeightedFallbackStrategy('PERFORMANCE_ONLY', periodRecoveryService),
-    );
+    this.strategies.set('PERFORMANCE_ONLY', performanceOnlyStrategy);
     this.strategies.set(
       'INTEGRAL_5D',
       new LegacyWeightedFallbackStrategy('INTEGRAL_5D', periodRecoveryService),

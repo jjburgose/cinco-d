@@ -198,6 +198,12 @@ enum AnnualPromotionStatus {
   PENDING_RECOVERY
 }
 
+enum LevelEvaluationMode {
+  NUMERIC
+  QUALITATIVE
+  MIXED
+}
+
 enum AcademicPeriodStatus {
   UPCOMING
   OPEN
@@ -567,8 +573,11 @@ model User {
   coordinatedCampuses    Campus[]                    @relation("CampusCoordinatorUser")
   coordinatorAssignments GroupCoordinatorAssignment[]
   documentSignatories    DocumentSignatory[]
-  activityScoresGraded   ActivityScore[]             @relation("ActivityScoreGradedBy")
-  behaviorGradesGraded   BehaviorPeriodGrade[]       @relation("BehaviorGradedBy")
+  activityScoresGraded         ActivityScore[]                @relation("ActivityScoreGradedBy")
+  behaviorGradesGraded         BehaviorPeriodGrade[]          @relation("BehaviorGradedBy")
+  learningPerformancesCreated  LearningPerformance[]          @relation("LearningPerformanceCreatedBy")
+  performanceScoresGraded      LearningPerformanceScore[]     @relation("PerformanceScoreGradedBy")
+  piarSubjectAdjustmentsEdited StudentPiarSubjectAdjustment[] @relation("PiarAdjustmentUpdatedBy")
 
   @@index([status])
   @@index([documentType, documentNumber])
@@ -731,9 +740,10 @@ model AcademicYear {
   groups                 AcademicGroup[]
   coordinatorAssignments GroupCoordinatorAssignment[]
   curriculumPlans        CurriculumPlan[]
-  periods         AcademicPeriod[]
-  gradingScale    GradingScaleConfig?
-  enrollments     Enrollment[]
+  periods              AcademicPeriod[]
+  gradingScale         GradingScaleConfig?
+  learningPerformances LearningPerformance[]
+  enrollments          Enrollment[]
   finalGrades     FinalSubjectGrade[]
   feeConcepts     FeeConcept[]
 
@@ -806,8 +816,9 @@ model GradeLevel {
   updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
   deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
 
-  groups          AcademicGroup[]
-  curriculumPlans CurriculumPlan[]
+  groups               AcademicGroup[]
+  curriculumPlans      CurriculumPlan[]
+  learningPerformances LearningPerformance[]
 
   @@index([sortOrder])
   @@map("aca_grados")
@@ -916,8 +927,10 @@ model Subject {
   area               Area                   @relation(fields: [areaId], references: [id], onDelete: Restrict)
   curriculumPlans    CurriculumPlan[]
   teacherAssignments TeacherAssignment[]
-  indicators         AchievementIndicator[]
-  periodGrades       PeriodSubjectGrade[]
+  indicators             AchievementIndicator[]
+  learningPerformances   LearningPerformance[]
+  piarSubjectAdjustments StudentPiarSubjectAdjustment[]
+  periodGrades           PeriodSubjectGrade[]
   finalGrades        FinalSubjectGrade[]
   attendanceRecords  AttendanceRecord[]
 
@@ -980,8 +993,9 @@ model TeacherAssignment {
   teacher       TeacherProfile       @relation(fields: [teacherId], references: [id], onDelete: Restrict)
   academicGroup AcademicGroup        @relation(fields: [academicGroupId], references: [id], onDelete: Cascade)
   subject       Subject              @relation(fields: [subjectId], references: [id], onDelete: Restrict)
-  activities    GradeActivity[]
-  periodGrades  PeriodSubjectGrade[]
+  activities           GradeActivity[]
+  learningPerformances LearningPerformance[]
+  periodGrades         PeriodSubjectGrade[]
 
   @@unique([academicGroupId, subjectId, teacherId])
   @@index([teacherId, isActive])
@@ -1147,8 +1161,10 @@ model Enrollment {
   nextEnrollments    Enrollment[]                 @relation("EnrollmentContinuity")
   simpadeProfile     SimpadeProfile?
   requirementChecks  EnrollmentRequirementCheck[]
-  activityScores     ActivityScore[]
-  periodGrades       PeriodSubjectGrade[]
+  activityScores         ActivityScore[]
+  performanceScores      LearningPerformanceScore[]
+  piarSubjectAdjustments StudentPiarSubjectAdjustment[]
+  periodGrades           PeriodSubjectGrade[]
   finalGrades        FinalSubjectGrade[]
   attendance         AttendanceRecord[]
   behaviorGrades     BehaviorPeriodGrade[]
@@ -1255,8 +1271,31 @@ model GradingScaleConfig {
   academicYear         AcademicYear?         @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
   performanceLevels    PerformanceLevel[]
   evaluationComponents EvaluationComponent[]
+  levelConfigs         SieeLevelConfig[]
 
   @@map("eva_escalas_5d")
+}
+
+model SieeLevelConfig {
+  id                       String              @id @default(uuid()) @db.Char(36)
+  scaleConfigId            String              @map("scale_config_id") @db.Char(36)
+  educationLevel           String              @map("education_level") @db.VarChar(48)
+  evaluationMode           LevelEvaluationMode @default(NUMERIC) @map("evaluation_mode")
+  showNumericScoreOnReport Boolean             @default(true) @map("show_numeric_score_on_report")
+  allowPerformanceWeights  Boolean             @default(false) @map("allow_performance_weights")
+  passingScoreOverride     Decimal?            @map("passing_score_override") @db.Decimal(5, 2)
+  qualitativeScaleJson     Json?               @map("qualitative_scale_json")
+  narrativeTemplate        String?             @map("narrative_template") @db.Text
+  isActive                 Boolean             @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  scaleConfig GradingScaleConfig @relation(fields: [scaleConfigId], references: [id], onDelete: Cascade)
+
+  @@unique([scaleConfigId, educationLevel])
+  @@index([educationLevel, isActive])
+  @@map("eva_siee_niveles")
 }
 
 model PerformanceLevel {
@@ -1271,10 +1310,11 @@ model PerformanceLevel {
   badgeColorHex    String                    @default("#1E3A8A") @map("badge_color_hex") @db.VarChar(9)
   sortOrder        Int                       @default(0) @map("sort_order")
 
-  scaleConfig    GradingScaleConfig    @relation(fields: [scaleConfigId], references: [id], onDelete: Cascade)
-  periodGrades   PeriodSubjectGrade[]
-  finalGrades    FinalSubjectGrade[]
-  behaviorGrades BehaviorPeriodGrade[]
+  scaleConfig       GradingScaleConfig         @relation(fields: [scaleConfigId], references: [id], onDelete: Cascade)
+  periodGrades      PeriodSubjectGrade[]
+  finalGrades       FinalSubjectGrade[]
+  behaviorGrades    BehaviorPeriodGrade[]
+  performanceScores LearningPerformanceScore[]
 
   @@unique([scaleConfigId, code])
   @@index([scaleConfigId, sortOrder])
@@ -1315,12 +1355,14 @@ model AcademicPeriod {
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
 
-  academicYear   AcademicYear           @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
-  indicators     AchievementIndicator[]
-  activities     GradeActivity[]
-  periodGrades   PeriodSubjectGrade[]
-  attendance     AttendanceRecord[]
-  behaviorGrades BehaviorPeriodGrade[]
+  academicYear           AcademicYear                   @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  indicators             AchievementIndicator[]
+  learningPerformances   LearningPerformance[]
+  piarSubjectAdjustments StudentPiarSubjectAdjustment[]
+  activities             GradeActivity[]
+  periodGrades           PeriodSubjectGrade[]
+  attendance             AttendanceRecord[]
+  behaviorGrades         BehaviorPeriodGrade[]
 
   @@unique([academicYearId, periodNumber])
   @@index([status, gradeEntryOpensAt, gradeEntryClosesAt])
@@ -1343,6 +1385,98 @@ model AchievementIndicator {
   @@unique([academicPeriodId, subjectId, code])
   @@index([subjectId])
   @@map("eva_logros")
+}
+
+model LearningPerformance {
+  id                  String    @id @default(uuid()) @db.Char(36)
+  academicYearId      String    @map("academic_year_id") @db.Char(36)
+  academicPeriodId    String    @map("academic_period_id") @db.Char(36)
+  subjectId           String    @map("subject_id") @db.Char(36)
+  gradeLevelId        String?   @map("grade_level_id") @db.Char(36)
+  teacherAssignmentId String?   @map("teacher_assignment_id") @db.Char(36)
+  code                String    @db.VarChar(40)
+  title               String    @db.VarChar(180)
+  description         String    @db.Text
+  dimension           String?   @db.VarChar(40)
+  weightPct           Decimal?  @map("weight_pct") @db.Decimal(5, 2)
+  isPiarAdapted       Boolean   @default(false) @map("is_piar_adapted")
+  piarNotes           String?   @map("piar_notes") @db.Text
+  sortOrder           Int       @default(1) @map("sort_order")
+  isActive            Boolean   @default(true) @map("is_active")
+  createdById         String?   @map("created_by_id") @db.Char(36)
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt DateTime? @map("deleted_at") @db.DateTime(3)
+
+  academicYear      AcademicYear               @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  academicPeriod    AcademicPeriod             @relation(fields: [academicPeriodId], references: [id], onDelete: Cascade)
+  subject           Subject                    @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  gradeLevel        GradeLevel?                @relation(fields: [gradeLevelId], references: [id], onDelete: SetNull)
+  teacherAssignment TeacherAssignment?         @relation(fields: [teacherAssignmentId], references: [id], onDelete: SetNull)
+  createdBy         User?                      @relation("LearningPerformanceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  scores            LearningPerformanceScore[]
+
+  @@index([academicPeriodId, subjectId, gradeLevelId])
+  @@index([teacherAssignmentId, academicPeriodId])
+  @@index([academicYearId, subjectId])
+  @@index([createdById])
+  @@map("eva_desempenos_aprendizaje")
+}
+
+model LearningPerformanceScore {
+  id                    String   @id @default(uuid()) @db.Char(36)
+  learningPerformanceId String   @map("learning_performance_id") @db.Char(36)
+  enrollmentId          String   @map("enrollment_id") @db.Char(36)
+  numericScore          Decimal? @map("numeric_score") @db.Decimal(5, 2)
+  qualitativeCode       String?  @map("qualitative_code") @db.VarChar(40)
+  qualitativeLabel      String?  @map("qualitative_label") @db.VarChar(120)
+  performanceLevelId    String?  @map("performance_level_id") @db.Char(36)
+  isPiarAdjusted        Boolean  @default(false) @map("is_piar_adjusted")
+  piarAdjustmentNote    String?  @map("piar_adjustment_note") @db.Text
+  observation           String?  @db.VarChar(500)
+  gradedById            String?  @map("graded_by_id") @db.Char(36)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  learningPerformance LearningPerformance @relation(fields: [learningPerformanceId], references: [id], onDelete: Cascade)
+  enrollment          Enrollment          @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  performanceLevel    PerformanceLevel?   @relation(fields: [performanceLevelId], references: [id], onDelete: SetNull)
+  gradedBy            User?               @relation("PerformanceScoreGradedBy", fields: [gradedById], references: [id], onDelete: SetNull)
+
+  @@unique([learningPerformanceId, enrollmentId])
+  @@index([enrollmentId])
+  @@index([performanceLevelId])
+  @@index([gradedById])
+  @@map("eva_notas_desempenos")
+}
+
+model StudentPiarSubjectAdjustment {
+  id                       String   @id @default(uuid()) @db.Char(36)
+  enrollmentId             String   @map("enrollment_id") @db.Char(36)
+  subjectId                String   @map("subject_id") @db.Char(36)
+  academicPeriodId         String   @map("academic_period_id") @db.Char(36)
+  hasReasonableAdjustment  Boolean  @default(true) @map("has_reasonable_adjustment")
+  adjustmentSummary        String   @map("adjustment_summary") @db.Text
+  adaptedObjectives        String?  @map("adapted_objectives") @db.Text
+  evaluationAccommodations String?  @map("evaluation_accommodations") @db.Text
+  customPassingScore       Decimal? @map("custom_passing_score") @db.Decimal(5, 2)
+  showPiarNoteOnReport     Boolean  @default(true) @map("show_piar_note_on_report")
+  updatedById              String?  @map("updated_by_id") @db.Char(36)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  enrollment     Enrollment     @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  subject        Subject        @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  academicPeriod AcademicPeriod @relation(fields: [academicPeriodId], references: [id], onDelete: Cascade)
+  updatedBy      User?          @relation("PiarAdjustmentUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([enrollmentId, subjectId, academicPeriodId])
+  @@index([academicPeriodId, subjectId])
+  @@index([updatedById])
+  @@map("eva_ajustes_piar_periodo")
 }
 
 model GradeActivity {
@@ -1406,6 +1540,10 @@ model PeriodSubjectGrade {
   isRecovered         Boolean   @default(false) @map("is_recovered")
   finalPeriodScore    Decimal   @map("final_period_score") @db.Decimal(5, 2) // final_score
   performanceLevelId  String?   @map("performance_level_id") @db.Char(36)
+  isQualitative       Boolean   @default(false) @map("is_qualitative")
+  qualitativeCode     String?   @map("qualitative_code") @db.VarChar(40)
+  qualitativeLabel    String?   @map("qualitative_label") @db.VarChar(120)
+  isPiarEvaluated     Boolean   @default(false) @map("is_piar_evaluated")
   absencesCount       Int       @default(0) @map("absences_count")
   absenceAlert        Boolean   @default(false) @map("absence_alert")
   teacherComments     String?   @map("teacher_comments") @db.Text

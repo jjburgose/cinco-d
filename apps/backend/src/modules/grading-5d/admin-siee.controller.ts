@@ -18,6 +18,7 @@ import {
   academicPeriodStatusChangeSchema,
   academicPeriodUpdateSchema,
   sieeConfigPutSchema,
+  sieeLevelConfigUpsertSchema,
   sieeScalesPutSchema,
 } from '@cincod/shared-validation';
 import { parseWithZod } from '../../core/pipes/zod-validation.pipe';
@@ -32,6 +33,7 @@ import {
   TenantJwtAuthGuard,
 } from '../rbac/guards';
 import { Grading5dService, type RequestAuditMeta } from './grading-5d.service';
+import { PerformanceOnlyService } from './performance-only.service';
 
 function extractMeta(req: AuthenticatedTenantRequest): RequestAuditMeta {
   return {
@@ -50,7 +52,10 @@ function extractMeta(req: AuthenticatedTenantRequest): RequestAuditMeta {
 @UseGuards(TenantRequiredGuard, TenantJwtAuthGuard, ModuleEnabledGuard, PermissionsGuard)
 @RequireModule('grades_5d')
 export class AdminSieeController {
-  constructor(private readonly gradingService: Grading5dService) {}
+  constructor(
+    private readonly gradingService: Grading5dService,
+    private readonly performanceOnlyService: PerformanceOnlyService,
+  ) {}
 
   @Get('config')
   @RequirePermissions('grades:read')
@@ -165,5 +170,60 @@ export class AdminSieeController {
     @Req() req: AuthenticatedTenantRequest,
   ) {
     return this.gradingService.deletePeriod(id, actor, extractMeta(req));
+  }
+
+  // ===========================================================================
+  // FASE 5B — CONFIGURACIONES CUALITATIVAS Y DIFERENCIALES POR NIVEL EDUCATIVO
+  // ===========================================================================
+
+  @Get('level-configs')
+  @RequirePermissions('grades:read')
+  @ApiOperation({
+    summary: 'Lista configuraciones diferenciales SIEE por nivel educativo (Preescolar, Primaria, etc.)',
+  })
+  listLevelConfigs(@Query('scaleConfigId') scaleConfigId?: string) {
+    return this.performanceOnlyService.listSieeLevelConfigs(scaleConfigId);
+  }
+
+  @Put('level-configs')
+  @RequirePermissions('grading_config:manage')
+  @ApiOperation({
+    summary: 'Crea o actualiza la configuración SIEE de un nivel educativo (numérico, cualitativo o mixto)',
+  })
+  upsertLevelConfig(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(sieeLevelConfigUpsertSchema, body);
+    return this.performanceOnlyService.upsertSieeLevelConfig(dto, actor, extractMeta(req));
+  }
+
+  @Post('level-configs/seed-defaults')
+  @RequirePermissions('grading_config:manage')
+  @ApiOperation({
+    summary: 'Precarga niveles sugeridos (Preescolar cualitativo + Primaria/Secundaria/Media/CLEI numéricos)',
+  })
+  seedDefaultLevelConfigs(
+    @Body() body: { scaleConfigId?: string },
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.performanceOnlyService.seedDefaultSieeLevelConfigs(
+      body?.scaleConfigId,
+      actor,
+      extractMeta(req),
+    );
+  }
+
+  @Delete('level-configs/:id')
+  @RequirePermissions('grading_config:manage')
+  @ApiOperation({ summary: 'Elimina la configuración diferencial de un nivel educativo' })
+  deleteLevelConfig(
+    @Param('id') id: string,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.performanceOnlyService.deleteSieeLevelConfig(id, actor, extractMeta(req));
   }
 }

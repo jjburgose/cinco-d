@@ -27,10 +27,12 @@ import { StudentsController } from './modules/enrollments/students.controller';
 import { AdminSieeController } from './modules/grading-5d/admin-siee.controller';
 import { Grading5dController } from './modules/grading-5d/grading-5d.controller';
 import { Grading5dService } from './modules/grading-5d/grading-5d.service';
+import { PerformanceOnlyService } from './modules/grading-5d/performance-only.service';
 import { PeriodRecoveryService } from './modules/grading-5d/period-recovery.service';
 import { SieePresetService } from './modules/grading-5d/siee-preset.service';
 import { GradingStrategyFactory } from './modules/grading-5d/strategies/grading-strategy.factory';
 import { PartialSimpleStrategy } from './modules/grading-5d/strategies/partial-simple.strategy';
+import { PerformanceOnlyStrategy } from './modules/grading-5d/strategies/performance-only.strategy';
 import { LandingAdminController } from './modules/landing/landing-admin.controller';
 import { PublicPortalController } from './modules/landing/public-portal.controller';
 import { NotificationsController } from './modules/notifications/notifications.controller';
@@ -120,8 +122,10 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
     EnrollmentsService,
     PeriodRecoveryService,
     PartialSimpleStrategy,
+    PerformanceOnlyStrategy,
     GradingStrategyFactory,
     SieePresetService,
+    PerformanceOnlyService,
     Grading5dService,
     AttendanceService,
     PdfRendererService,

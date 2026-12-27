@@ -2,6 +2,75 @@ export type RoundingModeType = 'HALF_UP' | 'TRUNCATE' | 'CEIL' | 'NONE';
 export type GradingProfileType = 'PARTIAL_SIMPLE' | 'PERFORMANCE_ONLY' | 'INTEGRAL_5D';
 export type NationalPerformanceLevelType = 'SUPERIOR' | 'ALTO' | 'BASICO' | 'BAJO';
 export type PeriodRecoveryRuleType = 'CAP_AT_MIN_PASSING' | 'REPLACE_IF_HIGHER' | 'AVERAGE';
+export type LevelEvaluationModeType = 'NUMERIC' | 'QUALITATIVE' | 'MIXED';
+
+export interface QualitativeScaleItemDto {
+  nationalLevel: NationalPerformanceLevelType;
+  code: string;
+  shortCode: string;
+  label: string;
+  description?: string | null;
+  colorHex: string;
+  numericEquivalent: number;
+  isPassing: boolean;
+  sortOrder: number;
+}
+
+export interface SieeLevelConfigItem {
+  id: string | null;
+  scaleConfigId?: string;
+  educationLevel: string;
+  evaluationMode: LevelEvaluationModeType;
+  effectiveEvaluationMode?: LevelEvaluationModeType;
+  showNumericScoreOnReport: boolean;
+  allowPerformanceWeights: boolean;
+  passingScoreOverride: number | null;
+  qualitativeScale: QualitativeScaleItemDto[];
+  narrativeTemplate: string | null;
+  isActive?: boolean;
+  isConfigured?: boolean;
+}
+
+export interface LearningPerformanceItem {
+  id: string;
+  academicYearId: string;
+  academicPeriodId: string;
+  subjectId: string;
+  gradeLevelId: string | null;
+  teacherAssignmentId: string | null;
+  scope: 'GRADE_BANK' | 'GROUP_ASSIGNMENT';
+  code: string;
+  title: string;
+  description: string;
+  dimension: string | null;
+  weightPct: number | null;
+  isPiarAdapted: boolean;
+  piarNotes: string | null;
+  sortOrder: number;
+  isActive: boolean;
+  scoresCount?: number;
+}
+
+export interface LearningPerformanceScoreItem {
+  numericScore: number | null;
+  qualitativeCode: string | null;
+  qualitativeLabel: string | null;
+  performanceLevelId: string | null;
+  isPiarAdjusted: boolean;
+  piarAdjustmentNote: string | null;
+  observation: string | null;
+}
+
+export interface StudentPiarSubjectAdjustmentItem {
+  id: string;
+  hasReasonableAdjustment: boolean;
+  adjustmentSummary: string;
+  adaptedObjectives: string | null;
+  evaluationAccommodations: string | null;
+  customPassingScore: number | null;
+  showPiarNoteOnReport: boolean;
+  updatedAt: string;
+}
 export type GradingModelType =
   | 'DIRECT_PERIOD_GRADE'
   | 'WEIGHTED_COMPONENTS'
@@ -104,6 +173,7 @@ export interface SieeConfigResponse {
   capabilities: TenantGradingCapabilities;
   academicYear: SimpleAcademicYear | null;
   scale: GradingScaleItem | null;
+  levelConfigs?: SieeLevelConfigItem[];
   rangeValidation: { valid: boolean; errors: string[] };
   periods: AcademicPeriodItem[];
   totalPeriodsWeightPct: number;
@@ -135,6 +205,7 @@ export interface SimpleGroup {
     id: string;
     code: string;
     name: string;
+    educationLevel?: string;
     simatGradeCode?: string | null;
     sortOrder: number;
     isActive?: boolean;
@@ -241,6 +312,8 @@ export interface GradebookRowItem {
     fullName: string;
   };
   activityScores: Record<string, { score: number; observations: string | null }>;
+  performanceScores?: Record<string, LearningPerformanceScoreItem>;
+  piarAdjustment?: StudentPiarSubjectAdjustmentItem | null;
   componentBreakdown: Array<{
     componentId: string | null;
     code: string;
@@ -260,6 +333,10 @@ export interface GradebookRowItem {
     isRecovered?: boolean;
     finalPeriodScore: number;
     performanceLevelId: string | null;
+    isQualitative?: boolean;
+    qualitativeCode?: string | null;
+    qualitativeLabel?: string | null;
+    isPiarEvaluated?: boolean;
     performanceLevel: {
       id: string;
       nationalLevel?: NationalPerformanceLevelType | null;
@@ -286,6 +363,13 @@ export interface GradebookSheetResponse {
   gradingProfile?: GradingProfileType;
   capabilities?: TenantGradingCapabilities;
   scale: GradingScaleItem;
+  levelConfig?: SieeLevelConfigItem | null;
+  performanceWeightsSummary?: {
+    allowPerformanceWeights: boolean;
+    totalWeightPct: number;
+    isWeightedActive: boolean;
+  } | null;
+  learningPerformances?: LearningPerformanceItem[];
   period: AcademicPeriodItem;
   group: SimpleGroup;
   subject: SimpleSubject;

@@ -5,6 +5,7 @@ import { Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { LegacyGradebookManager, type GradebookTabKey } from './gradebook-manager';
 import { PartialSimpleGradebook } from './partial-simple-gradebook';
+import { PerformanceOnlyGradebook } from './performance-only-gradebook';
 import type { GradingWorkspaceResponse } from './types';
 
 export interface GradebookDispatcherProps {
@@ -61,6 +62,26 @@ export function GradebookDispatcher(props: GradebookDispatcherProps) {
         initialGroupId={props.initialGroupId}
         initialSubjectId={props.initialSubjectId}
         initialTab={props.initialTab === 'CONSOLIDATED' ? 'CONSOLIDATED' : 'PARTIALS'}
+      />
+    );
+  }
+
+  if (workspace && workspace.gradingProfile === 'PERFORMANCE_ONLY') {
+    return (
+      <PerformanceOnlyGradebook
+        token={props.token}
+        schoolName={props.schoolName}
+        roleMode={props.roleMode}
+        workspace={workspace}
+        initialGroupId={props.initialGroupId}
+        initialSubjectId={props.initialSubjectId}
+        initialTab={
+          props.initialTab === 'CONSOLIDATED'
+            ? 'CONSOLIDATED'
+            : props.initialTab === 'INDICATORS'
+              ? 'BANK'
+              : 'GRADES'
+        }
       />
     );
   }
