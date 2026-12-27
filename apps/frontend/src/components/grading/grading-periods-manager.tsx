@@ -32,6 +32,7 @@ import type {
   SimpleAcademicYear,
 } from './types';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import { PeriodCalendarAlertBanner, formatCountdownEs } from './period-calendar-alert-banner';
 
 interface GradingPeriodsManagerProps {
   token: string;
@@ -304,18 +305,35 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
       );
     }
     if (p.windowStatus === 'WINDOW_OPEN') {
+      const rem = new Date(p.gradeEntryClosesAt).getTime() - Date.now();
+      const cd = rem > 0 ? formatCountdownEs(rem) : null;
+      const isSoon = rem > 0 && rem <= 5 * 24 * 60 * 60 * 1000;
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+        <span
+          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+            isSoon ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-800'
+          }`}
+        >
           <CheckCircle2 className="h-3 w-3" />
-          Ventana ABAC-02 Abierta
+          Abierta{cd ? ` · Cierra en ${cd.label}` : ''}
         </span>
       );
     }
     if (p.windowStatus === 'WINDOW_EXPIRED' || p.windowStatus === 'WINDOW_UPCOMING') {
+      const opensMs = new Date(p.gradeEntryOpensAt).getTime();
+      const now = Date.now();
+      const cd =
+        p.windowStatus === 'WINDOW_UPCOMING' && opensMs > now
+          ? formatCountdownEs(opensMs - now)
+          : null;
       return (
         <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
           <Clock className="h-3 w-3" />
-          {p.windowStatus === 'WINDOW_EXPIRED' ? 'Ventana Vencida' : 'Ventana Futura'}
+          {p.windowStatus === 'WINDOW_EXPIRED'
+            ? 'Ventana Vencida'
+            : cd
+              ? `Abre en ${cd.label}`
+              : 'Ventana Futura'}
         </span>
       );
     }
@@ -376,6 +394,20 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
           )}
         </div>
       </div>
+
+      {/* Alerta en vivo del periodo abierto o próximo del año seleccionado */}
+      {yearPeriods.length > 0 && (
+        <PeriodCalendarAlertBanner
+          period={
+            yearPeriods.find((p) => p.status === 'OPEN') ??
+            yearPeriods.find((p) => p.status === 'UPCOMING') ??
+            yearPeriods[yearPeriods.length - 1]
+          }
+          allYearPeriods={yearPeriods}
+          enablePeriodRecovery
+          contextLabel="GRADEBOOK"
+        />
+      )}
 
       {/* Barra de ponderación anual */}
       <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">

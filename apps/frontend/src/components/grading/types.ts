@@ -367,10 +367,17 @@ export interface AttendanceWorkspaceResponse {
     id: string;
     academicYearId: string;
     periodNumber: number;
+    code?: string | null;
     name: string;
+    weightPct?: number;
     status: AcademicPeriodStatusType;
     startsAt: string;
     endsAt: string;
+    gradeEntryOpensAt?: string;
+    gradeEntryClosesAt?: string;
+    recoveryOpensAt?: string | null;
+    recoveryClosesAt?: string | null;
+    closedAt?: string | null;
   }>;
   groups: SimpleGroup[];
   homeroomGroupIds: string[];

@@ -38,6 +38,7 @@ import { useToast } from '@/components/ui/toast-provider';
 import { deriveAcademicCascade } from '@/lib/academic-cascade';
 import { apiFetch } from '@/lib/api';
 import { AttendanceManager } from './attendance-manager';
+import { PeriodCalendarAlertBanner } from './period-calendar-alert-banner';
 import type {
   ConsolidatedResponse,
   GradeActivityItem,
@@ -873,6 +874,42 @@ export function PartialSimpleGradebook({
           </div>
         )}
       </div>
+
+      {/* Alerta visual de calendario académico, cuenta regresiva de cierre y ventana de nivelaciones */}
+      <PeriodCalendarAlertBanner
+        period={sheet?.period ?? yearPeriods.find((p) => p.id === selectedPeriodId) ?? null}
+        allYearPeriods={yearPeriods}
+        enablePeriodRecovery={
+          sheet?.scale.enablePeriodRecovery ?? workspace.activeScale.enablePeriodRecovery
+        }
+        canModifyClosed={Boolean(sheet?.permissions.requiresClosedOverride)}
+        teacherLabel={
+          sheet?.teacherAssignment?.teacher
+            ? `${sheet.teacherAssignment.teacher.user.firstName} ${sheet.teacherAssignment.teacher.user.lastName}`
+            : null
+        }
+        contextLabel="GRADEBOOK"
+        extraRightBadges={
+          sheet ? (
+            <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
+              <span className="rounded-lg bg-white/85 px-2.5 py-1 text-slate-800 ring-1 ring-black/10">
+                {sheet.summary.gradedCount}/{sheet.summary.totalStudents} calificados
+              </span>
+              {sheet.summary.averageScore !== null && (
+                <span className="rounded-lg bg-white/85 px-2.5 py-1 text-slate-800 ring-1 ring-black/10">
+                  Prom: {sheet.summary.averageScore.toFixed(sheet.scale.decimalPlaces)}
+                </span>
+              )}
+              <span className="rounded-lg bg-white/85 px-2.5 py-1 text-emerald-800 ring-1 ring-black/10">
+                Aprob: {sheet.summary.passingCount}
+              </span>
+              <span className="rounded-lg bg-white/85 px-2.5 py-1 text-red-700 ring-1 ring-black/10">
+                Reprob: {sheet.summary.failingCount}
+              </span>
+            </div>
+          ) : null
+        }
+      />
 
       {/* Pestañas funcionales */}
       <FormTabs

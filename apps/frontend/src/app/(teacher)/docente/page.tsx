@@ -26,6 +26,8 @@ import { useBrand } from '@/components/branding/brand-provider';
 import { DocumentsPdfManager } from '@/components/documents/documents-pdf-manager';
 import { AttendanceManager } from '@/components/grading/attendance-manager';
 import { GradebookManager } from '@/components/grading/gradebook-manager';
+import { TeacherPeriodsCalendarWidget } from '@/components/grading/period-calendar-alert-banner';
+import type { AcademicPeriodItem, GradingWorkspaceResponse } from '@/components/grading/types';
 import { MySignaturePanel } from '@/components/signatures/my-signature-panel';
 import {
   AccordionSidebarShell,
@@ -55,12 +57,28 @@ export default function TeacherShellPage() {
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [loadData, setLoadData] = useState<MyTeacherLoadResponse | null>(null);
+  const [calendarPeriods, setCalendarPeriods] = useState<AcademicPeriodItem[]>([]);
+  const [calendarYearLabel, setCalendarYearLabel] = useState<string | undefined>(undefined);
+  const [enablePeriodRecovery, setEnablePeriodRecovery] = useState(true);
 
   const fetchLoad = useCallback(
     async (token: string) => {
       try {
-        const res = await apiFetch<MyTeacherLoadResponse>('/api/academic/my-load', { token });
+        const [res, gradingWs] = await Promise.all([
+          apiFetch<MyTeacherLoadResponse>('/api/academic/my-load', { token }),
+          apiFetch<GradingWorkspaceResponse>('/api/grading/workspace', { token }).catch(() => null),
+        ]);
         setLoadData(res);
+        if (gradingWs) {
+          const currentYear =
+            gradingWs.years.find((y) => y.isCurrent) ?? gradingWs.years[0] ?? null;
+          const scopedPeriods = currentYear
+            ? gradingWs.periods.filter((p) => p.academicYearId === currentYear.id)
+            : gradingWs.periods;
+          setCalendarPeriods(scopedPeriods);
+          setCalendarYearLabel(currentYear ? `${currentYear.name} (${currentYear.yearCode})` : undefined);
+          setEnablePeriodRecovery(Boolean(gradingWs.activeScale?.enablePeriodRecovery ?? true));
+        }
       } catch (err) {
         toast.error(
           'No se pudo cargar tu carga académica',
@@ -231,7 +249,17 @@ export default function TeacherShellPage() {
           <div className="h-8 w-8 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
         </div>
       ) : active === 'groups' ? (
-        <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="space-y-5">
+          {calendarPeriods.length > 0 && (
+            <TeacherPeriodsCalendarWidget
+              periods={calendarPeriods}
+              academicYearLabel={calendarYearLabel}
+              enablePeriodRecovery={enablePeriodRecovery}
+              onOpenGradebook={() => setActive('grades')}
+            />
+          )}
+
+          <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h1 className="text-lg font-bold text-slate-900">Mi Carga Académica (ABAC-01)</h1>
@@ -374,6 +402,7 @@ export default function TeacherShellPage() {
               />
             </>
           )}
+          </div>
         </div>
       ) : active === 'grades' && tenantToken ? (
         <GradebookManager

@@ -51,6 +51,7 @@ import {
 } from '@/components/documents/pdf-preview-modal';
 import type { GeneratedDocumentResult } from '@/components/documents/types';
 import { GradebookDispatcher } from './gradebook-dispatcher';
+import { PeriodCalendarAlertBanner } from './period-calendar-alert-banner';
 
 export type GradebookTabKey = 'SHEET' | 'ACTIVITIES' | 'INDICATORS' | 'CONSOLIDATED';
 
@@ -977,63 +978,41 @@ export function LegacyGradebookManager({
         </div>
       </div>
 
-      {/* Banner de Estado ABAC-02 / ABAC-03 */}
-      {sheet && (
-        <div
-          className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
-            sheet.permissions.isClosedOrLocked
-              ? 'border-red-200 bg-red-50 text-red-900'
-              : sheet.permissions.canEditNow
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                : 'border-amber-200 bg-amber-50 text-amber-900'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {sheet.permissions.isClosedOrLocked ? (
-              <Lock className="h-4 w-4 shrink-0" />
-            ) : sheet.permissions.canEditNow ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-            ) : (
-              <Clock className="h-4 w-4 shrink-0" />
-            )}
-            <div>
-              <p className="font-bold">
-                {sheet.permissions.isClosedOrLocked
-                  ? sheet.permissions.requiresClosedOverride
-                    ? `Periodo cerrado (ABAC-03) — Modificación auditada habilitada`
-                    : `Periodo cerrado e inmutable (ABAC-03) — Solo lectura`
-                  : sheet.permissions.canEditNow
-                    ? `Ventana de digitación habilitada (${sheet.period.name})`
-                    : `Ventana temporal cerrada (ABAC-02) — Solo lectura`}
-              </p>
-              <p className="text-[11px] opacity-85">
-                Ventana docente: {new Date(sheet.period.gradeEntryOpensAt).toLocaleString('es-CO')}{' '}
-                hasta {new Date(sheet.period.gradeEntryClosesAt).toLocaleString('es-CO')}
-                {sheet.teacherAssignment?.teacher
-                  ? ` · Docente: ${sheet.teacherAssignment.teacher.user.firstName} ${sheet.teacherAssignment.teacher.user.lastName}`
-                  : ''}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
-            <span className="rounded-lg bg-white/80 px-2.5 py-1 ring-1 ring-black/10">
-              {sheet.summary.gradedCount}/{sheet.summary.totalStudents} calificados
-            </span>
-            {sheet.summary.averageScore !== null && (
-              <span className="rounded-lg bg-white/80 px-2.5 py-1 ring-1 ring-black/10">
-                Prom: {sheet.summary.averageScore.toFixed(sheet.scale.decimalPlaces)}
+      {/* Alerta de Calendario Académico, Cuenta Regresiva de Cierre y Estado ABAC-02 / ABAC-03 */}
+      <PeriodCalendarAlertBanner
+        period={sheet?.period ?? filteredPeriods.find((p) => p.id === selectedPeriodId) ?? null}
+        allYearPeriods={filteredPeriods}
+        enablePeriodRecovery={
+          sheet?.scale.enablePeriodRecovery ?? workspace?.activeScale?.enablePeriodRecovery ?? true
+        }
+        canModifyClosed={Boolean(sheet?.permissions.requiresClosedOverride)}
+        teacherLabel={
+          sheet?.teacherAssignment?.teacher
+            ? `${sheet.teacherAssignment.teacher.user.firstName} ${sheet.teacherAssignment.teacher.user.lastName}`
+            : null
+        }
+        contextLabel="GRADEBOOK"
+        extraRightBadges={
+          sheet ? (
+            <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
+              <span className="rounded-lg bg-white/85 px-2.5 py-1 text-slate-800 ring-1 ring-black/10">
+                {sheet.summary.gradedCount}/{sheet.summary.totalStudents} calificados
               </span>
-            )}
-            <span className="rounded-lg bg-white/80 px-2.5 py-1 text-emerald-800 ring-1 ring-black/10">
-              Aprob: {sheet.summary.passingCount}
-            </span>
-            <span className="rounded-lg bg-white/80 px-2.5 py-1 text-red-700 ring-1 ring-black/10">
-              Reprob: {sheet.summary.failingCount}
-            </span>
-          </div>
-        </div>
-      )}
+              {sheet.summary.averageScore !== null && (
+                <span className="rounded-lg bg-white/85 px-2.5 py-1 text-slate-800 ring-1 ring-black/10">
+                  Prom: {sheet.summary.averageScore.toFixed(sheet.scale.decimalPlaces)}
+                </span>
+              )}
+              <span className="rounded-lg bg-white/85 px-2.5 py-1 text-emerald-800 ring-1 ring-black/10">
+                Aprob: {sheet.summary.passingCount}
+              </span>
+              <span className="rounded-lg bg-white/85 px-2.5 py-1 text-red-700 ring-1 ring-black/10">
+                Reprob: {sheet.summary.failingCount}
+              </span>
+            </div>
+          ) : null
+        }
+      />
 
       {/* Panel de justificación obligatoria ABAC-03 cuando el periodo está cerrado y el usuario tiene grades:modify_closed */}
       {sheet?.permissions.requiresClosedOverride && (

@@ -40,6 +40,7 @@ import {
   type PdfPreviewTarget,
 } from '@/components/documents/pdf-preview-modal';
 import type { GeneratedDocumentResult } from '@/components/documents/types';
+import { PeriodCalendarAlertBanner } from './period-calendar-alert-banner';
 
 interface AttendanceManagerProps {
   token: string;
@@ -606,6 +607,14 @@ export function AttendanceManager({
           </FormField>
         </div>
       </div>
+
+      {/* Alerta visual de calendario académico y tiempo para cierre del periodo */}
+      <PeriodCalendarAlertBanner
+        period={filteredPeriods.find((p) => p.id === selectedPeriodId) ?? null}
+        allYearPeriods={filteredPeriods}
+        enablePeriodRecovery={false}
+        contextLabel="ATTENDANCE"
+      />
 
       <FormTabs
         activeTab={activeTab}
