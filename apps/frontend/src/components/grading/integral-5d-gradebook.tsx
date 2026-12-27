@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Accessibility,
   AlertTriangle,
+  ArrowLeft,
   Award,
   BookOpen,
   BookOpenCheck,
@@ -18,6 +19,7 @@ import {
   HeartHandshake,
   Inbox,
   Layers,
+  List,
   Loader2,
   Lock,
   Pencil,
@@ -264,8 +266,11 @@ export function Integral5dGradebook({
   >([]);
   const [savingOverride, setSavingOverride] = useState(false);
 
-  // Modal: Actividad Normativa MEN (Crear / Editar)
-  const [activityModalOpen, setActivityModalOpen] = useState(false);
+  // Sub-pestañas de Actividades MEN (patrón CRUD en pestaña a ancho completo)
+  const [activitiesSubTab, setActivitiesSubTab] = useState<
+    'LIST' | 'FORM' | 'SUBMISSIONS' | 'ASSESSMENT'
+  >('LIST');
+  const [activityReturnTab, setActivityReturnTab] = useState<Integral5dTabKey>('ACTIVITIES');
   const [editingActivity, setEditingActivity] = useState<GradeActivityItem | null>(null);
   const [activityForm, setActivityForm] = useState({
     title: '',
@@ -284,16 +289,16 @@ export function Integral5dGradebook({
   const [activityFile, setActivityFile] = useState<File | null>(null);
   const [savingActivity, setSavingActivity] = useState(false);
 
-  // Modal: Revisar Entregas Digitales
-  const [submissionsModal, setSubmissionsModal] = useState<SubmissionsResponse | null>(null);
+  // Sub-pestaña: Revisar Entregas Digitales
+  const [submissionsView, setSubmissionsView] = useState<SubmissionsResponse | null>(null);
   const [loadingSubmissions, setLoadingSubmissions] = useState(false);
   const [submissionGradesDraft, setSubmissionGradesDraft] = useState<
     Record<string, { score: string; feedback: string }>
   >({});
   const [savingSubId, setSavingSubId] = useState<string | null>(null);
 
-  // Modal: Constructor de Evaluación en Línea (5C-2)
-  const [assessmentModal, setAssessmentModal] = useState<{
+  // Sub-pestaña: Constructor de Evaluación en Línea (5C-2)
+  const [assessmentView, setAssessmentView] = useState<{
     activityId: string;
     initialMode: 'WIZARD' | 'RESULTS';
   } | null>(null);
@@ -319,8 +324,8 @@ export function Integral5dGradebook({
   });
   const [savingPiar, setSavingPiar] = useState(false);
 
-  // Banco de Desempeños (CRUD)
-  const [perfModalOpen, setPerfModalOpen] = useState(false);
+  // Banco de Desempeños (CRUD en pestañas LIST / FORM)
+  const [performancesSubTab, setPerformancesSubTab] = useState<'LIST' | 'FORM'>('LIST');
   const [editingPerf, setEditingPerf] = useState<LearningPerformanceItem | null>(null);
   const [perfForm, setPerfForm] = useState({
     code: '',
@@ -460,6 +465,15 @@ export function Integral5dGradebook({
   useEffect(() => {
     void loadSheet();
   }, [loadSheet]);
+
+  useEffect(() => {
+    setActivitiesSubTab('LIST');
+    setEditingActivity(null);
+    setSubmissionsView(null);
+    setAssessmentView(null);
+    setPerformancesSubTab('LIST');
+    setEditingPerf(null);
+  }, [selectedGroupId, selectedSubjectId, selectedPeriodId]);
 
   const loadConsolidated = useCallback(async () => {
     if (!selectedGroupId) return;
@@ -750,8 +764,8 @@ export function Integral5dGradebook({
     }
   }
 
-  // Actividades MEN
-  function openNewActivityModal(presetComponentId?: string) {
+  // Actividades MEN (en pestaña a ancho completo)
+  function resetActivityForm(presetComponentId?: string) {
     setEditingActivity(null);
     setActivityFile(null);
     setActivityForm({
@@ -768,10 +782,16 @@ export function Integral5dGradebook({
       isVisibleToStudents: true,
       linkedPerformanceIds: [],
     });
-    setActivityModalOpen(true);
   }
 
-  function openEditActivityModal(act: GradeActivityItem) {
+  function openNewActivityTab(presetComponentId?: string, returnTo?: Integral5dTabKey) {
+    resetActivityForm(presetComponentId);
+    setActivityReturnTab(returnTo ?? activeTab);
+    setActiveTab('ACTIVITIES');
+    setActivitiesSubTab('FORM');
+  }
+
+  function openEditActivityTab(act: GradeActivityItem) {
     setEditingActivity(act);
     setActivityFile(null);
     setActivityForm({
@@ -788,10 +808,21 @@ export function Integral5dGradebook({
       isVisibleToStudents: act.isVisibleToStudents !== false,
       linkedPerformanceIds: act.linkedPerformanceIds ?? [],
     });
-    setActivityModalOpen(true);
+    setActivityReturnTab('ACTIVITIES');
+    setActiveTab('ACTIVITIES');
+    setActivitiesSubTab('FORM');
   }
 
-  async function handleSaveActivity() {
+  function handleCancelActivityForm() {
+    setEditingActivity(null);
+    setActivityFile(null);
+    setActivitiesSubTab('LIST');
+    if (activityReturnTab === 'GRADES') {
+      setActiveTab('GRADES');
+    }
+  }
+
+  async function handleSaveActivity(keepCreating = false) {
     if (!sheet?.teacherAssignment) return;
     if (activityForm.title.trim().length < 2) {
       toast.warning('Falta el título', 'Escribe un nombre claro para la actividad.');
@@ -822,6 +853,11 @@ export function Integral5dGradebook({
         closedModifyReason: closedModifyReason.trim() || undefined,
       };
 
+      const wasEditing = Boolean(editingActivity);
+      const selectedDeliveryMode = activityForm.deliveryMode;
+      const currentComponentId = activityForm.evaluationComponentId;
+      const returnTab = activityReturnTab;
+
       let savedId: string;
       if (editingActivity) {
         const res = await apiFetch<{ id: string }>(`/api/grading/activities/${editingActivity.id}`, {
@@ -851,16 +887,32 @@ export function Integral5dGradebook({
       }
 
       toast.success(
-        editingActivity ? 'Actividad actualizada' : 'Actividad creada',
-        activityForm.deliveryMode === 'EVALUACION_EN_LINEA'
-          ? 'Ahora puedes configurar las preguntas desde "Configurar Evaluación en Línea".'
-          : 'La columna ya aparece en tu Planilla 5D.',
+        wasEditing ? 'Actividad actualizada' : 'Actividad creada',
+        selectedDeliveryMode === 'EVALUACION_EN_LINEA'
+          ? 'Ahora puedes configurar las preguntas en la pestaña "Evaluación en Línea".'
+          : keepCreating
+            ? 'Guardada en la Planilla 5D. El formulario está listo para crear otra actividad.'
+            : 'La columna ya aparece en tu Planilla 5D.',
       );
-      setActivityModalOpen(false);
+
       await loadSheet();
 
-      if (!editingActivity && activityForm.deliveryMode === 'EVALUACION_EN_LINEA' && savedId) {
-        setAssessmentModal({ activityId: savedId, initialMode: 'WIZARD' });
+      if (!wasEditing && selectedDeliveryMode === 'EVALUACION_EN_LINEA' && savedId) {
+        setEditingActivity(null);
+        setActivityFile(null);
+        setAssessmentView({ activityId: savedId, initialMode: 'WIZARD' });
+        setActiveTab('ACTIVITIES');
+        setActivitiesSubTab('ASSESSMENT');
+      } else if (keepCreating && !wasEditing) {
+        resetActivityForm(currentComponentId);
+        setActivitiesSubTab('FORM');
+      } else {
+        setEditingActivity(null);
+        setActivityFile(null);
+        setActivitiesSubTab('LIST');
+        if (returnTab === 'GRADES') {
+          setActiveTab('GRADES');
+        }
       }
     } catch (err) {
       toast.error('No se pudo guardar la actividad', err instanceof Error ? err.message : '');
@@ -883,15 +935,17 @@ export function Integral5dGradebook({
     }
   }
 
-  // Entregas digitales
+  // Entregas digitales (en sub-pestaña a ancho completo)
   async function openSubmissions(activityId: string) {
     setLoadingSubmissions(true);
+    setActiveTab('ACTIVITIES');
+    setActivitiesSubTab('SUBMISSIONS');
     try {
       const res = await apiFetch<SubmissionsResponse>(
         `/api/grading/activities/${activityId}/submissions`,
         { token },
       );
-      setSubmissionsModal(res);
+      setSubmissionsView(res);
       const drafts: Record<string, { score: string; feedback: string }> = {};
       for (const r of res.rows) {
         if (r.submission) {
@@ -904,6 +958,7 @@ export function Integral5dGradebook({
       setSubmissionGradesDraft(drafts);
     } catch (err) {
       toast.error('No se pudieron cargar las entregas', err instanceof Error ? err.message : '');
+      setActivitiesSubTab('LIST');
     } finally {
       setLoadingSubmissions(false);
     }
@@ -925,7 +980,7 @@ export function Integral5dGradebook({
         },
       });
       toast.success('Entrega calificada', 'La nota se sincronizó con la Planilla 5D.');
-      if (submissionsModal) await openSubmissions(submissionsModal.activity.id);
+      if (submissionsView) await openSubmissions(submissionsView.activity.id);
       await loadSheet();
     } catch (err) {
       toast.error('No se pudo calificar la entrega', err instanceof Error ? err.message : '');
@@ -1015,9 +1070,9 @@ export function Integral5dGradebook({
     }
   }
 
-  // Banco de Desempeños
-  function openNewPerfModal() {
-    const nextNum = getNextPerformanceCodeNumber(sheet?.learningPerformances ?? []);
+  // Banco de Desempeños (en pestañas LIST / FORM)
+  function resetPerfForm(extraOffset = 0) {
+    const nextNum = getNextPerformanceCodeNumber(sheet?.learningPerformances ?? []) + extraOffset;
     setEditingPerf(null);
     setPerfForm({
       code: `D${String(nextNum).padStart(2, '0')}`,
@@ -1028,11 +1083,36 @@ export function Integral5dGradebook({
       piarNotes: '',
       scope: 'GROUP_ASSIGNMENT',
     });
-    setPerfModalOpen(true);
   }
 
-  async function handleSavePerf() {
+  function openNewPerfTab() {
+    resetPerfForm(0);
+    setPerformancesSubTab('FORM');
+  }
+
+  function openEditPerfTab(perf: LearningPerformanceItem) {
+    setEditingPerf(perf);
+    setPerfForm({
+      code: perf.code,
+      title: perf.title,
+      description: perf.description,
+      dimension: (perf.dimension ?? 'COGNITIVO') as PerformanceDimensionCode,
+      isPiarAdapted: perf.isPiarAdapted,
+      piarNotes: perf.piarNotes ?? '',
+      scope: perf.scope,
+    });
+    setPerformancesSubTab('FORM');
+  }
+
+  async function handleSavePerf(keepCreating = false) {
     if (!sheet) return;
+    if (!perfForm.code.trim() || !perfForm.title.trim() || !perfForm.description.trim()) {
+      toast.warning(
+        'Completa los campos obligatorios',
+        'Código, título breve y descripción son requeridos.',
+      );
+      return;
+    }
     setSavingPerf(true);
     try {
       const payload = {
@@ -1049,6 +1129,7 @@ export function Integral5dGradebook({
         isPiarAdapted: perfForm.isPiarAdapted,
         piarNotes: perfForm.piarNotes.trim() || null,
       };
+      const wasEditing = Boolean(editingPerf);
       if (editingPerf) {
         await apiFetch(`/api/grading/performances/${editingPerf.id}`, {
           method: 'PATCH',
@@ -1062,9 +1143,15 @@ export function Integral5dGradebook({
           body: payload,
         });
       }
-      toast.success(editingPerf ? 'Desempeño actualizado' : 'Desempeño creado');
-      setPerfModalOpen(false);
+      toast.success(wasEditing ? 'Desempeño actualizado' : 'Desempeño creado');
       await loadSheet();
+      if (keepCreating && !wasEditing) {
+        resetPerfForm(1);
+        setPerformancesSubTab('FORM');
+      } else {
+        setEditingPerf(null);
+        setPerformancesSubTab('LIST');
+      }
     } catch (err) {
       toast.error('No se pudo guardar el desempeño', err instanceof Error ? err.message : '');
     } finally {
@@ -1666,7 +1753,7 @@ export function Integral5dGradebook({
                 {sheet.permissions.canEditNow && !isQualitativeLevel && (
                   <button
                     type="button"
-                    onClick={() => openNewActivityModal()}
+                    onClick={() => openNewActivityTab(undefined, 'GRADES')}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
                   >
                     <Plus className="h-3.5 w-3.5" />
@@ -1774,7 +1861,7 @@ export function Integral5dGradebook({
                 {sheet.permissions.canEditNow && (
                   <button
                     type="button"
-                    onClick={() => openNewActivityModal()}
+                    onClick={() => openNewActivityTab(undefined, 'GRADES')}
                     className="mt-4 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white"
                     style={{ backgroundColor: 'var(--brand-primary)' }}
                   >
@@ -2011,185 +2098,729 @@ export function Integral5dGradebook({
         </div>
       ) : activeTab === 'ACTIVITIES' ? (
         /* TAB 2: ACTIVIDADES NORMATIVAS MEN, ENTREGAS DIGITALES Y EVALUACIONES EN LÍNEA */
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div>
-              <h2 className="text-sm font-extrabold text-slate-900">
-                Actividades Evaluativas Normativas ({sheet.activities.length})
-              </h2>
-              <p className="text-xs text-slate-500">
-                Crea tareas, talleres, proyectos o evaluaciones en línea con descripción completa,
-                criterios SIEE, vínculo a desempeños/DBA y guías descargables.
-              </p>
-            </div>
-            {sheet.permissions.canEditNow && (
-              <button
-                type="button"
-                onClick={() => openNewActivityModal()}
-                className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-sm"
-                style={{ backgroundColor: 'var(--brand-primary)' }}
-              >
-                <Plus className="h-4 w-4" />
-                Crear Actividad MEN
-              </button>
-            )}
+        <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div>
+            <h2 className="text-base font-extrabold text-slate-900">
+              Actividades Evaluativas Normativas ({sheet.activities.length})
+            </h2>
+            <p className="text-xs text-slate-500">
+              Crea tareas, talleres, proyectos o evaluaciones en línea con descripción completa,
+              criterios SIEE, vínculo a desempeños/DBA y guías descargables.
+            </p>
           </div>
 
-          {sheet.activities.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
-              No hay actividades registradas en este periodo.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-3">
-              {sheet.activities.map((act) => (
-                <div
-                  key={act.id}
-                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {act.evaluationComponent && (
-                          <span
-                            className="rounded-full px-2.5 py-0.5 text-[10px] font-bold text-white"
-                            style={{
-                              backgroundColor: act.evaluationComponent.colorHex || '#1d4ed8',
-                            }}
-                          >
-                            {act.evaluationComponent.name} ({act.evaluationComponent.weightPct}%)
-                          </span>
-                        )}
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                          {ACTIVITY_CATEGORY_LABELS[act.activityCategory ?? 'TAREA']}
-                        </span>
-                        <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-                          {ACTIVITY_DELIVERY_MODE_LABELS[act.deliveryMode ?? 'PRESENCIAL_FISICA'].shortLabel}
-                        </span>
-                        {act.isVisibleToStudents === false && (
-                          <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
-                            Oculta a estudiantes
-                          </span>
-                        )}
-                      </div>
+          <FormTabs
+            activeTab={activitiesSubTab}
+            onChange={(id) => {
+              const next = id as 'LIST' | 'FORM' | 'SUBMISSIONS' | 'ASSESSMENT';
+              if (next === 'FORM') {
+                if (!editingActivity) {
+                  resetActivityForm();
+                  setActivityReturnTab('ACTIVITIES');
+                }
+                setActivitiesSubTab('FORM');
+              } else if (next === 'LIST') {
+                setEditingActivity(null);
+                setActivityFile(null);
+                setActivitiesSubTab('LIST');
+              } else {
+                setActivitiesSubTab(next);
+              }
+            }}
+            tabs={[
+              {
+                id: 'LIST',
+                label: 'Listado de Actividades',
+                icon: List,
+                badgeCount: sheet.activities.length,
+              },
+              ...(sheet.permissions.canEditNow || editingActivity
+                ? [
+                    {
+                      id: 'FORM',
+                      label: editingActivity ? 'Editando Actividad' : 'Nueva Actividad',
+                      icon: editingActivity ? Pencil : Plus,
+                    },
+                  ]
+                : []),
+              ...(submissionsView || loadingSubmissions
+                ? [
+                    {
+                      id: 'SUBMISSIONS',
+                      label: 'Entregas Digitales',
+                      icon: Inbox,
+                    },
+                  ]
+                : []),
+              ...(assessmentView
+                ? [
+                    {
+                      id: 'ASSESSMENT',
+                      label: 'Evaluación en Línea',
+                      icon: Sparkles,
+                    },
+                  ]
+                : []),
+            ]}
+          />
 
-                      <h3 className="mt-1.5 text-sm font-extrabold text-slate-900">{act.title}</h3>
-                      {act.description && (
-                        <p className="mt-1 whitespace-pre-wrap text-xs text-slate-600">
-                          {act.description}
-                        </p>
-                      )}
-                      {act.evaluationCriteria && (
-                        <p className="mt-1 text-[11px] text-slate-500">
-                          <strong>Criterios SIEE:</strong> {act.evaluationCriteria}
-                        </p>
-                      )}
-
-                      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                        {act.dueDate && <span>Fecha límite: {act.dueDate.slice(0, 10)}</span>}
-                        {act.attachmentFile && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleDownloadFile(
-                                act.attachmentFile!.id,
-                                act.attachmentFile!.originalFilename,
-                              )
-                            }
-                            className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:underline"
-                          >
-                            <Download className="h-3 w-3" />
-                            {act.attachmentFile.originalFilename}
-                          </button>
-                        )}
-                        {act.externalResourceUrl && (
-                          <a
-                            href={act.externalResourceUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:underline"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                            Enlace de apoyo
-                          </a>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {act.deliveryMode === 'ENTREGA_DIGITAL' && (
-                        <button
-                          type="button"
-                          onClick={() => void openSubmissions(act.id)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-100"
-                        >
-                          <Inbox className="h-3.5 w-3.5" />
-                          Entregas ({act.submissionsCount ?? 0})
-                        </button>
-                      )}
-
-                      {allowOnline &&
-                        (act.deliveryMode === 'EVALUACION_EN_LINEA' || act.onlineAssessment) && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setAssessmentModal({ activityId: act.id, initialMode: 'WIZARD' })
+          {/* Sub-pestaña LISTADO DE ACTIVIDADES */}
+          {activitiesSubTab === 'LIST' && (
+            <>
+              {sheet.activities.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 p-10 text-center">
+                  <ClipboardCheck className="mx-auto h-8 w-8 text-slate-400" />
+                  <p className="mt-2 text-sm font-bold text-slate-800">
+                    No hay actividades registradas en este periodo
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Abre la pestaña &quot;Nueva Actividad&quot; para registrar tareas, talleres,
+                    entregas digitales o evaluaciones en línea.
+                  </p>
+                  {sheet.permissions.canEditNow && (
+                    <button
+                      type="button"
+                      onClick={() => openNewActivityTab(undefined, 'ACTIVITIES')}
+                      className="mt-4 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-sm"
+                      style={{ backgroundColor: 'var(--brand-primary)' }}
+                    >
+                      <Plus className="h-4 w-4" />
+                      Crear primera actividad MEN
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3">
+                  {sheet.activities.map((act) => (
+                    <div
+                      key={act.id}
+                      className="rounded-2xl border border-slate-200 bg-slate-50/40 p-4 shadow-xs"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {act.evaluationComponent && (
+                              <span
+                                className="rounded-full px-2.5 py-0.5 text-[10px] font-bold text-white"
+                                style={{
+                                  backgroundColor: act.evaluationComponent.colorHex || '#1d4ed8',
+                                }}
+                              >
+                                {act.evaluationComponent.name} ({act.evaluationComponent.weightPct}%)
+                              </span>
+                            )}
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                              {ACTIVITY_CATEGORY_LABELS[act.activityCategory ?? 'TAREA']}
+                            </span>
+                            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                              {
+                                ACTIVITY_DELIVERY_MODE_LABELS[
+                                  act.deliveryMode ?? 'PRESENCIAL_FISICA'
+                                ].shortLabel
                               }
-                              className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white shadow-xs"
-                              style={{ backgroundColor: 'var(--brand-primary)' }}
-                            >
-                              <Sparkles className="h-3.5 w-3.5" />
-                              {act.onlineAssessment
-                                ? `Editar Evaluación (${act.onlineAssessment.questionsCount} preg.)`
-                                : 'Configurar Evaluación en Línea'}
-                            </button>
-                            {act.onlineAssessment && (
+                            </span>
+                            {act.isVisibleToStudents === false && (
+                              <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                                Oculta a estudiantes
+                              </span>
+                            )}
+                          </div>
+
+                          <h3 className="mt-1.5 text-sm font-extrabold text-slate-900">
+                            {act.title}
+                          </h3>
+                          {act.description && (
+                            <p className="mt-1 whitespace-pre-wrap text-xs text-slate-600">
+                              {act.description}
+                            </p>
+                          )}
+                          {act.evaluationCriteria && (
+                            <p className="mt-1 text-[11px] text-slate-500">
+                              <strong>Criterios SIEE:</strong> {act.evaluationCriteria}
+                            </p>
+                          )}
+
+                          <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                            {act.dueDate && <span>Fecha límite: {act.dueDate.slice(0, 10)}</span>}
+                            {act.attachmentFile && (
                               <button
                                 type="button"
                                 onClick={() =>
-                                  setAssessmentModal({ activityId: act.id, initialMode: 'RESULTS' })
+                                  void handleDownloadFile(
+                                    act.attachmentFile!.id,
+                                    act.attachmentFile!.originalFilename,
+                                  )
                                 }
-                                className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
+                                className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:underline"
                               >
-                                Resultados ({act.onlineAssessment.attemptsCount})
+                                <Download className="h-3 w-3" />
+                                {act.attachmentFile.originalFilename}
                               </button>
                             )}
-                          </>
-                        )}
+                            {act.externalResourceUrl && (
+                              <a
+                                href={act.externalResourceUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:underline"
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                                Enlace de apoyo
+                              </a>
+                            )}
+                          </div>
+                        </div>
 
-                      {sheet.permissions.canEditNow && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => openEditActivityModal(act)}
-                            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
-                            title="Editar actividad"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteActivity(act)}
-                            className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
-                            title="Eliminar actividad"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </>
-                      )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {act.deliveryMode === 'ENTREGA_DIGITAL' && (
+                            <button
+                              type="button"
+                              onClick={() => void openSubmissions(act.id)}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-100"
+                            >
+                              <Inbox className="h-3.5 w-3.5" />
+                              Entregas ({act.submissionsCount ?? 0})
+                            </button>
+                          )}
+
+                          {allowOnline &&
+                            (act.deliveryMode === 'EVALUACION_EN_LINEA' || act.onlineAssessment) && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAssessmentView({ activityId: act.id, initialMode: 'WIZARD' });
+                                    setActivitiesSubTab('ASSESSMENT');
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white shadow-xs"
+                                  style={{ backgroundColor: 'var(--brand-primary)' }}
+                                >
+                                  <Sparkles className="h-3.5 w-3.5" />
+                                  {act.onlineAssessment
+                                    ? `Editar Evaluación (${act.onlineAssessment.questionsCount} preg.)`
+                                    : 'Configurar Evaluación en Línea'}
+                                </button>
+                                {act.onlineAssessment && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAssessmentView({
+                                        activityId: act.id,
+                                        initialMode: 'RESULTS',
+                                      });
+                                      setActivitiesSubTab('ASSESSMENT');
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
+                                  >
+                                    Resultados ({act.onlineAssessment.attemptsCount})
+                                  </button>
+                                )}
+                              </>
+                            )}
+
+                          {sheet.permissions.canEditNow && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openEditActivityTab(act)}
+                                className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50"
+                                title="Editar actividad"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteActivity(act)}
+                                className="rounded-lg border border-rose-200 bg-white p-1.5 text-rose-600 hover:bg-rose-50"
+                                title="Eliminar actividad"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
                     </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Sub-pestaña FORMULARIO: CREAR / EDITAR ACTIVIDAD MEN A ANCHO COMPLETO */}
+          {activitiesSubTab === 'FORM' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    {editingActivity
+                      ? `Editando Actividad: ${editingActivity.title}`
+                      : 'Nueva Actividad Normativa MEN'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Configura la modalidad de entrega, el componente 5D, la descripción pedagógica,
+                    los criterios SIEE y el vínculo con los desempeños del periodo.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCancelActivityForm}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  {activityReturnTab === 'GRADES' ? 'Volver a Planilla 5D' : 'Volver al Listado'}
+                </button>
+              </div>
+
+              {/* 1. Modalidad de entrega en tarjetas */}
+              <div>
+                <label className="mb-2 block text-xs font-bold text-slate-800">
+                  1. ¿Cómo la realizarán los estudiantes?
+                </label>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {ACTIVITY_DELIVERY_MODES.map((m) => {
+                    const selected = activityForm.deliveryMode === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setActivityForm((p) => ({ ...p, deliveryMode: m }))}
+                        className={`rounded-xl border p-3.5 text-left transition ${
+                          selected
+                            ? 'border-indigo-500 bg-indigo-50/70 ring-2 ring-indigo-300/60'
+                            : 'border-slate-200 bg-white hover:bg-slate-50'
+                        }`}
+                      >
+                        <p className="text-xs font-extrabold text-slate-900">
+                          {ACTIVITY_DELIVERY_MODE_LABELS[m].shortLabel}
+                        </p>
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          {m === 'PRESENCIAL_FISICA'
+                            ? 'Cuaderno, exposición, taller físico o prueba en aula'
+                            : m === 'ENTREGA_DIGITAL'
+                              ? 'El estudiante sube PDF, foto o respuesta escrita en su portal'
+                              : 'Cuestionario interactivo con calificación automática a planilla'}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 2. Identificación y clasificación 5D / MEN */}
+              <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <p className="text-xs font-bold text-slate-800">
+                  2. Identificación, Componente 5D y Calendario
+                </p>
+                <FormField label="Título de la actividad" required>
+                  <input
+                    type="text"
+                    value={activityForm.title}
+                    onChange={(e) => setActivityForm((p) => ({ ...p, title: e.target.value }))}
+                    placeholder="Ej: Taller de fracciones equivalentes y problemas cotidianos"
+                    className={fieldInputClass()}
+                  />
+                </FormField>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <FormField label="Componente Evaluativo (5D)" required>
+                    <SearchableSelect
+                      value={activityForm.evaluationComponentId}
+                      onChange={(e) =>
+                        setActivityForm((p) => ({ ...p, evaluationComponentId: e.target.value }))
+                      }
+                      className={fieldInputClass()}
+                    >
+                      {effectiveComponents.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.weightPct}%){c.isPeriodExam ? ' · Eval. Periodo' : ''}
+                        </option>
+                      ))}
+                    </SearchableSelect>
+                  </FormField>
+
+                  <FormField label="Tipo pedagógico (MEN)">
+                    <SearchableSelect
+                      value={activityForm.activityCategory}
+                      onChange={(e) =>
+                        setActivityForm((p) => ({
+                          ...p,
+                          activityCategory: e.target.value as ActivityCategoryCode,
+                        }))
+                      }
+                      className={fieldInputClass()}
+                    >
+                      {ACTIVITY_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {ACTIVITY_CATEGORY_LABELS[cat]}
+                        </option>
+                      ))}
+                    </SearchableSelect>
+                  </FormField>
+
+                  <FormField label="Fecha límite de entrega">
+                    <input
+                      type="date"
+                      value={activityForm.dueDate}
+                      onChange={(e) => setActivityForm((p) => ({ ...p, dueDate: e.target.value }))}
+                      className={fieldInputClass()}
+                    />
+                  </FormField>
+                </div>
+              </div>
+
+              {/* 3. Descripción pedagógica, criterios SIEE e inclusión PIAR */}
+              <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+                <p className="text-xs font-bold text-slate-800">
+                  3. Descripción Pedagógica, Criterios SIEE y Ajustes PIAR
+                </p>
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  <FormField label="Descripción e instrucciones pedagógicas">
+                    <textarea
+                      rows={4}
+                      value={activityForm.description}
+                      onChange={(e) =>
+                        setActivityForm((p) => ({ ...p, description: e.target.value }))
+                      }
+                      placeholder="Explica paso a paso qué debe hacer el estudiante..."
+                      className={fieldInputClass()}
+                    />
+                  </FormField>
+
+                  <FormField label="Criterios de evaluación (SIEE / Rúbrica resumida)">
+                    <textarea
+                      rows={4}
+                      value={activityForm.evaluationCriteria}
+                      onChange={(e) =>
+                        setActivityForm((p) => ({ ...p, evaluationCriteria: e.target.value }))
+                      }
+                      placeholder="Ej: Claridad conceptual (40%), procedimiento completo (40%), presentación puntual (20%)."
+                      className={fieldInputClass()}
+                    />
+                  </FormField>
+                </div>
+
+                <FormField label="Nota de ajuste razonable PIAR (opcional, visible solo a estudiantes PIAR)">
+                  <input
+                    type="text"
+                    value={activityForm.piarAdaptationNote}
+                    onChange={(e) =>
+                      setActivityForm((p) => ({ ...p, piarAdaptationNote: e.target.value }))
+                    }
+                    placeholder="Ej: Puede resolver los puntos 1 al 4 con apoyo visual..."
+                    className={fieldInputClass()}
+                  />
+                </FormField>
+              </div>
+
+              {/* 4. Vínculo dual con Desempeños / DBA */}
+              {sortedPerformances.length > 0 && (
+                <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                  <label className="block text-xs font-bold text-slate-800">
+                    4. Desempeños / DBA que evalúa esta actividad (proyección automática)
+                  </label>
+                  <div className="grid max-h-56 grid-cols-1 gap-2 overflow-y-auto md:grid-cols-2">
+                    {sortedPerformances.map((perf) => {
+                      const checked = activityForm.linkedPerformanceIds.includes(perf.id);
+                      return (
+                        <label
+                          key={perf.id}
+                          className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2 text-xs transition ${
+                            checked
+                              ? 'border-indigo-300 bg-indigo-50/60'
+                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setActivityForm((p) => ({
+                                ...p,
+                                linkedPerformanceIds: checked
+                                  ? p.linkedPerformanceIds.filter((x) => x !== perf.id)
+                                  : [...p.linkedPerformanceIds, perf.id],
+                              }))
+                            }
+                            className="mt-0.5 h-4 w-4 accent-indigo-600"
+                          />
+                          <span>
+                            <strong>{perf.code}:</strong> {perf.title}
+                          </span>
+                        </label>
+                      );
+                    })}
                   </div>
                 </div>
-              ))}
+              )}
+
+              {/* 5. Recursos de apoyo y visibilidad */}
+              <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-white p-4 lg:grid-cols-2">
+                <div className="space-y-3">
+                  <FormField label="Enlace externo de apoyo (video, guía, recurso web)">
+                    <input
+                      type="url"
+                      value={activityForm.externalResourceUrl}
+                      onChange={(e) =>
+                        setActivityForm((p) => ({ ...p, externalResourceUrl: e.target.value }))
+                      }
+                      placeholder="https://..."
+                      className={fieldInputClass()}
+                    />
+                  </FormField>
+
+                  <div className="flex flex-wrap gap-4 pt-1">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={activityForm.isVisibleToStudents}
+                        onChange={(e) =>
+                          setActivityForm((p) => ({ ...p, isVisibleToStudents: e.target.checked }))
+                        }
+                        className="h-4 w-4 accent-indigo-600"
+                      />
+                      Visible para estudiantes en su portal
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={activityForm.allowLateSubmission}
+                        onChange={(e) =>
+                          setActivityForm((p) => ({ ...p, allowLateSubmission: e.target.checked }))
+                        }
+                        className="h-4 w-4 accent-indigo-600"
+                      />
+                      Permitir entregas fuera de fecha
+                    </label>
+                  </div>
+                </div>
+
+                {/* Adjuntar guía PDF/imagen */}
+                <div className="flex flex-col justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="flex items-center gap-2 text-xs text-slate-600">
+                      <FileText className="h-4 w-4 shrink-0 text-indigo-600" />
+                      <span className="break-all">
+                        {activityFile
+                          ? activityFile.name
+                          : editingActivity?.attachmentFile
+                            ? `Actual: ${editingActivity.attachmentFile.originalFilename}`
+                            : 'Adjuntar guía o taller en PDF/Imagen (opcional)'}
+                      </span>
+                    </span>
+                    <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">
+                      <Upload className="h-3.5 w-3.5" />
+                      Seleccionar archivo
+                      <input
+                        type="file"
+                        accept="application/pdf,image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        onChange={(e) => setActivityFile(e.target.files?.[0] ?? null)}
+                      />
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              {/* Barra inferior de acciones */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  onClick={handleCancelActivityForm}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Cancelar
+                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {!editingActivity && activityForm.deliveryMode !== 'EVALUACION_EN_LINEA' && (
+                    <button
+                      type="button"
+                      disabled={savingActivity}
+                      onClick={() => void handleSaveActivity(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                    >
+                      {savingActivity ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5" />
+                      )}
+                      Guardar y crear otra
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={savingActivity}
+                    onClick={() => void handleSaveActivity(false)}
+                    className="inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-extrabold text-white shadow-sm disabled:opacity-50"
+                    style={{ backgroundColor: 'var(--brand-primary)' }}
+                  >
+                    {savingActivity ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    {editingActivity
+                      ? 'Guardar Cambios'
+                      : activityForm.deliveryMode === 'EVALUACION_EN_LINEA'
+                        ? 'Crear y Configurar Preguntas →'
+                        : 'Crear Actividad'}
+                  </button>
+                </div>
+              </div>
             </div>
+          )}
+
+          {/* Sub-pestaña ENTREGAS DIGITALES A ANCHO COMPLETO */}
+          {activitiesSubTab === 'SUBMISSIONS' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    Entregas Digitales · {submissionsView?.activity.title ?? 'Cargando...'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Al calificar una entrega, la nota se actualiza automáticamente en tu Planilla 5D.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubmissionsView(null);
+                    setActivitiesSubTab('LIST');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Volver al Listado
+                </button>
+              </div>
+
+              {loadingSubmissions || !submissionsView ? (
+                <div className="flex justify-center py-12">
+                  <Loader2 className="h-6 w-6 animate-spin text-indigo-600" />
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {submissionsView.rows.map((r) => {
+                    const sub = r.submission;
+                    const draft = sub ? submissionGradesDraft[sub.id] : null;
+                    return (
+                      <div
+                        key={r.enrollmentId}
+                        className="rounded-xl border border-slate-200 bg-slate-50/50 p-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-slate-900">
+                            {r.student.fullName}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              sub?.status === 'GRADED'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : sub?.status === 'SUBMITTED' || sub?.status === 'LATE'
+                                  ? 'bg-blue-100 text-blue-800'
+                                  : 'bg-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {sub ? sub.status : 'SIN ENTREGA'}
+                          </span>
+                        </div>
+
+                        {sub && (
+                          <div className="mt-2.5 space-y-2.5">
+                            {sub.textResponse && (
+                              <p className="whitespace-pre-wrap rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700">
+                                {sub.textResponse}
+                              </p>
+                            )}
+                            {sub.attachmentFile && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleDownloadFile(
+                                    sub.attachmentFile!.id,
+                                    sub.attachmentFile!.originalFilename,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                Descargar: {sub.attachmentFile.originalFilename}
+                              </button>
+                            )}
+                            {draft && (
+                              <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-6">
+                                <input
+                                  type="number"
+                                  step="0.1"
+                                  min={sheet?.scale.minScore ?? 1}
+                                  max={sheet?.scale.maxScore ?? 5}
+                                  value={draft.score}
+                                  onChange={(e) =>
+                                    setSubmissionGradesDraft((p) => ({
+                                      ...p,
+                                      [sub.id]: { ...draft, score: e.target.value },
+                                    }))
+                                  }
+                                  placeholder="Nota"
+                                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold sm:col-span-1"
+                                />
+                                <input
+                                  type="text"
+                                  value={draft.feedback}
+                                  onChange={(e) =>
+                                    setSubmissionGradesDraft((p) => ({
+                                      ...p,
+                                      [sub.id]: { ...draft, feedback: e.target.value },
+                                    }))
+                                  }
+                                  placeholder="Retroalimentación para el estudiante..."
+                                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs sm:col-span-4"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={savingSubId === sub.id}
+                                  onClick={() => void handleGradeSubmission(sub.id)}
+                                  className="rounded-lg px-3 py-2 text-xs font-bold text-white disabled:opacity-50 sm:col-span-1"
+                                  style={{ backgroundColor: 'var(--brand-primary)' }}
+                                >
+                                  {savingSubId === sub.id ? '...' : 'Calificar'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Sub-pestaña CONSTRUCTOR DE EVALUACIÓN EN LÍNEA A ANCHO COMPLETO */}
+          {activitiesSubTab === 'ASSESSMENT' && assessmentView && (
+            <OnlineAssessmentBuilder
+              token={token}
+              activityId={assessmentView.activityId}
+              roleMode={roleMode}
+              initialMode={assessmentView.initialMode}
+              inline
+              onClose={() => {
+                setAssessmentView(null);
+                setActivitiesSubTab('LIST');
+              }}
+              onUpdated={() => void loadSheet()}
+            />
           )}
         </div>
       ) : activeTab === 'PERFORMANCES' ? (
-        /* TAB 3: BANCO DE DESEMPEÑOS */
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        /* TAB 3: BANCO DE DESEMPEÑOS (PATRÓN LIST / FORM EN PESTAÑAS) */
+        <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-extrabold text-slate-900">
+              <h2 className="text-base font-extrabold text-slate-900">
                 Desempeños de Aprendizaje / DBA ({sortedPerformances.length})
               </h2>
               <p className="text-xs text-slate-500">
@@ -2197,96 +2828,291 @@ export function Integral5dGradebook({
                 el boletín.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {periodsForYear.length > 1 && (
-                <div className="flex items-center gap-1.5">
-                  <div className="w-40">
-                    <SearchableSelect
-                      value={cloneSourcePeriodId}
-                      onChange={(e) => setCloneSourcePeriodId(e.target.value)}
-                      className={fieldInputClass()}
-                    >
-                      <option value="">Clonar de periodo...</option>
-                      {periodsForYear
-                        .filter((p) => p.id !== sheet.period.id)
-                        .map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                          </option>
-                        ))}
-                    </SearchableSelect>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!cloneSourcePeriodId}
-                    onClick={() => void handleClonePerfs()}
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 disabled:opacity-40"
+            {performancesSubTab === 'LIST' && periodsForYear.length > 1 && (
+              <div className="flex items-center gap-1.5">
+                <div className="w-44">
+                  <SearchableSelect
+                    value={cloneSourcePeriodId}
+                    onChange={(e) => setCloneSourcePeriodId(e.target.value)}
+                    className={fieldInputClass()}
                   >
-                    <Copy className="h-3.5 w-3.5" />
-                    Clonar
-                  </button>
+                    <option value="">Clonar de periodo...</option>
+                    {periodsForYear
+                      .filter((p) => p.id !== sheet.period.id)
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                  </SearchableSelect>
                 </div>
-              )}
-              <button
-                type="button"
-                onClick={openNewPerfModal}
-                className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white"
-                style={{ backgroundColor: 'var(--brand-primary)' }}
-              >
-                <Plus className="h-4 w-4" />
-                Nuevo Desempeño
-              </button>
-            </div>
+                <button
+                  type="button"
+                  disabled={!cloneSourcePeriodId}
+                  onClick={() => void handleClonePerfs()}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  Clonar
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 gap-3">
-            {sortedPerformances.map((perf) => (
-              <div
-                key={perf.id}
-                className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-              >
-                <div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-extrabold text-white">
-                      {perf.code}
-                    </span>
-                    {perf.dimension && (
-                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-                        {PERFORMANCE_DIMENSION_LABELS[perf.dimension as PerformanceDimensionCode] ??
-                          perf.dimension}
-                      </span>
-                    )}
-                    {perf.isPiarAdapted && (
-                      <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold text-violet-700">
-                        PIAR
-                      </span>
-                    )}
+          <FormTabs
+            activeTab={performancesSubTab}
+            onChange={(id) => {
+              const next = id as 'LIST' | 'FORM';
+              if (next === 'FORM') {
+                if (!editingPerf) openNewPerfTab();
+                else setPerformancesSubTab('FORM');
+              } else {
+                setEditingPerf(null);
+                setPerformancesSubTab('LIST');
+              }
+            }}
+            tabs={[
+              {
+                id: 'LIST',
+                label: 'Listado de Desempeños',
+                icon: List,
+                badgeCount: sortedPerformances.length,
+              },
+              {
+                id: 'FORM',
+                label: editingPerf ? `Editando ${editingPerf.code}` : 'Nuevo Desempeño',
+                icon: editingPerf ? Pencil : Plus,
+              },
+            ]}
+          />
+
+          {performancesSubTab === 'LIST' ? (
+            sortedPerformances.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 p-10 text-center">
+                <BookOpenCheck className="mx-auto h-8 w-8 text-slate-400" />
+                <p className="mt-2 text-sm font-bold text-slate-800">
+                  Aún no hay desempeños registrados en este periodo
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Abre la pestaña &quot;Nuevo Desempeño&quot; o clona los de un periodo anterior.
+                </p>
+                <button
+                  type="button"
+                  onClick={openNewPerfTab}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-sm"
+                  style={{ backgroundColor: 'var(--brand-primary)' }}
+                >
+                  <Plus className="h-4 w-4" />
+                  Crear primer desempeño
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3">
+                {sortedPerformances.map((perf) => (
+                  <div
+                    key={perf.id}
+                    className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/40 p-4 shadow-xs"
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                          {perf.code}
+                        </span>
+                        {perf.dimension && (
+                          <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                            {PERFORMANCE_DIMENSION_LABELS[
+                              perf.dimension as PerformanceDimensionCode
+                            ] ?? perf.dimension}
+                          </span>
+                        )}
+                        {perf.isPiarAdapted && (
+                          <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold text-violet-700">
+                            PIAR
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="mt-1.5 text-sm font-bold text-slate-900">{perf.title}</h3>
+                      <p className="mt-0.5 text-xs text-slate-600">{perf.description}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openEditPerfTab(perf)}
+                      title="Editar desempeño"
+                      className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
                   </div>
-                  <h3 className="mt-1.5 text-sm font-bold text-slate-900">{perf.title}</h3>
-                  <p className="mt-0.5 text-xs text-slate-600">{perf.description}</p>
+                ))}
+              </div>
+            )
+          ) : (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    {editingPerf
+                      ? `Editando Desempeño ${editingPerf.code}`
+                      : 'Nuevo Desempeño de Aprendizaje / DBA'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Define el código, la dimensión formativa y la redacción oficial que aparecerá en
+                    el boletín.
+                  </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    setEditingPerf(perf);
-                    setPerfForm({
-                      code: perf.code,
-                      title: perf.title,
-                      description: perf.description,
-                      dimension: (perf.dimension ?? 'COGNITIVO') as PerformanceDimensionCode,
-                      isPiarAdapted: perf.isPiarAdapted,
-                      piarNotes: perf.piarNotes ?? '',
-                      scope: perf.scope,
-                    });
-                    setPerfModalOpen(true);
+                    setEditingPerf(null);
+                    setPerformancesSubTab('LIST');
                   }}
-                  className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
-                  <Pencil className="h-3.5 w-3.5" />
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Volver al Listado
                 </button>
               </div>
-            ))}
-          </div>
+
+              <div className="grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-3">
+                <FormField label="Código" required>
+                  <input
+                    type="text"
+                    value={perfForm.code}
+                    onChange={(e) =>
+                      setPerfForm((p) => ({ ...p, code: e.target.value.toUpperCase() }))
+                    }
+                    placeholder="Ej: D01"
+                    className={fieldInputClass()}
+                  />
+                </FormField>
+                <FormField label="Dimensión formativa">
+                  <SearchableSelect
+                    value={perfForm.dimension}
+                    onChange={(e) =>
+                      setPerfForm((p) => ({
+                        ...p,
+                        dimension: e.target.value as PerformanceDimensionCode,
+                      }))
+                    }
+                    className={fieldInputClass()}
+                  >
+                    {PERFORMANCE_DIMENSIONS.map((d) => (
+                      <option key={d} value={d}>
+                        {PERFORMANCE_DIMENSION_LABELS[d]}
+                      </option>
+                    ))}
+                  </SearchableSelect>
+                </FormField>
+                <FormField label="Alcance del desempeño">
+                  <SearchableSelect
+                    value={perfForm.scope}
+                    onChange={(e) =>
+                      setPerfForm((p) => ({
+                        ...p,
+                        scope: e.target.value as 'GRADE_BANK' | 'GROUP_ASSIGNMENT',
+                      }))
+                    }
+                    className={fieldInputClass()}
+                  >
+                    <option value="GROUP_ASSIGNMENT">Solo este grupo</option>
+                    <option value="GRADE_BANK">Banco compartido del grado</option>
+                  </SearchableSelect>
+                </FormField>
+              </div>
+
+              <div className="space-y-4">
+                <FormField label="Título breve" required>
+                  <input
+                    type="text"
+                    value={perfForm.title}
+                    onChange={(e) => setPerfForm((p) => ({ ...p, title: e.target.value }))}
+                    placeholder="Ej: Resuelve problemas con fracciones equivalentes"
+                    className={fieldInputClass()}
+                  />
+                </FormField>
+
+                <FormField label="Descripción completa (para boletín)" required>
+                  <textarea
+                    rows={4}
+                    value={perfForm.description}
+                    onChange={(e) => setPerfForm((p) => ({ ...p, description: e.target.value }))}
+                    placeholder="Redacta el logro o DBA completo tal como se mostrará a familias y estudiantes..."
+                    className={fieldInputClass()}
+                  />
+                </FormField>
+
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/50 p-4">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={perfForm.isPiarAdapted}
+                      onChange={(e) =>
+                        setPerfForm((p) => ({ ...p, isPiarAdapted: e.target.checked }))
+                      }
+                      className="h-4 w-4 accent-indigo-600"
+                    />
+                    Desempeño con adaptación PIAR (Decreto 1421)
+                  </label>
+                  {perfForm.isPiarAdapted && (
+                    <FormField label="Nota de adaptación PIAR">
+                      <input
+                        type="text"
+                        value={perfForm.piarNotes}
+                        onChange={(e) => setPerfForm((p) => ({ ...p, piarNotes: e.target.value }))}
+                        placeholder="Describe el ajuste razonable aplicado a este desempeño..."
+                        className={fieldInputClass()}
+                      />
+                    </FormField>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingPerf(null);
+                    setPerformancesSubTab('LIST');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Cancelar
+                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {!editingPerf && (
+                    <button
+                      type="button"
+                      disabled={savingPerf}
+                      onClick={() => void handleSavePerf(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                    >
+                      {savingPerf ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5" />
+                      )}
+                      Guardar y crear otro
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={savingPerf}
+                    onClick={() => void handleSavePerf(false)}
+                    className="inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-extrabold text-white shadow-sm disabled:opacity-50"
+                    style={{ backgroundColor: 'var(--brand-primary)' }}
+                  >
+                    {savingPerf ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    {editingPerf ? 'Guardar Cambios' : 'Guardar Desempeño'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         /* TAB 5: CONVIVENCIA */
@@ -2394,410 +3220,8 @@ export function Integral5dGradebook({
       )}
 
       {/* =================================================================== */}
-      {/* MODALES                                                             */}
+      {/* DIÁLOGOS RÁPIDOS DE FILA Y VISTA PREVIA PDF                         */}
       {/* =================================================================== */}
-
-      {/* Modal: Crear / Editar Actividad MEN */}
-      {activityModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
-              <div>
-                <h3 className="text-sm font-extrabold text-slate-900">
-                  {editingActivity ? 'Editar Actividad Normativa MEN' : 'Nueva Actividad Normativa MEN'}
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Configura el componente, la descripción, los criterios SIEE y la modalidad de entrega.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActivityModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 space-y-4 overflow-y-auto p-5">
-              {/* Modalidad de entrega en tarjetas */}
-              <div>
-                <label className="mb-1.5 block text-xs font-bold text-slate-700">
-                  ¿Cómo la realizarán los estudiantes?
-                </label>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  {ACTIVITY_DELIVERY_MODES.map((m) => {
-                    const selected = activityForm.deliveryMode === m;
-                    return (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setActivityForm((p) => ({ ...p, deliveryMode: m }))}
-                        className={`rounded-xl border p-3 text-left transition ${
-                          selected
-                            ? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-300'
-                            : 'border-slate-200 bg-white hover:bg-slate-50'
-                        }`}
-                      >
-                        <p className="text-xs font-extrabold text-slate-900">
-                          {ACTIVITY_DELIVERY_MODE_LABELS[m].shortLabel}
-                        </p>
-                        <p className="mt-0.5 text-[10px] text-slate-500">
-                          {m === 'PRESENCIAL_FISICA'
-                            ? 'Cuaderno, exposición o prueba en aula'
-                            : m === 'ENTREGA_DIGITAL'
-                              ? 'Estudiante sube PDF/foto o texto'
-                              : 'Cuestionario con calificación automática'}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <FormField label="Título de la actividad" required>
-                    <input
-                      type="text"
-                      value={activityForm.title}
-                      onChange={(e) => setActivityForm((p) => ({ ...p, title: e.target.value }))}
-                      placeholder="Ej: Taller de fracciones equivalentes y problemas cotidianos"
-                      className={fieldInputClass()}
-                    />
-                  </FormField>
-                </div>
-
-                <FormField label="Componente Evaluativo (5D)" required>
-                  <SearchableSelect
-                    value={activityForm.evaluationComponentId}
-                    onChange={(e) =>
-                      setActivityForm((p) => ({ ...p, evaluationComponentId: e.target.value }))
-                    }
-                    className={fieldInputClass()}
-                  >
-                    {effectiveComponents.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.weightPct}%){c.isPeriodExam ? ' · Eval. Periodo' : ''}
-                      </option>
-                    ))}
-                  </SearchableSelect>
-                </FormField>
-
-                <FormField label="Tipo pedagógico (MEN)">
-                  <SearchableSelect
-                    value={activityForm.activityCategory}
-                    onChange={(e) =>
-                      setActivityForm((p) => ({
-                        ...p,
-                        activityCategory: e.target.value as ActivityCategoryCode,
-                      }))
-                    }
-                    className={fieldInputClass()}
-                  >
-                    {ACTIVITY_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {ACTIVITY_CATEGORY_LABELS[cat]}
-                      </option>
-                    ))}
-                  </SearchableSelect>
-                </FormField>
-              </div>
-
-              <FormField label="Descripción e instrucciones pedagógicas">
-                <textarea
-                  rows={3}
-                  value={activityForm.description}
-                  onChange={(e) => setActivityForm((p) => ({ ...p, description: e.target.value }))}
-                  placeholder="Explica paso a paso qué debe hacer el estudiante..."
-                  className={fieldInputClass()}
-                />
-              </FormField>
-
-              <FormField label="Criterios de evaluación (SIEE / Rúbrica resumida)">
-                <textarea
-                  rows={2}
-                  value={activityForm.evaluationCriteria}
-                  onChange={(e) =>
-                    setActivityForm((p) => ({ ...p, evaluationCriteria: e.target.value }))
-                  }
-                  placeholder="Ej: Claridad conceptual (40%), procedimiento completo (40%), presentación puntual (20%)."
-                  className={fieldInputClass()}
-                />
-              </FormField>
-
-              <FormField label="Nota de ajuste razonable PIAR (opcional, visible solo a estudiantes PIAR)">
-                <input
-                  type="text"
-                  value={activityForm.piarAdaptationNote}
-                  onChange={(e) =>
-                    setActivityForm((p) => ({ ...p, piarAdaptationNote: e.target.value }))
-                  }
-                  placeholder="Ej: Puede resolver los puntos 1 al 4 con apoyo visual..."
-                  className={fieldInputClass()}
-                />
-              </FormField>
-
-              {/* Vínculo dual con Desempeños / DBA */}
-              {sortedPerformances.length > 0 && (
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold text-slate-700">
-                    Desempeños / DBA que evalúa esta actividad (proyección automática)
-                  </label>
-                  <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
-                    {sortedPerformances.map((perf) => {
-                      const checked = activityForm.linkedPerformanceIds.includes(perf.id);
-                      return (
-                        <label
-                          key={perf.id}
-                          className="flex cursor-pointer items-start gap-2 rounded-lg bg-white px-2.5 py-1.5 text-xs hover:bg-indigo-50/40"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
-                              setActivityForm((p) => ({
-                                ...p,
-                                linkedPerformanceIds: checked
-                                  ? p.linkedPerformanceIds.filter((x) => x !== perf.id)
-                                  : [...p.linkedPerformanceIds, perf.id],
-                              }))
-                            }
-                            className="mt-0.5 accent-indigo-600"
-                          />
-                          <span>
-                            <strong>{perf.code}:</strong> {perf.title}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <FormField label="Fecha límite de entrega">
-                  <input
-                    type="date"
-                    value={activityForm.dueDate}
-                    onChange={(e) => setActivityForm((p) => ({ ...p, dueDate: e.target.value }))}
-                    className={fieldInputClass()}
-                  />
-                </FormField>
-                <FormField label="Enlace externo de apoyo (video, guía, etc.)">
-                  <input
-                    type="url"
-                    value={activityForm.externalResourceUrl}
-                    onChange={(e) =>
-                      setActivityForm((p) => ({ ...p, externalResourceUrl: e.target.value }))
-                    }
-                    placeholder="https://..."
-                    className={fieldInputClass()}
-                  />
-                </FormField>
-              </div>
-
-              {/* Adjuntar guía PDF/imagen */}
-              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-xs text-slate-600">
-                    <FileText className="h-4 w-4 text-indigo-600" />
-                    {activityFile
-                      ? activityFile.name
-                      : editingActivity?.attachmentFile
-                        ? `Actual: ${editingActivity.attachmentFile.originalFilename}`
-                        : 'Adjuntar guía o taller en PDF/Imagen (opcional)'}
-                  </span>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100">
-                    <Upload className="h-3.5 w-3.5" />
-                    Seleccionar archivo
-                    <input
-                      type="file"
-                      accept="application/pdf,image/png,image/jpeg,image/webp"
-                      className="hidden"
-                      onChange={(e) => setActivityFile(e.target.files?.[0] ?? null)}
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-4">
-                <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={activityForm.isVisibleToStudents}
-                    onChange={(e) =>
-                      setActivityForm((p) => ({ ...p, isVisibleToStudents: e.target.checked }))
-                    }
-                    className="h-4 w-4 accent-indigo-600"
-                  />
-                  Visible para estudiantes en su portal
-                </label>
-                <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={activityForm.allowLateSubmission}
-                    onChange={(e) =>
-                      setActivityForm((p) => ({ ...p, allowLateSubmission: e.target.checked }))
-                    }
-                    className="h-4 w-4 accent-indigo-600"
-                  />
-                  Permitir entregas fuera de fecha
-                </label>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
-              <button
-                type="button"
-                onClick={() => setActivityModalOpen(false)}
-                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={savingActivity}
-                onClick={() => void handleSaveActivity()}
-                className="inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-extrabold text-white disabled:opacity-50"
-                style={{ backgroundColor: 'var(--brand-primary)' }}
-              >
-                {savingActivity && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {editingActivity
-                  ? 'Guardar Cambios'
-                  : activityForm.deliveryMode === 'EVALUACION_EN_LINEA'
-                    ? 'Crear y Configurar Preguntas →'
-                    : 'Crear Actividad'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Revisar y calificar entregas digitales */}
-      {submissionsModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
-              <div>
-                <h3 className="text-sm font-extrabold text-slate-900">
-                  Entregas Digitales · {submissionsModal.activity.title}
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Al calificar una entrega, la nota se actualiza automáticamente en tu Planilla 5D.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSubmissionsModal(null)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="flex-1 space-y-3 overflow-y-auto p-5">
-              {loadingSubmissions ? (
-                <div className="flex justify-center py-8">
-                  <Loader2 className="h-6 w-6 animate-spin text-indigo-600" />
-                </div>
-              ) : (
-                submissionsModal.rows.map((r) => {
-                  const sub = r.submission;
-                  const draft = sub ? submissionGradesDraft[sub.id] : null;
-                  return (
-                    <div
-                      key={r.enrollmentId}
-                      className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-extrabold text-slate-900">
-                          {r.student.fullName}
-                        </span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                            sub?.status === 'GRADED'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : sub?.status === 'SUBMITTED' || sub?.status === 'LATE'
-                                ? 'bg-blue-100 text-blue-800'
-                                : 'bg-slate-200 text-slate-600'
-                          }`}
-                        >
-                          {sub ? sub.status : 'SIN ENTREGA'}
-                        </span>
-                      </div>
-
-                      {sub && (
-                        <div className="mt-2 space-y-2">
-                          {sub.textResponse && (
-                            <p className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-700 whitespace-pre-wrap">
-                              {sub.textResponse}
-                            </p>
-                          )}
-                          {sub.attachmentFile && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleDownloadFile(
-                                  sub.attachmentFile!.id,
-                                  sub.attachmentFile!.originalFilename,
-                                )
-                              }
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                              Descargar: {sub.attachmentFile.originalFilename}
-                            </button>
-                          )}
-                          {draft && (
-                            <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-6">
-                              <input
-                                type="number"
-                                step="0.1"
-                                min={sheet?.scale.minScore ?? 1}
-                                max={sheet?.scale.maxScore ?? 5}
-                                value={draft.score}
-                                onChange={(e) =>
-                                  setSubmissionGradesDraft((p) => ({
-                                    ...p,
-                                    [sub.id]: { ...draft, score: e.target.value },
-                                  }))
-                                }
-                                placeholder="Nota"
-                                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold sm:col-span-1"
-                              />
-                              <input
-                                type="text"
-                                value={draft.feedback}
-                                onChange={(e) =>
-                                  setSubmissionGradesDraft((p) => ({
-                                    ...p,
-                                    [sub.id]: { ...draft, feedback: e.target.value },
-                                  }))
-                                }
-                                placeholder="Retroalimentación para el estudiante..."
-                                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-4"
-                              />
-                              <button
-                                type="button"
-                                disabled={savingSubId === sub.id}
-                                onClick={() => void handleGradeSubmission(sub.id)}
-                                className="rounded-lg px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50 sm:col-span-1"
-                                style={{ backgroundColor: 'var(--brand-primary)' }}
-                              >
-                                {savingSubId === sub.id ? '...' : 'Calificar'}
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Modal: Personalizar Componentes Docentes */}
       {overrideModalOpen && (
@@ -3062,97 +3486,6 @@ export function Integral5dGradebook({
             </div>
           </div>
         </div>
-      )}
-
-      {/* Modal: Desempeño de aprendizaje */}
-      {perfModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
-            <h3 className="text-sm font-extrabold text-slate-900">
-              {editingPerf ? 'Editar Desempeño' : 'Nuevo Desempeño de Aprendizaje'}
-            </h3>
-            <div className="mt-4 space-y-3">
-              <div className="grid grid-cols-3 gap-2">
-                <FormField label="Código" required>
-                  <input
-                    type="text"
-                    value={perfForm.code}
-                    onChange={(e) =>
-                      setPerfForm((p) => ({ ...p, code: e.target.value.toUpperCase() }))
-                    }
-                    className={fieldInputClass()}
-                  />
-                </FormField>
-                <div className="col-span-2">
-                  <FormField label="Dimensión">
-                    <SearchableSelect
-                      value={perfForm.dimension}
-                      onChange={(e) =>
-                        setPerfForm((p) => ({
-                          ...p,
-                          dimension: e.target.value as PerformanceDimensionCode,
-                        }))
-                      }
-                      className={fieldInputClass()}
-                    >
-                      {PERFORMANCE_DIMENSIONS.map((d) => (
-                        <option key={d} value={d}>
-                          {PERFORMANCE_DIMENSION_LABELS[d]}
-                        </option>
-                      ))}
-                    </SearchableSelect>
-                  </FormField>
-                </div>
-              </div>
-              <FormField label="Título breve" required>
-                <input
-                  type="text"
-                  value={perfForm.title}
-                  onChange={(e) => setPerfForm((p) => ({ ...p, title: e.target.value }))}
-                  className={fieldInputClass()}
-                />
-              </FormField>
-              <FormField label="Descripción completa (para boletín)" required>
-                <textarea
-                  rows={3}
-                  value={perfForm.description}
-                  onChange={(e) => setPerfForm((p) => ({ ...p, description: e.target.value }))}
-                  className={fieldInputClass()}
-                />
-              </FormField>
-            </div>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPerfModalOpen(false)}
-                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={savingPerf}
-                onClick={() => void handleSavePerf()}
-                className="rounded-xl px-4 py-2 text-xs font-bold text-white"
-                style={{ backgroundColor: 'var(--brand-primary)' }}
-              >
-                Guardar Desempeño
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Constructor Evaluación en Línea (5C-2) */}
-      {assessmentModal && (
-        <OnlineAssessmentBuilder
-          token={token}
-          activityId={assessmentModal.activityId}
-          roleMode={roleMode}
-          initialMode={assessmentModal.initialMode}
-          onClose={() => setAssessmentModal(null)}
-          onUpdated={() => void loadSheet()}
-        />
       )}
 
       {/* Modal: Vista Previa PDF */}

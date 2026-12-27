@@ -228,6 +228,7 @@ interface OnlineAssessmentBuilderProps {
   activityId: string;
   roleMode: 'ADMIN' | 'TEACHER';
   initialMode?: 'WIZARD' | 'RESULTS';
+  inline?: boolean;
   onClose: () => void;
   onUpdated?: () => void;
 }
@@ -271,6 +272,7 @@ export function OnlineAssessmentBuilder({
   activityId,
   roleMode,
   initialMode = 'WIZARD',
+  inline = false,
   onClose,
   onUpdated,
 }: OnlineAssessmentBuilderProps) {
@@ -752,8 +754,20 @@ export function OnlineAssessmentBuilder({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs sm:p-5">
-      <div className="flex h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-2xl">
+    <div
+      className={
+        inline
+          ? 'w-full'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs sm:p-5'
+      }
+    >
+      <div
+        className={
+          inline
+            ? 'flex w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-sm'
+            : 'flex h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-2xl'
+        }
+      >
         {/* Cabecera fija */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3.5">
           <div className="min-w-0">
@@ -790,7 +804,10 @@ export function OnlineAssessmentBuilder({
               <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
                 <button
                   type="button"
-                  onClick={() => setViewMode('WIZARD')}
+                  onClick={() => {
+                    setReviewAttempt(null);
+                    setViewMode('WIZARD');
+                  }}
                   className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
                     viewMode === 'WIZARD'
                       ? 'bg-white text-slate-900 shadow-xs'
@@ -801,7 +818,10 @@ export function OnlineAssessmentBuilder({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setViewMode('RESULTS')}
+                  onClick={() => {
+                    setReviewAttempt(null);
+                    setViewMode('RESULTS');
+                  }}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
                     viewMode === 'RESULTS'
                       ? 'bg-white text-slate-900 shadow-xs'
@@ -814,23 +834,34 @@ export function OnlineAssessmentBuilder({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-            >
-              <X className="h-5 w-5" />
-            </button>
+            {inline ? (
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Volver a Actividades
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            )}
           </div>
         </div>
 
         {/* Contenido */}
         {loading ? (
-          <div className="flex flex-1 items-center justify-center">
+          <div className="flex flex-1 items-center justify-center py-16">
             <Loader2 className="h-8 w-8 animate-spin text-indigo-600" />
           </div>
         ) : viewMode === 'WIZARD' ? (
-          <div className="flex flex-1 flex-col overflow-hidden">
+          <div className={inline ? 'flex flex-col' : 'flex flex-1 flex-col overflow-hidden'}>
             {/* Stepper guiado */}
             <div className="border-b border-slate-200 bg-white px-5 py-3">
               <div className="grid grid-cols-3 gap-2">
@@ -886,7 +917,7 @@ export function OnlineAssessmentBuilder({
             </div>
 
             {/* Cuerpo de cada paso */}
-            <div className="flex-1 overflow-y-auto p-5">
+            <div className={inline ? 'p-5' : 'flex-1 overflow-y-auto p-5'}>
               {step === 1 && (
                 <div className="mx-auto max-w-4xl space-y-5">
                   <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -1832,8 +1863,145 @@ export function OnlineAssessmentBuilder({
           </div>
         ) : (
           /* Vista de Resultados y Revisión Manual */
-          <div className="flex-1 overflow-y-auto p-5">
-            {loadingResults || !resultsData ? (
+          <div className={inline ? 'p-5' : 'flex-1 overflow-y-auto p-5'}>
+            {reviewAttempt ? (
+              <div className="mx-auto max-w-5xl space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-slate-900">
+                      Revisión de Intento #{reviewAttempt.attempt.attemptNumber} ·{' '}
+                      {reviewAttempt.student.fullName}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Nota actual:{' '}
+                      {reviewAttempt.attempt.scaledScore !== null
+                        ? reviewAttempt.attempt.scaledScore.toFixed(scale.decimalPlaces)
+                        : 'Pendiente'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setReviewAttempt(null)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Volver a Resultados
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  {reviewAttempt.items.map((item) => {
+                    const ans = item.answer;
+                    const draft = ans ? manualGrades[ans.id] : null;
+                    return (
+                      <div
+                        key={item.questionId}
+                        className={`rounded-xl border p-4 ${
+                          ans && !ans.autoGraded && ans.earnedPoints === null
+                            ? 'border-amber-300 bg-amber-50/40'
+                            : 'border-slate-200 bg-slate-50/50'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-xs font-bold text-slate-900">
+                            {item.orderIndex}. {item.promptText}
+                          </p>
+                          <span className="shrink-0 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                            Máx: {item.points} pts
+                          </span>
+                        </div>
+                        <div className="mt-2 rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-700">
+                          <span className="font-semibold text-slate-500">
+                            Respuesta estudiante:{' '}
+                          </span>
+                          {ans ? (
+                            <span className="whitespace-pre-wrap">
+                              {typeof ans.answerPayload?.text === 'string'
+                                ? ans.answerPayload.text
+                                : JSON.stringify(ans.answerPayload)}
+                            </span>
+                          ) : (
+                            <span className="italic text-slate-400">Sin respuesta</span>
+                          )}
+                        </div>
+
+                        {ans && draft && (
+                          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                            <FormField label={`Puntaje (0 a ${item.points})`}>
+                              <input
+                                type="number"
+                                step="0.5"
+                                min={0}
+                                max={item.points}
+                                value={draft.earnedPoints}
+                                onChange={(e) =>
+                                  setManualGrades((p) => ({
+                                    ...p,
+                                    [ans.id]: { ...draft, earnedPoints: e.target.value },
+                                  }))
+                                }
+                                className={fieldInputClass()}
+                              />
+                            </FormField>
+                            <div className="sm:col-span-2">
+                              <FormField label="Comentario para el estudiante (opcional)">
+                                <input
+                                  type="text"
+                                  value={draft.manualFeedback}
+                                  onChange={(e) =>
+                                    setManualGrades((p) => ({
+                                      ...p,
+                                      [ans.id]: { ...draft, manualFeedback: e.target.value },
+                                    }))
+                                  }
+                                  placeholder="Ej: Excelente argumentación..."
+                                  className={fieldInputClass()}
+                                />
+                              </FormField>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  <FormField label="Retroalimentación general del docente">
+                    <textarea
+                      rows={2}
+                      value={attemptTeacherFeedback}
+                      onChange={(e) => setAttemptTeacherFeedback(e.target.value)}
+                      placeholder="Mensaje opcional para el estudiante..."
+                      className={fieldInputClass()}
+                    />
+                  </FormField>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setReviewAttempt(null)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSaveManualGrade()}
+                    className="inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-bold text-white shadow-sm disabled:opacity-50"
+                    style={{ backgroundColor: 'var(--brand-primary)' }}
+                  >
+                    {saving ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    Guardar Revisión y Sincronizar Planilla
+                  </button>
+                </div>
+              </div>
+            ) : loadingResults || !resultsData ? (
               <div className="flex items-center justify-center py-16">
                 <Loader2 className="h-7 w-7 animate-spin text-indigo-600" />
               </div>
@@ -2016,140 +2184,6 @@ export function OnlineAssessmentBuilder({
           </div>
         )}
       </div>
-
-      {/* Modal: Revisión de Intento / Calificación Manual de Preguntas Abiertas */}
-      {reviewAttempt && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
-              <div>
-                <h3 className="text-sm font-extrabold text-slate-900">
-                  Revisión de Intento #{reviewAttempt.attempt.attemptNumber} ·{' '}
-                  {reviewAttempt.student.fullName}
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Nota actual:{' '}
-                  {reviewAttempt.attempt.scaledScore !== null
-                    ? reviewAttempt.attempt.scaledScore.toFixed(scale.decimalPlaces)
-                    : 'Pendiente'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setReviewAttempt(null)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 space-y-3 overflow-y-auto p-5">
-              {reviewAttempt.items.map((item) => {
-                const ans = item.answer;
-                const draft = ans ? manualGrades[ans.id] : null;
-                return (
-                  <div
-                    key={item.questionId}
-                    className={`rounded-xl border p-4 ${
-                      ans && !ans.autoGraded && ans.earnedPoints === null
-                        ? 'border-amber-300 bg-amber-50/40'
-                        : 'border-slate-200 bg-slate-50/50'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-xs font-bold text-slate-900">
-                        {item.orderIndex}. {item.promptText}
-                      </p>
-                      <span className="shrink-0 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                        Máx: {item.points} pts
-                      </span>
-                    </div>
-                    <div className="mt-2 rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-700">
-                      <span className="font-semibold text-slate-500">Respuesta estudiante: </span>
-                      {ans ? (
-                        <span className="whitespace-pre-wrap">
-                          {typeof ans.answerPayload?.text === 'string'
-                            ? ans.answerPayload.text
-                            : JSON.stringify(ans.answerPayload)}
-                        </span>
-                      ) : (
-                        <span className="italic text-slate-400">Sin respuesta</span>
-                      )}
-                    </div>
-
-                    {ans && draft && (
-                      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                        <FormField label={`Puntaje (0 a ${item.points})`}>
-                          <input
-                            type="number"
-                            step="0.5"
-                            min={0}
-                            max={item.points}
-                            value={draft.earnedPoints}
-                            onChange={(e) =>
-                              setManualGrades((p) => ({
-                                ...p,
-                                [ans.id]: { ...draft, earnedPoints: e.target.value },
-                              }))
-                            }
-                            className={fieldInputClass()}
-                          />
-                        </FormField>
-                        <div className="sm:col-span-2">
-                          <FormField label="Comentario para el estudiante (opcional)">
-                            <input
-                              type="text"
-                              value={draft.manualFeedback}
-                              onChange={(e) =>
-                                setManualGrades((p) => ({
-                                  ...p,
-                                  [ans.id]: { ...draft, manualFeedback: e.target.value },
-                                }))
-                              }
-                              placeholder="Ej: Excelente argumentación..."
-                              className={fieldInputClass()}
-                            />
-                          </FormField>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-
-              <FormField label="Retroalimentación general del docente">
-                <textarea
-                  rows={2}
-                  value={attemptTeacherFeedback}
-                  onChange={(e) => setAttemptTeacherFeedback(e.target.value)}
-                  placeholder="Mensaje opcional para el estudiante..."
-                  className={fieldInputClass()}
-                />
-              </FormField>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
-              <button
-                type="button"
-                onClick={() => setReviewAttempt(null)}
-                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700"
-              >
-                Cerrar
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void handleSaveManualGrade()}
-                className="inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-bold text-white disabled:opacity-50"
-                style={{ backgroundColor: 'var(--brand-primary)' }}
-              >
-                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                Guardar Revisión y Sincronizar Planilla
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
