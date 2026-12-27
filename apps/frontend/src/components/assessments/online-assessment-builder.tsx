@@ -12,12 +12,14 @@ import {
   ClipboardCheck,
   Clock,
   Eye,
+  List,
   Loader2,
   Lock,
   Pencil,
   Play,
   Plus,
   RefreshCw,
+  Save,
   Scale,
   Send,
   Shuffle,
@@ -40,6 +42,7 @@ import {
   type QuestionTypeCode,
 } from '@cincod/shared-types';
 import { FormField, fieldInputClass } from '@/components/ui/form-field';
+import { FormTabs } from '@/components/ui/form-tabs';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
@@ -303,13 +306,12 @@ export function OnlineAssessmentBuilder({
   const [feedbackMode, setFeedbackMode] = useState<AssessmentFeedbackModeCode>('IMMEDIATE');
   const [autoSyncToGradebook, setAutoSyncToGradebook] = useState(true);
 
-  // Paso 2: Modal nueva/editar pregunta + modal traer del banco
-  const [questionModalOpen, setQuestionModalOpen] = useState(false);
+  // Paso 2: Pestañas internas (LIST | FORM nueva/editar pregunta | BANK traer del banco)
+  const [step2Tab, setStep2Tab] = useState<'LIST' | 'FORM' | 'BANK'>('LIST');
   const [editingQuestion, setEditingQuestion] = useState<AssessmentQuestionDto | null>(null);
   const [questionDraft, setQuestionDraft] = useState<QuestionEditorValue>(
     buildDefaultQuestionValue(),
   );
-  const [bankModalOpen, setBankModalOpen] = useState(false);
   const [bankModalTab, setBankModalTab] = useState<'MANUAL' | 'RANDOM'>('MANUAL');
   const [randomCount, setRandomCount] = useState<number>(5);
   const [randomDifficulty, setRandomDifficulty] = useState<string>('ALL');
@@ -438,13 +440,13 @@ export function OnlineAssessmentBuilder({
     }
   }
 
-  function openNewQuestionModal() {
+  function openNewQuestionTab() {
     setEditingQuestion(null);
     setQuestionDraft(buildDefaultQuestionValue('MULTIPLE_CHOICE_SINGLE'));
-    setQuestionModalOpen(true);
+    setStep2Tab('FORM');
   }
 
-  function openEditQuestionModal(q: AssessmentQuestionDto) {
+  function openEditQuestionTab(q: AssessmentQuestionDto) {
     setEditingQuestion(q);
     setQuestionDraft({
       questionType: q.questionType,
@@ -457,10 +459,15 @@ export function OnlineAssessmentBuilder({
       bankScope: 'PERSONAL',
       configJson: q.configJson ?? {},
     });
-    setQuestionModalOpen(true);
+    setStep2Tab('FORM');
   }
 
-  async function handleSaveQuestion() {
+  function handleBackToStep2List() {
+    setEditingQuestion(null);
+    setStep2Tab('LIST');
+  }
+
+  async function handleSaveQuestion(keepCreating = false) {
     if (!assessment) return;
     if (!questionDraft.promptText.trim() || questionDraft.promptText.trim().length < 3) {
       toast.warning('Falta el enunciado', 'Escribe la pregunta antes de guardar.');
@@ -488,8 +495,20 @@ export function OnlineAssessmentBuilder({
         },
       });
       setAssessment(updated);
-      setQuestionModalOpen(false);
       setSimResult(null);
+      if (keepCreating && !editingQuestion) {
+        const fresh = buildDefaultQuestionValue(questionDraft.questionType);
+        setQuestionDraft({
+          ...fresh,
+          difficulty: questionDraft.difficulty,
+          points: questionDraft.points || 10,
+          saveToBank: questionDraft.saveToBank,
+          bankScope: questionDraft.bankScope,
+        });
+      } else {
+        setEditingQuestion(null);
+        setStep2Tab('LIST');
+      }
       toast.success(
         editingQuestion ? 'Pregunta actualizada' : 'Pregunta agregada',
         `Total actual: ${updated.questions.length} preguntas (${updated.totalPoints} pts).`,
@@ -549,7 +568,7 @@ export function OnlineAssessmentBuilder({
         { method: 'POST', token, body: { questionIds } },
       );
       setAssessment(res.assessment);
-      setBankModalOpen(false);
+      setStep2Tab('LIST');
       toast.success(
         `${res.addedCount} pregunta${res.addedCount === 1 ? '' : 's'} importada${res.addedCount === 1 ? '' : 's'}`,
         'Ya forman parte de esta evaluación.',
@@ -581,7 +600,7 @@ export function OnlineAssessmentBuilder({
         },
       );
       setAssessment(res.assessment);
-      setBankModalOpen(false);
+      setStep2Tab('LIST');
       toast.success(
         `Sorteo completado (${res.addedCount} preguntas)`,
         'Se trajeron preguntas al azar desde el banco.',
@@ -839,7 +858,10 @@ export function OnlineAssessmentBuilder({
                       key={s.n}
                       type="button"
                       disabled={locked}
-                      onClick={() => setStep(s.n)}
+                      onClick={() => {
+                        if (s.n !== 2) handleBackToStep2List();
+                        setStep(s.n);
+                      }}
                       className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition disabled:opacity-45 ${
                         active
                           ? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-300'
@@ -1072,9 +1094,9 @@ export function OnlineAssessmentBuilder({
               )}
 
               {step === 2 && assessment && (
-                <div className="mx-auto max-w-4xl space-y-4">
-                  {/* Barra de acciones rápidas */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="mx-auto max-w-5xl space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  {/* Encabezado resumen de preguntas */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <p className="text-sm font-extrabold text-slate-900">
                         Preguntas de la Evaluación ({assessment.questions.length})
@@ -1085,130 +1107,344 @@ export function OnlineAssessmentBuilder({
                         {scale.maxScore}.
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    {assessment.questions.length > 0 && step2Tab === 'LIST' && (
                       <button
                         type="button"
-                        onClick={openNewQuestionModal}
-                        className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-white shadow-sm"
-                        style={{ backgroundColor: 'var(--brand-primary)' }}
+                        disabled={saving}
+                        onClick={() => void handleEqualizePoints()}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
                       >
-                        <Plus className="h-4 w-4" />
-                        Nueva Pregunta
+                        <Scale className="h-3.5 w-3.5" />
+                        Repartir 100 pts por igual
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBankModalTab('MANUAL');
-                          setBankModalOpen(true);
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
-                      >
-                        <BookOpen className="h-4 w-4" />
-                        Traer del Banco
-                      </button>
-                      {assessment.questions.length > 0 && (
-                        <button
-                          type="button"
-                          disabled={saving}
-                          onClick={() => void handleEqualizePoints()}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                        >
-                          <Scale className="h-3.5 w-3.5" />
-                          Repartir 100 pts por igual
-                        </button>
-                      )}
-                    </div>
+                    )}
                   </div>
 
-                  {/* Listado de preguntas */}
-                  {assessment.questions.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
-                      <Sparkles className="mx-auto h-8 w-8 text-indigo-400" />
-                      <p className="mt-2 text-sm font-bold text-slate-800">
-                        Esta evaluación aún no tiene preguntas
-                      </p>
-                      <p className="mt-1 text-xs text-slate-500">
-                        Crea preguntas nuevas en 1 minuto o tráelas desde el Banco de Preguntas.
-                      </p>
-                      <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  {/* Pestañas internas del Paso 2 (sin modales apilados) */}
+                  <FormTabs
+                    activeTab={step2Tab}
+                    onChange={(id) => {
+                      const next = id as 'LIST' | 'FORM' | 'BANK';
+                      if (next === 'FORM') {
+                        if (!editingQuestion) openNewQuestionTab();
+                        else setStep2Tab('FORM');
+                      } else if (next === 'BANK') {
+                        setEditingQuestion(null);
+                        setStep2Tab('BANK');
+                      } else {
+                        handleBackToStep2List();
+                      }
+                    }}
+                    tabs={[
+                      {
+                        id: 'LIST',
+                        label: 'Listado de Preguntas',
+                        icon: List,
+                        badgeCount: assessment.questions.length,
+                      },
+                      {
+                        id: 'FORM',
+                        label: editingQuestion ? 'Editando Pregunta' : 'Nueva Pregunta',
+                        icon: editingQuestion ? Pencil : Plus,
+                      },
+                      {
+                        id: 'BANK',
+                        label: 'Traer del Banco',
+                        icon: BookOpen,
+                      },
+                    ]}
+                  />
+
+                  {/* Sub-pestaña LISTADO */}
+                  {step2Tab === 'LIST' && (
+                    <>
+                      {assessment.questions.length === 0 ? (
+                        <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 p-10 text-center">
+                          <Sparkles className="mx-auto h-8 w-8 text-indigo-400" />
+                          <p className="mt-2 text-sm font-bold text-slate-800">
+                            Esta evaluación aún no tiene preguntas
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            Crea preguntas nuevas en la pestaña &quot;Nueva Pregunta&quot; o tráelas
+                            desde el Banco de Preguntas.
+                          </p>
+                          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                            <button
+                              type="button"
+                              onClick={openNewQuestionTab}
+                              className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-sm"
+                              style={{ backgroundColor: 'var(--brand-primary)' }}
+                            >
+                              <Plus className="h-4 w-4" />
+                              Agregar primera pregunta
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBankModalTab('RANDOM');
+                                setStep2Tab('BANK');
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
+                            >
+                              <Shuffle className="h-4 w-4" />
+                              Sortear del Banco
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {assessment.questions.map((q, idx) => {
+                            const meta = QUESTION_TYPE_MAP.get(q.questionType);
+                            return (
+                              <div
+                                key={q.id}
+                                className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/40 p-4 shadow-xs"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-[11px] font-extrabold text-white">
+                                      {idx + 1}
+                                    </span>
+                                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                                      {meta?.label ?? q.questionType}
+                                    </span>
+                                    <span
+                                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                        meta?.isAutoGradable
+                                          ? 'bg-emerald-50 text-emerald-700'
+                                          : 'bg-amber-50 text-amber-800'
+                                      }`}
+                                    >
+                                      {meta?.isAutoGradable ? 'Autocalificable' : 'Revisión manual'}
+                                    </span>
+                                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                                      {q.points} pts
+                                    </span>
+                                  </div>
+                                  <p className="mt-2 whitespace-pre-wrap text-sm font-semibold text-slate-900">
+                                    {q.promptText}
+                                  </p>
+                                </div>
+
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditQuestionTab(q)}
+                                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50"
+                                    title="Editar"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteQuestion(q.id)}
+                                    className="rounded-lg border border-rose-200 bg-white p-1.5 text-rose-600 hover:bg-rose-50"
+                                    title="Eliminar"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {/* Sub-pestaña FORMULARIO: CREAR / EDITAR PREGUNTA A ANCHO COMPLETO */}
+                  {step2Tab === 'FORM' && (
+                    <div className="space-y-5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                        <div>
+                          <h3 className="text-sm font-extrabold text-slate-900">
+                            {editingQuestion
+                              ? 'Editando Pregunta de la Evaluación'
+                              : 'Nueva Pregunta en la Evaluación'}
+                          </h3>
+                          <p className="text-xs text-slate-500">
+                            Configura el tipo, enunciado y clave de respuesta correcta con comodidad.
+                          </p>
+                        </div>
                         <button
                           type="button"
-                          onClick={openNewQuestionModal}
-                          className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white"
-                          style={{ backgroundColor: 'var(--brand-primary)' }}
+                          onClick={handleBackToStep2List}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                         >
-                          <Plus className="h-4 w-4" />
-                          Agregar primera pregunta
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBankModalTab('RANDOM');
-                            setBankModalOpen(true);
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-bold text-indigo-700"
-                        >
-                          <Shuffle className="h-4 w-4" />
-                          Sortear del Banco
+                          <ArrowLeft className="h-3.5 w-3.5" />
+                          Volver al listado
                         </button>
                       </div>
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {assessment.questions.map((q, idx) => {
-                        const meta = QUESTION_TYPE_MAP.get(q.questionType);
-                        return (
-                          <div
-                            key={q.id}
-                            className="flex items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-[11px] font-extrabold text-white">
-                                  {idx + 1}
-                                </span>
-                                <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-                                  {meta?.label ?? q.questionType}
-                                </span>
-                                <span
-                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                    meta?.isAutoGradable
-                                      ? 'bg-emerald-50 text-emerald-700'
-                                      : 'bg-amber-50 text-amber-800'
-                                  }`}
-                                >
-                                  {meta?.isAutoGradable ? 'Autocalificable' : 'Revisión manual'}
-                                </span>
-                                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                                  {q.points} pts
-                                </span>
-                              </div>
-                              <p className="mt-2 whitespace-pre-wrap text-sm font-semibold text-slate-900">
-                                {q.promptText}
-                              </p>
-                            </div>
 
-                            <div className="flex shrink-0 items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => openEditQuestionModal(q)}
-                                className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
-                                title="Editar"
-                              >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteQuestion(q.id)}
-                                className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
-                                title="Eliminar"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
+                      <QuestionEditorForm
+                        token={token}
+                        value={questionDraft}
+                        onChange={setQuestionDraft}
+                        showBankSaveToggle={!editingQuestion}
+                        showPointsField
+                      />
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+                        <button
+                          type="button"
+                          onClick={handleBackToStep2List}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Cancelar
+                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {!editingQuestion && (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void handleSaveQuestion(true)}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                            >
+                              {saving ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Plus className="h-3.5 w-3.5" />
+                              )}
+                              Guardar y agregar otra
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => void handleSaveQuestion(false)}
+                            className="inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-bold text-white shadow-sm disabled:opacity-50"
+                            style={{ backgroundColor: 'var(--brand-primary)' }}
+                          >
+                            {saving ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Save className="h-3.5 w-3.5" />
+                            )}
+                            {editingQuestion ? 'Guardar cambios' : 'Agregar pregunta'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Sub-pestaña TRAER DEL BANCO (MANUAL O ALEATORIO) */}
+                  {step2Tab === 'BANK' && activityInfo && (
+                    <div className="space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                        <div>
+                          <h3 className="text-sm font-extrabold text-slate-900">
+                            Importar Preguntas desde el Banco ({activityInfo.subjectName})
+                          </h3>
+                          <div className="mt-2 inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setBankModalTab('MANUAL')}
+                              className={`rounded-lg px-3 py-1 text-xs font-bold ${
+                                bankModalTab === 'MANUAL'
+                                  ? 'bg-white text-slate-900 shadow-xs'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              Seleccionar manualmente
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setBankModalTab('RANDOM')}
+                              className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-bold ${
+                                bankModalTab === 'RANDOM'
+                                  ? 'bg-white text-slate-900 shadow-xs'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              <Shuffle className="h-3 w-3" />
+                              Sorteo aleatorio rápido
+                            </button>
                           </div>
-                        );
-                      })}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleBackToStep2List}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <ArrowLeft className="h-3.5 w-3.5" />
+                          Volver al listado
+                        </button>
+                      </div>
+
+                      {bankModalTab === 'MANUAL' ? (
+                        <QuestionBankManager
+                          token={token}
+                          roleMode={roleMode}
+                          pickerMode
+                          fixedSubjectId={activityInfo.subjectId}
+                          excludeIds={assessment.questions
+                            .map((q) => q.sourceQuestionId)
+                            .filter((x): x is string => Boolean(x))}
+                          onConfirmSelection={(ids) => void handleAttachManual(ids)}
+                          onCancelPicker={handleBackToStep2List}
+                        />
+                      ) : (
+                        <div className="mx-auto max-w-lg space-y-4 py-4">
+                          <p className="text-xs text-slate-600">
+                            El sistema seleccionará automáticamente preguntas disponibles del banco
+                            de <strong>{activityInfo.subjectName}</strong> sin repetir las que ya
+                            están en la evaluación.
+                          </p>
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <FormField label="¿Cuántas preguntas traer?">
+                              <input
+                                type="number"
+                                min={1}
+                                max={50}
+                                value={randomCount}
+                                onChange={(e) =>
+                                  setRandomCount(Math.max(1, Number(e.target.value) || 1))
+                                }
+                                className={fieldInputClass()}
+                              />
+                            </FormField>
+                            <FormField label="Nivel de dificultad">
+                              <SearchableSelect
+                                value={randomDifficulty}
+                                onChange={(e) => setRandomDifficulty(e.target.value)}
+                                className={fieldInputClass()}
+                              >
+                                <option value="ALL">Cualquier dificultad</option>
+                                {QUESTION_DIFFICULTIES.map((d) => (
+                                  <option key={d} value={d}>
+                                    {QUESTION_DIFFICULTY_LABELS[d]}
+                                  </option>
+                                ))}
+                              </SearchableSelect>
+                            </FormField>
+                          </div>
+                          <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 p-3 text-xs font-semibold text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={randomOnlyAuto}
+                              onChange={(e) => setRandomOnlyAuto(e.target.checked)}
+                              className="h-4 w-4 rounded accent-indigo-600"
+                            />
+                            Incluir solo preguntas con calificación automática (excluir ensayos
+                            abiertos)
+                          </label>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => void handleAttachRandom()}
+                            className="inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold text-white shadow-sm disabled:opacity-50"
+                            style={{ backgroundColor: 'var(--brand-primary)' }}
+                          >
+                            {saving ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Shuffle className="h-4 w-4" />
+                            )}
+                            Sortear y Agregar Preguntas
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1543,7 +1779,10 @@ export function OnlineAssessmentBuilder({
                 {step > 1 && (
                   <button
                     type="button"
-                    onClick={() => setStep((s) => (s === 3 ? 2 : 1))}
+                    onClick={() => {
+                      handleBackToStep2List();
+                      setStep((s) => (s === 3 ? 2 : 1));
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
@@ -1568,7 +1807,10 @@ export function OnlineAssessmentBuilder({
                 {step === 2 && (
                   <button
                     type="button"
-                    onClick={() => setStep(3)}
+                    onClick={() => {
+                      handleBackToStep2List();
+                      setStep(3);
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-bold text-white shadow-sm"
                     style={{ backgroundColor: 'var(--brand-primary)' }}
                   >
@@ -1774,170 +2016,6 @@ export function OnlineAssessmentBuilder({
           </div>
         )}
       </div>
-
-      {/* Modal: Crear / Editar Pregunta */}
-      {questionModalOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
-              <h3 className="text-sm font-extrabold text-slate-900">
-                {editingQuestion ? 'Editar Pregunta' : 'Nueva Pregunta en la Evaluación'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setQuestionModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-5">
-              <QuestionEditorForm
-                token={token}
-                value={questionDraft}
-                onChange={setQuestionDraft}
-                showBankSaveToggle={!editingQuestion}
-                showPointsField
-              />
-            </div>
-            <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
-              <button
-                type="button"
-                onClick={() => setQuestionModalOpen(false)}
-                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void handleSaveQuestion()}
-                className="inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-bold text-white disabled:opacity-50"
-                style={{ backgroundColor: 'var(--brand-primary)' }}
-              >
-                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {editingQuestion ? 'Guardar cambios' : 'Agregar pregunta'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Traer del Banco (Manual o Aleatorio) */}
-      {bankModalOpen && assessment && activityInfo && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
-              <div>
-                <h3 className="text-sm font-extrabold text-slate-900">
-                  Importar Preguntas desde el Banco ({activityInfo.subjectName})
-                </h3>
-                <div className="mt-2 inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setBankModalTab('MANUAL')}
-                    className={`rounded-lg px-3 py-1 text-xs font-bold ${
-                      bankModalTab === 'MANUAL' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-                    }`}
-                  >
-                    Seleccionar manualmente
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBankModalTab('RANDOM')}
-                    className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-bold ${
-                      bankModalTab === 'RANDOM' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-                    }`}
-                  >
-                    <Shuffle className="h-3 w-3" />
-                    Sorteo aleatorio rápido
-                  </button>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setBankModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-5">
-              {bankModalTab === 'MANUAL' ? (
-                <QuestionBankManager
-                  token={token}
-                  roleMode={roleMode}
-                  pickerMode
-                  fixedSubjectId={activityInfo.subjectId}
-                  excludeIds={assessment.questions
-                    .map((q) => q.sourceQuestionId)
-                    .filter((x): x is string => Boolean(x))}
-                  onConfirmSelection={(ids) => void handleAttachManual(ids)}
-                  onCancelPicker={() => setBankModalOpen(false)}
-                />
-              ) : (
-                <div className="mx-auto max-w-lg space-y-4 py-4">
-                  <p className="text-xs text-slate-600">
-                    El sistema seleccionará automáticamente preguntas disponibles del banco de{' '}
-                    <strong>{activityInfo.subjectName}</strong> sin repetir las que ya están en la
-                    evaluación.
-                  </p>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <FormField label="¿Cuántas preguntas traer?">
-                      <input
-                        type="number"
-                        min={1}
-                        max={50}
-                        value={randomCount}
-                        onChange={(e) => setRandomCount(Math.max(1, Number(e.target.value) || 1))}
-                        className={fieldInputClass()}
-                      />
-                    </FormField>
-                    <FormField label="Nivel de dificultad">
-                      <SearchableSelect
-                        value={randomDifficulty}
-                        onChange={(e) => setRandomDifficulty(e.target.value)}
-                        className={fieldInputClass()}
-                      >
-                        <option value="ALL">Cualquier dificultad</option>
-                        {QUESTION_DIFFICULTIES.map((d) => (
-                          <option key={d} value={d}>
-                            {QUESTION_DIFFICULTY_LABELS[d]}
-                          </option>
-                        ))}
-                      </SearchableSelect>
-                    </FormField>
-                  </div>
-                  <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 p-3 text-xs font-semibold text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={randomOnlyAuto}
-                      onChange={(e) => setRandomOnlyAuto(e.target.checked)}
-                      className="h-4 w-4 rounded accent-indigo-600"
-                    />
-                    Incluir solo preguntas con calificación automática (excluir ensayos abiertos)
-                  </label>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => void handleAttachRandom()}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold text-white shadow-sm disabled:opacity-50"
-                    style={{ backgroundColor: 'var(--brand-primary)' }}
-                  >
-                    {saving ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Shuffle className="h-4 w-4" />
-                    )}
-                    Sortear y Agregar Preguntas
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Modal: Revisión de Intento / Calificación Manual de Preguntas Abiertas */}
       {reviewAttempt && (

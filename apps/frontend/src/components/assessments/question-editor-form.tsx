@@ -155,7 +155,7 @@ export function QuestionEditorForm({
         <p className="text-xs font-bold text-slate-800">
           1. Elige el tipo de pregunta (haz clic en la tarjeta):
         </p>
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
           {QUESTION_TYPE_CATALOG.map((qt) => {
             const active = value.questionType === qt.code;
             const Icon =
@@ -601,7 +601,7 @@ export function QuestionEditorForm({
       </div>
 
       {/* Retroalimentación y guardado en banco */}
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className={showBankSaveToggle ? 'grid gap-4 sm:grid-cols-2' : 'grid grid-cols-1'}>
         <FormField
           label="Explicación / Retroalimentación pedagógica (opcional)"
           hint="Se muestra al estudiante al finalizar si habilitaste la revisión detallada."
