@@ -28,7 +28,8 @@
     "tenant:provision": "tsx scripts/provision-tenant.ts",
     "tenant:migrate:all": "tsx scripts/migrate-all-tenants.ts",
     "tenant:seed:performances": "tsx scripts/seed-sample-performances.ts",
-    "tenant:seed:lesson-plans": "tsx scripts/seed-sample-lesson-plans.ts"
+    "tenant:seed:lesson-plans": "tsx scripts/seed-sample-lesson-plans.ts",
+    "tenant:seed:assessments": "tsx scripts/seed-sample-assessments.ts"
   },
   "devDependencies": {
     "@cincod/shared-types": "workspace:*",
