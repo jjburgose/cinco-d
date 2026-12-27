@@ -17,6 +17,7 @@ import {
   academicPeriodGenerateSchema,
   academicPeriodStatusChangeSchema,
   academicPeriodUpdateSchema,
+  componentSchemeUpsertSchema,
   sieeConfigPutSchema,
   sieeLevelConfigUpsertSchema,
   sieeScalesPutSchema,
@@ -32,6 +33,7 @@ import {
   RequirePermissions,
   TenantJwtAuthGuard,
 } from '../rbac/guards';
+import { ComponentCascadeService } from './component-cascade.service';
 import { Grading5dService, type RequestAuditMeta } from './grading-5d.service';
 import { PerformanceOnlyService } from './performance-only.service';
 
@@ -55,6 +57,7 @@ export class AdminSieeController {
   constructor(
     private readonly gradingService: Grading5dService,
     private readonly performanceOnlyService: PerformanceOnlyService,
+    private readonly componentCascadeService: ComponentCascadeService,
   ) {}
 
   @Get('config')
@@ -225,5 +228,45 @@ export class AdminSieeController {
     @Req() req: AuthenticatedTenantRequest,
   ) {
     return this.performanceOnlyService.deleteSieeLevelConfig(id, actor, extractMeta(req));
+  }
+
+  // ===========================================================================
+  // FASE 5C — CASCADA DE COMPONENTES EVALUATIVOS (GLOBAL → LEVEL → AREA → SUBJECT → TEACHING_LOAD)
+  // ===========================================================================
+
+  @Get('component-schemes')
+  @RequirePermissions('grades:read')
+  @ApiOperation({
+    summary: 'Lista todos los esquemas de componentes en cascada y catálogos disponibles',
+  })
+  listComponentSchemes(@Query('scaleConfigId') scaleConfigId?: string) {
+    return this.componentCascadeService.listSchemes(scaleConfigId);
+  }
+
+  @Put('component-schemes')
+  @RequirePermissions('grading_config:manage')
+  @ApiOperation({
+    summary: 'Crea o actualiza un esquema de componentes en cascada validando suma exacta del 100%',
+  })
+  upsertComponentScheme(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(componentSchemeUpsertSchema, body);
+    return this.componentCascadeService.upsertScheme(dto, actor, extractMeta(req));
+  }
+
+  @Delete('component-schemes/:id')
+  @RequirePermissions('grading_config:manage')
+  @ApiOperation({
+    summary: 'Elimina una excepción de cascada (restaurando herencia del nivel padre; protege GLOBAL)',
+  })
+  deleteComponentScheme(
+    @Param('id') id: string,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.componentCascadeService.deleteScheme(id, actor, extractMeta(req));
   }
 }

@@ -76,7 +76,14 @@ export class StorageService {
     buffer: Buffer;
     originalFilename: string;
     declaredMime: string;
-    category: 'branding' | 'landing' | 'documents' | 'avatars' | 'signatures';
+    category:
+      | 'branding'
+      | 'landing'
+      | 'documents'
+      | 'avatars'
+      | 'signatures'
+      | 'activities'
+      | 'assessments';
     visibility: 'PUBLIC' | 'SCHOOL_INTERNAL' | 'RESTRICTED_SENSITIVE';
     uploadedById?: string;
     allowedMimes?: string[];

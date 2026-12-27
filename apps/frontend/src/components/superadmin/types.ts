@@ -120,6 +120,7 @@ export interface TenantItem {
   allowPiarAdjustments?: boolean;
   allowQualitativeLevels?: boolean;
   allowLessonPlans?: boolean;
+  allowOnlineAssessments?: boolean;
   moduleEntitlements: TenantEntitlementRef[];
   templateEntitlements: TenantTemplateRef[];
 }
@@ -136,6 +137,7 @@ export interface TenantGradingConfigResponse {
     allowPiarAdjustments: boolean;
     allowQualitativeLevels: boolean;
     allowLessonPlans: boolean;
+    allowOnlineAssessments: boolean;
   };
   catalog: Array<{
     code: 'PARTIAL_SIMPLE' | 'PERFORMANCE_ONLY' | 'INTEGRAL_5D';

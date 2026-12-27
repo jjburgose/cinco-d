@@ -143,6 +143,16 @@ export class NotificationsService {
     return serialized;
   }
 
+  async notifyUsers(
+    params: { userIds: string[] } & CreateNotificationInput,
+  ): Promise<number> {
+    const uniqueIds = Array.from(new Set(params.userIds.filter(Boolean)));
+    if (uniqueIds.length === 0) return 0;
+    const { userIds: _ignored, ...input } = params;
+    await Promise.all(uniqueIds.map((uid) => this.notifyUser(uid, input).catch(() => null)));
+    return uniqueIds.length;
+  }
+
   async notifyRoles(roleCodes: string[], input: CreateNotificationInput): Promise<number> {
     const tenant = this.tenantContextStorage.getTenantOrThrow();
     const prisma = this.tenantContextStorage.getPrismaOrThrow();

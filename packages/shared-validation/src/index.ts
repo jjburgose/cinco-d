@@ -2,8 +2,16 @@ import { z } from 'zod';
 import {
   ACADEMIC_PERIOD_STATUSES,
   ACADEMIC_YEAR_STATUSES,
+  ACTIVITY_CATEGORIES,
+  ACTIVITY_DELIVERY_MODES,
+  ANNUAL_EXAM_MODES,
+  ASSESSMENT_ATTEMPT_GRADING_RULES,
+  ASSESSMENT_FEEDBACK_MODES,
+  ASSESSMENT_SCORE_CONVERSION_MODES,
+  ASSESSMENT_STATUSES,
   ATTENDANCE_STATUSES,
   BIOLOGICAL_SEX_VALUES,
+  COMPONENT_SCOPE_TYPES,
   COORDINATOR_TYPES,
   DEFAULT_QUALITATIVE_SCALE_PREESCOLAR,
   DOCUMENT_KINDS,
@@ -17,6 +25,8 @@ import {
   GRADING_PROFILES,
   GUARDIAN_RELATIONSHIPS,
   HEADER_PRESET_CODES,
+  LESSON_PLAN_STATUSES,
+  LESSON_PLAN_TARGET_SCOPES,
   LEVEL_EVALUATION_MODES,
   MEDIA_CHARACTERS,
   NATIONAL_PERFORMANCE_LEVELS,
@@ -28,6 +38,9 @@ import {
   PUBLIC_ADMISSIONS_QUOTA_MODES,
   type PublicAdmissionsWindowStatus,
   type QualitativeScaleItem,
+  QUESTION_DIFFICULTIES,
+  QUESTION_SCOPES,
+  QUESTION_TYPES,
   ROUNDING_MODES,
   SELF_REGISTER_ALLOWED_ROLES,
   SIGNATORY_CATEGORIES,
@@ -35,6 +48,7 @@ import {
   SIGNATURE_RENDER_MODES,
   SIGNATURE_SOURCE_TYPES,
   SIMAT_EDUCATION_MODES,
+  SUBMISSION_STATUSES,
   TEMPLATE_CATEGORIES,
   TEMPLATE_EDUCATION_LEVELS,
   TEMPLATE_HEADER_FOOTER_MODES,
@@ -1401,15 +1415,26 @@ export const gradeActivityCreateSchema = z.object({
   academicPeriodId: z.string().uuid('Debe seleccionar un periodo académico válido'),
   evaluationComponentId: z.string().uuid('Componente de evaluación inválido').nullable().optional(),
   activityKind: z.enum(GRADE_ACTIVITY_KINDS).optional().default('COMPONENT_ACTIVITY'),
+  activityCategory: z.enum(ACTIVITY_CATEGORIES).optional().default('TAREA'),
+  deliveryMode: z.enum(ACTIVITY_DELIVERY_MODES).optional().default('PRESENCIAL_FISICA'),
   title: z.string().trim().min(2, 'El título de la actividad debe tener al menos 2 caracteres').max(160),
-  description: z.string().trim().max(2000).nullable().optional(),
+  description: z.string().trim().max(4000).nullable().optional(),
+  evaluationCriteria: z.string().trim().max(3000).nullable().optional(),
+  piarAdaptationNote: z.string().trim().max(2000).nullable().optional(),
+  externalResourceUrl: z.string().trim().url('Debe ser una URL válida (https://...)').max(500).or(z.literal('')).nullable().optional(),
+  attachmentFileId: z.string().uuid('Archivo adjunto inválido').nullable().optional(),
   weightPct: z.coerce
     .number()
     .min(0.01, 'El peso debe ser mayor a 0%')
     .max(100, 'El peso no puede superar 100%')
     .nullable()
     .optional(),
+  availableFrom: dateTimeStringSchema.nullable().optional(),
   dueDate: dateStringSchema.nullable().optional(),
+  allowLateSubmission: z.boolean().optional().default(false),
+  isVisibleToStudents: z.boolean().optional().default(true),
+  isPeriodExam: z.boolean().optional().default(false),
+  linkedPerformanceIds: z.array(z.string().uuid('Desempeño inválido')).max(25).optional(),
   orderIndex: z.coerce.number().int().min(0).max(999).optional().default(0),
   closedModifyReason: z.string().trim().max(1000).optional(),
 });
@@ -1418,10 +1443,21 @@ export type GradeActivityCreateInput = z.infer<typeof gradeActivityCreateSchema>
 export const gradeActivityUpdateSchema = z.object({
   evaluationComponentId: z.string().uuid('Componente de evaluación inválido').nullable().optional(),
   activityKind: z.enum(GRADE_ACTIVITY_KINDS).optional(),
+  activityCategory: z.enum(ACTIVITY_CATEGORIES).optional(),
+  deliveryMode: z.enum(ACTIVITY_DELIVERY_MODES).optional(),
   title: z.string().trim().min(2, 'El título de la actividad debe tener al menos 2 caracteres').max(160).optional(),
-  description: z.string().trim().max(2000).nullable().optional(),
+  description: z.string().trim().max(4000).nullable().optional(),
+  evaluationCriteria: z.string().trim().max(3000).nullable().optional(),
+  piarAdaptationNote: z.string().trim().max(2000).nullable().optional(),
+  externalResourceUrl: z.string().trim().url('Debe ser una URL válida (https://...)').max(500).or(z.literal('')).nullable().optional(),
+  attachmentFileId: z.string().uuid('Archivo adjunto inválido').nullable().optional(),
   weightPct: z.coerce.number().min(0.01).max(100).nullable().optional(),
+  availableFrom: dateTimeStringSchema.nullable().optional(),
   dueDate: dateStringSchema.nullable().optional(),
+  allowLateSubmission: z.boolean().optional(),
+  isVisibleToStudents: z.boolean().optional(),
+  isPeriodExam: z.boolean().optional(),
+  linkedPerformanceIds: z.array(z.string().uuid('Desempeño inválido')).max(25).optional(),
   orderIndex: z.coerce.number().int().min(0).max(999).optional(),
   closedModifyReason: z.string().trim().max(1000).optional(),
 });
@@ -1435,6 +1471,7 @@ export const tenantGradingConfigUpdateSchema = z.object({
   allowPiarAdjustments: z.boolean().optional(),
   allowQualitativeLevels: z.boolean().optional(),
   allowLessonPlans: z.boolean().optional(),
+  allowOnlineAssessments: z.boolean().optional(),
   initializePreset: z.boolean().optional().default(false),
   confirmProfileChangeWithClosedPeriods: z.boolean().optional().default(false),
   reason: z.string().trim().max(500).optional(),
@@ -1453,6 +1490,9 @@ export const sieeConfigPutSchema = z
     periodsCount: z.coerce.number().int().min(1).max(6).default(4),
     maxAbsencePercent: z.coerce.number().min(0).max(100).default(25),
     allowPartialWeights: z.boolean().default(false),
+    allowTeacherComponentOverride: z.boolean().optional().default(false),
+    annualExamMode: z.enum(ANNUAL_EXAM_MODES).optional().default('DISABLED'),
+    annualExamWeightPct: z.coerce.number().min(0).max(50).optional().default(0),
     enableBehaviorGrading: z.boolean().default(true),
     enablePeriodRecovery: z.boolean().default(true),
     periodRecoveryRule: z.enum(PERIOD_RECOVERY_RULES).default('CAP_AT_MIN_PASSING'),
@@ -1467,7 +1507,16 @@ export const sieeConfigPutSchema = z
   .refine((d) => d.passingScore >= d.minScore && d.passingScore <= d.maxScore, {
     message: 'La nota mínima aprobatoria debe estar dentro de la escala',
     path: ['passingScore'],
-  });
+  })
+  .refine(
+    (d) =>
+      d.annualExamMode !== 'WEIGHTED_ANNUAL' ||
+      (d.annualExamWeightPct > 0 && d.annualExamWeightPct <= 50),
+    {
+      message: 'Cuando la Evaluación Final de Año es ponderada, el porcentaje debe estar entre 1% y 50%',
+      path: ['annualExamWeightPct'],
+    },
+  );
 export type SieeConfigPutInput = z.infer<typeof sieeConfigPutSchema>;
 
 export const sieeScalesPutSchema = z.object({
@@ -1888,6 +1937,9 @@ export const institutionalSettingsSchema = z.object({
   periodRecoveryRule: z.enum(PERIOD_RECOVERY_RULES).default('CAP_AT_MIN_PASSING'),
   showRecoveryBadgeOnReport: z.boolean().default(true),
   enableYearEndRecovery: z.boolean().default(true),
+  allowTeacherComponentOverride: z.boolean().default(false),
+  annualExamMode: z.enum(ANNUAL_EXAM_MODES).default('DISABLED'),
+  annualExamWeightPct: z.coerce.number().min(0).max(50).default(0),
   enableBehaviorGrading: z.boolean().default(true),
   closedPeriodJustificationMinLength: z.coerce.number().int().min(5).max(100).default(15),
   autoSyncAttendanceToGradebook: z.boolean().default(true),
@@ -2799,3 +2851,540 @@ export function evaluatePublicAdmissionsWindow(
 
 
 
+
+// =============================================================================
+// FASE 5C-1 — INTEGRAL_5D (CASCADA DE COMPONENTES, EVALUACIÓN FINAL, ENTREGAS Y PLANEACIONES)
+// =============================================================================
+
+export const componentSchemeItemInputSchema = z.object({
+  id: z.string().uuid().optional(),
+  code: upperCodeSchema,
+  name: z.string().trim().min(2, 'El nombre del componente es obligatorio').max(100),
+  weightPct: z.coerce
+    .number()
+    .min(0.01, 'El porcentaje debe ser mayor a 0%')
+    .max(100, 'El porcentaje no puede superar 100%'),
+  isPeriodExam: z.boolean().optional().default(false),
+  colorHex: hexColorSchema.nullable().optional(),
+  sortOrder: z.coerce.number().int().min(0).max(99).optional(),
+});
+export type ComponentSchemeItemInput = z.infer<typeof componentSchemeItemInputSchema>;
+
+export const componentSchemeUpsertSchema = z
+  .object({
+    scaleConfigId: z.string().uuid('Escala SIEE inválida').optional(),
+    scopeType: z.enum(COMPONENT_SCOPE_TYPES).default('GLOBAL'),
+    educationLevel: z.enum(EDUCATION_LEVELS).nullable().optional(),
+    areaId: z.string().uuid('Área académica inválida').nullable().optional(),
+    subjectId: z.string().uuid('Asignatura inválida').nullable().optional(),
+    teacherAssignmentId: z.string().uuid('Carga docente inválida').nullable().optional(),
+    name: z.string().trim().min(2, 'El nombre del esquema es obligatorio').max(140).optional(),
+    isActive: z.boolean().optional().default(true),
+    components: z
+      .array(componentSchemeItemInputSchema)
+      .min(1, 'Debe configurar al menos 1 componente evaluativo')
+      .max(12, 'Máximo 12 componentes por esquema'),
+  })
+  .superRefine((data, ctx) => {
+    const sum = Number(data.components.reduce((acc, c) => acc + c.weightPct, 0).toFixed(2));
+    if (Math.abs(sum - 100) > 0.01) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['components'],
+        message: `Los porcentajes de los componentes deben sumar exactamente 100% (actual: ${sum.toFixed(2)}%).`,
+      });
+    }
+    const codes = new Set<string>();
+    let periodExamCount = 0;
+    data.components.forEach((c, idx) => {
+      const norm = c.code.trim().toUpperCase();
+      if (codes.has(norm)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['components', idx, 'code'],
+          message: `El código de componente "${norm}" está duplicado.`,
+        });
+      }
+      codes.add(norm);
+      if (c.isPeriodExam) periodExamCount += 1;
+    });
+    if (periodExamCount > 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['components'],
+        message: 'Solo puede marcar máximo un componente como Evaluación de Periodo.',
+      });
+    }
+    if (data.scopeType === 'LEVEL' && !data.educationLevel) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['educationLevel'],
+        message: 'Debe seleccionar el nivel educativo para una regla de alcance LEVEL.',
+      });
+    }
+    if (data.scopeType === 'AREA' && !data.areaId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['areaId'],
+        message: 'Debe seleccionar el área académica para una regla de alcance AREA.',
+      });
+    }
+    if (data.scopeType === 'SUBJECT' && !data.subjectId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['subjectId'],
+        message: 'Debe seleccionar la asignatura para una regla de alcance SUBJECT.',
+      });
+    }
+    if (data.scopeType === 'TEACHING_LOAD' && !data.teacherAssignmentId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['teacherAssignmentId'],
+        message: 'Debe seleccionar la carga docente para una regla de alcance TEACHING_LOAD.',
+      });
+    }
+  });
+export type ComponentSchemeUpsertInput = z.infer<typeof componentSchemeUpsertSchema>;
+
+export const teachingLoadComponentOverrideSchema = z.object({
+  teacherAssignmentId: z.string().uuid('Carga docente inválida'),
+  name: z.string().trim().min(2).max(140).optional(),
+  components: z
+    .array(componentSchemeItemInputSchema)
+    .min(1, 'Debe incluir al menos 1 componente')
+    .max(12),
+});
+export type TeachingLoadComponentOverrideInput = z.infer<
+  typeof teachingLoadComponentOverrideSchema
+>;
+
+export const integralScoresBulkSchema = z.object({
+  teacherAssignmentId: z.string().uuid('Carga docente inválida'),
+  academicPeriodId: z.string().uuid('Periodo académico inválido'),
+  closedModifyReason: z.string().trim().max(1000).optional(),
+  scores: z
+    .array(
+      z.object({
+        enrollmentId: z.string().uuid('Matrícula inválida'),
+        activityId: z.string().uuid('Actividad inválida'),
+        score: z.coerce.number().min(0).max(1000).nullable(),
+        observations: z.string().trim().max(255).nullable().optional(),
+      }),
+    )
+    .min(1, 'Debe enviar al menos una calificación de actividad'),
+});
+export type IntegralScoresBulkInput = z.infer<typeof integralScoresBulkSchema>;
+
+export const finalExamScoreUpsertSchema = z.object({
+  enrollmentId: z.string().uuid('Matrícula inválida'),
+  subjectId: z.string().uuid('Asignatura inválida'),
+  academicYearId: z.string().uuid('Año lectivo inválido'),
+  finalExamScore: z.coerce.number().min(0).max(1000).nullable(),
+  finalExamObservation: z.string().trim().max(1000).nullable().optional(),
+  reason: z.string().trim().max(1000).optional(),
+});
+export type FinalExamScoreUpsertInput = z.infer<typeof finalExamScoreUpsertSchema>;
+
+export const finalExamScoresBulkSchema = z.object({
+  academicGroupId: z.string().uuid('Grupo académico inválido'),
+  subjectId: z.string().uuid('Asignatura inválida'),
+  academicYearId: z.string().uuid('Año lectivo inválido'),
+  reason: z.string().trim().max(1000).optional(),
+  entries: z
+    .array(
+      z.object({
+        enrollmentId: z.string().uuid('Matrícula inválida'),
+        finalExamScore: z.coerce.number().min(0).max(1000).nullable(),
+        finalExamObservation: z.string().trim().max(1000).nullable().optional(),
+      }),
+    )
+    .min(1, 'Debe enviar al menos una calificación de evaluación final'),
+});
+export type FinalExamScoresBulkInput = z.infer<typeof finalExamScoresBulkSchema>;
+
+// Entregas digitales de actividades por parte de estudiantes
+export const studentActivitySubmissionUpsertSchema = z.object({
+  textResponse: z.string().trim().max(15000).nullable().optional(),
+  attachmentFileId: z.string().uuid('Archivo adjunto inválido').nullable().optional(),
+  submit: z.boolean().optional().default(true),
+});
+export type StudentActivitySubmissionUpsertInput = z.infer<
+  typeof studentActivitySubmissionUpsertSchema
+>;
+
+export const teacherGradeSubmissionSchema = z.object({
+  score: z.coerce.number().min(0).max(1000).nullable().optional(),
+  status: z.enum(SUBMISSION_STATUSES).optional().default('GRADED'),
+  teacherFeedback: z.string().trim().max(3000).nullable().optional(),
+  closedModifyReason: z.string().trim().max(1000).optional(),
+});
+export type TeacherGradeSubmissionInput = z.infer<typeof teacherGradeSubmissionSchema>;
+
+// Planeaciones Docentes (eva_planeaciones)
+export const lessonPlanPerformanceItemSchema = z.object({
+  id: z.string().uuid().optional(),
+  tempKey: z.string().trim().max(64).optional(),
+  sourcePerformanceId: z.string().uuid().nullable().optional(),
+  code: upperCodeSchema.optional(),
+  title: z.string().trim().min(3, 'El título del desempeño es obligatorio').max(180),
+  description: z.string().trim().min(5, 'La descripción pedagógica es obligatoria').max(3000),
+  dimension: z.enum(PERFORMANCE_DIMENSIONS).nullable().optional(),
+  weightPct: z.coerce.number().min(0.01).max(100).nullable().optional(),
+  isPiarAdapted: z.boolean().optional().default(false),
+  piarNotes: z.string().trim().max(1500).nullable().optional(),
+  sortOrder: z.coerce.number().int().min(0).max(999).optional(),
+});
+export type LessonPlanPerformanceItemInput = z.infer<typeof lessonPlanPerformanceItemSchema>;
+
+export const lessonPlanActivityItemSchema = z.object({
+  id: z.string().uuid().optional(),
+  evaluationComponentId: z.string().uuid().nullable().optional(),
+  componentCode: upperCodeSchema.nullable().optional(),
+  activityCategory: z.enum(ACTIVITY_CATEGORIES).optional().default('TAREA'),
+  deliveryMode: z.enum(ACTIVITY_DELIVERY_MODES).optional().default('PRESENCIAL_FISICA'),
+  isPeriodExam: z.boolean().optional().default(false),
+  title: z.string().trim().min(2, 'El título de la actividad es obligatorio').max(160),
+  description: z.string().trim().max(4000).nullable().optional(),
+  evaluationCriteria: z.string().trim().max(3000).nullable().optional(),
+  piarAdaptationNote: z.string().trim().max(2000).nullable().optional(),
+  weightPct: z.coerce.number().min(0.01).max(100).nullable().optional(),
+  plannedDueDate: dateStringSchema.nullable().optional(),
+  orderIndex: z.coerce.number().int().min(0).max(999).optional().default(0),
+  linkedPerformanceKeys: z.array(z.string().trim().min(1).max(64)).max(25).optional().default([]),
+});
+export type LessonPlanActivityItemInput = z.infer<typeof lessonPlanActivityItemSchema>;
+
+export const lessonPlanCreateSchema = z
+  .object({
+    academicYearId: z.string().uuid('Año lectivo inválido').optional(),
+    academicPeriodId: z.string().uuid('Debe seleccionar un periodo académico válido'),
+    subjectId: z.string().uuid('Debe seleccionar una asignatura válida'),
+    gradeLevelId: z.string().uuid('Debe seleccionar un grado válido'),
+    targetScope: z.enum(LESSON_PLAN_TARGET_SCOPES).default('TEACHING_LOAD'),
+    teacherAssignmentId: z.string().uuid('Carga docente inválida').nullable().optional(),
+    title: z.string().trim().min(3, 'El título de la planeación debe tener al menos 3 caracteres').max(200),
+    standardsDba: z.string().trim().max(6000).nullable().optional(),
+    learningObjectives: z.string().trim().max(6000).nullable().optional(),
+    thematicUnits: z.string().trim().max(8000).nullable().optional(),
+    methodology: z.string().trim().max(6000).nullable().optional(),
+    resources: z.string().trim().max(4000).nullable().optional(),
+    evaluationCriteria: z.string().trim().max(4000).nullable().optional(),
+    piarStrategies: z.string().trim().max(4000).nullable().optional(),
+    estimatedWeeks: z.coerce.number().int().min(1).max(40).nullable().optional(),
+    performances: z.array(lessonPlanPerformanceItemSchema).max(40).optional().default([]),
+    activities: z.array(lessonPlanActivityItemSchema).max(60).optional().default([]),
+  })
+  .refine(
+    (d) => d.targetScope !== 'TEACHING_LOAD' || Boolean(d.teacherAssignmentId),
+    {
+      message: 'Cuando el alcance es por carga puntual, debes seleccionar el grupo/carga docente.',
+      path: ['teacherAssignmentId'],
+    },
+  );
+export type LessonPlanCreateInput = z.infer<typeof lessonPlanCreateSchema>;
+
+export const lessonPlanUpdateSchema = z.object({
+  targetScope: z.enum(LESSON_PLAN_TARGET_SCOPES).optional(),
+  teacherAssignmentId: z.string().uuid('Carga docente inválida').nullable().optional(),
+  title: z.string().trim().min(3).max(200).optional(),
+  standardsDba: z.string().trim().max(6000).nullable().optional(),
+  learningObjectives: z.string().trim().max(6000).nullable().optional(),
+  thematicUnits: z.string().trim().max(8000).nullable().optional(),
+  methodology: z.string().trim().max(6000).nullable().optional(),
+  resources: z.string().trim().max(4000).nullable().optional(),
+  evaluationCriteria: z.string().trim().max(4000).nullable().optional(),
+  piarStrategies: z.string().trim().max(4000).nullable().optional(),
+  estimatedWeeks: z.coerce.number().int().min(1).max(40).nullable().optional(),
+  status: z.enum(LESSON_PLAN_STATUSES).optional(),
+  performances: z.array(lessonPlanPerformanceItemSchema).max(40).optional(),
+  activities: z.array(lessonPlanActivityItemSchema).max(60).optional(),
+});
+export type LessonPlanUpdateInput = z.infer<typeof lessonPlanUpdateSchema>;
+
+export const lessonPlanReviewSchema = z
+  .object({
+    action: z.enum(['APPROVE', 'APPROVE_AND_PUBLISH', 'REQUEST_CHANGES']),
+    reviewNotes: z.string().trim().max(3000).nullable().optional(),
+    targetAssignmentIds: z.array(z.string().uuid()).optional(),
+  })
+  .refine(
+    (d) =>
+      d.action !== 'REQUEST_CHANGES' ||
+      (typeof d.reviewNotes === 'string' && d.reviewNotes.trim().length >= 10),
+    {
+      message: 'Al devolver una planeación debes indicar observaciones claras de al menos 10 caracteres.',
+      path: ['reviewNotes'],
+    },
+  );
+export type LessonPlanReviewInput = z.infer<typeof lessonPlanReviewSchema>;
+
+export const lessonPlanPublishSchema = z.object({
+  targetAssignmentIds: z.array(z.string().uuid()).optional(),
+});
+export type LessonPlanPublishInput = z.infer<typeof lessonPlanPublishSchema>;
+
+export const lessonPlanCloneSchema = z.object({
+  targetAcademicPeriodId: z.string().uuid('Periodo destino inválido'),
+  targetAssignmentId: z.string().uuid('Carga docente destino inválida').nullable().optional(),
+  title: z.string().trim().min(3).max(200).optional(),
+});
+export type LessonPlanCloneInput = z.infer<typeof lessonPlanCloneSchema>;
+
+// =============================================================================
+// FASE 5C-2 — BANCO DE PREGUNTAS, EVALUACIONES EN LÍNEA Y PORTAL ESTUDIANTE
+// =============================================================================
+
+export const questionChoiceOptionSchema = z.object({
+  id: z.string().trim().min(1).max(48),
+  text: z.string().trim().min(1, 'El texto de la opción es obligatorio').max(1000),
+  isCorrect: z.boolean().default(false),
+});
+
+export const questionMatchingPairSchema = z.object({
+  id: z.string().trim().min(1).max(48),
+  leftText: z.string().trim().min(1, 'El elemento de la columna A es obligatorio').max(500),
+  rightText: z.string().trim().min(1, 'El elemento de la columna B es obligatorio').max(500),
+});
+
+export const questionConfigJsonSchema = z.object({
+  options: z.array(questionChoiceOptionSchema).max(10).optional(),
+  correctBoolean: z.boolean().optional(),
+  acceptedAnswers: z.array(z.string().trim().min(1).max(300)).max(20).optional(),
+  caseSensitive: z.boolean().optional().default(false),
+  ignoreAccents: z.boolean().optional().default(true),
+  pairs: z.array(questionMatchingPairSchema).max(12).optional(),
+  templateText: z.string().trim().max(4000).optional(),
+  blanks: z
+    .array(
+      z.object({
+        index: z.coerce.number().int().min(0).max(20),
+        acceptedAnswers: z.array(z.string().trim().min(1).max(200)).min(1).max(10),
+      }),
+    )
+    .max(20)
+    .optional(),
+  rubricHint: z.string().trim().max(2000).optional(),
+  maxWords: z.coerce.number().int().min(10).max(5000).nullable().optional(),
+});
+export type QuestionConfigJson = z.infer<typeof questionConfigJsonSchema>;
+
+export function validateQuestionPayloadByType(
+  questionType: (typeof QUESTION_TYPES)[number],
+  config: QuestionConfigJson,
+  ctx: z.RefinementCtx,
+): void {
+  if (questionType === 'MULTIPLE_CHOICE_SINGLE') {
+    const opts = config.options ?? [];
+    if (opts.length < 2) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['configJson', 'options'],
+        message: 'Debes agregar al menos 2 opciones de respuesta.',
+      });
+      return;
+    }
+    const correctCount = opts.filter((o) => o.isCorrect).length;
+    if (correctCount !== 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['configJson', 'options'],
+        message: 'En Selección Múltiple (1 correcta) debes marcar exactamente 1 opción como correcta.',
+      });
+    }
+  } else if (questionType === 'MULTIPLE_CHOICE_MULTI') {
+    const opts = config.options ?? [];
+    if (opts.length < 2) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['configJson', 'options'],
+        message: 'Debes agregar al menos 2 opciones de respuesta.',
+      });
+      return;
+    }
+    const correctCount = opts.filter((o) => o.isCorrect).length;
+    if (correctCount < 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['configJson', 'options'],
+        message: 'Debes marcar al menos 1 opción como correcta.',
+      });
+    }
+  } else if (questionType === 'TRUE_FALSE') {
+    if (typeof config.correctBoolean !== 'boolean') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['configJson', 'correctBoolean'],
+        message: 'Debes indicar si la respuesta correcta es Verdadero o Falso.',
+      });
+    }
+  } else if (questionType === 'SHORT_ANSWER') {
+    if (!config.acceptedAnswers || config.acceptedAnswers.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['configJson', 'acceptedAnswers'],
+        message: 'Debes escribir al menos una respuesta aceptada para la autocalificación.',
+      });
+    }
+  } else if (questionType === 'MATCHING') {
+    if (!config.pairs || config.pairs.length < 2) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['configJson', 'pairs'],
+        message: 'Debes configurar al menos 2 parejas para relacionar columnas.',
+      });
+    }
+  } else if (questionType === 'FILL_BLANKS') {
+    const hasBrackets = Boolean(config.templateText && /\[[^\[\]]+\]/.test(config.templateText));
+    const hasBlanks = Boolean(config.blanks && config.blanks.length > 0);
+    if (!hasBrackets && !hasBlanks) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['configJson', 'templateText'],
+        message: 'Escribe al menos una palabra entre corchetes, por ejemplo: La capital es [Bogotá].',
+      });
+    }
+  }
+}
+
+export const questionBankItemCreateSchema = z
+  .object({
+    subjectId: z.string().uuid('Debe seleccionar una asignatura válida'),
+    gradeLevelId: z.string().uuid('Grado inválido').nullable().optional(),
+    learningPerformanceId: z.string().uuid('Desempeño inválido').nullable().optional(),
+    scope: z.enum(QUESTION_SCOPES).optional().default('PERSONAL'),
+    questionType: z.enum(QUESTION_TYPES),
+    difficulty: z.enum(QUESTION_DIFFICULTIES).optional().default('BASIC'),
+    promptText: z
+      .string()
+      .trim()
+      .min(3, 'El enunciado de la pregunta debe tener al menos 3 caracteres')
+      .max(4000),
+    imageFileId: z.string().uuid('Imagen inválida').nullable().optional(),
+    configJson: questionConfigJsonSchema,
+    explanationText: z.string().trim().max(2000).nullable().optional(),
+    defaultPoints: z.coerce.number().min(0.1).max(1000).optional().default(1),
+    tags: z.array(z.string().trim().min(1).max(40)).max(10).optional().default([]),
+    isActive: z.boolean().optional().default(true),
+  })
+  .superRefine((data, ctx) => validateQuestionPayloadByType(data.questionType, data.configJson, ctx));
+export type QuestionBankItemCreateInput = z.infer<typeof questionBankItemCreateSchema>;
+
+export const questionBankItemUpdateSchema = z.object({
+  gradeLevelId: z.string().uuid('Grado inválido').nullable().optional(),
+  learningPerformanceId: z.string().uuid('Desempeño inválido').nullable().optional(),
+  scope: z.enum(QUESTION_SCOPES).optional(),
+  questionType: z.enum(QUESTION_TYPES).optional(),
+  difficulty: z.enum(QUESTION_DIFFICULTIES).optional(),
+  promptText: z.string().trim().min(3).max(4000).optional(),
+  imageFileId: z.string().uuid('Imagen inválida').nullable().optional(),
+  configJson: questionConfigJsonSchema.optional(),
+  explanationText: z.string().trim().max(2000).nullable().optional(),
+  defaultPoints: z.coerce.number().min(0.1).max(1000).optional(),
+  tags: z.array(z.string().trim().min(1).max(40)).max(10).optional(),
+  isActive: z.boolean().optional(),
+});
+export type QuestionBankItemUpdateInput = z.infer<typeof questionBankItemUpdateSchema>;
+
+export const onlineAssessmentUpsertSchema = z
+  .object({
+    activityId: z.string().uuid('Actividad evaluativa inválida'),
+    status: z.enum(ASSESSMENT_STATUSES).optional(),
+    instructions: z.string().trim().max(4000).nullable().optional(),
+    opensAt: dateTimeStringSchema.nullable().optional(),
+    closesAt: dateTimeStringSchema.nullable().optional(),
+    timeLimitMinutes: z.coerce.number().int().min(1).max(360).nullable().optional(),
+    piarExtraTimePct: z.coerce.number().int().min(0).max(200).optional().default(25),
+    maxAttempts: z.coerce.number().int().min(1).max(20).optional().default(1),
+    attemptGradingRule: z.enum(ASSESSMENT_ATTEMPT_GRADING_RULES).optional().default('HIGHEST'),
+    scoreConversionMode: z
+      .enum(ASSESSMENT_SCORE_CONVERSION_MODES)
+      .optional()
+      .default('PROPORTIONAL_FLOOR'),
+    shuffleQuestions: z.boolean().optional().default(true),
+    shuffleOptions: z.boolean().optional().default(true),
+    feedbackMode: z.enum(ASSESSMENT_FEEDBACK_MODES).optional().default('IMMEDIATE'),
+    autoSyncToGradebook: z.boolean().optional().default(true),
+  })
+  .refine(
+    (d) => {
+      if (d.opensAt && d.closesAt) {
+        return Date.parse(d.closesAt) > Date.parse(d.opensAt);
+      }
+      return true;
+    },
+    {
+      message: 'La fecha de cierre de la evaluación debe ser posterior a la fecha de apertura.',
+      path: ['closesAt'],
+    },
+  );
+export type OnlineAssessmentUpsertInput = z.infer<typeof onlineAssessmentUpsertSchema>;
+
+export const onlineAssessmentQuestionUpsertSchema = z
+  .object({
+    id: z.string().uuid().optional(),
+    sourceQuestionId: z.string().uuid().nullable().optional(),
+    saveToBank: z.boolean().optional().default(true),
+    bankScope: z.enum(QUESTION_SCOPES).optional().default('PERSONAL'),
+    difficulty: z.enum(QUESTION_DIFFICULTIES).optional().default('BASIC'),
+    learningPerformanceId: z.string().uuid().nullable().optional(),
+    questionType: z.enum(QUESTION_TYPES),
+    promptText: z.string().trim().min(3, 'El enunciado es obligatorio').max(4000),
+    imageFileId: z.string().uuid().nullable().optional(),
+    configJson: questionConfigJsonSchema,
+    explanationText: z.string().trim().max(2000).nullable().optional(),
+    points: z.coerce.number().min(0.1).max(1000).optional().default(1),
+    orderIndex: z.coerce.number().int().min(0).max(500).optional(),
+  })
+  .superRefine((data, ctx) => validateQuestionPayloadByType(data.questionType, data.configJson, ctx));
+export type OnlineAssessmentQuestionUpsertInput = z.infer<
+  typeof onlineAssessmentQuestionUpsertSchema
+>;
+
+export const onlineAssessmentAttachBankSchema = z.object({
+  questionIds: z.array(z.string().uuid()).max(100).optional().default([]),
+  randomFilter: z
+    .object({
+      count: z.coerce.number().int().min(1).max(50),
+      difficulty: z.enum(QUESTION_DIFFICULTIES).nullable().optional(),
+      learningPerformanceId: z.string().uuid().nullable().optional(),
+      questionType: z.enum(QUESTION_TYPES).nullable().optional(),
+      onlyAutoGradable: z.boolean().optional().default(false),
+    })
+    .nullable()
+    .optional(),
+  pointsPerQuestion: z.coerce.number().min(0.1).max(1000).nullable().optional(),
+});
+export type OnlineAssessmentAttachBankInput = z.infer<typeof onlineAssessmentAttachBankSchema>;
+
+export const onlineAssessmentEqualizePointsSchema = z.object({
+  targetTotalPoints: z.coerce.number().min(1).max(1000).optional().default(100),
+});
+export type OnlineAssessmentEqualizePointsInput = z.infer<
+  typeof onlineAssessmentEqualizePointsSchema
+>;
+
+export const studentAttemptAnswerSaveSchema = z.object({
+  assessmentQuestionId: z.string().uuid('Pregunta inválida'),
+  answerPayload: z.record(z.unknown()),
+});
+export type StudentAttemptAnswerSaveInput = z.infer<typeof studentAttemptAnswerSaveSchema>;
+
+export const studentAttemptSubmitSchema = z.object({
+  answers: z.array(studentAttemptAnswerSaveSchema).optional(),
+});
+export type StudentAttemptSubmitInput = z.infer<typeof studentAttemptSubmitSchema>;
+
+export const manualGradeAttemptSchema = z.object({
+  grades: z
+    .array(
+      z.object({
+        answerId: z.string().uuid('Respuesta inválida'),
+        earnedPoints: z.coerce.number().min(0).max(1000),
+        manualFeedback: z.string().trim().max(2000).nullable().optional(),
+      }),
+    )
+    .min(1, 'Debe enviar al menos una calificación'),
+  teacherFeedback: z.string().trim().max(3000).nullable().optional(),
+  syncToGradebook: z.boolean().optional().default(true),
+});
+export type ManualGradeAttemptInput = z.infer<typeof manualGradeAttemptSchema>;

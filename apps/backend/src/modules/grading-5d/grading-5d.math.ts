@@ -1,4 +1,5 @@
 import type {
+  AnnualExamModeCode,
   AnnualPromotionStatusCode,
   NationalPerformanceLevelCode,
   PeriodRecoveryRuleCode,
@@ -20,6 +21,9 @@ export interface ScaleMathConfig {
   enablePeriodRecovery: boolean;
   periodRecoveryRule?: PeriodRecoveryRuleCode;
   allowPartialWeights?: boolean;
+  allowTeacherComponentOverride?: boolean;
+  annualExamMode?: AnnualExamModeCode;
+  annualExamWeightPct?: number;
   maxAbsencePercent?: number;
   enableBehaviorGrading?: boolean;
   showRecoveryBadgeOnReport?: boolean;
@@ -44,6 +48,8 @@ export interface EvaluationComponentMath {
   code: string;
   name: string;
   weightPct: number;
+  isPeriodExam?: boolean;
+  colorHex?: string | null;
   sortOrder: number;
 }
 

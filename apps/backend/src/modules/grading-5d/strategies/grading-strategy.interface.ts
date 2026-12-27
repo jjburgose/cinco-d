@@ -1,4 +1,5 @@
 import type {
+  AnnualExamModeCode,
   AnnualPromotionStatusCode,
   GradingProfileCode,
   LevelEvaluationModeCode,
@@ -32,6 +33,14 @@ export interface EffectiveLevelConfigMath {
   qualitativeScale: QualitativeScaleItem[];
 }
 
+export interface DerivedPerformanceBreakdownItem {
+  learningPerformanceId: string;
+  average: number | null;
+  scoredActivitiesCount: number;
+  totalLinkedActivities: number;
+  performanceLevel: PerformanceLevelMath | null;
+}
+
 export interface PeriodCalculationInput {
   scale: ScaleMathConfig;
   performanceLevels: PerformanceLevelMath[];
@@ -40,6 +49,7 @@ export interface PeriodCalculationInput {
   levelConfig?: EffectiveLevelConfigMath | null;
   components?: EvaluationComponentMath[];
   activities?: ActivityMath[];
+  activityPerformanceLinks?: Array<{ activityId: string; learningPerformanceId: string }>;
   scoresByAssessmentId: Map<string, number>;
   qualitativeCodesByAssessmentId?: Map<string, string>;
   directNumericScore?: number | null;
@@ -64,6 +74,7 @@ export interface PeriodCalculationOutput {
   absenceAlert: boolean;
   usedWeightedMode: boolean;
   componentBreakdown: ComponentBreakdownItem[];
+  performanceBreakdown?: DerivedPerformanceBreakdownItem[];
 }
 
 export interface AnnualCalculationInput {
@@ -81,6 +92,9 @@ export interface AnnualCalculationInput {
 export interface AnnualCalculationOutput {
   periodsWeightedScore: number;
   finalExamScore: number | null;
+  annualExamMode?: AnnualExamModeCode;
+  annualExamWeightPct?: number;
+  annualExamPending?: boolean;
   yearEndRecovery: number | null;
   finalScore: number;
   performanceLevel: PerformanceLevelMath | null;

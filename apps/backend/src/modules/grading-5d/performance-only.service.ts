@@ -73,6 +73,7 @@ export class PerformanceOnlyService {
       allowPiarAdjustments: tenant.allowPiarAdjustments ?? true,
       allowQualitativeLevels: tenant.allowQualitativeLevels ?? true,
       allowLessonPlans: tenant.allowLessonPlans ?? false,
+      allowOnlineAssessments: tenant.allowOnlineAssessments ?? true,
     };
   }
 

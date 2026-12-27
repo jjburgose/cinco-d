@@ -85,6 +85,7 @@ export interface TenantGradingCapabilities {
   allowPiarAdjustments: boolean;
   allowQualitativeLevels: boolean;
   allowLessonPlans: boolean;
+  allowOnlineAssessments?: boolean;
 }
 
 export interface PerformanceLevelItem {
@@ -103,10 +104,49 @@ export interface PerformanceLevelItem {
 export interface EvaluationComponentItem {
   id: string;
   scaleConfigId: string;
+  schemeId?: string | null;
   code: string;
   name: string;
   weightPct: number;
+  isPeriodExam?: boolean;
+  colorHex?: string | null;
   sortOrder: number;
+}
+
+export interface ComponentSchemeSummary {
+  id: string;
+  scaleConfigId: string;
+  scopeType: 'GLOBAL' | 'LEVEL' | 'AREA' | 'SUBJECT' | 'TEACHING_LOAD';
+  scopeKey: string;
+  scopeLabel: string;
+  educationLevel: string | null;
+  areaId: string | null;
+  subjectId: string | null;
+  teacherAssignmentId: string | null;
+  name: string;
+  isActive: boolean;
+  components: EvaluationComponentItem[];
+  totalWeightPct: number;
+  periodExamComponent: EvaluationComponentItem | null;
+}
+
+export interface EffectiveComponentsResolutionDto {
+  effectiveScheme: ComponentSchemeSummary | null;
+  inheritedFromScope: 'GLOBAL' | 'LEVEL' | 'AREA' | 'SUBJECT' | 'TEACHING_LOAD';
+  inheritedFromLabel: string;
+  isOverriddenAtTeachingLoad: boolean;
+  canTeacherCustomize: boolean;
+  components: EvaluationComponentItem[];
+  periodExamComponent: EvaluationComponentItem | null;
+  chain: Array<{
+    scopeType: 'GLOBAL' | 'LEVEL' | 'AREA' | 'SUBJECT' | 'TEACHING_LOAD';
+    scopeKey: string;
+    label: string;
+    configured: boolean;
+    schemeId: string | null;
+    schemeName: string | null;
+    isEffective: boolean;
+  }>;
 }
 
 export interface GradingScaleItem {
@@ -122,6 +162,9 @@ export interface GradingScaleItem {
   periodsCount: number;
   maxAbsencePercent: number;
   allowPartialWeights: boolean;
+  allowTeacherComponentOverride?: boolean;
+  annualExamMode?: 'DISABLED' | 'WEIGHTED_ANNUAL' | 'RECOVERY_ONLY';
+  annualExamWeightPct?: number;
   enableBehaviorGrading: boolean;
   enablePeriodRecovery: boolean;
   periodRecoveryRule: PeriodRecoveryRuleType;
@@ -268,17 +311,53 @@ export interface GradeActivityItem {
   academicPeriodId: string;
   evaluationComponentId: string | null;
   activityKind?: 'PARTIAL' | 'COMPONENT_ACTIVITY';
+  activityCategory?:
+    | 'TAREA'
+    | 'TRABAJO_CLASE'
+    | 'EXPOSICION_PROYECTO'
+    | 'QUIZ_EVALUACION'
+    | 'EVALUACION_PERIODO'
+    | 'NIVELACION';
+  deliveryMode?: 'PRESENCIAL_FISICA' | 'ENTREGA_DIGITAL' | 'EVALUACION_EN_LINEA';
   orderIndex?: number;
   evaluationComponent: {
     id: string;
     code: string;
     name: string;
     weightPct: number;
+    isPeriodExam?: boolean;
+    colorHex?: string | null;
   } | null;
   title: string;
   description: string | null;
+  evaluationCriteria?: string | null;
+  piarAdaptationNote?: string | null;
+  externalResourceUrl?: string | null;
+  attachmentFile?: {
+    id: string;
+    originalFilename: string;
+    detectedMime: string;
+    sizeBytes: number;
+  } | null;
   weightPct: number | null;
+  availableFrom?: string | null;
   dueDate: string | null;
+  allowLateSubmission?: boolean;
+  isVisibleToStudents?: boolean;
+  isPeriodExam?: boolean;
+  lessonPlanActivityId?: string | null;
+  linkedPerformanceIds?: string[];
+  submissionsCount?: number;
+  scoresCount?: number;
+  onlineAssessment?: {
+    id: string;
+    status: 'DRAFT' | 'PUBLISHED' | 'CLOSED';
+    timeLimitMinutes: number | null;
+    maxAttempts: number;
+    totalPoints: number;
+    questionsCount: number;
+    attemptsCount: number;
+  } | null;
   _count?: { scores: number };
 }
 
@@ -323,6 +402,12 @@ export interface GradebookRowItem {
     scoredCount: number;
     totalActivities: number;
   }>;
+  performanceBreakdown?: Array<{
+    learningPerformanceId: string;
+    average: number | null;
+    scoredActivitiesCount: number;
+    totalLinkedActivities: number;
+  }>;
   computedNumericScore: number | null;
   grade: {
     id: string;
@@ -363,6 +448,7 @@ export interface GradebookSheetResponse {
   gradingProfile?: GradingProfileType;
   capabilities?: TenantGradingCapabilities;
   scale: GradingScaleItem;
+  componentCascade?: EffectiveComponentsResolutionDto | null;
   levelConfig?: SieeLevelConfigItem | null;
   performanceWeightsSummary?: {
     allowPerformanceWeights: boolean;
@@ -433,6 +519,8 @@ export interface ConsolidatedResponse {
       areaWeightPct: number;
       periodScores: Record<string, number | null>;
       accumulatedScore: number | null;
+      finalExamScore?: number | null;
+      finalExamObservation?: string | null;
       yearEndRecovery: number | null;
       finalScore: number | null;
       isPassed: boolean | null;

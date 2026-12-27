@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import {
   Award,
   CalendarCheck,
+  ClipboardCheck,
   Clock,
   ExternalLink,
   FileText,
@@ -24,11 +25,19 @@ import {
 import { RoleSwitcherMenu } from '@/components/layout/role-switcher-menu';
 import { UserProfileChip } from '@/components/profile/user-profile-menu';
 import { UserProfilePanel } from '@/components/profile/user-profile-panel';
+import { StudentActivitiesPortal } from '@/components/student/student-activities-portal';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore, type TenantSessionUser } from '@/stores/auth.store';
 
-type FamilySection = 'dashboard' | 'reports' | 'grades' | 'attendance' | 'observer' | 'profile';
+type FamilySection =
+  | 'dashboard'
+  | 'activities'
+  | 'reports'
+  | 'grades'
+  | 'attendance'
+  | 'observer'
+  | 'profile';
 
 export default function FamilyShellPage() {
   const router = useRouter();
@@ -38,6 +47,15 @@ export default function FamilyShellPage() {
     useAuthStore();
 
   const [active, setActive] = useState<FamilySection>('dashboard');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.search) {
+      const sec = new URLSearchParams(window.location.search).get('section');
+      if (sec === 'activities' || sec === 'reports' || sec === 'profile') {
+        setActive(sec);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     async function init() {
@@ -84,6 +102,7 @@ export default function FamilyShellPage() {
       icon: GraduationCap,
       defaultOpen: true,
       items: [
+        { id: 'activities', label: 'Actividades y Evaluaciones', icon: ClipboardCheck },
         { id: 'reports', label: 'Boletines y Certificados QR', icon: FileText },
         {
           id: 'grades',
@@ -171,9 +190,12 @@ export default function FamilyShellPage() {
           userFullName={userFullName}
           schoolName={bootstrap?.schoolConfig?.officialName}
           onNavigate={(target) => {
+            if (target === 'activities') setActive('activities');
             if (target === 'reports') setActive('reports');
           }}
         />
+      ) : active === 'activities' && tenantToken ? (
+        <StudentActivitiesPortal key={tenantToken} token={tenantToken} />
       ) : active === 'profile' ? (
         <UserProfilePanel key={tenantToken ?? 'profile'} />
       ) : (

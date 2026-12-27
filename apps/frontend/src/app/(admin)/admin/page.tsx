@@ -112,6 +112,8 @@ import { AttendanceManager } from '@/components/grading/attendance-manager';
 import { GradebookManager } from '@/components/grading/gradebook-manager';
 import { GradingPeriodsManager } from '@/components/grading/grading-periods-manager';
 import { GradingScaleManager } from '@/components/grading/grading-scale-manager';
+import { LessonPlansManager } from '@/components/grading/lesson-plans-manager';
+import { QuestionBankManager } from '@/components/assessments/question-bank-manager';
 import {
   DocumentsPdfManager,
   type DocumentsTabKey,
@@ -326,6 +328,8 @@ type AdminSection =
   | 'GRADING_SCALE'
   | 'GRADING_PERIODS'
   | 'GRADING_GRADEBOOK'
+  | 'LESSON_PLANS'
+  | 'QUESTION_BANK'
   | 'ATTENDANCE_CONTROL'
   | 'REPORT_DETAIL'
   | 'REPORTS_HISTORY'
@@ -384,6 +388,8 @@ export default function SchoolAdminDashboardPage() {
   const [accessErrors, setAccessErrors] = useState<FieldErrors>({});
 
   const [modules, setModules] = useState<TenantModuleItem[]>([]);
+  const [allowLessonPlans, setAllowLessonPlans] = useState(false);
+  const [allowOnlineAssessments, setAllowOnlineAssessments] = useState(true);
   const [tenantReports, setTenantReports] = useState<TenantReportItem[]>([]);
   const [selectedReportCode, setSelectedReportCode] = useState<string | null>(null);
   const [reportSearch, setReportSearch] = useState('');
@@ -480,6 +486,15 @@ export default function SchoolAdminDashboardPage() {
           (): RegistrationItem[] => [],
         ),
       ]);
+    apiFetch<{ capabilities?: { allowLessonPlans?: boolean; allowOnlineAssessments?: boolean } }>(
+      '/api/grading/workspace',
+      { token },
+    )
+      .then((ws) => {
+        setAllowLessonPlans(Boolean(ws.capabilities?.allowLessonPlans));
+        setAllowOnlineAssessments(ws.capabilities?.allowOnlineAssessments !== false);
+      })
+      .catch(() => {});
     setSchoolConfig(cfg);
     if (cfg) {
       const loginAppearance = resolveLoginAppearance(cfg.customCssTokensJson);
@@ -579,6 +594,8 @@ export default function SchoolAdminDashboardPage() {
             'GRADING_SCALE',
             'GRADING_PERIODS',
             'GRADING_GRADEBOOK',
+            'LESSON_PLANS',
+            'QUESTION_BANK',
             'ATTENDANCE_CONTROL',
             'REPORT_DETAIL',
             'REPORTS_HISTORY',
@@ -1471,6 +1488,12 @@ export default function SchoolAdminDashboardPage() {
           : []),
         ...(hasPerm('grades:read', 'grades:write')
           ? [{ id: 'GRADING_GRADEBOOK', label: 'Planillas y Consolidado 5D', icon: Award }]
+          : []),
+        ...(allowLessonPlans && hasPerm('lesson_plans:read', 'lesson_plans:review')
+          ? [{ id: 'LESSON_PLANS', label: 'Planeaciones Docentes', icon: ClipboardCheck }]
+          : []),
+        ...(allowOnlineAssessments && hasPerm('assessments:read', 'question_bank:manage')
+          ? [{ id: 'QUESTION_BANK', label: 'Banco de Preguntas', icon: BookMarked }]
           : []),
         ...(hasPerm('attendance:read', 'attendance:write')
           ? [{ id: 'ATTENDANCE_CONTROL', label: 'Control de Asistencia', icon: CalendarCheck }]
@@ -4754,6 +4777,12 @@ export default function SchoolAdminDashboardPage() {
           schoolName={schoolConfig?.officialName ?? bootstrap?.schoolConfig?.officialName}
           roleMode="ADMIN"
         />
+      )}
+      {section === 'LESSON_PLANS' && tenantToken && (
+        <LessonPlansManager key={tenantToken} token={tenantToken} roleMode="ADMIN" />
+      )}
+      {section === 'QUESTION_BANK' && tenantToken && (
+        <QuestionBankManager key={tenantToken} token={tenantToken} roleMode="ADMIN" />
       )}
       {section === 'ATTENDANCE_CONTROL' && tenantToken && (
         <AttendanceManager

@@ -156,15 +156,17 @@ export function TenantManagePanel({
     allowPiarAdjustments: boolean;
     allowQualitativeLevels: boolean;
     allowLessonPlans: boolean;
+    allowOnlineAssessments: boolean;
     confirmProfileChangeWithClosedPeriods: boolean;
     reason: string;
   }>({
-    gradingProfile: tenant.gradingProfile ?? 'PARTIAL_SIMPLE',
+    gradingProfile: tenant.gradingProfile ?? 'PERFORMANCE_ONLY',
     allowAttendance: tenant.allowAttendance ?? true,
     allowBehaviorModule: tenant.allowBehaviorModule ?? true,
-    allowPiarAdjustments: tenant.allowPiarAdjustments ?? false,
-    allowQualitativeLevels: tenant.allowQualitativeLevels ?? false,
+    allowPiarAdjustments: tenant.allowPiarAdjustments ?? true,
+    allowQualitativeLevels: tenant.allowQualitativeLevels ?? true,
     allowLessonPlans: tenant.allowLessonPlans ?? false,
+    allowOnlineAssessments: tenant.allowOnlineAssessments ?? true,
     confirmProfileChangeWithClosedPeriods: false,
     reason: '',
   });
@@ -234,6 +236,7 @@ export function TenantManagePanel({
         allowPiarAdjustments: res.capabilities.allowPiarAdjustments,
         allowQualitativeLevels: res.capabilities.allowQualitativeLevels,
         allowLessonPlans: res.capabilities.allowLessonPlans,
+        allowOnlineAssessments: res.capabilities.allowOnlineAssessments ?? true,
         confirmProfileChangeWithClosedPeriods: false,
         reason: '',
       });
@@ -263,6 +266,7 @@ export function TenantManagePanel({
             allowPiarAdjustments: gradingDraft.allowPiarAdjustments,
             allowQualitativeLevels: gradingDraft.allowQualitativeLevels,
             allowLessonPlans: gradingDraft.allowLessonPlans,
+            allowOnlineAssessments: gradingDraft.allowOnlineAssessments,
             initializePreset,
             confirmProfileChangeWithClosedPeriods:
               gradingDraft.confirmProfileChangeWithClosedPeriods,
@@ -1411,7 +1415,13 @@ export function TenantManagePanel({
                       {
                         key: 'allowLessonPlans' as const,
                         label: 'Planeaciones Docentes Integradas (allow_lesson_plans)',
-                        desc: 'Capacidad preparada para fichas de planeación, aprobación de coordinación y publicación a planilla (Fase 5C).',
+                        desc: 'Habilita Planeaciones Docentes transversales (todos los perfiles), revisión por Coordinación Académica y publicación automática a planilla.',
+                        phase: 'Fase 5C',
+                      },
+                      {
+                        key: 'allowOnlineAssessments' as const,
+                        label: 'Evaluaciones en Línea y Banco de Preguntas (allow_online_assessments)',
+                        desc: 'Habilita el constructor simplificado de evaluaciones autocalificables, banco de preguntas y presentación en vivo desde el Portal Estudiante.',
                         phase: 'Fase 5C',
                       },
                     ].map((cap) => (

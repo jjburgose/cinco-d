@@ -2708,7 +2708,8 @@ export class DocumentsPdfService {
               academicPeriodId: period.id,
               deletedAt: null,
             },
-            orderBy: { createdAt: 'asc' },
+            include: { evaluationComponent: { select: { code: true, weightPct: true } } },
+            orderBy: [{ evaluationComponent: { sortOrder: 'asc' } }, { orderIndex: 'asc' }, { createdAt: 'asc' }],
           })
         : Promise.resolve([]),
       prisma.periodSubjectGrade.findMany({
@@ -2797,7 +2798,9 @@ export class DocumentsPdfService {
         },
         activities: activities.map((a) => ({
           id: a.id,
-          title: a.title,
+          title: a.evaluationComponent
+            ? `[${a.evaluationComponent.code} ${toNum(a.evaluationComponent.weightPct)}%] ${a.title}`
+            : a.title,
           weightPct: toNum(a.weightPct),
         })),
         rows,

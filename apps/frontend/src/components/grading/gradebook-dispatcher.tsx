@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { Integral5dGradebook } from './integral-5d-gradebook';
 import { LegacyGradebookManager, type GradebookTabKey } from './gradebook-manager';
 import { PartialSimpleGradebook } from './partial-simple-gradebook';
 import { PerformanceOnlyGradebook } from './performance-only-gradebook';
@@ -80,6 +81,26 @@ export function GradebookDispatcher(props: GradebookDispatcherProps) {
             ? 'CONSOLIDATED'
             : props.initialTab === 'INDICATORS'
               ? 'BANK'
+              : 'GRADES'
+        }
+      />
+    );
+  }
+
+  if (workspace && workspace.gradingProfile === 'INTEGRAL_5D') {
+    return (
+      <Integral5dGradebook
+        token={props.token}
+        schoolName={props.schoolName}
+        roleMode={props.roleMode}
+        workspace={workspace}
+        initialGroupId={props.initialGroupId}
+        initialSubjectId={props.initialSubjectId}
+        initialTab={
+          props.initialTab === 'CONSOLIDATED'
+            ? 'CONSOLIDATED'
+            : props.initialTab === 'INDICATORS'
+              ? 'PERFORMANCES'
               : 'GRADES'
         }
       />

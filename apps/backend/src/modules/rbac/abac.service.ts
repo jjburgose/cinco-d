@@ -895,4 +895,158 @@ export class AbacService {
 
     return { isTeacherScoped: true, group, teacherProfile };
   }
+
+  // ===========================================================================
+  // ABAC-10: ALCANCE ESTRICTO DE ESTUDIANTE Y FAMILIA EN PORTAL ACADÉMICO
+  // ===========================================================================
+
+  /**
+   * ABAC-10: Resuelve el estudiante y su matrícula activa en el año VIGENTE para un usuario `STUDENT`.
+   * Si es `GUARDIAN`, resuelve los estudiantes vinculados por `est_estudiante_acudientes`.
+   */
+  async resolveActiveStudentEnrollment(
+    actor: TenantAccessJwtPayload,
+    requestedStudentId?: string,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const activeYear = await prisma.academicYear.findFirst({
+      where: { deletedAt: null, OR: [{ status: 'VIGENTE' }, { isCurrent: true }] },
+      orderBy: [{ isCurrent: 'desc' }, { yearCode: 'desc' }],
+    });
+
+    const yearFilter = activeYear ? { academicYearId: activeYear.id } : {};
+
+    if (actor.roles.includes('STUDENT')) {
+      const student = await prisma.student.findFirst({
+        where: { userId: actor.sub, deletedAt: null },
+        include: {
+          enrollments: {
+            where: {
+              deletedAt: null,
+              status: 'MATRICULADO',
+              ...yearFilter,
+            },
+            include: {
+              academicYear: true,
+              academicGroup: {
+                include: {
+                  campus: true,
+                  shift: true,
+                  gradeLevel: true,
+                },
+              },
+            },
+            orderBy: { enrolledAt: 'desc' },
+            take: 1,
+          },
+        },
+      });
+
+      if (!student) {
+        throw new DomainException(
+          ErrorCode.FORBIDDEN_STUDENT_SCOPE,
+          'Tu cuenta no se encuentra vinculada a un perfil estudiantil activo (ABAC-10).',
+          HttpStatus.FORBIDDEN,
+        );
+      }
+      const enrollment = student.enrollments[0] ?? null;
+      if (!enrollment) {
+        throw new DomainException(
+          ErrorCode.FORBIDDEN_STUDENT_SCOPE,
+          'No tienes una matrícula activa (MATRICULADO) en el año lectivo vigente (ABAC-10).',
+          HttpStatus.FORBIDDEN,
+        );
+      }
+
+      return {
+        isGuardianView: false,
+        canSubmitWork: !actor.previewMode,
+        activeYear: enrollment.academicYear,
+        student,
+        enrollment,
+        linkedStudents: [
+          {
+            studentId: student.id,
+            fullName: `${student.firstName} ${student.lastName}`.trim(),
+            enrollmentId: enrollment.id,
+            groupLabel: `${enrollment.academicGroup.gradeLevel.name} · ${enrollment.academicGroup.code}`,
+            hasPiar: student.hasPiar,
+          },
+        ],
+      };
+    }
+
+    if (actor.roles.includes('GUARDIAN')) {
+      const guardian = await prisma.guardian.findFirst({
+        where: { userId: actor.sub, deletedAt: null },
+        include: {
+          students: {
+            include: {
+              student: {
+                include: {
+                  enrollments: {
+                    where: { deletedAt: null, status: 'MATRICULADO', ...yearFilter },
+                    include: {
+                      academicYear: true,
+                      academicGroup: {
+                        include: { campus: true, shift: true, gradeLevel: true },
+                      },
+                    },
+                    orderBy: { enrolledAt: 'desc' },
+                    take: 1,
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      const activeChildren = (guardian?.students ?? [])
+        .map((sg) => sg.student)
+        .filter((s) => !s.deletedAt && s.enrollments.length > 0);
+
+      if (activeChildren.length === 0) {
+        throw new DomainException(
+          ErrorCode.FORBIDDEN_FAMILY_SCOPE,
+          'No se encontraron estudiantes matriculados vinculados a tu cuenta de acudiente.',
+          HttpStatus.FORBIDDEN,
+        );
+      }
+
+      const selectedStudent = requestedStudentId
+        ? activeChildren.find((s) => s.id === requestedStudentId)
+        : activeChildren[0];
+
+      if (!selectedStudent) {
+        throw new DomainException(
+          ErrorCode.FORBIDDEN_FAMILY_SCOPE,
+          'El estudiante solicitado no pertenece a tu grupo familiar autorizado (ABAC-10).',
+          HttpStatus.FORBIDDEN,
+        );
+      }
+
+      const enrollment = selectedStudent.enrollments[0];
+      return {
+        isGuardianView: true,
+        canSubmitWork: false,
+        activeYear: enrollment.academicYear,
+        student: selectedStudent,
+        enrollment,
+        linkedStudents: activeChildren.map((s) => ({
+          studentId: s.id,
+          fullName: `${s.firstName} ${s.lastName}`.trim(),
+          enrollmentId: s.enrollments[0].id,
+          groupLabel: `${s.enrollments[0].academicGroup.gradeLevel.name} · ${s.enrollments[0].academicGroup.code}`,
+          hasPiar: s.hasPiar,
+        })),
+      };
+    }
+
+    throw new DomainException(
+      ErrorCode.FORBIDDEN_STUDENT_SCOPE,
+      'Solo estudiantes matriculados o acudientes autorizados pueden acceder al portal estudiantil (ABAC-10).',
+      HttpStatus.FORBIDDEN,
+    );
+  }
 }

@@ -175,6 +175,7 @@ model Tenant {
   allowPiarAdjustments   Boolean        @default(true) @map("allow_piar_adjustments")
   allowQualitativeLevels Boolean        @default(true) @map("allow_qualitative_levels")
   allowLessonPlans       Boolean        @default(false) @map("allow_lesson_plans")
+  allowOnlineAssessments Boolean        @default(true) @map("allow_online_assessments")
 
   // Conexión aislada por colegio (contraseña cifrada con KEK maestra AES-256-GCM)
   dbName              String  @unique @map("db_name") @db.VarChar(100)

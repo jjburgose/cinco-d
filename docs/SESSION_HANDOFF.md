@@ -1,16 +1,16 @@
 # SESSION HANDOFF — CINCO D (5D)
 
-> **Última actualización:** 2026-12-27 (Fases 5A y 5B Multi-Modelo + Selector de Roles + Rediseño Portal Docente + Arquitectura de Dashboards por Rol + **Módulo Mi Perfil unificado** con fotografía de perfil, datos oficiales protegidos para Secretaría, firma digital para todos los roles, entrada fija en menú lateral izquierdo y lema institucional bajo el nombre del colegio)  
+> **Última actualización:** 2026-12-27 (**Fase 5C Ampliada — Entregas 5C-1 + 5C-2 Completadas:** Motor `INTEGRAL_5D` con cascada de componentes `GLOBAL → LEVEL → AREA → SUBJECT → TEACHING_LOAD`, Actividades Normativas MEN con vínculo dual a desempeños y entregas digitales, Evaluación Final de Año 3 modos, **Planeaciones Docentes** transversales con aprobación y publicación a planilla, **Banco de Preguntas (7 tipos)**, **Constructor guiado en 3 pasos de Evaluaciones en Línea estilo Moodle simplificado**, y **Portal Estudiante `/familia`** con `ABAC-10`, tiempo extra PIAR automático, anti-trampa y **calificación automática sincronizada a planilla 5D**)  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git y Producción:** Sincronizado con `origin/main` y desplegado en producción (`185.240.88.10`, tenant `santajuliana` con perfil predeterminado `PERFORMANCE_ONLY` y 431 desempeños de prueba). Bases de datos verificadas (`22/22` unit tests + suites E2E completas en verde).
+> **Estado Git y Verificación:** Fase 5C verificada en local contra MariaDB 11 (`41/41` pruebas unitarias + `14/14` suite E2E en vivo + PDF Chromium QR `VALID` + `0` errores en `typecheck` en los 5 proyectos). Commit local listo en `main` (pendiente `git push` solo con autorización explícita).
 
 ---
 
 ## 1. Estado General
 
-- **Fases completadas:** **Fase 1, Fase 2, Fase 3, Fase 4, Fase 5 (base + Rediseño Multi-Modelo Partes 1/3 y 2/3 — Fases 5A y 5B) y Fase 6 de 9 + Consola SuperAdmin SaaS Completa** (100% funcionales, compiladas y verificadas en vivo contra MariaDB 11).
-- **Siguiente paso tras revisión del usuario:** **Fase 5C (Parte 3/3 del Rediseño Multi-Modelo)** — Módulo 3 `INTEGRAL_5D` (herencia en cascada de componentes `GLOBAL → LEVEL → AREA → SUBJECT → TEACHING_LOAD`, actividades con vínculo dual a desempeños, evaluación de periodo y fin de año, y módulo de **Planeaciones Docentes** con aprobación de Coordinación y publicación a planilla), seguida de **Fase 7**.
-- **Avance estimado global del proyecto:** **~80%** (6 de 9 fases + Plano de Control SuperAdmin completo con doble candado en vivo + Bloques 1 y 2 de Coordinadores, Firmas y Plantillas Modulares + Fases 5A y 5B Multi-Modelo completas; ver [phase-action-plan.md](architecture/phase-action-plan.md) y [coordinators-signatures-and-templates-plan.md](architecture/coordinators-signatures-and-templates-plan.md)).
+- **Fases completadas:** **Fase 1, Fase 2, Fase 3, Fase 4, Fase 5 (base + Rediseño Multi-Modelo Completo 3/3: Fases 5A, 5B y 5C Ampliada con Evaluaciones en Línea + Portal Estudiante) y Fase 6 de 9 + Consola SuperAdmin SaaS Completa** (100% funcionales, compiladas y verificadas en vivo contra MariaDB 11).
+- **Siguiente paso tras revisión del usuario:** **Fase 7 — Convivencia Escolar (Ley 1620), Orientación / PIAR Cifrado AES-256-GCM y Reportes SIMAT / SIMPADE**.
+- **Avance estimado global del proyecto:** **~86%** (6 de 9 fases + Motor Multi-Modelo 3/3 `PARTIAL_SIMPLE` / `PERFORMANCE_ONLY` / `INTEGRAL_5D` + Planeaciones Docentes + Evaluaciones en Línea autocalificables + Portal Estudiante operativo).
 
 | Fase | Estado | Resumen |
 | :--- | :--- | :--- |
@@ -22,8 +22,8 @@
 | **Fase 6 — Plantillas Documentales PDF + QR** | **Completada** | Motor HTML/CSS → PDF (`puppeteer-core` + `qrcode` SVG) respetando `ten_plantillas_habilitadas` → `cfg_plantillas`, escudo, paleta `--brand-*` y firmas digitales (`rectorSignature`, `secretarySignature`) para Fichas de Matrícula, Boletines 5D (periodo/anual, individual/grupal), Certificados con QR (`/api/public/verify-document/:code`, `/verificar/[code]`) y Planillas/Listas (`ABAC-01`/`ABAC-04`), con SHA-256 en `doc_archivos`, historial/revocación en `doc_emitidos` e interfaces en `/admin` y `/docente`. |
 | **Fase 5A — Motor Multi-Modelo + `PARTIAL_SIMPLE` (Parte 1/3)** | **Completada** | Arquitectura Strategy (`IGradingStrategy`, `GradingStrategyFactory`, `PartialSimpleStrategy`), capa transversal `PeriodRecoveryService` (`CAP_AT_MIN_PASSING`/`REPLACE_IF_HIGHER`/`AVERAGE`), seeder `SieePresetService` (`COLOMBIA_MEN`), perfil y capacidades en `db_cincod.ten_colegios` + UI SuperAdmin, configuración SIEE adaptativa en `/admin`, ventanas ABAC de nivelación (`423 RECOVERY_WINDOW_CLOSED`), convivencia opcional (`eva_convivencia_periodo`) y `GradebookDispatcher` + `PartialSimpleGradebook` en `/admin` y `/docente` (`15/15` unit + `19/19` E2E). |
 | **Fase 5B — Módulo 2 `PERFORMANCE_ONLY` (Parte 2/3)** | **Completada** | Tablas `eva_siee_niveles`, `eva_desempenos_aprendizaje`, `eva_notas_desempenos`, `eva_ajustes_piar_periodo` y campos cualitativos/PIAR en `eva_calificaciones_periodo`; estrategia `PerformanceOnlyStrategy` (modos `NUMERIC`/`QUALITATIVE`/`MIXED`, pesos 100% compatibles con desempeños PIAR sin peso, nota aprobatoria diferencial Decreto 1421 y nivelaciones transversales), `PerformanceOnlyService`, compuertas `403 QUALITATIVE_LEVELS_DISABLED`/`PIAR_ADJUSTMENTS_DISABLED`, integración en Boletines PDF, panel SIEE de Niveles Educativos y `PerformanceOnlyGradebook` (`21/21` unit + `10/10` E2E). |
-| **Fase 5C — Módulo 3 `INTEGRAL_5D` + Planeaciones (Parte 3/3)** | **Siguiente (tras revisión 5B)** | Herencia en cascada de componentes (`GLOBAL → LEVEL → AREA → SUBJECT → TEACHING_LOAD`), actividades con vínculo dual a desempeños, evaluación de periodo y fin de año (`DISABLED`/`WEIGHTED_ANNUAL`/`RECOVERY_ONLY`), y módulo de Planeaciones Docentes con aprobación de Coordinación y publicación a planilla. |
-| **Fase 7 — Convivencia, PIAR, SIMAT/SIMPADE y Familias** | **Pendiente** | Observador Ley 1620, fichas PIAR/Orientación cifradas AES-256-GCM (`aud_datos_sensibles`), importador/exportador CSV/XLSX SIMAT/SIMPADE y portal `/familia`. |
+| **Fase 5C — Módulo 3 `INTEGRAL_5D` + Planeaciones + Evaluaciones en Línea (Parte 3/3)** | **Completada** | Herencia en cascada de componentes (`GLOBAL → LEVEL → AREA → SUBJECT → TEACHING_LOAD`), actividades normativas MEN con vínculo dual a desempeños y entregas digitales, Evaluación Final de Año (`DISABLED`/`WEIGHTED_ANNUAL`/`RECOVERY_ONLY`), **Planeaciones Docentes** transversales con flujo de aprobación/publicación y SSE, **Banco de Preguntas (7 tipos)**, **Constructor guiado en 3 pasos de Evaluaciones en Línea**, y **Portal Estudiante (`/familia`)** con `ABAC-10`, tiempo extra PIAR, anti-trampa y autocalificación sincronizada a planilla 5D (`41/41` unit + `14/14` E2E). |
+| **Fase 7 — Convivencia, PIAR y SIMAT/SIMPADE** | **Siguiente** | Observador Ley 1620, fichas PIAR/Orientación cifradas AES-256-GCM (`aud_datos_sensibles`) e importador/exportador CSV/XLSX SIMAT/SIMPADE. |
 | Fases 8 a 9 | Pendientes | Finanzas/Horarios/Admisiones → Calidad, endurecimiento y despliegue. |
 
 ---
@@ -357,6 +357,44 @@ Evolucionando limpiamente las tablas existentes de CINCO D (`ten_colegios`, `eva
 
 ---
 
+## 2.12 Fase 5C Ampliada — `INTEGRAL_5D`, Planeaciones Docentes, Evaluaciones en Línea (Moodle Simplificado) y Portal Estudiante
+
+### Entrega 5C-1 — Motor `INTEGRAL_5D`, Actividades Normativas MEN y Planeaciones Docentes
+1. **Tipos, Validación y Esquemas (`packages/shared-types`, `packages/shared-validation`, `prisma/master`, `prisma/tenant`, `scripts/lib/sync-grading-phase5c.ts`):**
+   - `GRADING_PROFILE_CATALOG`: `INTEGRAL_5D` marcado `isReady: true`; capacidad maestro `allow_online_assessments` (`Boolean @default(true)`) en `db_cincod.ten_colegios`.
+   - 8 nuevos permisos RBAC sincronizados idempotentemente en `scripts/lib/default-rbac.ts` (`lesson_plans:read|write|review|publish`, `assessments:read|manage|take`, `question_bank:manage`) y 10 nuevos códigos en `ErrorCode`.
+   - Nuevas tablas tenant (`eva_*`): `eva_esquemas_componentes`, `eva_actividad_desempenos`, `eva_entregas_actividades`, `eva_planeaciones`, `eva_planeacion_desempenos`, `eva_planeacion_actividades`, `eva_planeacion_act_desemp`, `eva_planeacion_historial`; extensión de `eva_componentes_5d` (`scheme_id`, `is_period_exam`, `color_hex`, `UNIQUE(scheme_id, code)`), `eva_actividades` (categoría MEN, modalidad de entrega, criterios SIEE, nota PIAR, adjunto, visibilidad) y `eva_escalas_5d` (`allow_teacher_component_override`, `annual_exam_mode`, `annual_exam_weight_pct`).
+   - Pre-sincronización MariaDB segura (`preSyncGradingPhase5C` + `syncTenantGradingPhase5C`) ejecutada sin `--accept-data-loss` (`SUCCESS 1/1` en `db_cincod_demo`).
+2. **Backend NestJS (`component-cascade.service.ts`, `integral-5d.strategy.ts`, `integral-5d.service.ts`, `lesson-plans.service.ts`, `lesson-plans.controller.ts`):**
+   - **Herencia en cascada de componentes:** prioridad estricta `TEACHING_LOAD > SUBJECT > AREA > LEVEL > GLOBAL` con validación exacta `100.00%`, componente `isPeriodExam`, y bandera SIEE `allowTeacherComponentOverride` (`403 COMPONENT_OVERRIDE_NOT_ALLOWED` cuando está apagada).
+   - **`Integral5dStrategy`:** ponderación por componentes + proyección dual N:M sobre `LearningPerformance` + fallback automático Preescolar `QUALITATIVE` (Decreto 2247) + PIAR (Decreto 1421) + `PeriodRecoveryService` + Evaluación Final de Año (`DISABLED`, `WEIGHTED_ANNUAL`, `RECOVERY_ONLY`).
+   - **Planeaciones Docentes transversales (`/api/lesson-plans/*`):** habilitadas por `allow_lesson_plans` en los 3 perfiles (`403 LESSON_PLANS_DISABLED` si está desactivada); flujo `DRAFT → SUBMITTED → CHANGES_REQUESTED | APPROVED → PUBLISHED` con notificaciones SSE y publicación idempotente a planilla (`APPROVE_AND_PUBLISH` en 1 clic o publicación manual).
+   - **Entregas digitales y adjuntos (`/api/grading/activities/:id/attachment`, `/api/grading/files/:fileId`, `/api/grading/activities/:id/submissions`, `/api/grading/submissions/:id/grade`)** con sincronización directa a `eva_notas_actividades` y recálculo de periodo/año.
+3. **Frontend Next.js (`siee-component-cascade-panel.tsx`, `lesson-plans-manager.tsx`, `integral-5d-gradebook.tsx`, `gradebook-dispatcher.tsx`):**
+   - `SieeConfigManager` unificado para los 3 perfiles + pestaña **Componentes en Cascada (5D)**; Bloque 4 de Evaluación Final y autonomía docente en `InstitutionalSettingsManager`; switch `allowOnlineAssessments` en `TenantManagePanel`.
+   - `Integral5dGradebook` enrutado desde `GradebookDispatcher` con 6 `FormTabs` (*Planilla 5D*, *Actividades MEN y Entregas*, *Banco de Desempeños*, *Asistencia*, *Convivencia* y *Consolidado y Eval. Final*) + modal de personalización de componentes y `Planilla PDF` con encabezados `[CODE %]`.
+
+### Entrega 5C-2 — Evaluaciones en Línea (Moodle Simplificado), Banco de Preguntas y Portal Estudiante
+1. **Esquema Tenant (`eva_banco_preguntas`, `eva_evaluaciones_linea`, `eva_evaluacion_preguntas`, `eva_evaluacion_intentos`, `eva_evaluacion_respuestas`):**
+   - Soporte para **7 tipos de pregunta**: `MULTIPLE_CHOICE_SINGLE`, `MULTIPLE_CHOICE_MULTI`, `TRUE_FALSE`, `SHORT_ANSWER`, `MATCHING`, `FILL_BLANKS` y `OPEN_ESSAY`.
+2. **Backend NestJS (`apps/backend/src/modules/online-assessments/` + `ABAC-10` en `abac.service.ts`):**
+   - `assessment-grading.engine.ts`: motor determinista puro para los 7 tipos (crédito proporcional, sinónimos `[a|b]`, normalización de tildes/mayúsculas), 2 fórmulas de conversión SIEE (`PROPORTIONAL_FLOOR` 60%=3.00 y `LINEAR_RANGE` 50%=3.00), reglas multi-intento (`HIGHEST | LATEST | AVERAGE`), tiempo extra PIAR automático (`piarExtraTimePct`) y sanitización anti-trampa (`sanitizeQuestionForStudent` sin claves de respuesta).
+   - `QuestionBankController` (`/api/question-bank`), `OnlineAssessmentsController` (`/api/assessments`, incluyendo `attach-bank` manual/aleatorio, `equalize-points`, simulador `preview-simulate`, `publish`/`close`, `results`, `review`, `grade` y `sync-gradebook`) y `StudentPortalController` (`/api/student-portal/*` protegido por **`ABAC-10`** `FORBIDDEN_STUDENT_SCOPE` para `STUDENT` y `GUARDIAN`).
+   - Al finalizar un intento (`POST /api/student-portal/attempts/:id/submit`) o completar revisión de preguntas abiertas (`PATCH /api/assessments/attempts/:id/grade`), la calificación SIEE se escribe automáticamente en `eva_notas_actividades` y recalcula `eva_calificaciones_periodo` y `eva_calificaciones_finales` en los 3 perfiles.
+3. **Frontend Next.js (`question-editor-form.tsx`, `question-bank-manager.tsx`, `online-assessment-builder.tsx`, `student-activities-portal.tsx`, `student-assessment-runner.tsx`):**
+   - **Editor visual para docentes con bajos conocimientos informáticos** (tarjetas por tipo, marcado en 1 clic de respuesta correcta, vista previa de `[espacios]`, carga de imagen ilustrativa) + **Constructor Guiado en 3 Pasos** (*Reglas y Conversión SIEE en vivo* → *Preguntas + Banco/Sorteo + Repartir 100 pts* → *Simulador «Probar como Estudiante» y Publicar*) + pestaña *Resultados y Revisión* (disponible también desde `PartialSimpleGradebook`).
+   - **Portal Estudiante (`/familia` → «Actividades y Evaluaciones»):** muestra actividades MEN, criterios SIEE, desempeños, guías descargables, carga de entregas digitales y **Sala de Evaluación en Línea** sin distracciones con reloj en vivo, autoguardado automático, navegador de preguntas y calificación inmediata.
+   - Selector de estudiante real matriculado integrado en `RoleSwitcherMenu` + nuevas entradas **Planeaciones Docentes** y **Banco de Preguntas** en `/admin` y `/docente`.
+
+### Verificación Completa Fase 5C
+- `pnpm -r run typecheck`: **0 errores** en los 5 paquetes (`shared-types`, `shared-validation`, `backend`, `frontend`).
+- Auditoría UI/UX: **0** elementos `<select>` nativos en todos los componentes nuevos.
+- `pnpm --filter @cincod/backend run test`: **41/41 pruebas unitarias aprobadas** (`15` Fase 5A + `7` Fase 5B + `8` Fase 5C-1 + `11` Fase 5C-2).
+- `pnpm run tenant:migrate:all -- --version=phase5c-integral5d-assessments`: `SUCCESS (1/1)` sobre `db_cincod_demo` sin `--accept-data-loss`.
+- Suite E2E en vivo contra MariaDB 11 + Chromium PDF: **14/14 checks aprobados** (compuertas `403`, cascada `GLOBAL → AREA → SUBJECT → TEACHING_LOAD`, `403 COMPONENT_OVERRIDE_NOT_ALLOWED`, flujo Planeación con `APPROVE_AND_PUBLISH` e idempotencia, scoring `INTEGRAL_5D` + proyección dual, Evaluación Final `WEIGHTED_ANNUAL 20%`, regresión PDF `PLANILLA_NOTAS` + `BOLETIN_PERIODO` + QR `VALID`, Banco 7 tipos, Constructor + sorteo + `equalize-points` + simulador, sesión `STUDENT` real con `+25%` tiempo PIAR, aislamiento `ABAC-10` `403`, entrega digital calificada, anti-trampa con `0` claves filtradas, autocalificación instantánea `AUTO_GRADED` + calificación manual `OPEN_ESSAY` → sincronización automática `5.00` en planilla 5D y bloqueo `409 ASSESSMENT_ATTEMPTS_EXCEEDED`).
+
+---
+
 ## 3. Estado de Base de Datos y Multi-Tenancy
 
 - **BD Maestra:** `db_cincod` (MariaDB 11 en `localhost:3306`).
@@ -375,6 +413,7 @@ Evolucionando limpiamente las tablas existentes de CINCO D (`ten_colegios`, `eva
   - `db_cincod.tpl_plantillas` (extendido con `document_kind`, `layout_code`, `render_engine`, `exclusive_tenant_id`, `is_active`, `sort_order`; 3 paquetes y 9 plantillas sincronizados) y `db_cincod.mod_catalogo_informes` (20 informes globales vinculados a módulos, sincronizados con `pnpm run db:seed:master`).
   - **Fase 5A (Multi-Modelo `PARTIAL_SIMPLE`):** `db_cincod.ten_colegios` (`grading_profile` + 5 banderas `allow_*`); en tenant: `eva_escalas_5d` (`academic_year_id`, `max_absence_percent`, `allow_partial_weights`, `enable_behavior_grading`, `period_recovery_rule`, `show_recovery_badge_on_report`, `RoundingMode.NONE`), `eva_desempenos_5d.national_level`, `eva_periodos` (`code`, `recovery_opens_at`, `recovery_closes_at`), `eva_actividades` (`activity_kind`, `order_index`, `weight_pct` nullable), `eva_notas_actividades.graded_by_id`, `eva_calificaciones_periodo` (`recovery_date`, `recovery_observation`, `is_recovered`, `absence_alert`), `eva_calificaciones_finales` (`final_exam_score`, `total_absences`, `promotion_status`) y nueva tabla `eva_convivencia_periodo` + backfill idempotente en `scripts/lib/sync-grading-phase5a.ts`.
   - **Fase 5B (Multi-Modelo `PERFORMANCE_ONLY`):** en tenant: nuevas tablas `eva_siee_niveles`, `eva_desempenos_aprendizaje`, `eva_notas_desempenos` y `eva_ajustes_piar_periodo`; columnas `is_qualitative`, `qualitative_code`, `qualitative_label`, `is_piar_evaluated` en `eva_calificaciones_periodo` + sincronización idempotente en `scripts/lib/sync-grading-phase5b.ts`.
+  - **Fase 5C (Ampliada `INTEGRAL_5D` + Planeaciones + Evaluaciones en Línea):** en maestro `db_cincod.ten_colegios.allow_online_assessments`; en tenant: 12 tablas nuevas (`eva_esquemas_componentes`, `eva_actividad_desempenos`, `eva_entregas_actividades`, `eva_planeaciones`, `eva_planeacion_desempenos`, `eva_planeacion_actividades`, `eva_planeacion_act_desemp`, `eva_planeacion_historial`, `eva_banco_preguntas`, `eva_evaluaciones_linea`, `eva_evaluacion_preguntas`, `eva_evaluacion_intentos`, `eva_evaluacion_respuestas`) + extensiones en `eva_componentes_5d`, `eva_actividades`, `eva_escalas_5d` y sincronización idempotente en `scripts/lib/sync-grading-phase5c.ts`.
 - **Despliegue en producción (`185.240.88.10`):** automatizado mediante `/usr/local/bin/update-cinco-d.sh` (versionado en `scripts/deploy-update.sh`, ejecuta respaldo SQL automático de `db_cincod*`, `git pull --ff-only`, `pnpm install`, build `@cincod/shared-types` / `@cincod/shared-validation`, `prisma:generate`, `prisma db push` maestro + `db:seed:master`, `tenant:migrate:all`, build backend/frontend, reinicio selectivo de `cincod-*` en PM2 y verificación HTTP).
 
 ---
@@ -389,19 +428,14 @@ Evolucionando limpiamente las tablas existentes de CINCO D (`ten_colegios`, `eva
 
 ## 5. Siguiente Paso Exacto (Hoja de Ruta Ordenada)
 
-1. **Siguiente inmediato — Fase 5C (`INTEGRAL_5D` + Planeaciones Docentes, Parte 3 de 3 del Motor Multi-Modelo):**
-   - Herencia en cascada de componentes evaluativos (`GLOBAL → LEVEL → AREA → SUBJECT → TEACHING_LOAD`).
-   - Actividades evaluativas con **vínculo dual** a desempeños de aprendizaje (`eva_desempenos_aprendizaje`).
-   - Evaluación de periodo y evaluación final de año (`DISABLED` / `WEIGHTED_ANNUAL` / `RECOVERY_ONLY`).
-   - Módulo de **Planeaciones Docentes** (`allow_lesson_plans`): redacción docente, revisión/aprobación por Coordinación Académica y publicación automática a planilla.
-2. **Fase 7 — Convivencia (Ley 1620), Orientación / PIAR Cifrado y Reportes SIMAT / SIMPADE:**
+1. **Siguiente inmediato — Fase 7 (Convivencia Ley 1620, Orientación / PIAR Cifrado y Reportes SIMAT / SIMPADE):**
    - Observador del estudiante (`cnv_observador`, situaciones Tipo I/II/III, actas y compromisos).
    - Fichas de Orientación y PIAR cifradas con **AES-256-GCM** (`cnv_fichas_orientacion_piar`) y auditoría `seg_acceso_sensible`.
    - Importación/Exportación oficial **SIMAT / SIMPADE** (CSV/XLSX).
-3. **Fase 8 — Portal Familias y Estudiantes (`/familia` operativo) y Finanzas / Cartera:**
-   - Consulta autenticada ABAC Familiar de boletines PDF con QR, desempeños parciales 5D, asistencia y observador autorizado.
+2. **Fase 8 — Complemento Portal Familias (`/familia` Boletines QR, Desempeños, Asistencia) y Finanzas / Cartera:**
+   - Consulta autenticada ABAC Familiar de boletines PDF con QR, desempeños parciales 5D, asistencia y observador autorizado (sobre la base ya operativa de **Actividades y Evaluaciones** de Fase 5C).
    - Módulo opcional de facturación/cartera escolar (`fin_*`).
-4. **Fase Final de Consolidación — Dashboards Especializados por Rol (`RoleDashboardDispatcher`):**
+3. **Fase Final de Consolidación — Dashboards Especializados por Rol (`RoleDashboardDispatcher`):**
    - Una vez concluidos todos los módulos operativos anteriores, implementar los endpoints agregados y tableros en vivo en las ranuras ya preparadas de `RoleDashboardDispatcher`:
      - **Coordinador Académico:** avance de digitación docente por periodo, alertas de cierre de ventanas ABAC, bandeja de planeaciones docentes pendientes de revisión (Fase 5C) y riesgo académico/nivelaciones.
      - **Coordinador de Convivencia:** alertas de inasistencia crítica, casos Ley 1620 abiertos, semáforo SIMPADE y PQRS asignadas.

@@ -346,6 +346,35 @@ export class SieePresetService {
       }
     }
 
+    // Asegurar esquema GLOBAL de componentes (eva_esquemas_componentes) idempotentemente
+    const globalScheme = await prisma.evaluationComponentScheme.upsert({
+      where: { scaleConfigId_scopeKey: { scaleConfigId: scaleId, scopeKey: 'GLOBAL' } },
+      update: {},
+      create: {
+        scaleConfigId: scaleId,
+        scopeType: 'GLOBAL',
+        scopeKey: 'GLOBAL',
+        name: 'Esquema Institucional Global 5D',
+        isActive: true,
+      },
+    });
+    const existingComps = await prisma.evaluationComponent.count({
+      where: { scaleConfigId: scaleId },
+    });
+    if (existingComps === 0) {
+      const defaults5d = [
+        { code: 'COGNITIVO', name: 'Saber (Cognitivo)', weightPct: 35, isPeriodExam: false, colorHex: '#1D4ED8', sortOrder: 1 },
+        { code: 'PROCEDIMENTAL', name: 'Hacer (Procedimental)', weightPct: 35, isPeriodExam: false, colorHex: '#0F766E', sortOrder: 2 },
+        { code: 'ACTITUDINAL', name: 'Ser (Actitudinal)', weightPct: 10, isPeriodExam: false, colorHex: '#D97706', sortOrder: 3 },
+        { code: 'EVALUACION_PERIODO', name: 'Evaluación de Periodo', weightPct: 20, isPeriodExam: true, colorHex: '#7C3AED', sortOrder: 4 },
+      ];
+      for (const comp of defaults5d) {
+        await prisma.evaluationComponent.create({
+          data: { scaleConfigId: scaleId, schemeId: globalScheme.id, ...comp },
+        });
+      }
+    }
+
     return {
       scaleId,
       scaleCreated,

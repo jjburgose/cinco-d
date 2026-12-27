@@ -888,7 +888,7 @@ export class TenantAuthService {
     });
     const activeYearFilter = activeYear ? { academicYearId: activeYear.id } : {};
 
-    const [roles, activeTeachers] = await Promise.all([
+    const [roles, activeTeachers, activeStudents] = await Promise.all([
       prisma.role.findMany({
         where: { code: { in: [...PREVIEWABLE_TENANT_ROLES] } },
         include: {
@@ -944,6 +944,36 @@ export class TenantAuthService {
         },
         take: 60,
       }),
+      prisma.student.findMany({
+        where: {
+          deletedAt: null,
+          userId: { not: null },
+          user: { status: 'ACTIVE', deletedAt: null },
+          enrollments: {
+            some: {
+              deletedAt: null,
+              status: 'MATRICULADO',
+              ...activeYearFilter,
+            },
+          },
+        },
+        include: {
+          user: { select: { id: true, email: true, firstName: true, lastName: true } },
+          enrollments: {
+            where: { deletedAt: null, status: 'MATRICULADO', ...activeYearFilter },
+            include: {
+              academicGroup: {
+                select: {
+                  code: true,
+                  gradeLevel: { select: { name: true, sortOrder: true } },
+                },
+              },
+            },
+            take: 1,
+          },
+        },
+        take: 40,
+      }),
     ]);
 
     const roleMap = new Map(roles.map((r) => [r.code, r]));
@@ -962,6 +992,22 @@ export class TenantAuthService {
           a.fullName.localeCompare(b.fullName, 'es'),
       );
 
+    const studentsSorted = activeStudents
+      .filter((s) => Boolean(s.user))
+      .map((s) => {
+        const enr = s.enrollments[0];
+        return {
+          userId: s.user!.id,
+          fullName: `${s.firstName} ${s.lastName}`.trim(),
+          email: s.user!.email,
+          meta: enr
+            ? `${enr.academicGroup.gradeLevel.name} · ${enr.academicGroup.code}${s.hasPiar ? ' · PIAR' : ''}`
+            : null,
+          sortOrder: enr?.academicGroup.gradeLevel.sortOrder ?? 999,
+        };
+      })
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.fullName.localeCompare(b.fullName, 'es'));
+
     return {
       roles: PREVIEWABLE_TENANT_ROLES.map((code) => {
         const dbRole = roleMap.get(code);
@@ -973,12 +1019,19 @@ export class TenantAuthService {
                 email: t.email,
                 meta: `${t.assignmentsCount} asig.${t.homeroomCount > 0 ? ` · ${t.homeroomCount} dir.` : ''}`,
               }))
-            : (dbRole?.userRoles ?? []).map((ur) => ({
-                userId: ur.user.id,
-                fullName: `${ur.user.firstName} ${ur.user.lastName}`.trim(),
-                email: ur.user.email,
-                meta: null as string | null,
-              }));
+            : code === 'STUDENT' && studentsSorted.length > 0
+              ? studentsSorted.slice(0, 40).map((s) => ({
+                  userId: s.userId,
+                  fullName: s.fullName,
+                  email: s.email,
+                  meta: s.meta,
+                }))
+              : (dbRole?.userRoles ?? []).map((ur) => ({
+                  userId: ur.user.id,
+                  fullName: `${ur.user.firstName} ${ur.user.lastName}`.trim(),
+                  email: ur.user.email,
+                  meta: null as string | null,
+                }));
         return {
           code,
           name: dbRole?.name ?? code,
@@ -1135,6 +1188,39 @@ export class TenantAuthService {
       });
       teachers.sort((a, b) => b._count.teacherAssignments - a._count.teacherAssignments);
       resolvedUser = teachers[0]?.user ?? null;
+    } else if (dto.roleCode === 'STUDENT') {
+      const activeYear = await prisma.academicYear.findFirst({
+        where: { deletedAt: null, OR: [{ status: 'VIGENTE' }, { isCurrent: true }] },
+        orderBy: [{ isCurrent: 'desc' }, { yearCode: 'desc' }],
+        select: { id: true },
+      });
+      const activeYearFilter = activeYear ? { academicYearId: activeYear.id } : {};
+      const student = await prisma.student.findFirst({
+        where: {
+          deletedAt: null,
+          userId: { not: null },
+          user: { status: 'ACTIVE', deletedAt: null },
+          enrollments: {
+            some: { deletedAt: null, status: 'MATRICULADO', ...activeYearFilter },
+          },
+        },
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              firstName: true,
+              lastName: true,
+              phone: true,
+              avatarFileId: true,
+              status: true,
+              passwordHash: true,
+            },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+      resolvedUser = student?.user ?? null;
     } else {
       const firstUserWithRole = await prisma.user.findFirst({
         where: {

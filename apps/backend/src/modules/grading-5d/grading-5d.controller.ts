@@ -10,8 +10,13 @@ import {
   Put,
   Query,
   Req,
+  Res,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ErrorCode } from '@cincod/shared-types';
 import {
@@ -25,10 +30,13 @@ import {
   behaviorGradesBulkSchema,
   evaluationComponentCreateSchema,
   evaluationComponentUpdateSchema,
+  finalExamScoresBulkSchema,
+  finalExamScoreUpsertSchema,
   gradeActivityCreateSchema,
   gradeActivityUpdateSchema,
   gradingScaleCreateSchema,
   gradingScaleUpdateSchema,
+  integralScoresBulkSchema,
   learningPerformanceCloneSchema,
   learningPerformanceCreateSchema,
   learningPerformanceUpdateSchema,
@@ -43,6 +51,8 @@ import {
   sieeConfigPutSchema,
   sieeScalesPutSchema,
   studentPiarSubjectAdjustmentUpsertSchema,
+  teacherGradeSubmissionSchema,
+  teachingLoadComponentOverrideSchema,
   yearEndRecoveryUpsertSchema,
 } from '@cincod/shared-validation';
 import { DomainException } from '../../core/exceptions/domain.exception';
@@ -57,8 +67,11 @@ import {
   RequirePermissions,
   TenantJwtAuthGuard,
 } from '../rbac/guards';
+import { ComponentCascadeService } from './component-cascade.service';
 import { Grading5dService, type RequestAuditMeta } from './grading-5d.service';
+import { Integral5dService } from './integral-5d.service';
 import { PerformanceOnlyService } from './performance-only.service';
+import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage';
 
 function extractMeta(req: AuthenticatedTenantRequest): RequestAuditMeta {
   return {
@@ -76,6 +89,9 @@ export class Grading5dController {
   constructor(
     private readonly gradingService: Grading5dService,
     private readonly performanceOnlyService: PerformanceOnlyService,
+    private readonly componentCascadeService: ComponentCascadeService,
+    private readonly integral5dService: Integral5dService,
+    private readonly tenantContextStorage: TenantContextStorage,
   ) {}
 
   // ===========================================================================
@@ -861,5 +877,160 @@ export class Grading5dController {
       actor,
       extractMeta(req),
     );
+  }
+
+  // ===========================================================================
+  // FASE 5C — INTEGRAL_5D (CASCADA, NOTAS EN LOTE, EVAL. FINAL, ENTREGAS Y ADJUNTOS)
+  // ===========================================================================
+
+  @Get('effective-components')
+  @RequirePermissions('grades:read')
+  @ApiOperation({
+    summary: 'Resuelve el esquema efectivo de componentes en cascada para una carga o asignatura',
+  })
+  getEffectiveComponents(
+    @Query('teacherAssignmentId') teacherAssignmentId?: string,
+    @Query('teachingLoadId') teachingLoadId?: string,
+    @Query('subjectId') subjectId?: string,
+    @Query('educationLevel') educationLevel?: string,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    return this.componentCascadeService.resolveEffectiveComponents(prisma, {
+      teacherAssignmentId: teacherAssignmentId || teachingLoadId,
+      subjectId,
+      educationLevel,
+    });
+  }
+
+  @Put('teaching-load-components')
+  @RequirePermissions('grades:write')
+  @ApiOperation({
+    summary:
+      'Personaliza los componentes de una carga docente (requiere allowTeacherComponentOverride = true en SIEE)',
+  })
+  upsertTeachingLoadComponents(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(teachingLoadComponentOverrideSchema, body);
+    return this.componentCascadeService.upsertTeachingLoadOverride(dto, actor, extractMeta(req));
+  }
+
+  @Delete('teaching-load-components/:teacherAssignmentId')
+  @RequirePermissions('grades:write')
+  @ApiOperation({ summary: 'Restaura la herencia superior eliminando la personalización docente' })
+  deleteTeachingLoadComponents(
+    @Param('teacherAssignmentId') teacherAssignmentId: string,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.componentCascadeService.deleteTeachingLoadOverride(
+      teacherAssignmentId,
+      actor,
+      extractMeta(req),
+    );
+  }
+
+  @Put('integral/scores/bulk')
+  @RequirePermissions('grades:write')
+  @ApiOperation({
+    summary:
+      'Guarda notas de actividades en lote (INTEGRAL_5D), sincroniza desempeños vinculados y recalcula definitivas',
+  })
+  saveIntegralScoresBulk(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(integralScoresBulkSchema, body);
+    return this.integral5dService.saveIntegralScoresBulk(dto, actor, extractMeta(req));
+  }
+
+  @Put('final-grades/exam')
+  @RequirePermissions('grades:write')
+  @ApiOperation({
+    summary: 'Registra calificación de Evaluación Final de Año (WEIGHTED_ANNUAL / RECOVERY_ONLY)',
+  })
+  saveFinalExamScore(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(finalExamScoreUpsertSchema, body);
+    return this.integral5dService.saveFinalExamScore(dto, actor, extractMeta(req));
+  }
+
+  @Put('final-grades/exam/bulk')
+  @RequirePermissions('grades:write')
+  @ApiOperation({ summary: 'Registra en lote calificaciones de Evaluación Final de Año del grupo' })
+  saveFinalExamScoresBulk(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(finalExamScoresBulkSchema, body);
+    return this.integral5dService.saveFinalExamScoresBulk(dto, actor, extractMeta(req));
+  }
+
+  @Post('activities/:id/attachment')
+  @RequirePermissions('grades:write')
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiOperation({ summary: 'Adjunta material o guía pedagógica (PDF/imagen) a una actividad' })
+  uploadActivityAttachment(
+    @Param('id') id: string,
+    @UploadedFile() file: { buffer: Buffer; originalname: string; mimetype: string } | undefined,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    if (!file) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Debe adjuntar un archivo válido (PDF, PNG, JPEG o WEBP).',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    return this.integral5dService.uploadActivityAttachment(id, file, actor, extractMeta(req));
+  }
+
+  @Get('files/:fileId')
+  @RequirePermissions('grades:read')
+  @ApiOperation({ summary: 'Descarga privada autenticada de archivos de actividades y entregas' })
+  async downloadActivityFile(
+    @Param('fileId') fileId: string,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Res() res: Response,
+  ) {
+    const file = await this.integral5dService.readActivityRelatedFile(fileId, actor);
+    res.setHeader('Content-Type', file.mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${encodeURIComponent(file.originalFilename)}"`,
+    );
+    res.send(file.buffer);
+  }
+
+  @Get('activities/:id/submissions')
+  @RequirePermissions('grades:read')
+  @ApiOperation({ summary: 'Lista entregas digitales de estudiantes para una actividad' })
+  listActivitySubmissions(
+    @Param('id') id: string,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+  ) {
+    return this.integral5dService.listActivitySubmissions(id, actor);
+  }
+
+  @Patch('submissions/:id/grade')
+  @RequirePermissions('grades:write')
+  @ApiOperation({ summary: 'Califica y retroalimenta una entrega digital estudiantil hacia planilla 5D' })
+  gradeSubmission(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(teacherGradeSubmissionSchema, body);
+    return this.integral5dService.gradeStudentSubmission(id, dto, actor, extractMeta(req));
   }
 }

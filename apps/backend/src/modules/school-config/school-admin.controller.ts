@@ -358,6 +358,9 @@ export class SchoolAdminController {
         select: {
           periodsCount: true,
           maxAbsencePercent: true,
+          allowTeacherComponentOverride: true,
+          annualExamMode: true,
+          annualExamWeightPct: true,
           enableBehaviorGrading: true,
           enablePeriodRecovery: true,
           periodRecoveryRule: true,
@@ -381,6 +384,11 @@ export class SchoolAdminController {
       showRecoveryBadgeOnReport:
         activeScale?.showRecoveryBadgeOnReport ?? resolved.showRecoveryBadgeOnReport,
       enableYearEndRecovery: activeScale?.enableYearEndRecovery ?? resolved.enableYearEndRecovery,
+      allowTeacherComponentOverride:
+        activeScale?.allowTeacherComponentOverride ?? resolved.allowTeacherComponentOverride,
+      annualExamMode: activeScale?.annualExamMode ?? resolved.annualExamMode,
+      annualExamWeightPct:
+        activeScale !== null ? Number(activeScale.annualExamWeightPct) : resolved.annualExamWeightPct,
       enableBehaviorGrading: allowBehaviorModule
         ? (activeScale?.enableBehaviorGrading ?? resolved.enableBehaviorGrading)
         : false,
@@ -388,6 +396,8 @@ export class SchoolAdminController {
         gradingProfile: tenant.gradingProfile ?? 'PERFORMANCE_ONLY',
         allowAttendance,
         allowBehaviorModule,
+        allowLessonPlans: tenant.allowLessonPlans ?? false,
+        allowOnlineAssessments: tenant.allowOnlineAssessments ?? true,
       },
     };
   }
@@ -493,6 +503,12 @@ export class SchoolAdminController {
             periodRecoveryRule: nextResolved.periodRecoveryRule,
             showRecoveryBadgeOnReport: nextResolved.showRecoveryBadgeOnReport,
             enableYearEndRecovery: nextResolved.enableYearEndRecovery,
+            allowTeacherComponentOverride: nextResolved.allowTeacherComponentOverride,
+            annualExamMode: nextResolved.annualExamMode,
+            annualExamWeightPct:
+              nextResolved.annualExamMode === 'WEIGHTED_ANNUAL'
+                ? nextResolved.annualExamWeightPct
+                : 0,
             enableBehaviorGrading: allowBehaviorModule ? nextResolved.enableBehaviorGrading : false,
             maxFailedAreasToPromote: nextResolved.promotionFailAreasThreshold,
           },

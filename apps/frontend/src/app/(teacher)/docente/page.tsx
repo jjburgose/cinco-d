@@ -6,10 +6,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Award,
   BookOpen,
+  BookOpenCheck,
   Calendar,
   CalendarCheck,
   ChevronDown,
   ChevronUp,
+  ClipboardCheck,
   ClipboardList,
   Clock,
   ExternalLink,
@@ -31,10 +33,12 @@ import type {
   TeacherAssignmentItem,
   TeacherProfileItem,
 } from '@/components/admin/academic/types';
+import { QuestionBankManager } from '@/components/assessments/question-bank-manager';
 import { useBrand } from '@/components/branding/brand-provider';
 import { DocumentsPdfManager } from '@/components/documents/documents-pdf-manager';
 import { AttendanceManager } from '@/components/grading/attendance-manager';
 import { GradebookManager } from '@/components/grading/gradebook-manager';
+import { LessonPlansManager } from '@/components/grading/lesson-plans-manager';
 import { TeacherPeriodsCalendarWidget } from '@/components/grading/period-calendar-alert-banner';
 import type { AcademicPeriodItem, GradingWorkspaceResponse } from '@/components/grading/types';
 import {
@@ -73,9 +77,11 @@ export default function TeacherShellPage() {
   const { bootstrap } = useBrand();
   const { tenantToken, tenantUser, setTenantSession, clearTenantSession } = useAuthStore();
 
-  const [active, setActive] = useState<'groups' | 'grades' | 'attendance' | 'rosters' | 'profile'>(
-    'groups',
-  );
+  const [active, setActive] = useState<
+    'groups' | 'grades' | 'lesson_plans' | 'question_bank' | 'attendance' | 'rosters' | 'profile'
+  >('groups');
+  const [allowLessonPlans, setAllowLessonPlans] = useState(false);
+  const [allowOnlineAssessments, setAllowOnlineAssessments] = useState(true);
   const [profileInitialTab, setProfileInitialTab] = useState<ProfileTabKey>('PROFILE');
   const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(undefined);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | undefined>(undefined);
@@ -111,6 +117,8 @@ export default function TeacherShellPage() {
             currentYear ? `${currentYear.name} (${currentYear.yearCode})` : undefined,
           );
           setEnablePeriodRecovery(Boolean(gradingWs.activeScale?.enablePeriodRecovery ?? true));
+          setAllowLessonPlans(Boolean(gradingWs.capabilities?.allowLessonPlans));
+          setAllowOnlineAssessments(gradingWs.capabilities?.allowOnlineAssessments !== false);
           if (gradingWs.periodClosingAlertDays) {
             setPeriodClosingAlertDays(gradingWs.periodClosingAlertDays);
           }
@@ -128,9 +136,18 @@ export default function TeacherShellPage() {
   const navigateFromTargetUrl = useCallback((targetUrl: string) => {
     try {
       const parsed = new URL(targetUrl, window.location.origin);
-      const sec = parsed.searchParams.get('section');
-      if (sec === 'grades' || sec === 'attendance' || sec === 'groups' || sec === 'rosters') {
+      const sec = parsed.searchParams.get('section') || parsed.searchParams.get('tab');
+      if (
+        sec === 'grades' ||
+        sec === 'lesson_plans' ||
+        sec === 'question_bank' ||
+        sec === 'attendance' ||
+        sec === 'groups' ||
+        sec === 'rosters'
+      ) {
         setActive(sec);
+      } else if (sec === 'LESSON_PLANS') {
+        setActive('lesson_plans');
       } else if (sec === 'signature') {
         setProfileInitialTab('SIGNATURE');
         setActive('profile');
@@ -309,6 +326,24 @@ export default function TeacherShellPage() {
           label: 'Control de Asistencia',
           icon: CalendarCheck,
         },
+        ...(allowLessonPlans
+          ? [
+              {
+                id: 'lesson_plans',
+                label: 'Planeaciones Docentes',
+                icon: ClipboardCheck,
+              },
+            ]
+          : []),
+        ...(allowOnlineAssessments
+          ? [
+              {
+                id: 'question_bank',
+                label: 'Banco de Preguntas',
+                icon: BookOpenCheck,
+              },
+            ]
+          : []),
         {
           id: 'rosters',
           label: 'Planillas y Listas PDF',
@@ -351,7 +386,16 @@ export default function TeacherShellPage() {
         if (id === 'profile') {
           setProfileInitialTab('PROFILE');
         }
-        setActive(id as 'groups' | 'grades' | 'attendance' | 'rosters' | 'profile');
+        setActive(
+          id as
+            | 'groups'
+            | 'grades'
+            | 'lesson_plans'
+            | 'question_bank'
+            | 'attendance'
+            | 'rosters'
+            | 'profile',
+        );
       }}
       onNotificationNavigate={navigateFromTargetUrl}
       headerActions={
@@ -905,6 +949,10 @@ export default function TeacherShellPage() {
           initialGroupId={selectedGroupId}
           initialSubjectId={selectedSubjectId}
         />
+      ) : active === 'lesson_plans' && tenantToken ? (
+        <LessonPlansManager key={tenantToken} token={tenantToken} roleMode="TEACHER" />
+      ) : active === 'question_bank' && tenantToken ? (
+        <QuestionBankManager key={tenantToken} token={tenantToken} roleMode="TEACHER" />
       ) : active === 'attendance' && tenantToken ? (
         <AttendanceManager
           key={tenantToken}

@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { PERIOD_RECOVERY_RULE_LABELS } from '@cincod/shared-types';
 import { formatAcademicGroupLabel } from '@cincod/shared-validation';
+import { OnlineAssessmentBuilder } from '@/components/assessments/online-assessment-builder';
 import {
   PdfPreviewModal,
   type PdfPreviewTarget,
@@ -234,6 +235,7 @@ export function PartialSimpleGradebook({
     description: '',
   });
   const [savingPartial, setSavingPartial] = useState(false);
+  const [assessmentModalActivityId, setAssessmentModalActivityId] = useState<string | null>(null);
 
   // Modal Nivelación de Periodo
   const [recoveryTarget, setRecoveryTarget] = useState<GradebookRowItem | null>(null);
@@ -1246,6 +1248,16 @@ export function PartialSimpleGradebook({
                               )}
                               {sheet.permissions.canEditNow && (
                                 <div className="mt-0.5 flex items-center gap-1">
+                                  {workspace.capabilities?.allowOnlineAssessments !== false && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setAssessmentModalActivityId(act.id)}
+                                      title="Configurar o revisar evaluación en línea"
+                                      className="rounded p-0.5 text-indigo-500 hover:bg-indigo-100 hover:text-indigo-700"
+                                    >
+                                      <Sparkles className="h-3 w-3" />
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => openEditPartialModal(act)}
@@ -1851,6 +1863,16 @@ export function PartialSimpleGradebook({
             </div>
           </div>
         </div>
+      )}
+
+      {assessmentModalActivityId && (
+        <OnlineAssessmentBuilder
+          token={token}
+          activityId={assessmentModalActivityId}
+          roleMode={roleMode}
+          onClose={() => setAssessmentModalActivityId(null)}
+          onUpdated={() => void loadSheet()}
+        />
       )}
 
       {pdfPreviewTarget && (

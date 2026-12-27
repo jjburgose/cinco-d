@@ -81,6 +81,20 @@ export const ROLE_DASHBOARD_SPECS: Record<
         accentClass: 'bg-indigo-50 text-indigo-700',
       },
       {
+        label: 'Planeaciones Docentes',
+        description: 'Revisa, solicita ajustes, aprueba y publica las planeaciones de periodo.',
+        targetSection: 'LESSON_PLANS',
+        icon: ClipboardCheck,
+        accentClass: 'bg-teal-50 text-teal-700',
+      },
+      {
+        label: 'Banco de Preguntas',
+        description: 'Administra preguntas institucionales reutilizables para evaluaciones en línea.',
+        targetSection: 'QUESTION_BANK',
+        icon: BookOpenCheck,
+        accentClass: 'bg-purple-50 text-purple-700',
+      },
+      {
         label: 'Periodos y Ventanas ABAC',
         description: 'Controla fechas de apertura, cierre de digitación docente y nivelaciones.',
         targetSection: 'GRADING_PERIODS',
@@ -311,6 +325,14 @@ export const ROLE_DASHBOARD_SPECS: Record<
     icon: GraduationCap,
     quickActions: [
       {
+        label: 'Actividades y Evaluaciones en Línea',
+        description:
+          'Consulta tus tareas, guías descargables, entregas digitales y presenta evaluaciones con calificación automática.',
+        targetSection: 'activities',
+        icon: ClipboardCheck,
+        accentClass: 'bg-emerald-50 text-emerald-700',
+      },
+      {
         label: 'Boletines y Certificados QR',
         description: 'Accede a tus boletines oficiales descargables y verificación QR.',
         targetSection: 'reports',
@@ -348,6 +370,14 @@ export const ROLE_DASHBOARD_SPECS: Record<
       'Vista inicial preparada para acompañar a tus estudiantes a cargo: avance por desempeños 5D, boletines PDF con QR, asistencia y comunicados escolares.',
     icon: Users,
     quickActions: [
+      {
+        label: 'Actividades y Evaluaciones',
+        description:
+          'Revisa las actividades, criterios SIEE, entregas y evaluaciones de tus estudiantes a cargo.',
+        targetSection: 'activities',
+        icon: ClipboardCheck,
+        accentClass: 'bg-emerald-50 text-emerald-700',
+      },
       {
         label: 'Boletines y Certificados QR',
         description: 'Descarga boletines oficiales y certificados firmados digitalmente.',

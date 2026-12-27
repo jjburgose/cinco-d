@@ -18,6 +18,7 @@ import { syncTenantDefaultGroupCatalog } from './lib/default-group-catalog';
 import { syncTenantDefaultRbac } from './lib/default-rbac';
 import { syncTenantGradingPhase5A } from './lib/sync-grading-phase5a';
 import { syncTenantGradingPhase5B } from './lib/sync-grading-phase5b';
+import { preSyncGradingPhase5C, syncTenantGradingPhase5C } from './lib/sync-grading-phase5c';
 import { syncTenantModulesFromCatalog } from './lib/sync-tenant-modules';
 
 async function main(): Promise<void> {
@@ -84,6 +85,7 @@ async function main(): Promise<void> {
         });
         try {
           await preSyncPublicRegistrationIndexes(prePrisma);
+          await preSyncGradingPhase5C(prePrisma);
         } finally {
           await prePrisma.$disconnect();
         }
@@ -122,6 +124,7 @@ async function main(): Promise<void> {
           await syncTenantDefaultDocumentTemplates(tenantPrisma);
           await syncTenantGradingPhase5A(tenantPrisma);
           await syncTenantGradingPhase5B(tenantPrisma);
+          await syncTenantGradingPhase5C(tenantPrisma);
           await backfillPublicRegistrationRadicados(tenantPrisma);
         } finally {
           await tenantPrisma.$disconnect();
@@ -142,7 +145,14 @@ async function main(): Promise<void> {
       } catch (err) {
         const durationMs = Date.now() - started;
         failureCount += 1;
-        const message = err instanceof Error ? err.message : String(err);
+        const execErr = err as { stdout?: Buffer | string; stderr?: Buffer | string; message?: string };
+        const extraOut = [execErr.stdout?.toString?.() ?? '', execErr.stderr?.toString?.() ?? '']
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .join('\n');
+        const message = [err instanceof Error ? err.message : String(err), extraOut]
+          .filter(Boolean)
+          .join('\n');
 
         await masterPrisma.migrationRunTenantResult.create({
           data: {

@@ -7,6 +7,7 @@ import {
   CalendarClock,
   CheckCircle2,
   GraduationCap,
+  Layers,
   Loader2,
   Palette,
   RefreshCw,
@@ -32,6 +33,7 @@ import { FormTabs } from '@/components/ui/form-tabs';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+import { SieeComponentCascadePanel } from './siee-component-cascade-panel';
 import { SieeLevelConfigsPanel } from './siee-level-configs-panel';
 import type { RoundingModeType, SieeConfigResponse } from './types';
 
@@ -155,7 +157,7 @@ export function SieeConfigManager({
   const [savingScales, setSavingScales] = useState(false);
   const [seedingPreset, setSeedingPreset] = useState(false);
 
-  const [tab, setTab] = useState<'SCALES' | 'LEVELS' | 'RULES'>('SCALES');
+  const [tab, setTab] = useState<'SCALES' | 'COMPONENTS' | 'LEVELS' | 'RULES'>('SCALES');
   const [data, setData] = useState<SieeConfigResponse | null>(null);
   const [configErrors, setConfigErrors] = useState<FieldErrors>({});
 
@@ -412,7 +414,7 @@ export function SieeConfigManager({
                 ? 'Módulo 1 · Parciales Ágil'
                 : data.gradingProfile === 'PERFORMANCE_ONLY'
                   ? 'Módulo 2 · Evaluación por Desempeños'
-                  : data.gradingProfile}
+                  : 'Módulo 3 · Integral 5D'}
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500">
@@ -464,7 +466,18 @@ export function SieeConfigManager({
             icon: Award,
             hasError: liveRangeErrors.length > 0 || Object.values(configErrors).some(Boolean),
           },
-          ...(data.gradingProfile === 'PERFORMANCE_ONLY' || data.capabilities.allowQualitativeLevels
+          ...(data.gradingProfile === 'INTEGRAL_5D'
+            ? [
+                {
+                  id: 'COMPONENTS',
+                  label: 'Componentes en Cascada (5D)',
+                  icon: Layers,
+                },
+              ]
+            : []),
+          ...(data.gradingProfile === 'PERFORMANCE_ONLY' ||
+          data.gradingProfile === 'INTEGRAL_5D' ||
+          data.capabilities.allowQualitativeLevels
             ? [
                 {
                   id: 'LEVELS',
@@ -729,7 +742,17 @@ export function SieeConfigManager({
         </div>
       )}
 
-      {/* PESTAÑA 2 (FASE 5B): NIVELES EDUCATIVOS Y ESCALAS CUALITATIVAS */}
+      {/* PESTAÑA 2 (FASE 5C): COMPONENTES EN CASCADA (GLOBAL → LEVEL → AREA → SUBJECT → TEACHING_LOAD) */}
+      {tab === 'COMPONENTS' && (
+        <SieeComponentCascadePanel
+          token={token}
+          scaleConfigId={data.scale?.id}
+          onChanged={loadConfig}
+          onOpenGlobalSettings={onOpenGlobalSettings}
+        />
+      )}
+
+      {/* PESTAÑA 2/3 (FASE 5B): NIVELES EDUCATIVOS Y ESCALAS CUALITATIVAS */}
       {tab === 'LEVELS' && (
         <SieeLevelConfigsPanel
           token={token}

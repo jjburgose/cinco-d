@@ -73,7 +73,9 @@ export function GradingScaleManager({
       .then((res) => {
         if (!active) return;
         setResolvedProfile(
-          res.gradingProfile === 'PARTIAL_SIMPLE' || res.gradingProfile === 'PERFORMANCE_ONLY'
+          res.gradingProfile === 'PARTIAL_SIMPLE' ||
+            res.gradingProfile === 'PERFORMANCE_ONLY' ||
+            res.gradingProfile === 'INTEGRAL_5D'
             ? 'SIEE_ADAPTIVE'
             : 'OTHER',
         );

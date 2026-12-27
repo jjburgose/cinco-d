@@ -143,6 +143,7 @@ export class TenantResolutionMiddleware implements NestMiddleware {
           allowPiarAdjustments: true,
           allowQualitativeLevels: true,
           allowLessonPlans: true,
+          allowOnlineAssessments: true,
         },
       });
 
@@ -177,6 +178,7 @@ export class TenantResolutionMiddleware implements NestMiddleware {
           allowPiarAdjustments: tenant.allowPiarAdjustments,
           allowQualitativeLevels: tenant.allowQualitativeLevels,
           allowLessonPlans: tenant.allowLessonPlans,
+          allowOnlineAssessments: tenant.allowOnlineAssessments,
         },
       };
 

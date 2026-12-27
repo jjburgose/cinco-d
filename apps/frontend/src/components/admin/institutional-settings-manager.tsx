@@ -14,11 +14,14 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  ANNUAL_EXAM_MODES,
+  ANNUAL_EXAM_MODE_LABELS,
   PERIOD_RECOVERY_RULES,
   PERIOD_RECOVERY_RULE_LABELS,
   PROMOTION_RULE_CATALOG,
   formatPromotionRuleSummary,
   getPromotionRuleMeta,
+  type AnnualExamModeCode,
   type PromotionRuleTypeCode,
 } from '@cincod/shared-types';
 import {
@@ -875,6 +878,101 @@ export function InstitutionalSettingsManager({
                   <span className="mt-0.5 block text-[11px] text-slate-500">
                     Permite registrar nota de recuperación anual en el consolidado final para
                     estudiantes que reprobaron una asignatura al cierre del año.
+                  </span>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          {/* Bloque 4: Evaluación Final de Año y Cascada Docente (Fase 5C) */}
+          <div className="space-y-4 rounded-xl border border-violet-200 bg-violet-50/40 p-4">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                4. Evaluación Final de Año y Cascada de Componentes (Integral 5D)
+              </h2>
+              <p className="text-[11px] text-slate-600">
+                Define si el colegio aplica una Evaluación Final de Año en la definitiva anual y si
+                los docentes pueden personalizar los pesos de sus componentes en su carga académica.
+              </p>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-3">
+              {ANNUAL_EXAM_MODES.map((modeCode) => {
+                const meta = ANNUAL_EXAM_MODE_LABELS[modeCode];
+                const selected = (settings.annualExamMode ?? 'DISABLED') === modeCode;
+                return (
+                  <button
+                    key={modeCode}
+                    type="button"
+                    onClick={() =>
+                      setSettings({
+                        ...settings,
+                        annualExamMode: modeCode as AnnualExamModeCode,
+                        annualExamWeightPct:
+                          modeCode === 'WEIGHTED_ANNUAL'
+                            ? Math.max(10, settings.annualExamWeightPct || 20)
+                            : 0,
+                      })
+                    }
+                    className={`rounded-xl border p-3.5 text-left transition ${
+                      selected
+                        ? 'border-violet-600 bg-violet-100/70 ring-1 ring-violet-600'
+                        : 'border-slate-200 bg-white hover:border-slate-300'
+                    }`}
+                  >
+                    <p className="font-mono text-[10px] font-bold text-violet-700">{modeCode}</p>
+                    <p className="mt-1 text-xs font-bold text-slate-900">{meta.label}</p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                      {meta.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {(settings.annualExamMode ?? 'DISABLED') === 'WEIGHTED_ANNUAL' && (
+                <FormField
+                  label="Peso de la Evaluación Final de Año (%)"
+                  hint="Porcentaje que aporta el examen anual (1% a 50%). Los periodos aportan automáticamente el porcentaje restante."
+                >
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    step="0.5"
+                    value={settings.annualExamWeightPct ?? 20}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        annualExamWeightPct: Math.max(1, Math.min(50, Number(e.target.value) || 20)),
+                      })
+                    }
+                    className={fieldInputClass(false)}
+                  />
+                </FormField>
+              )}
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={settings.allowTeacherComponentOverride ?? false}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      allowTeacherComponentOverride: e.target.checked,
+                    })
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-violet-600"
+                />
+                <span>
+                  <strong className="block text-slate-900">
+                    Permitir que los docentes personalicen componentes en su carga académica
+                  </strong>
+                  <span className="mt-0.5 block text-[11px] text-slate-500">
+                    Desactivado por defecto: rige la cascada definida por Coordinación (Global →
+                    Nivel → Área → Asignatura). Activado: el docente puede ajustar porcentajes en su
+                    grupo siempre que sumen 100%.
                   </span>
                 </span>
               </label>

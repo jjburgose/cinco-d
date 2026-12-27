@@ -1698,6 +1698,7 @@ export class SuperAdminService {
         allowPiarAdjustments: tenant.allowPiarAdjustments,
         allowQualitativeLevels: tenant.allowQualitativeLevels,
         allowLessonPlans: tenant.allowLessonPlans,
+        allowOnlineAssessments: tenant.allowOnlineAssessments,
       },
       catalog: GRADING_PROFILE_CATALOG,
       tenantInspection: {
@@ -1731,6 +1732,7 @@ export class SuperAdminService {
       allowPiarAdjustments: dto.allowPiarAdjustments ?? tenant.allowPiarAdjustments,
       allowQualitativeLevels: dto.allowQualitativeLevels ?? tenant.allowQualitativeLevels,
       allowLessonPlans: dto.allowLessonPlans ?? tenant.allowLessonPlans,
+      allowOnlineAssessments: dto.allowOnlineAssessments ?? tenant.allowOnlineAssessments,
     };
 
     let closedPeriodsCount = 0;
@@ -1766,6 +1768,7 @@ export class SuperAdminService {
         allowPiarAdjustments: nextCapabilities.allowPiarAdjustments,
         allowQualitativeLevels: nextCapabilities.allowQualitativeLevels,
         allowLessonPlans: nextCapabilities.allowLessonPlans,
+        allowOnlineAssessments: nextCapabilities.allowOnlineAssessments,
       },
     });
 
@@ -1804,6 +1807,7 @@ export class SuperAdminService {
         allowPiarAdjustments: tenant.allowPiarAdjustments,
         allowQualitativeLevels: tenant.allowQualitativeLevels,
         allowLessonPlans: tenant.allowLessonPlans,
+        allowOnlineAssessments: tenant.allowOnlineAssessments,
       },
       after: {
         gradingProfile: nextProfile,

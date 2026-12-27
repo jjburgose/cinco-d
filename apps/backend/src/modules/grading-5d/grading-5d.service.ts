@@ -53,6 +53,7 @@ import {
   type ScaleMathConfig,
 } from './grading-5d.math';
 import { PerformanceOnlyService } from './performance-only.service';
+import { ComponentCascadeService } from './component-cascade.service';
 import { PeriodRecoveryService } from './period-recovery.service';
 import { SieePresetService } from './siee-preset.service';
 import { GradingStrategyFactory } from './strategies/grading-strategy.factory';
@@ -75,6 +76,7 @@ export class Grading5dService {
     private readonly strategyFactory: GradingStrategyFactory,
     private readonly sieePresetService: SieePresetService,
     private readonly performanceOnlyService: PerformanceOnlyService,
+    private readonly componentCascadeService: ComponentCascadeService,
   ) {}
 
   private getCurrentTenantGradingCapabilities() {
@@ -86,6 +88,7 @@ export class Grading5dService {
       allowPiarAdjustments: tenant.allowPiarAdjustments ?? true,
       allowQualitativeLevels: tenant.allowQualitativeLevels ?? true,
       allowLessonPlans: tenant.allowLessonPlans ?? false,
+      allowOnlineAssessments: tenant.allowOnlineAssessments ?? true,
     };
   }
 
@@ -119,6 +122,9 @@ export class Grading5dService {
     periodsCount: number;
     maxAbsencePercent?: unknown;
     allowPartialWeights?: boolean;
+    allowTeacherComponentOverride?: boolean;
+    annualExamMode?: 'DISABLED' | 'WEIGHTED_ANNUAL' | 'RECOVERY_ONLY';
+    annualExamWeightPct?: unknown;
     enableBehaviorGrading?: boolean;
     enablePeriodRecovery: boolean;
     periodRecoveryRule?: 'CAP_AT_MIN_PASSING' | 'REPLACE_IF_HIGHER' | 'AVERAGE';
@@ -143,9 +149,12 @@ export class Grading5dService {
     evaluationComponents?: Array<{
       id: string;
       scaleConfigId: string;
+      schemeId?: string | null;
       code: string;
       name: string;
       weightPct: unknown;
+      isPeriodExam?: boolean;
+      colorHex?: string | null;
       sortOrder: number;
     }>;
   }) {
@@ -168,9 +177,12 @@ export class Grading5dService {
       .map((c) => ({
         id: c.id,
         scaleConfigId: c.scaleConfigId,
+        schemeId: c.schemeId ?? null,
         code: c.code,
         name: c.name,
         weightPct: toNum(c.weightPct),
+        isPeriodExam: Boolean(c.isPeriodExam),
+        colorHex: c.colorHex ?? null,
         sortOrder: c.sortOrder,
       }))
       .sort((a, b) => a.sortOrder - b.sortOrder);
@@ -193,6 +205,10 @@ export class Grading5dService {
       maxAbsencePercent:
         scale.maxAbsencePercent !== undefined ? toNum(scale.maxAbsencePercent) : 25,
       allowPartialWeights: Boolean(scale.allowPartialWeights),
+      allowTeacherComponentOverride: Boolean(scale.allowTeacherComponentOverride),
+      annualExamMode: scale.annualExamMode ?? 'DISABLED',
+      annualExamWeightPct:
+        scale.annualExamWeightPct !== undefined ? toNum(scale.annualExamWeightPct) : 0,
       enableBehaviorGrading: scale.enableBehaviorGrading ?? true,
       enablePeriodRecovery: scale.enablePeriodRecovery,
       periodRecoveryRule: scale.periodRecoveryRule ?? 'CAP_AT_MIN_PASSING',
@@ -248,6 +264,9 @@ export class Grading5dService {
       enablePeriodRecovery: scale.enablePeriodRecovery,
       periodRecoveryRule: scale.periodRecoveryRule,
       allowPartialWeights: scale.allowPartialWeights,
+      allowTeacherComponentOverride: scale.allowTeacherComponentOverride,
+      annualExamMode: scale.annualExamMode,
+      annualExamWeightPct: scale.annualExamWeightPct,
       maxAbsencePercent: scale.maxAbsencePercent,
       enableBehaviorGrading: scale.enableBehaviorGrading,
       showRecoveryBadgeOnReport: scale.showRecoveryBadgeOnReport,
@@ -1109,8 +1128,12 @@ export class Grading5dService {
       );
     }
 
-    const dup = await prisma.evaluationComponent.findUnique({
-      where: { scaleConfigId_code: { scaleConfigId: dto.scaleConfigId, code: dto.code } },
+    const globalScheme = await this.componentCascadeService.ensureGlobalScheme(
+      prisma,
+      dto.scaleConfigId,
+    );
+    const dup = await prisma.evaluationComponent.findFirst({
+      where: { schemeId: globalScheme.id, code: dto.code },
     });
     if (dup) {
       throw new DomainException(
@@ -1126,6 +1149,7 @@ export class Grading5dService {
     const created = await prisma.evaluationComponent.create({
       data: {
         scaleConfigId: dto.scaleConfigId,
+        schemeId: globalScheme.id,
         code: dto.code,
         name: dto.name,
         weightPct: dto.weightPct,
@@ -1164,8 +1188,13 @@ export class Grading5dService {
     }
 
     if (dto.code && dto.code !== existing.code) {
-      const dup = await prisma.evaluationComponent.findUnique({
-        where: { scaleConfigId_code: { scaleConfigId: existing.scaleConfigId, code: dto.code } },
+      const dup = await prisma.evaluationComponent.findFirst({
+        where: {
+          scaleConfigId: existing.scaleConfigId,
+          schemeId: existing.schemeId,
+          code: dto.code,
+          id: { not: id },
+        },
       });
       if (dup) {
         throw new DomainException(
@@ -2242,6 +2271,7 @@ export class Grading5dService {
       minReasonLength,
     });
 
+    let resolvedIsPeriodExam = Boolean(dto.isPeriodExam);
     if (dto.evaluationComponentId) {
       const comp = await prisma.evaluationComponent.findUnique({
         where: { id: dto.evaluationComponentId },
@@ -2253,22 +2283,56 @@ export class Grading5dService {
           HttpStatus.NOT_FOUND,
         );
       }
+      if (comp.isPeriodExam) {
+        resolvedIsPeriodExam = true;
+      }
     }
 
-    const created = await prisma.gradeActivity.create({
-      data: {
-        teacherAssignmentId: dto.teacherAssignmentId,
-        academicPeriodId: dto.academicPeriodId,
-        evaluationComponentId: dto.evaluationComponentId ?? null,
-        title: dto.title,
-        description: dto.description ?? null,
-        weightPct: dto.weightPct,
-        dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
-      },
-      include: {
-        evaluationComponent: true,
-        academicPeriod: { select: { id: true, periodNumber: true, name: true, status: true } },
-      },
+    const created = await prisma.$transaction(async (tx) => {
+      const act = await tx.gradeActivity.create({
+        data: {
+          teacherAssignmentId: dto.teacherAssignmentId,
+          academicPeriodId: dto.academicPeriodId,
+          evaluationComponentId: dto.evaluationComponentId ?? null,
+          activityKind: dto.activityKind ?? 'COMPONENT_ACTIVITY',
+          activityCategory: dto.activityCategory ?? (resolvedIsPeriodExam ? 'EVALUACION_PERIODO' : 'TAREA'),
+          deliveryMode: dto.deliveryMode ?? 'PRESENCIAL_FISICA',
+          title: dto.title,
+          description: dto.description ?? null,
+          evaluationCriteria: dto.evaluationCriteria ?? null,
+          piarAdaptationNote: dto.piarAdaptationNote ?? null,
+          externalResourceUrl: dto.externalResourceUrl?.trim() || null,
+          attachmentFileId: dto.attachmentFileId ?? null,
+          weightPct: dto.weightPct ?? 100,
+          availableFrom: dto.availableFrom ? new Date(dto.availableFrom) : null,
+          dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
+          allowLateSubmission: Boolean(dto.allowLateSubmission),
+          isVisibleToStudents: dto.isVisibleToStudents !== false,
+          isPeriodExam: resolvedIsPeriodExam,
+          orderIndex: dto.orderIndex ?? 0,
+        },
+      });
+
+      if (dto.linkedPerformanceIds && dto.linkedPerformanceIds.length > 0) {
+        const uniquePerfIds = Array.from(new Set(dto.linkedPerformanceIds));
+        await tx.gradeActivityPerformanceLink.createMany({
+          data: uniquePerfIds.map((learningPerformanceId) => ({
+            activityId: act.id,
+            learningPerformanceId,
+          })),
+          skipDuplicates: true,
+        });
+      }
+
+      return tx.gradeActivity.findUniqueOrThrow({
+        where: { id: act.id },
+        include: {
+          evaluationComponent: true,
+          academicPeriod: { select: { id: true, periodNumber: true, name: true, status: true } },
+          performanceLinks: { select: { learningPerformanceId: true } },
+          attachmentFile: { select: { id: true, originalFilename: true, detectedMime: true, sizeBytes: true } },
+        },
+      });
     });
 
     await this.auditService.logTenant({
@@ -2289,7 +2353,8 @@ export class Grading5dService {
 
     return {
       ...created,
-      weightPct: toNum(created.weightPct),
+      weightPct: created.weightPct !== null && created.weightPct !== undefined ? toNum(created.weightPct) : null,
+      linkedPerformanceIds: created.performanceLinks.map((pl) => pl.learningPerformanceId),
       evaluationComponent: created.evaluationComponent
         ? { ...created.evaluationComponent, weightPct: toNum(created.evaluationComponent.weightPct) }
         : null,
@@ -2323,21 +2388,63 @@ export class Grading5dService {
       { closedModifyReason: dto.closedModifyReason, minReasonLength },
     );
 
-    const updated = await prisma.gradeActivity.update({
-      where: { id },
-      data: {
-        ...(dto.evaluationComponentId !== undefined
-          ? { evaluationComponentId: dto.evaluationComponentId }
-          : {}),
-        ...(dto.title !== undefined ? { title: dto.title } : {}),
-        ...(dto.description !== undefined ? { description: dto.description } : {}),
-        ...(dto.weightPct !== undefined ? { weightPct: dto.weightPct } : {}),
-        ...(dto.dueDate !== undefined ? { dueDate: dto.dueDate ? new Date(dto.dueDate) : null } : {}),
-      },
-      include: {
-        evaluationComponent: true,
-        academicPeriod: { select: { id: true, periodNumber: true, name: true, status: true } },
-      },
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.gradeActivity.update({
+        where: { id },
+        data: {
+          ...(dto.evaluationComponentId !== undefined
+            ? { evaluationComponentId: dto.evaluationComponentId }
+            : {}),
+          ...(dto.activityKind !== undefined ? { activityKind: dto.activityKind } : {}),
+          ...(dto.activityCategory !== undefined ? { activityCategory: dto.activityCategory } : {}),
+          ...(dto.deliveryMode !== undefined ? { deliveryMode: dto.deliveryMode } : {}),
+          ...(dto.title !== undefined ? { title: dto.title } : {}),
+          ...(dto.description !== undefined ? { description: dto.description } : {}),
+          ...(dto.evaluationCriteria !== undefined ? { evaluationCriteria: dto.evaluationCriteria } : {}),
+          ...(dto.piarAdaptationNote !== undefined ? { piarAdaptationNote: dto.piarAdaptationNote } : {}),
+          ...(dto.externalResourceUrl !== undefined
+            ? { externalResourceUrl: dto.externalResourceUrl?.trim() || null }
+            : {}),
+          ...(dto.attachmentFileId !== undefined ? { attachmentFileId: dto.attachmentFileId } : {}),
+          ...(dto.weightPct !== undefined ? { weightPct: dto.weightPct } : {}),
+          ...(dto.availableFrom !== undefined
+            ? { availableFrom: dto.availableFrom ? new Date(dto.availableFrom) : null }
+            : {}),
+          ...(dto.dueDate !== undefined ? { dueDate: dto.dueDate ? new Date(dto.dueDate) : null } : {}),
+          ...(dto.allowLateSubmission !== undefined
+            ? { allowLateSubmission: dto.allowLateSubmission }
+            : {}),
+          ...(dto.isVisibleToStudents !== undefined
+            ? { isVisibleToStudents: dto.isVisibleToStudents }
+            : {}),
+          ...(dto.isPeriodExam !== undefined ? { isPeriodExam: dto.isPeriodExam } : {}),
+          ...(dto.orderIndex !== undefined ? { orderIndex: dto.orderIndex } : {}),
+        },
+      });
+
+      if (dto.linkedPerformanceIds !== undefined) {
+        await tx.gradeActivityPerformanceLink.deleteMany({ where: { activityId: id } });
+        const uniquePerfIds = Array.from(new Set(dto.linkedPerformanceIds));
+        if (uniquePerfIds.length > 0) {
+          await tx.gradeActivityPerformanceLink.createMany({
+            data: uniquePerfIds.map((learningPerformanceId) => ({
+              activityId: id,
+              learningPerformanceId,
+            })),
+            skipDuplicates: true,
+          });
+        }
+      }
+
+      return tx.gradeActivity.findUniqueOrThrow({
+        where: { id },
+        include: {
+          evaluationComponent: true,
+          academicPeriod: { select: { id: true, periodNumber: true, name: true, status: true } },
+          performanceLinks: { select: { learningPerformanceId: true } },
+          attachmentFile: { select: { id: true, originalFilename: true, detectedMime: true, sizeBytes: true } },
+        },
+      });
     });
 
     await this.auditService.logTenant({
@@ -2356,7 +2463,8 @@ export class Grading5dService {
 
     return {
       ...updated,
-      weightPct: toNum(updated.weightPct),
+      weightPct: updated.weightPct !== null && updated.weightPct !== undefined ? toNum(updated.weightPct) : null,
+      linkedPerformanceIds: updated.performanceLinks.map((pl) => pl.learningPerformanceId),
       evaluationComponent: updated.evaluationComponent
         ? { ...updated.evaluationComponent, weightPct: toNum(updated.evaluationComponent.weightPct) }
         : null,
@@ -2533,6 +2641,19 @@ export class Grading5dService {
         include: {
           evaluationComponent: true,
           scores: true,
+          performanceLinks: { select: { learningPerformanceId: true } },
+          attachmentFile: { select: { id: true, originalFilename: true, detectedMime: true, sizeBytes: true } },
+          onlineAssessment: {
+            select: {
+              id: true,
+              status: true,
+              timeLimitMinutes: true,
+              maxAttempts: true,
+              totalPoints: true,
+              _count: { select: { questions: true, attempts: true } },
+            },
+          },
+          _count: { select: { submissions: true, scores: true } },
         },
         orderBy: [
           { orderIndex: 'asc' },
@@ -2714,9 +2835,10 @@ export class Grading5dService {
       }
     }
 
-    const perfContext =
-      capabilities.gradingProfile === 'PERFORMANCE_ONLY'
-        ? await this.performanceOnlyService.getGradebookPerformanceContext(prisma, {
+    const [perfContext, componentCascade] = await Promise.all([
+      capabilities.gradingProfile === 'PERFORMANCE_ONLY' ||
+      capabilities.gradingProfile === 'INTEGRAL_5D'
+        ? this.performanceOnlyService.getGradebookPerformanceContext(prisma, {
             scaleConfigId: activeScale.id,
             educationLevel: access.group.gradeLevel.educationLevel,
             academicPeriodId: query.academicPeriodId,
@@ -2725,7 +2847,27 @@ export class Grading5dService {
             teacherAssignmentId: access.teacherAssignment?.id ?? null,
             enrollmentIds,
           })
-        : null;
+        : Promise.resolve(null),
+      capabilities.gradingProfile === 'INTEGRAL_5D'
+        ? this.componentCascadeService.resolveEffectiveComponents(prisma, {
+            scaleConfigId: activeScale.id,
+            educationLevel: access.group.gradeLevel.educationLevel,
+            areaId: subject.area.id,
+            subjectId: query.subjectId,
+            teacherAssignmentId: access.teacherAssignment?.id ?? null,
+            allowTeacherComponentOverride: activeScale.allowTeacherComponentOverride,
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const effectiveComponentsList =
+      componentCascade?.components ?? (activeScale.evaluationComponents as EvaluationComponentMath[]);
+    const activityPerformanceLinks = activitiesRaw.flatMap((a) =>
+      a.performanceLinks.map((pl) => ({
+        activityId: a.id,
+        learningPerformanceId: pl.learningPerformanceId,
+      })),
+    );
 
     const perfMathList = perfContext
       ? perfContext.learningPerformances.map((p) => ({
@@ -2760,16 +2902,22 @@ export class Grading5dService {
       const trackedAbsences = absencesByEnrollment.get(enr.id) ?? 0;
       const trackedSessions = sessionsByEnrollment.get(enr.id) ?? 0;
 
+      const isQualitativeMode = perfContext?.levelConfig?.evaluationMode === 'QUALITATIVE';
+      const usePerfInputs =
+        capabilities.gradingProfile === 'PERFORMANCE_ONLY' ||
+        (capabilities.gradingProfile === 'INTEGRAL_5D' && isQualitativeMode);
+
       const calc = strategy.calculatePeriodGrade({
         scale: scaleMath,
         performanceLevels: activeScale.performanceLevels as PerformanceLevelMath[],
         partialAssessments: partialAssessmentsMath,
         learningPerformances: perfMathList,
         levelConfig: perfContext?.levelConfig ?? null,
-        components: activeScale.evaluationComponents as EvaluationComponentMath[],
+        components: effectiveComponentsList,
         activities: activitiesMath,
-        scoresByAssessmentId: perfContext ? perfNumericMap : numericMap,
-        qualitativeCodesByAssessmentId: perfContext ? perfQualMap : undefined,
+        activityPerformanceLinks,
+        scoresByAssessmentId: usePerfInputs ? perfNumericMap : numericMap,
+        qualitativeCodesByAssessmentId: usePerfInputs ? perfQualMap : undefined,
         directNumericScore: saved ? toNum(saved.numericScore) : null,
         recoveryScore:
           saved?.recoveryScore !== null && saved?.recoveryScore !== undefined
@@ -2804,6 +2952,7 @@ export class Grading5dService {
         performanceScores: studentPerfScores,
         piarAdjustment: studentPiarAdj,
         componentBreakdown: calc.componentBreakdown,
+        performanceBreakdown: calc.performanceBreakdown ?? [],
         computedNumericScore: calc.computedScore,
         grade: saved
           ? {
@@ -2886,6 +3035,7 @@ export class Grading5dService {
       gradingProfile: capabilities.gradingProfile,
       capabilities,
       scale: activeScale,
+      componentCascade,
       levelConfig: perfContext?.levelConfig ?? null,
       performanceWeightsSummary: perfContext?.performanceWeightsSummary ?? null,
       learningPerformances: perfContext?.learningPerformances ?? [],
@@ -2905,6 +3055,8 @@ export class Grading5dService {
         academicPeriodId: a.academicPeriodId,
         evaluationComponentId: a.evaluationComponentId,
         activityKind: a.activityKind,
+        activityCategory: a.activityCategory,
+        deliveryMode: a.deliveryMode,
         orderIndex: a.orderIndex,
         evaluationComponent: a.evaluationComponent
           ? {
@@ -2912,12 +3064,37 @@ export class Grading5dService {
               code: a.evaluationComponent.code,
               name: a.evaluationComponent.name,
               weightPct: toNum(a.evaluationComponent.weightPct),
+              isPeriodExam: Boolean(a.evaluationComponent.isPeriodExam),
+              colorHex: a.evaluationComponent.colorHex ?? null,
             }
           : null,
         title: a.title,
         description: a.description,
+        evaluationCriteria: a.evaluationCriteria ?? null,
+        piarAdaptationNote: a.piarAdaptationNote ?? null,
+        externalResourceUrl: a.externalResourceUrl ?? null,
+        attachmentFile: a.attachmentFile ?? null,
         weightPct: a.weightPct !== null && a.weightPct !== undefined ? toNum(a.weightPct) : null,
+        availableFrom: a.availableFrom ? a.availableFrom.toISOString() : null,
         dueDate: a.dueDate ? a.dueDate.toISOString() : null,
+        allowLateSubmission: a.allowLateSubmission,
+        isVisibleToStudents: a.isVisibleToStudents,
+        isPeriodExam: a.isPeriodExam,
+        lessonPlanActivityId: a.lessonPlanActivityId ?? null,
+        linkedPerformanceIds: a.performanceLinks.map((pl) => pl.learningPerformanceId),
+        submissionsCount: a._count.submissions,
+        scoresCount: a._count.scores,
+        onlineAssessment: a.onlineAssessment
+          ? {
+              id: a.onlineAssessment.id,
+              status: a.onlineAssessment.status,
+              timeLimitMinutes: a.onlineAssessment.timeLimitMinutes,
+              maxAttempts: a.onlineAssessment.maxAttempts,
+              totalPoints: toNum(a.onlineAssessment.totalPoints),
+              questionsCount: a.onlineAssessment._count.questions,
+              attemptsCount: a.onlineAssessment._count.attempts,
+            }
+          : null,
       })),
       permissions: {
         canEditNow,
@@ -3959,6 +4136,8 @@ export class Grading5dService {
           areaWeightPct: subj.areaWeightPct,
           periodScores: pMap,
           accumulatedScore: fg ? toNum(fg.accumulatedScore) : null,
+          finalExamScore: fg && fg.finalExamScore !== null ? toNum(fg.finalExamScore) : null,
+          finalExamObservation: fg?.finalExamObservation ?? null,
           yearEndRecovery: fg && fg.yearEndRecovery !== null ? toNum(fg.yearEndRecovery) : null,
           finalScore: fg ? toNum(fg.finalScore) : null,
           isPassed: fg ? fg.isPassed : null,
@@ -4411,6 +4590,16 @@ export class Grading5dService {
             periodsCount: dto.periodsCount,
             maxAbsencePercent: dto.maxAbsencePercent,
             allowPartialWeights: dto.allowPartialWeights,
+            ...(dto.allowTeacherComponentOverride !== undefined
+              ? { allowTeacherComponentOverride: dto.allowTeacherComponentOverride }
+              : {}),
+            ...(dto.annualExamMode !== undefined ? { annualExamMode: dto.annualExamMode } : {}),
+            ...(dto.annualExamWeightPct !== undefined
+              ? {
+                  annualExamWeightPct:
+                    dto.annualExamMode === 'WEIGHTED_ANNUAL' ? dto.annualExamWeightPct : 0,
+                }
+              : {}),
             enableBehaviorGrading: effectiveBehaviorGrading,
             enablePeriodRecovery: dto.enablePeriodRecovery,
             periodRecoveryRule: dto.periodRecoveryRule,
@@ -4440,6 +4629,16 @@ export class Grading5dService {
             periodsCount: dto.periodsCount,
             maxAbsencePercent: dto.maxAbsencePercent,
             allowPartialWeights: dto.allowPartialWeights,
+            ...(dto.allowTeacherComponentOverride !== undefined
+              ? { allowTeacherComponentOverride: dto.allowTeacherComponentOverride }
+              : {}),
+            ...(dto.annualExamMode !== undefined ? { annualExamMode: dto.annualExamMode } : {}),
+            ...(dto.annualExamWeightPct !== undefined
+              ? {
+                  annualExamWeightPct:
+                    dto.annualExamMode === 'WEIGHTED_ANNUAL' ? dto.annualExamWeightPct : 0,
+                }
+              : {}),
             enableBehaviorGrading: effectiveBehaviorGrading,
             enablePeriodRecovery: dto.enablePeriodRecovery,
             periodRecoveryRule: dto.periodRecoveryRule,

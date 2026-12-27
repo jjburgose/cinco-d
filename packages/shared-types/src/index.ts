@@ -606,16 +606,17 @@ export const GRADING_PROFILE_CATALOG: readonly GradingProfileMeta[] = [
   },
   {
     code: 'INTEGRAL_5D',
-    name: 'Módulo 3 — Integral 5D + Planeaciones',
+    name: 'Módulo 3 — Integral 5D + Planeaciones y Evaluaciones',
     shortName: 'Integral 5D',
     phase: '5C',
-    isReady: false,
+    isReady: true,
     description:
-      'Sistema SIEE completo con componentes ponderados en cascada (Global → Nivel → Área → Asignatura → Docente), exámenes de periodo/año y planeaciones docentes.',
+      'Sistema SIEE completo con componentes ponderados en cascada (Global → Nivel → Área → Asignatura → Docente), actividades normativas MEN con vínculo dual a desempeños, evaluación de periodo/año, planeaciones y evaluaciones en línea autocalificables.',
     highlights: [
-      'Herencia de componentes ponderados con validación estricta del 100%',
-      'Evaluación de periodo y evaluación final de año configurable',
-      'Planeaciones docentes integradas con aprobación de coordinación y publicación a planilla',
+      'Herencia en cascada de componentes ponderados con validación estricta del 100%',
+      'Actividades normativas MEN con vínculo dual a desempeños/DBA y entregas digitales',
+      'Evaluación de periodo (componente) y evaluación final de año configurable',
+      'Planeaciones docentes transversales y evaluaciones en línea autocalificables',
     ],
   },
 ] as const;
@@ -786,7 +787,319 @@ export interface TenantGradingCapabilities {
   allowPiarAdjustments: boolean;
   allowQualitativeLevels: boolean;
   allowLessonPlans: boolean;
+  allowOnlineAssessments: boolean;
 }
+
+// =============================================================================
+// FASE 5C — INTEGRAL 5D, CASCADA DE COMPONENTES, ACTIVIDADES MEN, PLANEACIONES Y EVALUACIONES EN LÍNEA
+// =============================================================================
+
+export const COMPONENT_SCOPE_TYPES = [
+  'GLOBAL',
+  'LEVEL',
+  'AREA',
+  'SUBJECT',
+  'TEACHING_LOAD',
+] as const;
+export type ComponentScopeTypeCode = (typeof COMPONENT_SCOPE_TYPES)[number];
+
+export const COMPONENT_SCOPE_LABELS: Record<
+  ComponentScopeTypeCode,
+  { label: string; shortLabel: string; description: string; priority: number }
+> = {
+  GLOBAL: {
+    label: 'Global Institucional',
+    shortLabel: 'Global',
+    description: 'Esquema base predeterminado para todo el colegio cuando no existe excepción más específica.',
+    priority: 1,
+  },
+  LEVEL: {
+    label: 'Por Nivel Educativo',
+    shortLabel: 'Nivel',
+    description: 'Sobrescribe los componentes globales para un nivel (ej. Primaria, Secundaria, Media, CLEI).',
+    priority: 2,
+  },
+  AREA: {
+    label: 'Por Área Académica',
+    shortLabel: 'Área',
+    description: 'Ajusta porcentajes para todas las asignaturas de un área (ej. Educación Física, Artística).',
+    priority: 3,
+  },
+  SUBJECT: {
+    label: 'Por Asignatura',
+    shortLabel: 'Asignatura',
+    description: 'Define ponderación específica para una asignatura concreta.',
+    priority: 4,
+  },
+  TEACHING_LOAD: {
+    label: 'Por Carga Docente (Grupo + Asignatura)',
+    shortLabel: 'Carga Docente',
+    description: 'Personalización puntual para un grupo y asignatura específicos.',
+    priority: 5,
+  },
+};
+
+export const ANNUAL_EXAM_MODES = ['DISABLED', 'WEIGHTED_ANNUAL', 'RECOVERY_ONLY'] as const;
+export type AnnualExamModeCode = (typeof ANNUAL_EXAM_MODES)[number];
+
+export const ANNUAL_EXAM_MODE_LABELS: Record<
+  AnnualExamModeCode,
+  { label: string; shortLabel: string; description: string }
+> = {
+  DISABLED: {
+    label: 'Deshabilitada (Solo ponderación de periodos)',
+    shortLabel: 'Deshabilitada',
+    description: 'La nota definitiva anual se calcula únicamente con los pesos de los periodos académicos.',
+  },
+  WEIGHTED_ANNUAL: {
+    label: 'Ponderada en la Definitiva Anual (%)',
+    shortLabel: 'Ponderada Anual',
+    description:
+      'La Evaluación Final de Año aporta un porcentaje directo a la definitiva anual y los periodos aportan el porcentaje restante.',
+  },
+  RECOVERY_ONLY: {
+    label: 'Solo para Estudiantes Reprobados (Habilitación)',
+    shortLabel: 'Solo Recuperación',
+    description:
+      'Solo se aplica a estudiantes con acumulado anual inferior a la nota aprobatoria, aplicando la política de nivelación SIEE sin perjudicar la nota original.',
+  },
+};
+
+export const ACTIVITY_CATEGORIES = [
+  'TAREA',
+  'TRABAJO_CLASE',
+  'EXPOSICION_PROYECTO',
+  'QUIZ_EVALUACION',
+  'EVALUACION_PERIODO',
+  'NIVELACION',
+] as const;
+export type ActivityCategoryCode = (typeof ACTIVITY_CATEGORIES)[number];
+
+export const ACTIVITY_CATEGORY_LABELS: Record<ActivityCategoryCode, string> = {
+  TAREA: 'Tarea / Taller en casa',
+  TRABAJO_CLASE: 'Trabajo en clase / Laboratorio / Práctica',
+  EXPOSICION_PROYECTO: 'Exposición / Proyecto / Producto',
+  QUIZ_EVALUACION: 'Quiz / Evaluación rápida',
+  EVALUACION_PERIODO: 'Evaluación Acumulativa de Periodo',
+  NIVELACION: 'Actividad de Nivelación / Plan de Mejoramiento',
+};
+
+export const ACTIVITY_DELIVERY_MODES = [
+  'PRESENCIAL_FISICA',
+  'ENTREGA_DIGITAL',
+  'EVALUACION_EN_LINEA',
+] as const;
+export type ActivityDeliveryModeCode = (typeof ACTIVITY_DELIVERY_MODES)[number];
+
+export const ACTIVITY_DELIVERY_MODE_LABELS: Record<
+  ActivityDeliveryModeCode,
+  { label: string; shortLabel: string; description: string }
+> = {
+  PRESENCIAL_FISICA: {
+    label: 'Actividad Presencial / Física',
+    shortLabel: 'Presencial',
+    description: 'El estudiante visualiza la consigna y criterios en su portal; la nota la registra el docente en planilla.',
+  },
+  ENTREGA_DIGITAL: {
+    label: 'Entrega Digital en Plataforma',
+    shortLabel: 'Entrega Digital',
+    description: 'El estudiante responde en texto y/o sube un archivo o foto evidencia desde su portal para revisión docente.',
+  },
+  EVALUACION_EN_LINEA: {
+    label: 'Evaluación en Línea (Autocalificable)',
+    shortLabel: 'Eval. en Línea',
+    description: 'Cuestionario interactivo con banco de preguntas que el estudiante responde en línea y se califica automáticamente hacia la planilla 5D.',
+  },
+};
+
+export const SUBMISSION_STATUSES = ['DRAFT', 'SUBMITTED', 'LATE', 'GRADED', 'RETURNED'] as const;
+export type SubmissionStatusCode = (typeof SUBMISSION_STATUSES)[number];
+
+export const SUBMISSION_STATUS_LABELS: Record<SubmissionStatusCode, string> = {
+  DRAFT: 'Borrador',
+  SUBMITTED: 'Entregada',
+  LATE: 'Entregada con retraso',
+  GRADED: 'Calificada',
+  RETURNED: 'Devuelta para corregir',
+};
+
+export const LESSON_PLAN_STATUSES = [
+  'DRAFT',
+  'SUBMITTED',
+  'CHANGES_REQUESTED',
+  'APPROVED',
+  'PUBLISHED',
+  'ARCHIVED',
+] as const;
+export type LessonPlanStatusCode = (typeof LESSON_PLAN_STATUSES)[number];
+
+export const LESSON_PLAN_STATUS_LABELS: Record<LessonPlanStatusCode, string> = {
+  DRAFT: 'Borrador',
+  SUBMITTED: 'En Revisión (Coordinación)',
+  CHANGES_REQUESTED: 'Devuelta con Observaciones',
+  APPROVED: 'Aprobada (Lista para Publicar)',
+  PUBLISHED: 'Publicada en Planilla',
+  ARCHIVED: 'Archivada',
+};
+
+export const LESSON_PLAN_TARGET_SCOPES = ['TEACHING_LOAD', 'GRADE_SUBJECT'] as const;
+export type LessonPlanTargetScopeCode = (typeof LESSON_PLAN_TARGET_SCOPES)[number];
+
+export const LESSON_PLAN_TARGET_SCOPE_LABELS: Record<LessonPlanTargetScopeCode, string> = {
+  TEACHING_LOAD: 'Una carga puntual (grupo + asignatura)',
+  GRADE_SUBJECT: 'Todos mis grupos del mismo grado en esta asignatura',
+};
+
+export const QUESTION_TYPES = [
+  'MULTIPLE_CHOICE_SINGLE',
+  'MULTIPLE_CHOICE_MULTI',
+  'TRUE_FALSE',
+  'SHORT_ANSWER',
+  'MATCHING',
+  'FILL_BLANKS',
+  'OPEN_ESSAY',
+] as const;
+export type QuestionTypeCode = (typeof QUESTION_TYPES)[number];
+
+export interface QuestionTypeMeta {
+  code: QuestionTypeCode;
+  label: string;
+  shortLabel: string;
+  description: string;
+  exampleHint: string;
+  isAutoGradable: boolean;
+}
+
+export const QUESTION_TYPE_CATALOG: readonly QuestionTypeMeta[] = [
+  {
+    code: 'MULTIPLE_CHOICE_SINGLE',
+    label: 'Selección Múltiple (1 correcta — Tipo Saber)',
+    shortLabel: 'Opción Múltiple',
+    description: 'El estudiante elige una sola respuesta correcta entre varias opciones (A, B, C, D).',
+    exampleHint: 'Ej. ¿Cuál es el río más largo de Colombia? A) Cauca B) Magdalena ✓ C) Atrato D) Meta',
+    isAutoGradable: true,
+  },
+  {
+    code: 'MULTIPLE_CHOICE_MULTI',
+    label: 'Selección Múltiple (Varias correctas)',
+    shortLabel: 'Varias Correctas',
+    description: 'El estudiante marca todas las opciones verdaderas; el sistema otorga puntaje proporcional automático.',
+    exampleHint: 'Ej. Selecciona los números primos: [✓] 2, [ ] 4, [✓] 7, [✓] 11',
+    isAutoGradable: true,
+  },
+  {
+    code: 'TRUE_FALSE',
+    label: 'Verdadero o Falso',
+    shortLabel: 'Verdadero / Falso',
+    description: 'Afirmación rápida donde el estudiante responde Verdadero o Falso.',
+    exampleHint: 'Ej. La fotosíntesis ocurre únicamente durante la noche. (Falso)',
+    isAutoGradable: true,
+  },
+  {
+    code: 'SHORT_ANSWER',
+    label: 'Respuesta Corta',
+    shortLabel: 'Respuesta Corta',
+    description: 'El estudiante escribe una palabra o frase corta. Se aceptan sinónimos y se ignoran tildes y mayúsculas.',
+    exampleHint: 'Ej. Capital del departamento de Antioquia → Respuesta aceptada: Medellín',
+    isAutoGradable: true,
+  },
+  {
+    code: 'MATCHING',
+    label: 'Relacionar Columnas (Emparejar)',
+    shortLabel: 'Emparejar',
+    description: 'Une conceptos de la Columna A con su pareja en la Columna B (se desordena automáticamente).',
+    exampleHint: 'Ej. Mitocondria ↔ Energía celular | Cloroplasto ↔ Fotosíntesis',
+    isAutoGradable: true,
+  },
+  {
+    code: 'FILL_BLANKS',
+    label: 'Completar Espacios en Blanco',
+    shortLabel: 'Completar',
+    description: 'Escribe la oración colocando entre corchetes las palabras que el estudiante debe completar.',
+    exampleHint: 'Ej. El agua hierve a [100] grados [Celsius] al nivel del mar.',
+    isAutoGradable: true,
+  },
+  {
+    code: 'OPEN_ESSAY',
+    label: 'Pregunta Abierta / Reflexión (Revisión Docente)',
+    shortLabel: 'Abierta / Ensayo',
+    description: 'Permite argumentación o respuesta libre. El docente la revisa y califica desde una bandeja rápida.',
+    exampleHint: 'Ej. Explica con tus palabras la importancia del cuidado de los páramos.',
+    isAutoGradable: false,
+  },
+] as const;
+
+export const QUESTION_DIFFICULTIES = ['BASIC', 'INTERMEDIATE', 'ADVANCED'] as const;
+export type QuestionDifficultyCode = (typeof QUESTION_DIFFICULTIES)[number];
+
+export const QUESTION_DIFFICULTY_LABELS: Record<QuestionDifficultyCode, string> = {
+  BASIC: 'Básico',
+  INTERMEDIATE: 'Intermedio',
+  ADVANCED: 'Avanzado',
+};
+
+export const QUESTION_SCOPES = ['PERSONAL', 'INSTITUTIONAL'] as const;
+export type QuestionScopeCode = (typeof QUESTION_SCOPES)[number];
+
+export const ASSESSMENT_STATUSES = ['DRAFT', 'PUBLISHED', 'CLOSED'] as const;
+export type AssessmentStatusCode = (typeof ASSESSMENT_STATUSES)[number];
+
+export const ASSESSMENT_ATTEMPT_GRADING_RULES = ['HIGHEST', 'LATEST', 'AVERAGE'] as const;
+export type AssessmentAttemptGradingRuleCode = (typeof ASSESSMENT_ATTEMPT_GRADING_RULES)[number];
+
+export const ASSESSMENT_ATTEMPT_GRADING_RULE_LABELS: Record<
+  AssessmentAttemptGradingRuleCode,
+  string
+> = {
+  HIGHEST: 'Conservar la nota más alta',
+  LATEST: 'Conservar el último intento',
+  AVERAGE: 'Promedio de todos los intentos',
+};
+
+export const ASSESSMENT_FEEDBACK_MODES = ['IMMEDIATE', 'AFTER_CLOSE', 'SCORE_ONLY'] as const;
+export type AssessmentFeedbackModeCode = (typeof ASSESSMENT_FEEDBACK_MODES)[number];
+
+export const ASSESSMENT_FEEDBACK_MODE_LABELS: Record<AssessmentFeedbackModeCode, string> = {
+  IMMEDIATE: 'Mostrar nota y corrección detallada apenas finalice',
+  AFTER_CLOSE: 'Mostrar nota inmediata y corrección al cerrar la fecha límite',
+  SCORE_ONLY: 'Mostrar únicamente la calificación obtenida',
+};
+
+export const ASSESSMENT_SCORE_CONVERSION_MODES = ['PROPORTIONAL_FLOOR', 'LINEAR_RANGE'] as const;
+export type AssessmentScoreConversionModeCode = (typeof ASSESSMENT_SCORE_CONVERSION_MODES)[number];
+
+export const ASSESSMENT_SCORE_CONVERSION_MODE_LABELS: Record<
+  AssessmentScoreConversionModeCode,
+  { label: string; description: string }
+> = {
+  PROPORTIONAL_FLOOR: {
+    label: 'Proporcional con piso de escala (60% = 3.00)',
+    description:
+      'Calcula nota = máx(notaMínima, porcentaje × notaMáxima). En escala 1.0–5.0, aprobar con 3.00 equivale al 60% de aciertos.',
+  },
+  LINEAR_RANGE: {
+    label: 'Lineal sobre todo el rango (50% = 3.00)',
+    description:
+      'Distribuye linealmente de 0% = notaMínima hasta 100% = notaMáxima. En escala 1.0–5.0, el 50% de aciertos equivale a 3.00.',
+  },
+};
+
+export const ASSESSMENT_ATTEMPT_STATUSES = [
+  'IN_PROGRESS',
+  'SUBMITTED',
+  'AUTO_GRADED',
+  'PENDING_MANUAL_REVIEW',
+  'GRADED',
+] as const;
+export type AssessmentAttemptStatusCode = (typeof ASSESSMENT_ATTEMPT_STATUSES)[number];
+
+export const ASSESSMENT_ATTEMPT_STATUS_LABELS: Record<AssessmentAttemptStatusCode, string> = {
+  IN_PROGRESS: 'En curso',
+  SUBMITTED: 'Enviada',
+  AUTO_GRADED: 'Calificada automáticamente',
+  PENDING_MANUAL_REVIEW: 'Pendiente revisión docente',
+  GRADED: 'Calificada',
+};
 
 export const GRADING_MODEL_TYPES = [
   'DIRECT_PERIOD_GRADE',
@@ -1518,6 +1831,14 @@ export const PERMISSION_CODES = [
   'grades:write',
   'grades:modify_closed',
   'grades:publish',
+  'lesson_plans:read',
+  'lesson_plans:write',
+  'lesson_plans:review',
+  'lesson_plans:publish',
+  'assessments:read',
+  'assessments:manage',
+  'assessments:take',
+  'question_bank:manage',
   'attendance:read',
   'attendance:write',
   'observer:read',
@@ -1561,6 +1882,16 @@ export enum ErrorCode {
   ATTENDANCE_CAPABILITY_DISABLED = 'ATTENDANCE_CAPABILITY_DISABLED',
   QUALITATIVE_LEVELS_DISABLED = 'QUALITATIVE_LEVELS_DISABLED',
   PIAR_ADJUSTMENTS_DISABLED = 'PIAR_ADJUSTMENTS_DISABLED',
+  LESSON_PLANS_DISABLED = 'LESSON_PLANS_DISABLED',
+  ONLINE_ASSESSMENTS_DISABLED = 'ONLINE_ASSESSMENTS_DISABLED',
+  COMPONENT_OVERRIDE_NOT_ALLOWED = 'COMPONENT_OVERRIDE_NOT_ALLOWED',
+  INVALID_COMPONENT_WEIGHTS = 'INVALID_COMPONENT_WEIGHTS',
+  LESSON_PLAN_INVALID_STATE = 'LESSON_PLAN_INVALID_STATE',
+  ANNUAL_EXAM_DISABLED = 'ANNUAL_EXAM_DISABLED',
+  FORBIDDEN_STUDENT_SCOPE = 'FORBIDDEN_STUDENT_SCOPE',
+  ASSESSMENT_NOT_AVAILABLE = 'ASSESSMENT_NOT_AVAILABLE',
+  ASSESSMENT_ATTEMPTS_EXCEEDED = 'ASSESSMENT_ATTEMPTS_EXCEEDED',
+  ASSESSMENT_TIME_EXPIRED = 'ASSESSMENT_TIME_EXPIRED',
   FORBIDDEN_CAMPUS_SCOPE = 'FORBIDDEN_CAMPUS_SCOPE',
   FORBIDDEN_COORDINATOR_SCOPE = 'FORBIDDEN_COORDINATOR_SCOPE',
   FORBIDDEN_FAMILY_SCOPE = 'FORBIDDEN_FAMILY_SCOPE',
@@ -1646,4 +1977,5 @@ export interface ResolvedTenantContext {
   allowPiarAdjustments?: boolean;
   allowQualitativeLevels?: boolean;
   allowLessonPlans?: boolean;
+  allowOnlineAssessments?: boolean;
 }
