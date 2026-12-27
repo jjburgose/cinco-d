@@ -26,7 +26,8 @@
     "prisma:migrate:master": "pnpm --filter @cincod/backend prisma:migrate:master",
     "db:seed:master": "tsx scripts/seed-master.ts",
     "tenant:provision": "tsx scripts/provision-tenant.ts",
-    "tenant:migrate:all": "tsx scripts/migrate-all-tenants.ts"
+    "tenant:migrate:all": "tsx scripts/migrate-all-tenants.ts",
+    "tenant:seed:performances": "tsx scripts/seed-sample-performances.ts"
   },
   "devDependencies": {
     "@cincod/shared-types": "workspace:*",

@@ -97,6 +97,8 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | `POST` | `/api/auth/refresh` | Rota Refresh Token opaco; si detecta reuso en la misma `family_id`, revoca toda la familia de sesiones |
 | `POST` | `/api/auth/logout` | Revoca la familia de Refresh Token actual y limpia cookie |
 | `GET` | `/api/auth/me` | Retorna perfil, roles, sedes asignadas y permisos efectivos (`modulo:accion`) |
+| `GET` | `/api/auth/preview-options` | Lista roles y usuarios activos (docentes con carga del año vigente) para vista previa de portales (exclusivo `SCHOOL_ADMIN` sin `previewMode`) |
+| `POST` | `/api/auth/preview-role` | Emite Access JWT temporal (30 min) auditado (`ROLE_PREVIEW_STARTED`) para previsualizar cualquier rol (`/admin`, `/docente`, `/familia`) sin alterar la cookie Refresh del Administrador |
 
 ---
 
@@ -156,7 +158,11 @@ Todos los endpoints se exponen bajo el prefijo global `/api` (Backend NestJS en 
 | `PUT` | `/api/admin/siee/scales`, `/api/grading/siee/scales` | Reemplaza los rangos de la Escala Nacional (`SUPERIOR`, `ALTO`, `BASICO`, `BAJO`) validando continuidad estricta sin huecos ni solapamientos (`400`) |
 | `POST` | `/api/admin/siee/preset/colombia-men`, `/api/grading/siee/preset/colombia-men` | Ejecuta `SieePresetService` (`COLOMBIA_MEN` — Decreto 1290: escala `1.00–5.00`, aprobatoria `3.00`, 4 niveles nacionales, 4 periodos 25%, nivelaciones `CAP_AT_MIN_PASSING` y 25% máx. inasistencia) |
 | `CRUD` | `/api/admin/siee/periods` (`POST /generate`, `PATCH /:id/status`) | Alias administrativo SIEE de periodos académicos con ventanas regulares (`gradeEntryOpensAt`/`ClosesAt`) y de nivelaciones (`recoveryOpensAt`/`ClosesAt`) |
-| `GET` | `/api/grading/workspace` | Contexto de trabajo 5D incluyendo `gradingProfile`, `capabilities`, escala activa, periodos, grupos y carga filtrados por `ABAC-01`/`ABAC-04`/`ABAC-09` |
+| `GET` / `PUT` / `DELETE` / `POST` | `/api/admin/siee/level-configs` (`/:id`, `/seed-defaults`) | Configuraciones SIEE por nivel educativo (`eva_siee_niveles`: `NUMERIC`, `QUALITATIVE` Preescolar Decreto 2247, `MIXED`, escala cualitativa editable y bandera `showNumericScoreOnReport`; compuerta `403 QUALITATIVE_LEVELS_DISABLED`) |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/grading/performances` (`/:id`, `POST /clone`) | Banco de Desempeños de Aprendizaje (`eva_desempenos_aprendizaje`, alcance Grado o Grupo, soporte PIAR `isPiarAdapted`, clonación entre periodos y **ordenamiento automático por la parte numérica del código**) |
+| `PUT` | `/api/grading/performance-grades/bulk` | Guardado en lote de valoraciones numéricas o cualitativas por desempeño (`eva_notas_desempenos`) con recálculo transaccional de periodo (`PerformanceOnlyStrategy`) y definitiva anual |
+| `GET` / `PUT` / `DELETE` | `/api/grading/piar-adjustments` (`/:id`) | Ajustes razonables PIAR por estudiante/asignatura/periodo (`eva_ajustes_piar_periodo`, Decreto 1421, nota mínima diferencial opcional y nota pedagógica en Boletín PDF; compuerta `403 PIAR_ADJUSTMENTS_DISABLED`) |
+| `GET` | `/api/grading/workspace` | Contexto de trabajo 5D incluyendo `gradingProfile` (predeterminado `PERFORMANCE_ONLY`), `capabilities`, escala activa, `levelConfigs`, periodos, grupos y carga filtrados por `ABAC-01`/`ABAC-04`/`ABAC-09` |
 | `GET` | `/api/grading/gradebook?teachingLoadId=&periodId=` | Planilla unificada multi-modelo por carga docente y periodo (soporta también `academicGroupId` + `subjectId` + `academicPeriodId`), calculando definitivas vía `GradingStrategyFactory` |
 | `CRUD` | `/api/grading/partial-assessments` (`/:id`) | Columnas parciales del docente para `PARTIAL_SIMPLE` (`eva_actividades` con `activityKind = PARTIAL`, peso opcional si `allowPartialWeights = true`, `ABAC-01/02/03`) |
 | `PUT` | `/api/grading/partial-grades/bulk` | Guardado en lote de notas parciales (`eva_notas_actividades`) y recálculo transaccional de `eva_calificaciones_periodo` y `eva_calificaciones_finales` mediante `PartialSimpleStrategy` |

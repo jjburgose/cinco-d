@@ -1,9 +1,12 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronRight,
+  Eye,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -11,6 +14,9 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { NotificationBell } from '@/components/notifications/notification-bell';
+import { useToast } from '@/components/ui/toast-provider';
+import { apiFetch } from '@/lib/api';
+import { useAuthStore, type TenantSessionUser } from '@/stores/auth.store';
 
 export interface SidebarNavItem {
   id: string;
@@ -65,8 +71,38 @@ export function AccordionSidebarShell({
   children,
 }: AccordionSidebarShellProps) {
   const isDark = theme === 'dark';
+  const router = useRouter();
+  const pathname = usePathname();
+  const toast = useToast();
+  const { rolePreview, exitRolePreview, setTenantSession } = useAuthStore();
+  const [exitingPreview, setExitingPreview] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(true);
+
+  async function handleExitRolePreview() {
+    setExitingPreview(true);
+    try {
+      const restored = exitRolePreview();
+      if (!restored) {
+        const refreshed = await apiFetch<{ accessToken: string; user: TenantSessionUser }>(
+          '/api/auth/refresh',
+          { method: 'POST' },
+        );
+        setTenantSession(refreshed.accessToken, refreshed.user);
+      }
+      toast.info('Vista de Administrador restaurada');
+      if (pathname !== '/admin') {
+        router.push('/admin');
+      }
+    } catch (err) {
+      toast.error(
+        'No se pudo restaurar la sesión de Administrador',
+        err instanceof Error ? err.message : '',
+      );
+    } finally {
+      setExitingPreview(false);
+    }
+  }
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {};
@@ -571,6 +607,34 @@ export function AccordionSidebarShell({
             {headerActions}
           </div>
         </header>
+
+        {!isDark && rolePreview && (
+          <div className="border-b border-amber-200 bg-amber-50/95 px-4 py-2 sm:px-6">
+            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-200/80 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-amber-950">
+                  <Eye className="h-3 w-3" />
+                  Vista Previa de Rol
+                </span>
+                <span className="truncate font-semibold">
+                  {rolePreview.roleName}
+                  {rolePreview.targetUserName
+                    ? ` · ${rolePreview.targetUserName}`
+                    : ' · Perfil simulado con permisos del rol'}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={exitingPreview}
+                onClick={() => void handleExitRolePreview()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-950 px-3 py-1 text-[11px] font-bold text-white transition hover:bg-amber-900 disabled:opacity-50"
+              >
+                <ArrowLeft className="h-3 w-3" />
+                {exitingPreview ? 'Volviendo...' : 'Volver a Administrador'}
+              </button>
+            </div>
+          </div>
+        )}
 
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">{children}</main>
       </div>

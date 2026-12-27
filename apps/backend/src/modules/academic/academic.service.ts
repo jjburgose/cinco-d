@@ -4321,18 +4321,33 @@ export class AcademicService {
       return {
         hasProfile: false,
         teacher: null,
+        activeYear: null,
         totalWeeklyHours: 0,
         assignments: [],
         homeroomGroups: [],
       };
     }
 
+    const activeYear =
+      (await prisma.academicYear.findFirst({
+        where: { deletedAt: null, OR: [{ status: 'VIGENTE' }, { isCurrent: true }] },
+        orderBy: [{ isCurrent: 'desc' }, { yearCode: 'desc' }],
+        select: { id: true, yearCode: true, name: true, status: true, isCurrent: true },
+      })) ??
+      (await prisma.academicYear.findFirst({
+        where: { deletedAt: null },
+        orderBy: { yearCode: 'desc' },
+        select: { id: true, yearCode: true, name: true, status: true, isCurrent: true },
+      }));
+
+    const yearFilter = activeYear ? { academicYearId: activeYear.id } : {};
+
     const [assignments, homeroomGroups] = await Promise.all([
       prisma.teacherAssignment.findMany({
         where: {
           teacherId: teacher.id,
           isActive: true,
-          academicGroup: { deletedAt: null, isActive: true },
+          academicGroup: { deletedAt: null, isActive: true, ...yearFilter },
         },
         orderBy: [
           { academicGroup: { academicYear: { yearCode: 'desc' } } },
@@ -4352,7 +4367,7 @@ export class AcademicService {
         },
       }),
       prisma.academicGroup.findMany({
-        where: { homeroomTeacherId: teacher.id, deletedAt: null, isActive: true },
+        where: { homeroomTeacherId: teacher.id, deletedAt: null, isActive: true, ...yearFilter },
         include: {
           academicYear: { select: { id: true, yearCode: true, name: true, isCurrent: true } },
           campus: { select: { id: true, code: true, name: true } },
@@ -4372,6 +4387,7 @@ export class AcademicService {
     return {
       hasProfile: true,
       teacher,
+      activeYear,
       totalWeeklyHours: assignments.reduce((acc, a) => acc + a.weeklyHours, 0),
       assignments,
       homeroomGroups,

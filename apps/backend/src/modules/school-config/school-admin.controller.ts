@@ -385,7 +385,7 @@ export class SchoolAdminController {
         ? (activeScale?.enableBehaviorGrading ?? resolved.enableBehaviorGrading)
         : false,
       capabilities: {
-        gradingProfile: tenant.gradingProfile ?? 'PARTIAL_SIMPLE',
+        gradingProfile: tenant.gradingProfile ?? 'PERFORMANCE_ONLY',
         allowAttendance,
         allowBehaviorModule,
       },
@@ -515,7 +515,7 @@ export class SchoolAdminController {
     return {
       ...nextResolved,
       capabilities: {
-        gradingProfile: tenant.gradingProfile ?? 'PARTIAL_SIMPLE',
+        gradingProfile: tenant.gradingProfile ?? 'PERFORMANCE_ONLY',
         allowAttendance,
         allowBehaviorModule,
       },

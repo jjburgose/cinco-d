@@ -1,6 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_QUALITATIVE_SCALE_PREESCOLAR } from '@cincod/shared-types';
+import {
+  compareLearningPerformances,
+  extractPerformanceCodeSortOrder,
+  getNextPerformanceCodeNumber,
+} from '@cincod/shared-validation';
 import type { PerformanceLevelMath, ScaleMathConfig } from '../grading-5d.math';
 import { PeriodRecoveryService } from '../period-recovery.service';
 import { PerformanceOnlyStrategy } from '../strategies/performance-only.strategy';
@@ -257,5 +262,37 @@ describe('Fase 5B — PerformanceOnlyStrategy (Numérico, Cualitativo, Mixto y P
     assert.equal(recovered.finalScore, 3.5);
     assert.equal(recovered.isRecovered, true);
     assert.equal(recovered.performanceLevel?.nationalLevel, 'BASICO');
+  });
+
+  it('ordena desempeños por la parte numérica del código sin requerir sortOrder manual', () => {
+    const unsorted = [
+      { code: 'DES-10', isPiarAdapted: false, sortOrder: 1 },
+      { code: 'PIAR-02', isPiarAdapted: true, sortOrder: 1 },
+      { code: 'DES-2', isPiarAdapted: false, sortOrder: 5 },
+      { code: 'LOG-05', isPiarAdapted: false, sortOrder: 2 },
+      { code: 'DES-01', isPiarAdapted: false, sortOrder: 9 },
+      { code: 'PIAR-10', isPiarAdapted: true, sortOrder: 1 },
+      { code: 'PIAR-01', isPiarAdapted: true, sortOrder: 10 },
+      { code: 'SINNUM', isPiarAdapted: false, sortOrder: 1 },
+    ];
+    const sortedCodes = [...unsorted].sort(compareLearningPerformances).map((p) => p.code);
+    assert.deepEqual(sortedCodes, [
+      'DES-01',
+      'DES-2',
+      'LOG-05',
+      'DES-10',
+      'SINNUM',
+      'PIAR-01',
+      'PIAR-02',
+      'PIAR-10',
+    ]);
+
+    assert.equal(extractPerformanceCodeSortOrder('DES-01'), 1);
+    assert.equal(extractPerformanceCodeSortOrder('DES-10'), 10);
+    assert.equal(extractPerformanceCodeSortOrder('DES-P3-02'), 2);
+    assert.equal(extractPerformanceCodeSortOrder('ABC', 99), 99);
+
+    assert.equal(getNextPerformanceCodeNumber(unsorted, false), 11);
+    assert.equal(getNextPerformanceCodeNumber(unsorted, true), 11);
   });
 });

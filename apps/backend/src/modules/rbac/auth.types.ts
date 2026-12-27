@@ -9,6 +9,9 @@ export interface TenantAccessJwtPayload {
   tenantSlug: string;
   roles: string[];
   permissions: string[];
+  previewMode?: boolean;
+  impersonatedByUserId?: string;
+  impersonatedByEmail?: string;
 }
 
 export interface SuperAdminAccessJwtPayload {

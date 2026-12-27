@@ -6,6 +6,7 @@ import {
   emailOtpVerifySchema,
   loginPasswordSchema,
   passwordSetupSchema,
+  rolePreviewRequestSchema,
 } from '@cincod/shared-validation';
 import { parseWithZod } from '../../core/pipes/zod-validation.pipe';
 import { TenantRequiredGuard } from '../../core/tenancy/tenant.decorators';
@@ -127,5 +128,30 @@ export class TenantAuthController {
   @ApiOperation({ summary: 'Retorna perfil autenticado, roles y permisos efectivos RBAC' })
   async me(@CurrentUser() user: TenantAccessJwtPayload) {
     return this.authService.getCurrentProfile(user.sub);
+  }
+
+  @Get('preview-options')
+  @UseGuards(TenantJwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Lista roles y usuarios activos disponibles para vista previa de portales (solo SCHOOL_ADMIN)',
+  })
+  async getRolePreviewOptions(@CurrentUser() user: TenantAccessJwtPayload) {
+    return this.authService.getRolePreviewOptions(user);
+  }
+
+  @Post('preview-role')
+  @UseGuards(TenantJwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Emite un Access JWT temporal de vista previa de rol (auditado, solo SCHOOL_ADMIN, sin alterar cookie Refresh)',
+  })
+  async previewRole(
+    @Body() body: unknown,
+    @CurrentUser() user: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(rolePreviewRequestSchema, body);
+    return this.authService.issueRolePreviewSession(user, dto, this.extractMeta(req));
   }
 }

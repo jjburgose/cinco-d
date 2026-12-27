@@ -330,9 +330,25 @@ Evolucionando limpiamente las tablas existentes de CINCO D (`ten_colegios`, `eva
    - `GradebookDispatcher` enruta `PERFORMANCE_ONLY → PerformanceOnlyGradebook` (5 pestañas: *Planilla de Desempeños* adaptativa cualitativo/numérico/mixto + badge y modal *Ajuste PIAR* + nivelación de periodo + *Vista Tabla/Excel*, *Banco de Desempeños* con CRUD y clonación entre periodos, *Asistencia*, *Convivencia* y *Consolidado Anual*; `0` `<select>` nativos).
 4. **Verificación Completa Fase 5B:**
    - `pnpm -r run typecheck`: **0 errores** (5/5 proyectos); `nest build`: **0 errores**.
-   - `pnpm --filter @cincod/backend run test`: **21/21 pruebas unitarias aprobadas** (`15` Fase 5A + `6` Fase 5B).
+   - `pnpm --filter @cincod/backend run test`: **22/22 pruebas unitarias aprobadas** (`15` Fase 5A + `7` Fase 5B).
    - `pnpm run tenant:migrate:all -- --version=phase5b-performance-only`: `SUCCESS (1/1)` sobre `db_cincod_demo`.
    - Suite E2E en vivo contra MariaDB 11 + Chromium PDF: **10/10 aprobados** (cambio de perfil SuperAdmin, 5 `levelConfigs` sembrados, compuertas `403 QUALITATIVE_LEVELS_DISABLED` y `403 PIAR_ADJUSTMENTS_DISABLED`, flujo Preescolar `QUALITATIVE` `SUPERIOR+ALTO → Alcanzado` + rechazo `400` código inválido, Primaria ponderado `40%+60% = 4.60 SUPERIOR` + rechazo `400` >100%, desempeño PIAR + ajuste Decreto 1421 con `customPassingScore=2.50` → `2.70 BASICO`, y generación PDF `BOLETIN_PERIODO` para Preescolar cualitativo y Primaria PIAR).
+
+### C. Mejoras Operativas de Fase 5B, Selector de Roles, Portal Docente y Arquitectura de Dashboards por Rol
+- **Ordenamiento numérico por código de desempeño (`packages/shared-validation`, `performance-only.service.ts`, `documents-pdf.service.ts`, `performance-only-gradebook.tsx`):**
+  - Helpers compartidos `extractPerformanceCodeNumbers`, `extractPerformanceCodeSortOrder`, `compareLearningPerformances` y `getNextPerformanceCodeNumber`: ordenan automáticamente por la parte numérica del código (`DES-01 < DES-2 < LOG-05 < DES-10`, estándar primero y PIAR al final) sin campo de orden manual en Banco de Desempeños, Planilla 5D y Boletines PDF (`22/22` unitarias + `4/4` E2E).
+- **Selector de Rol / Vista de Portales para `SCHOOL_ADMIN` (`tenant-auth.controller.ts`, `tenant-auth.service.ts`, `auth.store.ts`, `role-switcher-menu.tsx`, `accordion-sidebar-shell.tsx`):**
+  - Endpoints `GET /api/auth/preview-options` y `POST /api/auth/preview-role` restringidos a `SCHOOL_ADMIN` sin `previewMode` (anti-escalamiento `403`, auditados `ROLE_PREVIEW_STARTED`, Access JWT temporal de 30 min sin tocar cookie Refresh).
+  - Menú **Cambiar Rol** en la cabecera de `/admin`, `/docente` y `/familia` + barra transversal **Vista Previa de Rol** con retorno en 1 clic a Administrador; incluye selector de docente real (`SearchableSelect`) para validar carga `ABAC-01` real y filtrado dinámico del menú lateral `/admin` por permisos RBAC (`7/7` E2E).
+- **Rediseño Portal Docente y filtro estricto por año lectivo vigente (`academic.service.ts`, `docente/page.tsx`):**
+  - `GET /api/academic/my-load` y contadores del selector filtrados al año `VIGENTE` (eliminando duplicados históricos).
+  - Nueva cabecera ejecutiva con 4 tarjetas KPI, cuadrícula uniforme de tarjetas de **Direcciones de Grupo**, eliminación de jerga técnica (`ABAC-01`/`aca_carga_docente`) y sección **Mis Asignaturas y Planillas 5D** con vista predeterminada **Tabla / Excel** (alternable a **Por Grupo**) y filtros buscables por Sede y Grupo.
+- **Perfil predeterminado `PERFORMANCE_ONLY` y semilla de desempeños de prueba (`prisma/master/schema.prisma`, `scripts/seed-sample-performances.ts`):**
+  - Se estableció **`PERFORMANCE_ONLY`** (con `allowQualitativeLevels = true` y `allowPiarAdjustments = true`) como perfil predeterminado del motor 5D en esquema maestro y fallbacks de servicio.
+  - Nuevo script CLI idempotente `pnpm run tenant:seed:performances` (`--slug=<slug>`, `--set-profile-performance-only`) para precargar desempeños de prueba MEN/DBA/Preescolar/PIAR en cualquier colegio sin duplicados.
+- **Arquitectura preparada de Dashboards iniciales por Rol (`apps/frontend/src/components/dashboards/role-dashboard-dispatcher.tsx`):**
+  - Cada rol inicia ahora en su propio Dashboard (`Dashboard` / `Dashboard Coordinación` / `Dashboard Convivencia` / `Dashboard Secretaría` / `Dashboard Orientación` / `Dashboard Docente` / `Mi Dashboard` / `Dashboard Familiar`).
+  - `RoleDashboardDispatcher` mantiene `SchoolExecutiveDashboard` para `SCHOOL_ADMIN` y `RECTOR`, y provee ranuras dedicadas listas para enchufar los dashboards especializados (con accesos directos reales a los módulos ya operativos) para **Coordinador Académico**, **Coordinador de Convivencia**, **Secretaría Académica**, **Orientación / PIAR**, **Estudiante** y **Acudiente**, cuya implementación completa de KPIs queda programada al cierre de los módulos operativos.
 
 ---
 
@@ -366,12 +382,25 @@ Evolucionando limpiamente las tablas existentes de CINCO D (`ten_colegios`, `eva
 
 ---
 
-## 5. Siguiente Paso Exacto
+## 5. Siguiente Paso Exacto (Hoja de Ruta Ordenada)
 
-### Revisión de Fase 5B y Continuación con Fase 5C (Parte 3 de 3 del Rediseño Multi-Modelo)
-1. **Revisión del usuario sobre la Fase 5B (`PERFORMANCE_ONLY`)** en entorno local (`http://demo.localhost:3100`):
-   - SuperAdmin → Gestionar Colegio → **Evaluación 5D**: seleccionar `PERFORMANCE_ONLY` y habilitar *Niveles Cualitativos* y *Ajustes PIAR*.
-   - Admin Colegio → **Configuración → Escala y Reglas SIEE → Niveles Educativos y Cualitativo** (Preescolar cualitativo vs. Primaria/Secundaria/Media numérico).
-   - Admin / Docente → **Planillas y Consolidado 5D** (`GradebookDispatcher` → `PerformanceOnlyGradebook`): Banco de Desempeños, calificación cualitativa en Preescolar, calificación numérica/ponderada en Primaria/Bachillerato y modal *Ajuste PIAR* (Decreto 1421).
-2. **Siguiente desarrollo aprobado (Fase 5C — `INTEGRAL_5D`):** herencia en cascada de componentes (`GLOBAL → LEVEL → AREA → SUBJECT → TEACHING_LOAD`), actividades con vínculo dual a desempeños (`eva_desempenos_aprendizaje`), evaluación de periodo y fin de año (`DISABLED` / `WEIGHTED_ANNUAL` / `RECOVERY_ONLY`) y módulo de **Planeaciones Docentes** con revisión de Coordinación y publicación a planilla.
-3. **Luego (Fase 7 de 9):** Observador Ley 1620 (`cnv_observador`), Fichas PIAR cifradas AES-256-GCM (`cnv_fichas_orientacion_piar`), SIMAT/SIMPADE CSV/XLSX y Portal `/familia`.
+1. **Siguiente inmediato — Fase 5C (`INTEGRAL_5D` + Planeaciones Docentes, Parte 3 de 3 del Motor Multi-Modelo):**
+   - Herencia en cascada de componentes evaluativos (`GLOBAL → LEVEL → AREA → SUBJECT → TEACHING_LOAD`).
+   - Actividades evaluativas con **vínculo dual** a desempeños de aprendizaje (`eva_desempenos_aprendizaje`).
+   - Evaluación de periodo y evaluación final de año (`DISABLED` / `WEIGHTED_ANNUAL` / `RECOVERY_ONLY`).
+   - Módulo de **Planeaciones Docentes** (`allow_lesson_plans`): redacción docente, revisión/aprobación por Coordinación Académica y publicación automática a planilla.
+2. **Fase 7 — Convivencia (Ley 1620), Orientación / PIAR Cifrado y Reportes SIMAT / SIMPADE:**
+   - Observador del estudiante (`cnv_observador`, situaciones Tipo I/II/III, actas y compromisos).
+   - Fichas de Orientación y PIAR cifradas con **AES-256-GCM** (`cnv_fichas_orientacion_piar`) y auditoría `seg_acceso_sensible`.
+   - Importación/Exportación oficial **SIMAT / SIMPADE** (CSV/XLSX).
+3. **Fase 8 — Portal Familias y Estudiantes (`/familia` operativo) y Finanzas / Cartera:**
+   - Consulta autenticada ABAC Familiar de boletines PDF con QR, desempeños parciales 5D, asistencia y observador autorizado.
+   - Módulo opcional de facturación/cartera escolar (`fin_*`).
+4. **Fase Final de Consolidación — Dashboards Especializados por Rol (`RoleDashboardDispatcher`):**
+   - Una vez concluidos todos los módulos operativos anteriores, implementar los endpoints agregados y tableros en vivo en las ranuras ya preparadas de `RoleDashboardDispatcher`:
+     - **Coordinador Académico:** avance de digitación docente por periodo, alertas de cierre de ventanas ABAC, bandeja de planeaciones docentes pendientes de revisión (Fase 5C) y riesgo académico/nivelaciones.
+     - **Coordinador de Convivencia:** alertas de inasistencia crítica, casos Ley 1620 abiertos, semáforo SIMPADE y PQRS asignadas.
+     - **Secretaría Académica:** inscripciones web pendientes, requisitos SIMAT faltantes, cuentas por aprobar y volumen de certificados emitidos.
+     - **Orientación / PIAR:** seguimiento de estudiantes PIAR (Decreto 1421), alertas tempranas SIMPADE y casos confidenciales.
+     - **Estudiante y Acudiente (`/familia`):** progreso por periodo, alertas de inasistencia, boletines recientes y comunicados.
+     - **Refinamiento del Dashboard Docente (`/docente`):** integrar estado de planeaciones enviadas y alertas de convivencia/PIAR de sus grupos.

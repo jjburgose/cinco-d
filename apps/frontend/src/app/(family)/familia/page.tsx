@@ -1,26 +1,103 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
-import { Award, CalendarCheck, ExternalLink, FileText, GraduationCap, ShieldAlert } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import {
+  Award,
+  CalendarCheck,
+  Clock,
+  ExternalLink,
+  FileText,
+  GraduationCap,
+  LayoutDashboard,
+  LogOut,
+  ShieldAlert,
+} from 'lucide-react';
+import { useBrand } from '@/components/branding/brand-provider';
+import { RoleDashboardPlaceholder } from '@/components/dashboards/role-dashboard-dispatcher';
 import {
   AccordionSidebarShell,
   type SidebarAccordionGroup,
 } from '@/components/layout/accordion-sidebar-shell';
+import { RoleSwitcherMenu } from '@/components/layout/role-switcher-menu';
+import { useToast } from '@/components/ui/toast-provider';
+import { apiFetch } from '@/lib/api';
+import { useAuthStore, type TenantSessionUser } from '@/stores/auth.store';
+
+type FamilySection = 'dashboard' | 'reports' | 'grades' | 'attendance' | 'observer';
 
 export default function FamilyShellPage() {
-  const [active, setActive] = useState('reports');
+  const router = useRouter();
+  const toast = useToast();
+  const { bootstrap } = useBrand();
+  const { tenantToken, tenantUser, rolePreview, setTenantSession, clearTenantSession } =
+    useAuthStore();
+
+  const [active, setActive] = useState<FamilySection>('dashboard');
+
+  useEffect(() => {
+    async function init() {
+      if (!tenantToken) {
+        try {
+          const refreshed = await apiFetch<{ accessToken: string; user: TenantSessionUser }>(
+            '/api/auth/refresh',
+            { method: 'POST' },
+          );
+          setTenantSession(refreshed.accessToken, refreshed.user);
+        } catch {
+          router.push('/login');
+        }
+      }
+    }
+    void init();
+  }, [tenantToken, setTenantSession, router]);
+
+  async function handleLogout() {
+    await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    clearTenantSession();
+    toast.info('Sesión cerrada', 'Hasta pronto.');
+    router.push('/login');
+  }
+
+  const isStudentRole =
+    rolePreview?.roleCode === 'STUDENT' ||
+    (!rolePreview && Boolean(tenantUser?.roles.includes('STUDENT')));
+
+  const portalLabel = isStudentRole ? 'Portal Estudiante' : 'Portal Acudiente / Familias';
+  const subtitleLabel = isStudentRole
+    ? `${tenantUser?.email ?? ''} · Estudiante`
+    : `${tenantUser?.email ?? ''} · Acudiente / Familia`;
 
   const groups: SidebarAccordionGroup[] = [
     {
+      id: 'overview',
+      label: isStudentRole ? 'Mi Dashboard' : 'Dashboard Familiar',
+      icon: LayoutDashboard,
+      directItemId: 'dashboard',
+      items: [],
+    },
+    {
       id: 'academic',
-      label: 'Seguimiento Académico',
+      label: isStudentRole ? 'Mi Seguimiento Académico' : 'Seguimiento Académico',
       icon: GraduationCap,
       defaultOpen: true,
       items: [
         { id: 'reports', label: 'Boletines y Certificados QR', icon: FileText },
-        { id: 'grades', label: 'Desempeños 5D Parciales', icon: Award, disabled: true, disabledLabel: 'Fase 5' },
-        { id: 'attendance', label: 'Asistencia e Inasistencias', icon: CalendarCheck, disabled: true, disabledLabel: 'Fase 5' },
+        {
+          id: 'grades',
+          label: 'Desempeños 5D Parciales',
+          icon: Award,
+          disabled: true,
+          disabledLabel: 'Fase 8',
+        },
+        {
+          id: 'attendance',
+          label: 'Asistencia e Inasistencias',
+          icon: CalendarCheck,
+          disabled: true,
+          disabledLabel: 'Fase 8',
+        },
       ],
     },
     {
@@ -29,34 +106,80 @@ export default function FamilyShellPage() {
       icon: ShieldAlert,
       defaultOpen: true,
       items: [
-        { id: 'observer', label: 'Observador Autorizado', icon: ShieldAlert, disabled: true, disabledLabel: 'Fase 7' },
+        {
+          id: 'observer',
+          label: 'Observador Autorizado',
+          icon: ShieldAlert,
+          disabled: true,
+          disabledLabel: 'Fase 7',
+        },
       ],
     },
   ];
 
+  const userFullName = tenantUser
+    ? `${tenantUser.firstName} ${tenantUser.lastName}`.trim() || tenantUser.email
+    : undefined;
+
   return (
     <AccordionSidebarShell
-      brandTitle="Portal Familias y Estudiantes"
-      brandSubtitle="Consulta segura vinculada a estudiante"
+      brandTitle={bootstrap?.schoolConfig?.officialName ?? portalLabel}
+      brandSubtitle={subtitleLabel}
+      brandLogoUrl={bootstrap?.schoolConfig?.logoUrl}
       groups={groups}
       activeItemId={active}
-      onSelectItem={setActive}
+      onSelectItem={(id) => setActive(id as FamilySection)}
       headerActions={
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-        >
-          <ExternalLink className="h-3.5 w-3.5" />
-          Portal Público
-        </Link>
+        <>
+          <RoleSwitcherMenu />
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Portal Público
+          </Link>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Salir
+          </button>
+        </>
       }
     >
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h1 className="text-lg font-bold text-slate-900">Portal Familias — CINCO D (5D)</h1>
-        <p className="mt-2 text-sm text-slate-600">
-          Estructura de menú acordeón preparada para boletines PDF con QR, seguimiento de desempeños y observador (Fases 5 a 7).
-        </p>
-      </div>
+      {active === 'dashboard' ? (
+        <RoleDashboardPlaceholder
+          roleCode={isStudentRole ? 'STUDENT' : 'GUARDIAN'}
+          userFullName={userFullName}
+          schoolName={bootstrap?.schoolConfig?.officialName}
+          onNavigate={(target) => {
+            if (target === 'reports') setActive('reports');
+          }}
+        />
+      ) : (
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <FileText className="h-5 w-5 text-indigo-600" />
+              <h1 className="text-base font-bold text-slate-900">
+                Boletines y Certificados con Código QR
+              </h1>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+              <Clock className="h-3 w-3" />
+              Fase 8 · Portal Familias
+            </span>
+          </div>
+          <p className="mt-2 text-xs leading-relaxed text-slate-600">
+            En la fase de Portal Familias y Estudiantes se habilitará aquí la consulta directa de
+            boletines de periodo, boletín final anual y certificados firmados digitalmente con
+            verificación QR, filtrados estrictamente a los estudiantes vinculados (ABAC Familiar).
+          </p>
+        </div>
+      )}
     </AccordionSidebarShell>
   );
 }

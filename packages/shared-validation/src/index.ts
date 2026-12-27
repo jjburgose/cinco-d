@@ -86,6 +86,25 @@ export const provisionTenantSchema = z.object({
 
 export type ProvisionTenantInput = z.infer<typeof provisionTenantSchema>;
 
+export const PREVIEWABLE_TENANT_ROLES = [
+  'SCHOOL_ADMIN',
+  'RECTOR',
+  'ACADEMIC_COORDINATOR',
+  'DISCIPLINE_COORDINATOR',
+  'SECRETARY',
+  'COUNSELOR',
+  'TEACHER',
+  'STUDENT',
+  'GUARDIAN',
+] as const;
+export type PreviewableTenantRoleCode = (typeof PREVIEWABLE_TENANT_ROLES)[number];
+
+export const rolePreviewRequestSchema = z.object({
+  roleCode: z.enum(PREVIEWABLE_TENANT_ROLES),
+  targetUserId: z.string().uuid('Usuario de vista previa inválido').nullable().optional(),
+});
+export type RolePreviewRequestInput = z.infer<typeof rolePreviewRequestSchema>;
+
 export const accessConfigUpdateSchema = z.object({
   allowPublicRegistration: z.boolean(),
   allowedSelfRegisterRoles: z.array(z.enum(SELF_REGISTER_ALLOWED_ROLES)).default([]),
@@ -1560,6 +1579,85 @@ export const sieeLevelConfigUpsertSchema = z.object({
 });
 export type SieeLevelConfigUpsertInput = z.infer<typeof sieeLevelConfigUpsertSchema>;
 
+export function extractPerformanceCodeNumbers(code: string | null | undefined): number[] {
+  if (!code) return [];
+  const matches = code.match(/\d+/g);
+  if (!matches) return [];
+  return matches
+    .map((segment) => Number.parseInt(segment, 10))
+    .filter((n) => Number.isFinite(n));
+}
+
+export function extractPerformanceCodeSortOrder(
+  code: string | null | undefined,
+  fallback = 9999,
+): number {
+  const nums = extractPerformanceCodeNumbers(code);
+  if (nums.length === 0) return fallback;
+  const primary = nums[nums.length - 1];
+  return Math.max(0, Math.min(999999, primary));
+}
+
+export interface SortableLearningPerformance {
+  code: string;
+  isPiarAdapted?: boolean | null;
+  sortOrder?: number | null;
+  createdAt?: string | Date | null;
+}
+
+export function compareLearningPerformances(
+  a: SortableLearningPerformance,
+  b: SortableLearningPerformance,
+): number {
+  const aPiar = a.isPiarAdapted ? 1 : 0;
+  const bPiar = b.isPiarAdapted ? 1 : 0;
+  if (aPiar !== bPiar) return aPiar - bPiar;
+
+  const aNums = extractPerformanceCodeNumbers(a.code);
+  const bNums = extractPerformanceCodeNumbers(b.code);
+
+  if (aNums.length > 0 && bNums.length === 0) return -1;
+  if (aNums.length === 0 && bNums.length > 0) return 1;
+
+  if (aNums.length > 0 && bNums.length > 0) {
+    const len = Math.min(aNums.length, bNums.length);
+    for (let i = 0; i < len; i += 1) {
+      if (aNums[i] !== bNums[i]) return aNums[i] - bNums[i];
+    }
+    if (aNums.length !== bNums.length) return aNums.length - bNums.length;
+  }
+
+  const codeCmp = (a.code ?? '').localeCompare(b.code ?? '', 'es', {
+    numeric: true,
+    sensitivity: 'base',
+  });
+  if (codeCmp !== 0) return codeCmp;
+
+  const aSort = a.sortOrder ?? 9999;
+  const bSort = b.sortOrder ?? 9999;
+  if (aSort !== bSort) return aSort - bSort;
+
+  const aTime = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+  const bTime = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+  return aTime - bTime;
+}
+
+export function getNextPerformanceCodeNumber(
+  existing: ReadonlyArray<{ code: string; isPiarAdapted?: boolean | null }>,
+  isPiarAdapted = false,
+): number {
+  let maxNum = 0;
+  for (const item of existing) {
+    if (Boolean(item.isPiarAdapted) !== Boolean(isPiarAdapted)) continue;
+    const nums = extractPerformanceCodeNumbers(item.code);
+    if (nums.length > 0) {
+      const n = nums[nums.length - 1];
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return maxNum + 1;
+}
+
 export const learningPerformanceCreateSchema = z.object({
   academicPeriodId: z.string().uuid('Debe seleccionar un periodo académico válido'),
   subjectId: z.string().uuid('Debe seleccionar una asignatura válida'),
@@ -1576,7 +1674,7 @@ export const learningPerformanceCreateSchema = z.object({
   weightPct: z.coerce.number().min(0.01, 'El peso debe ser mayor a 0%').max(100).nullable().optional(),
   isPiarAdapted: z.boolean().optional().default(false),
   piarNotes: z.string().trim().max(1500).nullable().optional(),
-  sortOrder: z.coerce.number().int().min(0).max(999).optional(),
+  sortOrder: z.coerce.number().int().min(0).max(999999).optional(),
   isActive: z.boolean().optional().default(true),
   closedModifyReason: z.string().trim().max(1000).optional(),
 });
@@ -1590,7 +1688,7 @@ export const learningPerformanceUpdateSchema = z.object({
   weightPct: z.coerce.number().min(0.01).max(100).nullable().optional(),
   isPiarAdapted: z.boolean().optional(),
   piarNotes: z.string().trim().max(1500).nullable().optional(),
-  sortOrder: z.coerce.number().int().min(0).max(999).optional(),
+  sortOrder: z.coerce.number().int().min(0).max(999999).optional(),
   isActive: z.boolean().optional(),
   closedModifyReason: z.string().trim().max(1000).optional(),
 });

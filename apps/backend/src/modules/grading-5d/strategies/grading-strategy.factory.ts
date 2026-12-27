@@ -161,12 +161,12 @@ export class GradingStrategyFactory {
   }
 
   getStrategy(profile: GradingProfileCode): IGradingStrategy {
-    return this.strategies.get(profile) ?? this.strategies.get('PARTIAL_SIMPLE')!;
+    return this.strategies.get(profile) ?? this.strategies.get('PERFORMANCE_ONLY')!;
   }
 
   resolveForCurrentTenant(): IGradingStrategy {
     const tenant = this.tenantContextStorage.getTenantOrThrow();
-    const profile: GradingProfileCode = tenant.gradingProfile ?? 'PARTIAL_SIMPLE';
+    const profile: GradingProfileCode = tenant.gradingProfile ?? 'PERFORMANCE_ONLY';
     return this.getStrategy(profile);
   }
 }

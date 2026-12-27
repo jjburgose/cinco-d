@@ -8,6 +8,9 @@ import {
   type TenantGradingCapabilities,
 } from '@cincod/shared-types';
 import {
+  compareLearningPerformances,
+  extractPerformanceCodeSortOrder,
+  getNextPerformanceCodeNumber,
   resolveInstitutionalSettings,
   resolveQualitativeScale,
   type LearningPerformanceCloneInput,
@@ -64,11 +67,11 @@ export class PerformanceOnlyService {
   private getCapabilities(): TenantGradingCapabilities {
     const tenant = this.tenantContextStorage.getTenantOrThrow();
     return {
-      gradingProfile: tenant.gradingProfile ?? 'PARTIAL_SIMPLE',
+      gradingProfile: tenant.gradingProfile ?? 'PERFORMANCE_ONLY',
       allowAttendance: tenant.allowAttendance ?? true,
       allowBehaviorModule: tenant.allowBehaviorModule ?? true,
-      allowPiarAdjustments: tenant.allowPiarAdjustments ?? false,
-      allowQualitativeLevels: tenant.allowQualitativeLevels ?? false,
+      allowPiarAdjustments: tenant.allowPiarAdjustments ?? true,
+      allowQualitativeLevels: tenant.allowQualitativeLevels ?? true,
       allowLessonPlans: tenant.allowLessonPlans ?? false,
     };
   }
@@ -693,6 +696,8 @@ export class PerformanceOnlyService {
       orderBy: [{ isPiarAdapted: 'asc' }, { sortOrder: 'asc' }, { code: 'asc' }, { createdAt: 'asc' }],
     });
 
+    rows.sort(compareLearningPerformances);
+
     return rows.map((r) => this.serializePerformance(r));
   }
 
@@ -805,13 +810,18 @@ export class PerformanceOnlyService {
     const prefix = dto.isPiarAdapted ? 'PIAR' : 'DES';
     let finalCode = dto.code?.trim().toUpperCase();
     if (!finalCode) {
-      let seq = existingList.length + 1;
+      let seq = getNextPerformanceCodeNumber(existingList, Boolean(dto.isPiarAdapted));
       const usedCodes = new Set(existingList.map((e) => e.code.toUpperCase()));
       do {
         finalCode = `${prefix}-${String(seq).padStart(2, '0')}`;
         seq += 1;
       } while (usedCodes.has(finalCode));
     }
+
+    const derivedSortOrder = extractPerformanceCodeSortOrder(
+      finalCode,
+      dto.sortOrder ?? existingList.length + 1,
+    );
 
     const created = await prisma.learningPerformance.create({
       data: {
@@ -827,7 +837,7 @@ export class PerformanceOnlyService {
         weightPct: effectiveWeight,
         isPiarAdapted: Boolean(dto.isPiarAdapted),
         piarNotes: dto.isPiarAdapted ? (dto.piarNotes?.trim() || null) : null,
-        sortOrder: dto.sortOrder ?? existingList.length + 1,
+        sortOrder: derivedSortOrder,
         isActive: dto.isActive ?? true,
         createdById: actor.sub,
       },
@@ -955,10 +965,16 @@ export class PerformanceOnlyService {
       }
     }
 
+    const normalizedCode = dto.code !== undefined ? dto.code.trim().toUpperCase() : undefined;
+    const derivedSortOrder =
+      normalizedCode !== undefined
+        ? extractPerformanceCodeSortOrder(normalizedCode, dto.sortOrder ?? existing.sortOrder)
+        : dto.sortOrder;
+
     const updated = await prisma.learningPerformance.update({
       where: { id },
       data: {
-        ...(dto.code !== undefined ? { code: dto.code.trim().toUpperCase() } : {}),
+        ...(normalizedCode !== undefined ? { code: normalizedCode } : {}),
         ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
         ...(dto.description !== undefined ? { description: dto.description.trim() } : {}),
         ...(dto.dimension !== undefined ? { dimension: dto.dimension } : {}),
@@ -967,7 +983,7 @@ export class PerformanceOnlyService {
           : {}),
         ...(dto.isPiarAdapted !== undefined ? { isPiarAdapted: dto.isPiarAdapted } : {}),
         ...(dto.piarNotes !== undefined ? { piarNotes: dto.piarNotes?.trim() || null } : {}),
-        ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+        ...(derivedSortOrder !== undefined ? { sortOrder: derivedSortOrder } : {}),
         ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
       },
       include: {
@@ -1153,6 +1169,7 @@ export class PerformanceOnlyService {
       }),
     ]);
 
+    sources.sort(compareLearningPerformances);
     const existingCodes = new Set(existingTarget.map((e) => e.code.toUpperCase()));
     let clonedCount = 0;
 
@@ -1172,7 +1189,7 @@ export class PerformanceOnlyService {
           weightPct: src.weightPct,
           isPiarAdapted: src.isPiarAdapted,
           piarNotes: src.piarNotes,
-          sortOrder: src.sortOrder,
+          sortOrder: extractPerformanceCodeSortOrder(src.code, src.sortOrder),
           isActive: true,
           createdById: actor.sub,
         },
@@ -1838,6 +1855,8 @@ export class PerformanceOnlyService {
           })
         : Promise.resolve([]),
     ]);
+
+    performancesRaw.sort(compareLearningPerformances);
 
     const scoresByEnrollment = new Map<
       string,

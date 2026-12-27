@@ -80,11 +80,11 @@ export class Grading5dService {
   private getCurrentTenantGradingCapabilities() {
     const tenant = this.tenantContextStorage.getTenantOrThrow();
     return {
-      gradingProfile: (tenant.gradingProfile ?? 'PARTIAL_SIMPLE') as GradingProfileCode,
+      gradingProfile: (tenant.gradingProfile ?? 'PERFORMANCE_ONLY') as GradingProfileCode,
       allowAttendance: tenant.allowAttendance ?? true,
       allowBehaviorModule: tenant.allowBehaviorModule ?? true,
-      allowPiarAdjustments: tenant.allowPiarAdjustments ?? false,
-      allowQualitativeLevels: tenant.allowQualitativeLevels ?? false,
+      allowPiarAdjustments: tenant.allowPiarAdjustments ?? true,
+      allowQualitativeLevels: tenant.allowQualitativeLevels ?? true,
       allowLessonPlans: tenant.allowLessonPlans ?? false,
     };
   }

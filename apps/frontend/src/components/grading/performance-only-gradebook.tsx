@@ -36,7 +36,11 @@ import {
   type EducationLevelCode,
   type PerformanceDimensionCode,
 } from '@cincod/shared-types';
-import { formatAcademicGroupLabel } from '@cincod/shared-validation';
+import {
+  compareLearningPerformances,
+  formatAcademicGroupLabel,
+  getNextPerformanceCodeNumber,
+} from '@cincod/shared-validation';
 import {
   PdfPreviewModal,
   type PdfPreviewTarget,
@@ -574,7 +578,10 @@ export function PerformanceOnlyGradebook({
       (sheet?.scale.enableBehaviorGrading ?? workspace.activeScale.enableBehaviorGrading),
   );
 
-  const performances = sheet?.learningPerformances ?? [];
+  const performances = useMemo(
+    () => [...(sheet?.learningPerformances ?? [])].sort(compareLearningPerformances),
+    [sheet?.learningPerformances],
+  );
   const evalMode = sheet?.levelConfig?.evaluationMode ?? 'NUMERIC';
   const isQualitativeMode = evalMode === 'QUALITATIVE';
   const qualScale: readonly QualitativeScaleItemDto[] =
@@ -589,9 +596,9 @@ export function PerformanceOnlyGradebook({
   // --- CRUD Desempeños de Aprendizaje ---
   function openNewPerfModal() {
     setEditingPerf(null);
-    const nextIdx = performances.length + 1;
+    const nextNum = getNextPerformanceCodeNumber(performances, false);
     setPerfForm({
-      code: `DES-${String(nextIdx).padStart(2, '0')}`,
+      code: `DES-${String(nextNum).padStart(2, '0')}`,
       title: '',
       description: '',
       dimension: 'GENERAL',
@@ -2227,7 +2234,7 @@ export function PerformanceOnlyGradebook({
             </div>
 
             <div className="grid gap-3 sm:grid-cols-3">
-              <FormField label="Código">
+              <FormField label="Código" hint="El número ordena lista y planilla.">
                 <input
                   value={perfForm.code}
                   onChange={(e) => setPerfForm({ ...perfForm, code: e.target.value.toUpperCase() })}
@@ -2314,7 +2321,16 @@ export function PerformanceOnlyGradebook({
                   <input
                     type="checkbox"
                     checked={perfForm.isPiarAdapted}
-                    onChange={(e) => setPerfForm({ ...perfForm, isPiarAdapted: e.target.checked })}
+                    onChange={(e) => {
+                      const nextPiar = e.target.checked;
+                      setPerfForm((prev) => {
+                        const shouldAutoSwap = !editingPerf && /^(DES|PIAR)-\d+$/i.test(prev.code.trim());
+                        const nextCode = shouldAutoSwap
+                          ? `${nextPiar ? 'PIAR' : 'DES'}-${String(getNextPerformanceCodeNumber(performances, nextPiar)).padStart(2, '0')}`
+                          : prev.code;
+                        return { ...prev, isPiarAdapted: nextPiar, code: nextCode };
+                      });
+                    }}
                     className="mt-0.5 h-4 w-4"
                   />
                   <span>

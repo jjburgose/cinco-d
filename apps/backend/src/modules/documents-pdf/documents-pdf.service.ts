@@ -8,6 +8,7 @@ import {
   type DocumentKindCode,
 } from '@cincod/shared-types';
 import {
+  compareLearningPerformances,
   compareSimatGroups,
   formatAcademicGroupLabel,
   formatAcademicGroupShortLabel,
@@ -1588,7 +1589,8 @@ export class DocumentsPdfService {
 
     const indicatorsBySubject = new Map<string, Array<{ code: string; description: string }>>();
     const piarIndicatorsBySubject = new Map<string, Array<{ code: string; description: string }>>();
-    for (const lp of learningPerformances) {
+    const orderedPerformances = [...learningPerformances].sort(compareLearningPerformances);
+    for (const lp of orderedPerformances) {
       const targetMap = lp.isPiarAdapted ? piarIndicatorsBySubject : indicatorsBySubject;
       const list = targetMap.get(lp.subjectId) ?? [];
       list.push({ code: lp.code, description: `${lp.title}: ${lp.description}` });

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -70,7 +70,10 @@ import {
   type InstitutionalSettingsTab,
 } from '@/components/admin/institutional-settings-manager';
 import { ReportWorkspaceView } from '@/components/admin/report-workspace-view';
-import { SchoolExecutiveDashboard } from '@/components/admin/school-executive-dashboard';
+import {
+  RoleDashboardDispatcher,
+  getDashboardSidebarLabel,
+} from '@/components/dashboards/role-dashboard-dispatcher';
 import { SignaturesManager } from '@/components/admin/signatures-manager';
 import {
   TenantReportsConfigManager,
@@ -131,6 +134,10 @@ import {
   AccordionSidebarShell,
   type SidebarAccordionGroup,
 } from '@/components/layout/accordion-sidebar-shell';
+import {
+  RoleSwitcherMenu,
+  getRoleDisplayLabel,
+} from '@/components/layout/role-switcher-menu';
 import { DataTable } from '@/components/ui/data-table';
 import {
   FormField,
@@ -445,35 +452,49 @@ export default function SchoolAdminDashboardPage() {
   const loadAll = useCallback(async (token: string) => {
     const [cfg, campusList, acc, mods, repList, lMods, lPosts, lMems, lDocs, lPqrs, uList, regs] =
       await Promise.all([
-        apiFetch<SchoolConfigModel>('/api/admin/school-config', { token }),
-        apiFetch<AdminCampusItem[]>('/api/admin/campuses', { token }),
-        apiFetch<AccessConfigModel>('/api/admin/access-config', { token }),
-        apiFetch<TenantModuleItem[]>('/api/admin/modules', { token }),
+        apiFetch<SchoolConfigModel>('/api/admin/school-config', { token }).catch(() => null),
+        apiFetch<AdminCampusItem[]>('/api/admin/campuses', { token }).catch(
+          (): AdminCampusItem[] => [],
+        ),
+        apiFetch<AccessConfigModel>('/api/admin/access-config', { token }).catch(() => null),
+        apiFetch<TenantModuleItem[]>('/api/admin/modules', { token }).catch(
+          (): TenantModuleItem[] => [],
+        ),
         apiFetch<TenantReportItem[]>('/api/admin/reports', { token }).catch(
           (): TenantReportItem[] => [],
         ),
-        apiFetch<LandingModuleItem[]>('/api/admin/landing/modules', { token }),
-        apiFetch<PostItem[]>('/api/admin/landing/posts', { token }),
-        apiFetch<MemoryItem[]>('/api/admin/landing/memories', { token }),
-        apiFetch<InstitutionalDocItem[]>('/api/admin/landing/documents', { token }),
-        apiFetch<PqrsItem[]>('/api/admin/landing/pqrs', { token }),
-        apiFetch<AdminUserItem[]>('/api/admin/users', { token }),
-        apiFetch<RegistrationItem[]>('/api/admin/registrations', { token }),
+        apiFetch<LandingModuleItem[]>('/api/admin/landing/modules', { token }).catch(
+          (): LandingModuleItem[] => [],
+        ),
+        apiFetch<PostItem[]>('/api/admin/landing/posts', { token }).catch((): PostItem[] => []),
+        apiFetch<MemoryItem[]>('/api/admin/landing/memories', { token }).catch(
+          (): MemoryItem[] => [],
+        ),
+        apiFetch<InstitutionalDocItem[]>('/api/admin/landing/documents', { token }).catch(
+          (): InstitutionalDocItem[] => [],
+        ),
+        apiFetch<PqrsItem[]>('/api/admin/landing/pqrs', { token }).catch((): PqrsItem[] => []),
+        apiFetch<AdminUserItem[]>('/api/admin/users', { token }).catch((): AdminUserItem[] => []),
+        apiFetch<RegistrationItem[]>('/api/admin/registrations', { token }).catch(
+          (): RegistrationItem[] => [],
+        ),
       ]);
     setSchoolConfig(cfg);
-    const loginAppearance = resolveLoginAppearance(cfg.customCssTokensJson);
-    setLoginBgOverlay(loginAppearance.overlay);
-    setLoginCardPosition(loginAppearance.position);
-    setLoginBgTitle(loginAppearance.title);
-    setLoginBgSubtitle(loginAppearance.subtitle);
+    if (cfg) {
+      const loginAppearance = resolveLoginAppearance(cfg.customCssTokensJson);
+      setLoginBgOverlay(loginAppearance.overlay);
+      setLoginCardPosition(loginAppearance.position);
+      setLoginBgTitle(loginAppearance.title);
+      setLoginBgSubtitle(loginAppearance.subtitle);
+      setFooterConfig(
+        extractFooterConfig({
+          ...cfg,
+          id: '',
+          normativePresetCode: 'COLOMBIA_MEN',
+        }),
+      );
+    }
     setCampuses(campusList);
-    setFooterConfig(
-      extractFooterConfig({
-        ...cfg,
-        id: '',
-        normativePresetCode: 'COLOMBIA_MEN',
-      }),
-    );
     setAccessConfig(acc);
     setModules(mods);
     setTenantReports(repList);
@@ -665,6 +686,15 @@ export default function SchoolAdminDashboardPage() {
     void init();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantToken, setTenantSession, loadAll, router]);
+
+  const activeRoleKey = tenantUser?.roles.join(',') ?? '';
+  const prevRoleKeyRef = useRef(activeRoleKey);
+  useEffect(() => {
+    if (prevRoleKeyRef.current && activeRoleKey && prevRoleKeyRef.current !== activeRoleKey) {
+      setSection('DASHBOARD');
+    }
+    prevRoleKeyRef.current = activeRoleKey;
+  }, [activeRoleKey]);
 
   async function saveSchoolConfig(e: FormEvent, scope: 'INSTITUTION' | 'WEB_DESIGN' = 'INSTITUTION') {
     e.preventDefault();
@@ -1299,10 +1329,15 @@ export default function SchoolAdminDashboardPage() {
     visibleReports[0] ??
     null;
 
-  const sidebarGroups: SidebarAccordionGroup[] = [
+  const isFullSchoolAdmin = Boolean(tenantUser?.roles.includes('SCHOOL_ADMIN'));
+  const userPermSet = new Set(tenantUser?.permissions ?? []);
+  const hasPerm = (...perms: string[]) =>
+    isFullSchoolAdmin || perms.some((p) => userPermSet.has(p));
+
+  const rawSidebarGroups: SidebarAccordionGroup[] = [
     {
       id: 'overview',
-      label: 'Dashboard',
+      label: getDashboardSidebarLabel(tenantUser?.roles ?? []),
       icon: LayoutDashboard,
       directItemId: 'DASHBOARD',
       items: [],
@@ -1313,24 +1348,54 @@ export default function SchoolAdminDashboardPage() {
       icon: Settings,
       defaultOpen: false,
       items: [
-        { id: 'INSTITUTION', label: 'Datos de la Institución', icon: Landmark },
-        { id: 'CONFIG_SIGNATURES', label: 'Firmas y Autoridades', icon: PenTool },
-        {
-          id: 'CAMPUSES',
-          label: 'Sedes Educativas',
-          icon: MapPin,
-          badgeCount: activeCampuses.length,
-        },
-        { id: 'ACADEMIC_SHIFTS', label: 'Jornadas', icon: Clock },
-        { id: 'ACADEMIC_GRADES', label: 'Grados y CLEI', icon: BookOpen },
-        { id: 'ACADEMIC_GROUP_CATALOG', label: 'Grupos (Catálogo)', icon: LayoutList },
-        { id: 'ENROLLMENT_REQUIREMENTS', label: 'Requisitos de Matrícula', icon: ClipboardCheck },
-        { id: 'ACADEMIC_AREAS', label: 'Áreas Académicas', icon: Layers },
-        { id: 'ACADEMIC_SUBJECTS', label: 'Asignaturas', icon: BookMarked },
-        { id: 'ACADEMIC_CURRICULUM', label: 'Malla Curricular', icon: TableProperties },
-        { id: 'CONFIG_REPORTS', label: 'Informes', icon: FileSpreadsheet },
-        { id: 'GRADING_SCALE', label: 'Escala y Reglas SIEE', icon: SlidersHorizontal },
-        { id: 'GLOBAL_SETTINGS', label: 'Configuración Global', icon: SlidersHorizontal },
+        ...(hasPerm('school_config:read')
+          ? [{ id: 'INSTITUTION', label: 'Datos de la Institución', icon: Landmark }]
+          : []),
+        ...(hasPerm('signatures:manage')
+          ? [{ id: 'CONFIG_SIGNATURES', label: 'Firmas y Autoridades', icon: PenTool }]
+          : []),
+        ...(hasPerm('school_config:read', 'academic:manage')
+          ? [
+              {
+                id: 'CAMPUSES',
+                label: 'Sedes Educativas',
+                icon: MapPin,
+                badgeCount: activeCampuses.length,
+              },
+            ]
+          : []),
+        ...(hasPerm('academic:manage')
+          ? [
+              { id: 'ACADEMIC_SHIFTS', label: 'Jornadas', icon: Clock },
+              { id: 'ACADEMIC_GRADES', label: 'Grados y CLEI', icon: BookOpen },
+              { id: 'ACADEMIC_GROUP_CATALOG', label: 'Grupos (Catálogo)', icon: LayoutList },
+            ]
+          : []),
+        ...(hasPerm('enrollments:manage')
+          ? [
+              {
+                id: 'ENROLLMENT_REQUIREMENTS',
+                label: 'Requisitos de Matrícula',
+                icon: ClipboardCheck,
+              },
+            ]
+          : []),
+        ...(hasPerm('academic:manage')
+          ? [
+              { id: 'ACADEMIC_AREAS', label: 'Áreas Académicas', icon: Layers },
+              { id: 'ACADEMIC_SUBJECTS', label: 'Asignaturas', icon: BookMarked },
+              { id: 'ACADEMIC_CURRICULUM', label: 'Malla Curricular', icon: TableProperties },
+            ]
+          : []),
+        ...(hasPerm('school_config:update', 'templates:select')
+          ? [{ id: 'CONFIG_REPORTS', label: 'Informes', icon: FileSpreadsheet }]
+          : []),
+        ...(hasPerm('grading_config:manage')
+          ? [{ id: 'GRADING_SCALE', label: 'Escala y Reglas SIEE', icon: SlidersHorizontal }]
+          : []),
+        ...(hasPerm('school_config:update')
+          ? [{ id: 'GLOBAL_SETTINGS', label: 'Configuración Global', icon: SlidersHorizontal }]
+          : []),
       ],
     },
     {
@@ -1339,14 +1404,24 @@ export default function SchoolAdminDashboardPage() {
       icon: Calendar,
       defaultOpen: false,
       items: [
-        { id: 'ACADEMIC_YEARS', label: 'Años Lectivos', icon: Calendar },
-        { id: 'ACADEMIC_GROUPS', label: 'Grupos y Cupos', icon: Users },
-        ...(admissionsEnabled
+        ...(hasPerm('academic:manage')
+          ? [
+              { id: 'ACADEMIC_YEARS', label: 'Años Lectivos', icon: Calendar },
+              { id: 'ACADEMIC_GROUPS', label: 'Grupos y Cupos', icon: Users },
+            ]
+          : []),
+        ...(admissionsEnabled && hasPerm('enrollments:manage')
           ? [{ id: 'ACADEMIC_PUBLIC_ADMISSIONS', label: 'Inscripciones Web', icon: Globe }]
           : []),
-        { id: 'GRADING_PERIODS', label: 'Periodos y Ventanas ABAC', icon: CalendarClock },
-        { id: 'ACADEMIC_ASSIGNMENTS', label: 'Carga Académica', icon: ClipboardList },
-        { id: 'ACADEMIC_COORDINATORS', label: 'Coordinadores por Grupo', icon: UserCog },
+        ...(hasPerm('periods:manage')
+          ? [{ id: 'GRADING_PERIODS', label: 'Periodos y Ventanas ABAC', icon: CalendarClock }]
+          : []),
+        ...(hasPerm('teacher_load:manage')
+          ? [{ id: 'ACADEMIC_ASSIGNMENTS', label: 'Carga Académica', icon: ClipboardList }]
+          : []),
+        ...(hasPerm('academic:manage')
+          ? [{ id: 'ACADEMIC_COORDINATORS', label: 'Coordinadores por Grupo', icon: UserCog }]
+          : []),
       ],
     },
     {
@@ -1355,14 +1430,24 @@ export default function SchoolAdminDashboardPage() {
       icon: UserPlus,
       defaultOpen: true,
       items: [
-        ...(admissionsEnabled
+        ...(admissionsEnabled && hasPerm('enrollments:manage')
           ? [{ id: 'ENROLLMENT_INSCRIPTIONS', label: 'Inscripciones', icon: ClipboardCheck }]
           : []),
-        { id: 'ENROLLMENT_MATRICULAS', label: 'Matrículas y Novedades', icon: FileCheck2 },
-        { id: 'ENROLLMENT_PROMOTION', label: 'Promoción y Reprobación', icon: GraduationCap },
-        { id: 'ENROLLMENT_STUDENTS', label: 'Estudiantes', icon: Contact },
-        { id: 'ENROLLMENT_GUARDIANS', label: 'Acudientes', icon: Users },
-        { id: 'ENROLLMENT_CAUSES', label: 'Causales de Retiro', icon: AlertTriangle },
+        ...(hasPerm('enrollments:read', 'enrollments:manage')
+          ? [{ id: 'ENROLLMENT_MATRICULAS', label: 'Matrículas y Novedades', icon: FileCheck2 }]
+          : []),
+        ...(hasPerm('enrollments:manage', 'grades:publish')
+          ? [{ id: 'ENROLLMENT_PROMOTION', label: 'Promoción y Reprobación', icon: GraduationCap }]
+          : []),
+        ...(hasPerm('students:read', 'students:write')
+          ? [{ id: 'ENROLLMENT_STUDENTS', label: 'Estudiantes', icon: Contact }]
+          : []),
+        ...(hasPerm('enrollments:read', 'students:read')
+          ? [{ id: 'ENROLLMENT_GUARDIANS', label: 'Acudientes', icon: Users }]
+          : []),
+        ...(hasPerm('enrollments:withdraw', 'simpade:read')
+          ? [{ id: 'ENROLLMENT_CAUSES', label: 'Causales de Retiro', icon: AlertTriangle }]
+          : []),
       ],
     },
     {
@@ -1371,117 +1456,141 @@ export default function SchoolAdminDashboardPage() {
       icon: GraduationCap,
       defaultOpen: true,
       items: [
-        { id: 'ACADEMIC_TEACHERS', label: 'Docentes', icon: UserCheck },
-        { id: 'GRADING_GRADEBOOK', label: 'Planillas y Consolidado 5D', icon: Award },
-        { id: 'ATTENDANCE_CONTROL', label: 'Control de Asistencia', icon: CalendarCheck },
+        ...(hasPerm('academic:read')
+          ? [{ id: 'ACADEMIC_TEACHERS', label: 'Docentes', icon: UserCheck }]
+          : []),
+        ...(hasPerm('grades:read', 'grades:write')
+          ? [{ id: 'GRADING_GRADEBOOK', label: 'Planillas y Consolidado 5D', icon: Award }]
+          : []),
+        ...(hasPerm('attendance:read', 'attendance:write')
+          ? [{ id: 'ATTENDANCE_CONTROL', label: 'Control de Asistencia', icon: CalendarCheck }]
+          : []),
       ],
     },
-    {
-      id: 'reports',
-      label: 'Informes',
-      icon: FileSpreadsheet,
-      defaultOpen: true,
-      isActiveOverride:
-        section === 'REPORT_DETAIL' ||
-        section === 'REPORTS_HISTORY' ||
-        section === 'REPORTS_TEMPLATES',
-      activeItemLabelOverride:
-        section === 'REPORT_DETAIL' && selectedReport ? selectedReport.name : undefined,
-      badgeCountOverride: visibleReports.length,
-      headerContent: (
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={reportSearch}
-            onChange={(e) => {
-              setReportSearch(e.target.value);
-              setReportsPage(1);
-            }}
-            placeholder="Buscar informe..."
-            aria-label="Buscar informe"
-            className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-7 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-          />
-          {reportSearch && (
-            <button
-              type="button"
-              onClick={() => {
-                setReportSearch('');
-                setReportsPage(1);
-              }}
-              aria-label="Limpiar búsqueda de informes"
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          )}
-        </div>
-      ),
-      items: pagedVisibleReports.map((rep) => ({
-        id: `REPORT:${rep.code}`,
-        label: rep.name,
-        icon: rep.isImplemented ? FileText : Clock,
-      })),
-      middleContent:
-        filteredVisibleReports.length === 0 ? (
-          <p className="px-3 py-1.5 text-[11px] italic text-slate-400">
-            {normalizedReportSearch
-              ? 'No se encontraron informes.'
-              : 'Sin informes activos en Configuración.'}
-          </p>
-        ) : totalReportsPages > 1 ? (
-          <div className="flex items-center justify-between gap-1 rounded-lg border border-slate-200/80 bg-white px-2 py-1 text-[10px] font-semibold text-slate-600">
-            <button
-              type="button"
-              disabled={safeReportsPage <= 1}
-              onClick={() => setReportsPage((p) => Math.max(1, p - 1))}
-              aria-label="Página anterior de informes"
-              className="rounded p-0.5 text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
-            <span>
-              {safeReportsPage} / {totalReportsPages}{' '}
-              <span className="font-normal text-slate-400">({filteredVisibleReports.length})</span>
-            </span>
-            <button
-              type="button"
-              disabled={safeReportsPage >= totalReportsPages}
-              onClick={() => setReportsPage((p) => Math.min(totalReportsPages, p + 1))}
-              aria-label="Página siguiente de informes"
-              className="rounded p-0.5 text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        ) : (
-          <p className="px-3 pt-0.5 text-[10px] text-slate-400">
-            {filteredVisibleReports.length} informe(s) disponible(s)
-          </p>
-        ),
-      subSectionLabel: 'Historial y Plantillas',
-      subItems: [
-        { id: 'REPORTS_HISTORY', label: 'Historial de Emitidos', icon: History },
-        { id: 'REPORTS_TEMPLATES', label: 'Plantillas PDF', icon: Palette },
-      ],
-    },
+    ...(hasPerm('documents:generate')
+      ? [
+          {
+            id: 'reports',
+            label: 'Informes',
+            icon: FileSpreadsheet,
+            defaultOpen: true,
+            isActiveOverride:
+              section === 'REPORT_DETAIL' ||
+              section === 'REPORTS_HISTORY' ||
+              section === 'REPORTS_TEMPLATES',
+            activeItemLabelOverride:
+              section === 'REPORT_DETAIL' && selectedReport ? selectedReport.name : undefined,
+            badgeCountOverride: visibleReports.length,
+            headerContent: (
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={reportSearch}
+                  onChange={(e) => {
+                    setReportSearch(e.target.value);
+                    setReportsPage(1);
+                  }}
+                  placeholder="Buscar informe..."
+                  aria-label="Buscar informe"
+                  className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-7 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+                {reportSearch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReportSearch('');
+                      setReportsPage(1);
+                    }}
+                    aria-label="Limpiar búsqueda de informes"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            ),
+            items: pagedVisibleReports.map((rep) => ({
+              id: `REPORT:${rep.code}`,
+              label: rep.name,
+              icon: rep.isImplemented ? FileText : Clock,
+            })),
+            middleContent:
+              filteredVisibleReports.length === 0 ? (
+                <p className="px-3 py-1.5 text-[11px] italic text-slate-400">
+                  {normalizedReportSearch
+                    ? 'No se encontraron informes.'
+                    : 'Sin informes activos en Configuración.'}
+                </p>
+              ) : totalReportsPages > 1 ? (
+                <div className="flex items-center justify-between gap-1 rounded-lg border border-slate-200/80 bg-white px-2 py-1 text-[10px] font-semibold text-slate-600">
+                  <button
+                    type="button"
+                    disabled={safeReportsPage <= 1}
+                    onClick={() => setReportsPage((p) => Math.max(1, p - 1))}
+                    aria-label="Página anterior de informes"
+                    className="rounded p-0.5 text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <span>
+                    {safeReportsPage} / {totalReportsPages}{' '}
+                    <span className="font-normal text-slate-400">
+                      ({filteredVisibleReports.length})
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeReportsPage >= totalReportsPages}
+                    onClick={() => setReportsPage((p) => Math.min(totalReportsPages, p + 1))}
+                    aria-label="Página siguiente de informes"
+                    className="rounded p-0.5 text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <p className="px-3 pt-0.5 text-[10px] text-slate-400">
+                  {filteredVisibleReports.length} informe(s) disponible(s)
+                </p>
+              ),
+            subSectionLabel: 'Historial y Plantillas',
+            subItems: [
+              { id: 'REPORTS_HISTORY', label: 'Historial de Emitidos', icon: History },
+              ...(hasPerm('templates:select')
+                ? [{ id: 'REPORTS_TEMPLATES', label: 'Plantillas PDF', icon: Palette }]
+                : []),
+            ],
+          },
+        ]
+      : []),
     {
       id: 'portal',
       label: 'Portal Público Web',
       icon: Globe,
       defaultOpen: false,
       items: [
-        { id: 'WEB_DESIGN', label: 'Diseño Web y Pie de Página', icon: Palette },
-        { id: 'LANDING_HERO', label: 'Banner y Secciones', icon: LayoutTemplate },
-        { id: 'LANDING_POSTS', label: 'Noticias y Comunicados', icon: Newspaper },
-        { id: 'LANDING_MEMORIES', label: 'Memorias y Galería', icon: History },
-        { id: 'LANDING_DOCS', label: 'Documentos Públicos', icon: FileText },
-        {
-          id: 'LANDING_PQRS',
-          label: 'Buzón PQRS',
-          icon: MessageSquare,
-          badgeCount: openPqrsCount,
-        },
+        ...(hasPerm('school_config:update')
+          ? [{ id: 'WEB_DESIGN', label: 'Diseño Web y Pie de Página', icon: Palette }]
+          : []),
+        ...(hasPerm('landing:manage')
+          ? [
+              { id: 'LANDING_HERO', label: 'Banner y Secciones', icon: LayoutTemplate },
+              { id: 'LANDING_POSTS', label: 'Noticias y Comunicados', icon: Newspaper },
+              { id: 'LANDING_MEMORIES', label: 'Memorias y Galería', icon: History },
+              { id: 'LANDING_DOCS', label: 'Documentos Públicos', icon: FileText },
+            ]
+          : []),
+        ...(hasPerm('pqrs:read', 'pqrs:respond')
+          ? [
+              {
+                id: 'LANDING_PQRS',
+                label: 'Buzón PQRS',
+                icon: MessageSquare,
+                badgeCount: openPqrsCount,
+              },
+            ]
+          : []),
       ],
     },
     {
@@ -1490,17 +1599,30 @@ export default function SchoolAdminDashboardPage() {
       icon: Shield,
       defaultOpen: false,
       items: [
-        { id: 'MODULES', label: 'Módulos del Sistema', icon: Layers },
-        { id: 'ACCESS', label: 'Política de Acceso', icon: Lock },
-        {
-          id: 'USERS',
-          label: 'Usuarios y Solicitudes',
-          icon: Users,
-          badgeCount: pendingRegistrationsCount,
-        },
+        ...(hasPerm('modules:toggle')
+          ? [{ id: 'MODULES', label: 'Módulos del Sistema', icon: Layers }]
+          : []),
+        ...(hasPerm('access_policy:update')
+          ? [{ id: 'ACCESS', label: 'Política de Acceso', icon: Lock }]
+          : []),
+        ...(hasPerm('users:read', 'users:approve_registration')
+          ? [
+              {
+                id: 'USERS',
+                label: 'Usuarios y Solicitudes',
+                icon: Users,
+                badgeCount: pendingRegistrationsCount,
+              },
+            ]
+          : []),
       ],
     },
   ];
+
+  const sidebarGroups: SidebarAccordionGroup[] = rawSidebarGroups.filter(
+    (g) => Boolean(g.directItemId) || g.items.length > 0 || Boolean(g.subItems?.length),
+  );
+  const activeRoleLabel = getRoleDisplayLabel(tenantUser?.roles[0]);
 
   const activeStructureTab: StructureTabKey | null =
     section === 'ACADEMIC_YEARS'
@@ -1563,8 +1685,8 @@ export default function SchoolAdminDashboardPage() {
 
   return (
     <AccordionSidebarShell
-      brandTitle={schoolConfig?.officialName ?? 'Panel Administrador'}
-      brandSubtitle={`${tenantUser?.email ?? ''} · SCHOOL_ADMIN`}
+      brandTitle={schoolConfig?.officialName ?? bootstrap?.schoolConfig?.officialName ?? 'Panel Institucional'}
+      brandSubtitle={`${tenantUser?.email ?? ''} · ${activeRoleLabel}`}
       brandLogoUrl={bootstrap?.schoolConfig?.logoUrl}
       groups={sidebarGroups}
       activeItemId={
@@ -1587,6 +1709,7 @@ export default function SchoolAdminDashboardPage() {
       onNotificationNavigate={navigateFromTargetUrl}
       headerActions={
         <>
+          <RoleSwitcherMenu />
           <button
             type="button"
             onClick={() => setSection('MY_SIGNATURE')}
@@ -1617,9 +1740,18 @@ export default function SchoolAdminDashboardPage() {
         </>
       }
     >
-      {/* SECCIÓN 0: PANEL EJECUTIVO INICIAL (DASHBOARD) */}
+      {/* SECCIÓN 0: DASHBOARD INICIAL POR ROL (DISPATCHER) */}
       {section === 'DASHBOARD' && tenantToken && (
-        <SchoolExecutiveDashboard token={tenantToken} onNavigate={navigateToSection} />
+        <RoleDashboardDispatcher
+          key={`${tenantToken}:${tenantUser?.roles.join(',') ?? ''}`}
+          token={tenantToken}
+          roles={tenantUser?.roles ?? []}
+          userFullName={
+            tenantUser ? `${tenantUser.firstName} ${tenantUser.lastName}`.trim() : undefined
+          }
+          schoolName={schoolConfig?.officialName ?? bootstrap?.schoolConfig?.officialName}
+          onNavigate={navigateToSection}
+        />
       )}
 
       {/* SECCIÓN 1A: DATOS DE LA INSTITUCIÓN (GOBIERNO, NORMATIVA Y ESCUDO) */}
@@ -4587,15 +4719,17 @@ export default function SchoolAdminDashboardPage() {
       )}
       {section === 'GRADING_GRADEBOOK' && tenantToken && (
         <GradebookManager
+          key={tenantToken}
           token={tenantToken}
-          schoolName={schoolConfig?.officialName}
+          schoolName={schoolConfig?.officialName ?? bootstrap?.schoolConfig?.officialName}
           roleMode="ADMIN"
         />
       )}
       {section === 'ATTENDANCE_CONTROL' && tenantToken && (
         <AttendanceManager
+          key={tenantToken}
           token={tenantToken}
-          schoolName={schoolConfig?.officialName}
+          schoolName={schoolConfig?.officialName ?? bootstrap?.schoolConfig?.officialName}
           roleMode="ADMIN"
         />
       )}

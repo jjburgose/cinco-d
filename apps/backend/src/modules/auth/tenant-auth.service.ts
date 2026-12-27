@@ -3,6 +3,11 @@ import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
 import * as jwt from 'jsonwebtoken';
 import { ErrorCode } from '@cincod/shared-types';
+import {
+  PREVIEWABLE_TENANT_ROLES,
+  type PreviewableTenantRoleCode,
+  type RolePreviewRequestInput,
+} from '@cincod/shared-validation';
 import type { EnvConfig } from '../../config/env.config';
 import { AuditService } from '../../core/audit/audit.service';
 import { PasswordService } from '../../core/crypto/password.service';
@@ -551,6 +556,376 @@ export class TenantAuthService {
       roles,
       permissions,
       campuses,
+    };
+  }
+
+  private assertSchoolAdminPreviewAccess(actor: TenantAccessJwtPayload): void {
+    if (!actor.roles.includes('SCHOOL_ADMIN') || actor.previewMode) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        'Solo un Administrador del Colegio con sesión activa puede usar la vista previa de roles.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+  }
+
+  private resolvePortalForRole(roleCode: PreviewableTenantRoleCode): '/admin' | '/docente' | '/familia' {
+    if (roleCode === 'TEACHER') return '/docente';
+    if (roleCode === 'STUDENT' || roleCode === 'GUARDIAN') return '/familia';
+    return '/admin';
+  }
+
+  async getRolePreviewOptions(actor: TenantAccessJwtPayload) {
+    this.assertSchoolAdminPreviewAccess(actor);
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+
+    const activeYear = await prisma.academicYear.findFirst({
+      where: { deletedAt: null, OR: [{ status: 'VIGENTE' }, { isCurrent: true }] },
+      orderBy: [{ isCurrent: 'desc' }, { yearCode: 'desc' }],
+      select: { id: true },
+    });
+    const activeYearFilter = activeYear ? { academicYearId: activeYear.id } : {};
+
+    const [roles, activeTeachers] = await Promise.all([
+      prisma.role.findMany({
+        where: { code: { in: [...PREVIEWABLE_TENANT_ROLES] } },
+        include: {
+          userRoles: {
+            where: { user: { status: 'ACTIVE', deletedAt: null } },
+            select: {
+              userId: true,
+              user: {
+                select: {
+                  id: true,
+                  email: true,
+                  firstName: true,
+                  lastName: true,
+                },
+              },
+            },
+            take: 15,
+          },
+          _count: {
+            select: {
+              userRoles: {
+                where: { user: { status: 'ACTIVE', deletedAt: null } },
+              },
+            },
+          },
+        },
+      }),
+      prisma.teacherProfile.findMany({
+        where: {
+          isActive: true,
+          deletedAt: null,
+          user: {
+            status: 'ACTIVE',
+            deletedAt: null,
+            userRoles: { some: { role: { code: 'TEACHER' } } },
+          },
+        },
+        include: {
+          user: { select: { id: true, email: true, firstName: true, lastName: true } },
+          _count: {
+            select: {
+              teacherAssignments: {
+                where: {
+                  isActive: true,
+                  academicGroup: { isActive: true, deletedAt: null, ...activeYearFilter },
+                },
+              },
+              homeroomGroups: {
+                where: { isActive: true, deletedAt: null, ...activeYearFilter },
+              },
+            },
+          },
+        },
+        take: 60,
+      }),
+    ]);
+
+    const roleMap = new Map(roles.map((r) => [r.code, r]));
+    const teachersSorted = activeTeachers
+      .map((t) => ({
+        userId: t.user.id,
+        fullName: `${t.user.firstName} ${t.user.lastName}`.trim(),
+        email: t.user.email,
+        assignmentsCount: t._count.teacherAssignments,
+        homeroomCount: t._count.homeroomGroups,
+      }))
+      .sort(
+        (a, b) =>
+          b.assignmentsCount - a.assignmentsCount ||
+          b.homeroomCount - a.homeroomCount ||
+          a.fullName.localeCompare(b.fullName, 'es'),
+      );
+
+    return {
+      roles: PREVIEWABLE_TENANT_ROLES.map((code) => {
+        const dbRole = roleMap.get(code);
+        const sampleUsers =
+          code === 'TEACHER'
+            ? teachersSorted.slice(0, 40).map((t) => ({
+                userId: t.userId,
+                fullName: t.fullName,
+                email: t.email,
+                meta: `${t.assignmentsCount} asig.${t.homeroomCount > 0 ? ` · ${t.homeroomCount} dir.` : ''}`,
+              }))
+            : (dbRole?.userRoles ?? []).map((ur) => ({
+                userId: ur.user.id,
+                fullName: `${ur.user.firstName} ${ur.user.lastName}`.trim(),
+                email: ur.user.email,
+                meta: null as string | null,
+              }));
+        return {
+          code,
+          name: dbRole?.name ?? code,
+          targetPortal: this.resolvePortalForRole(code),
+          activeUsersCount: dbRole?._count.userRoles ?? 0,
+          sampleUsers,
+        };
+      }),
+    };
+  }
+
+  async issueRolePreviewSession(
+    actor: TenantAccessJwtPayload,
+    dto: RolePreviewRequestInput,
+    meta: SessionMetadata,
+  ) {
+    this.assertSchoolAdminPreviewAccess(actor);
+    const tenant = this.tenantContextStorage.getTenantOrThrow();
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+
+    if (dto.roleCode === 'SCHOOL_ADMIN') {
+      const { user, roles, permissions, campuses } = await this.loadUserRbac(actor.sub);
+      const payload: TenantAccessJwtPayload = {
+        sub: user.id,
+        email: user.email,
+        scope: 'TENANT',
+        tenantId: tenant.id,
+        tenantSlug: tenant.slug,
+        roles,
+        permissions,
+      };
+      const accessToken = jwt.sign(payload, this.jwtSecret, {
+        expiresIn: this.jwtTtl as jwt.SignOptions['expiresIn'],
+      });
+      return {
+        accessToken,
+        user: {
+          id: user.id,
+          email: user.email,
+          firstName: user.firstName,
+          lastName: user.lastName,
+          status: user.status,
+          hasPassword: Boolean(user.passwordHash),
+          roles,
+          permissions,
+          campuses,
+        },
+        preview: null,
+        targetPortal: '/admin' as const,
+      };
+    }
+
+    const targetRole = await prisma.role.findUnique({
+      where: { code: dto.roleCode },
+      include: {
+        rolePermissions: { include: { permission: true } },
+      },
+    });
+
+    if (!targetRole) {
+      throw new DomainException(
+        ErrorCode.NOT_FOUND,
+        `El rol ${dto.roleCode} no existe en la configuración RBAC de esta institución.`,
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const rolePermissions = Array.from(
+      new Set(targetRole.rolePermissions.map((rp) => rp.permission.code)),
+    );
+
+    let resolvedUser: {
+      id: string;
+      email: string;
+      firstName: string;
+      lastName: string;
+      status: string;
+      passwordHash: string | null;
+    } | null = null;
+
+    if (dto.targetUserId) {
+      const explicitUser = await prisma.user.findFirst({
+        where: {
+          id: dto.targetUserId,
+          status: 'ACTIVE',
+          deletedAt: null,
+          userRoles: { some: { role: { code: dto.roleCode } } },
+        },
+        select: {
+          id: true,
+          email: true,
+          firstName: true,
+          lastName: true,
+          status: true,
+          passwordHash: true,
+        },
+      });
+      if (!explicitUser) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'El usuario seleccionado no está activo o no posee el rol elegido.',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      resolvedUser = explicitUser;
+    } else if (dto.roleCode === 'TEACHER') {
+      const activeYear = await prisma.academicYear.findFirst({
+        where: { deletedAt: null, OR: [{ status: 'VIGENTE' }, { isCurrent: true }] },
+        orderBy: [{ isCurrent: 'desc' }, { yearCode: 'desc' }],
+        select: { id: true },
+      });
+      const activeYearFilter = activeYear ? { academicYearId: activeYear.id } : {};
+      const teachers = await prisma.teacherProfile.findMany({
+        where: {
+          isActive: true,
+          deletedAt: null,
+          user: {
+            status: 'ACTIVE',
+            deletedAt: null,
+            userRoles: { some: { role: { code: 'TEACHER' } } },
+          },
+        },
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              firstName: true,
+              lastName: true,
+              status: true,
+              passwordHash: true,
+            },
+          },
+          _count: {
+            select: {
+              teacherAssignments: {
+                where: {
+                  isActive: true,
+                  academicGroup: { isActive: true, deletedAt: null, ...activeYearFilter },
+                },
+              },
+            },
+          },
+        },
+        take: 40,
+      });
+      teachers.sort((a, b) => b._count.teacherAssignments - a._count.teacherAssignments);
+      resolvedUser = teachers[0]?.user ?? null;
+    } else {
+      const firstUserWithRole = await prisma.user.findFirst({
+        where: {
+          status: 'ACTIVE',
+          deletedAt: null,
+          userRoles: { some: { role: { code: dto.roleCode } } },
+        },
+        select: {
+          id: true,
+          email: true,
+          firstName: true,
+          lastName: true,
+          status: true,
+          passwordHash: true,
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+      resolvedUser = firstUserWithRole ?? null;
+    }
+
+    const isSynthetic = !resolvedUser;
+    const adminUser = resolvedUser
+      ? null
+      : await prisma.user.findUnique({
+          where: { id: actor.sub },
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            status: true,
+            passwordHash: true,
+          },
+        });
+
+    const effectiveUser = resolvedUser ?? adminUser;
+    if (!effectiveUser) {
+      throw new DomainException(ErrorCode.UNAUTHORIZED, 'Sesión inválida.', HttpStatus.UNAUTHORIZED);
+    }
+
+    const payload: TenantAccessJwtPayload = {
+      sub: effectiveUser.id,
+      email: effectiveUser.email,
+      scope: 'TENANT',
+      tenantId: tenant.id,
+      tenantSlug: tenant.slug,
+      roles: [dto.roleCode],
+      permissions: rolePermissions,
+      previewMode: true,
+      impersonatedByUserId: actor.sub,
+      impersonatedByEmail: actor.email,
+    };
+
+    const accessToken = jwt.sign(payload, this.jwtSecret, {
+      expiresIn: '30m',
+    });
+
+    const targetPortal = this.resolvePortalForRole(dto.roleCode);
+    const targetUserName = `${effectiveUser.firstName} ${effectiveUser.lastName}`.trim();
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'ROLE_PREVIEW_STARTED',
+      entityType: 'Role',
+      entityId: targetRole.id,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      after: {
+        roleCode: dto.roleCode,
+        roleName: targetRole.name,
+        targetUserId: resolvedUser?.id ?? null,
+        targetUserEmail: resolvedUser?.email ?? null,
+        isSynthetic,
+        targetPortal,
+      },
+    });
+
+    return {
+      accessToken,
+      user: {
+        id: effectiveUser.id,
+        email: effectiveUser.email,
+        firstName: effectiveUser.firstName,
+        lastName: effectiveUser.lastName,
+        status: effectiveUser.status,
+        hasPassword: Boolean(effectiveUser.passwordHash),
+        roles: [dto.roleCode],
+        permissions: rolePermissions,
+        campuses: [],
+      },
+      preview: {
+        roleCode: dto.roleCode,
+        roleName: targetRole.name,
+        targetPortal,
+        targetUserId: resolvedUser?.id ?? null,
+        targetUserName: isSynthetic ? null : targetUserName,
+        targetUserEmail: isSynthetic ? null : effectiveUser.email,
+        isSynthetic,
+      },
+      targetPortal,
     };
   }
 }
