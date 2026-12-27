@@ -60,6 +60,7 @@ export default function TeacherShellPage() {
   const [calendarPeriods, setCalendarPeriods] = useState<AcademicPeriodItem[]>([]);
   const [calendarYearLabel, setCalendarYearLabel] = useState<string | undefined>(undefined);
   const [enablePeriodRecovery, setEnablePeriodRecovery] = useState(true);
+  const [periodClosingAlertDays, setPeriodClosingAlertDays] = useState(5);
 
   const fetchLoad = useCallback(
     async (token: string) => {
@@ -78,6 +79,9 @@ export default function TeacherShellPage() {
           setCalendarPeriods(scopedPeriods);
           setCalendarYearLabel(currentYear ? `${currentYear.name} (${currentYear.yearCode})` : undefined);
           setEnablePeriodRecovery(Boolean(gradingWs.activeScale?.enablePeriodRecovery ?? true));
+          if (gradingWs.periodClosingAlertDays) {
+            setPeriodClosingAlertDays(gradingWs.periodClosingAlertDays);
+          }
         }
       } catch (err) {
         toast.error(
@@ -255,6 +259,7 @@ export default function TeacherShellPage() {
               periods={calendarPeriods}
               academicYearLabel={calendarYearLabel}
               enablePeriodRecovery={enablePeriodRecovery}
+              warningDaysThreshold={periodClosingAlertDays}
               onOpenGradebook={() => setActive('grades')}
             />
           )}

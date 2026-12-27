@@ -71,7 +71,7 @@ export class AttendanceService {
     const isGlobalReader = this.abacService.hasGlobalAttendanceReadRole(actor);
     const isGlobalWriter = this.abacService.hasGlobalAttendanceWriteRole(actor);
 
-    const [years, periods, inactiveCatalogRows] = await Promise.all([
+    const [years, periods, inactiveCatalogRows, schoolCfg] = await Promise.all([
       prisma.academicYear.findMany({
         where: { deletedAt: null, status: { not: 'FINALIZADO' }, isClosed: false },
         orderBy: [{ isCurrent: 'desc' }, { yearCode: 'desc' }],
@@ -101,7 +101,15 @@ export class AttendanceService {
         where: { isActive: false },
         select: { code: true },
       }),
+      prisma.schoolConfig.findFirst({
+        select: { normativePresetCode: true, normativeRulesJson: true },
+      }),
     ]);
+
+    const periodClosingAlertDays = resolveInstitutionalSettings(
+      schoolCfg?.normativeRulesJson,
+      schoolCfg?.normativePresetCode,
+    ).periodClosingAlertDays;
 
     const inactiveCatalogCodes = inactiveCatalogRows.map((c) => c.code);
     const activeGroupScopeWhere = {
@@ -157,6 +165,7 @@ export class AttendanceService {
 
       return {
         mode: isGlobalWriter ? 'MANAGER' : 'READER',
+        periodClosingAlertDays,
         canWriteDaily: isGlobalWriter,
         years,
         periods,
@@ -172,6 +181,7 @@ export class AttendanceService {
     if (!teacherProfile || !teacherProfile.isActive) {
       return {
         mode: 'TEACHER',
+        periodClosingAlertDays,
         hasTeacherProfile: false,
         canWriteDaily: false,
         years,
@@ -234,6 +244,7 @@ export class AttendanceService {
 
     return {
       mode: 'TEACHER',
+      periodClosingAlertDays,
       hasTeacherProfile: true,
       canWriteDaily: homeroomGroups.length > 0,
       years,

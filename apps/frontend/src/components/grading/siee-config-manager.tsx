@@ -17,7 +17,6 @@ import {
 import {
   NATIONAL_PERFORMANCE_LABELS,
   NATIONAL_PERFORMANCE_LEVELS,
-  PERIOD_RECOVERY_RULES,
   PERIOD_RECOVERY_RULE_LABELS,
   type NationalPerformanceLevelCode,
   type PeriodRecoveryRuleCode,
@@ -450,7 +449,7 @@ export function SieeConfigManager({
         </div>
       </div>
 
-      {/* Pestañas adaptativas exclusivas de PARTIAL_SIMPLE (sin duplicar Periodos) */}
+      {/* Pestañas adaptativas exclusivas de PARTIAL_SIMPLE (Fases 5B/5C sumarán aquí sus pestañas de modelo) */}
       <FormTabs
         activeTab={tab}
         onChange={(id) => setTab(id as typeof tab)}
@@ -463,7 +462,7 @@ export function SieeConfigManager({
           },
           {
             id: 'RULES',
-            label: 'Nivelaciones de Periodo y Resumen Global',
+            label: 'Resumen de Políticas Globales',
             icon: ShieldCheck,
           },
         ]}
@@ -716,96 +715,38 @@ export function SieeConfigManager({
         </div>
       )}
 
-      {/* PESTAÑA 2: REGLAS DE NIVELACIÓN DE PERIODO Y ENLACES A CONFIGURACIÓN GLOBAL */}
+      {/* PESTAÑA 2: RESUMEN DE POLÍTICAS TRANSVERSALES ADMINISTRADAS EN CONFIGURACIÓN GLOBAL */}
       {tab === 'RULES' && (
-        <form onSubmit={(e) => void handleSaveConfig(e)} className="space-y-5">
-          {/* Bloque 1: Nivelaciones / Recuperaciones de Periodo */}
-          <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-slate-900">
-                1. Nivelaciones / Recuperaciones de Periodo
-              </h2>
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
-                <input
-                  type="checkbox"
-                  checked={configForm.enablePeriodRecovery}
-                  onChange={(e) =>
-                    setConfigForm({ ...configForm, enablePeriodRecovery: e.target.checked })
-                  }
-                  className="h-4 w-4"
-                />
-                Habilitar nivelaciones de periodo
-              </label>
-            </div>
-
-            {configForm.enablePeriodRecovery && (
-              <div className="grid gap-3 md:grid-cols-3">
-                {PERIOD_RECOVERY_RULES.map((ruleCode) => {
-                  const meta = PERIOD_RECOVERY_RULE_LABELS[ruleCode];
-                  const selected = configForm.periodRecoveryRule === ruleCode;
-                  return (
-                    <button
-                      key={ruleCode}
-                      type="button"
-                      onClick={() =>
-                        setConfigForm({ ...configForm, periodRecoveryRule: ruleCode })
-                      }
-                      className={`rounded-xl border p-3.5 text-left transition ${
-                        selected
-                          ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-600'
-                          : 'border-slate-200 bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      <p className="font-mono text-[10px] font-bold text-blue-700">{ruleCode}</p>
-                      <p className="mt-1 text-xs font-bold text-slate-900">{meta.label}</p>
-                      <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
-                        {meta.description}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-3 text-xs">
-              <input
-                type="checkbox"
-                checked={configForm.showRecoveryBadgeOnReport}
-                onChange={(e) =>
-                  setConfigForm({ ...configForm, showRecoveryBadgeOnReport: e.target.checked })
-                }
-                className="mt-0.5 h-4 w-4"
-              />
-              <span>
-                <strong className="block text-slate-900">
-                  Mostrar distintivo &quot;Nivelado&quot; en boletines y planillas
-                </strong>
-                <span className="mt-0.5 block text-[11px] text-slate-500">
-                  Indica visualmente cuando la nota definitiva del periodo proviene de una
-                  nivelación/recuperación aprobada.
-                </span>
-              </span>
-            </label>
-          </div>
-
-          {/* Resumen de parámetros centralizados en Configuración Global (sin duplicidad) */}
-          <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/40 p-4 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="space-y-4">
+          <div className="space-y-4 rounded-xl border border-blue-200 bg-blue-50/40 p-5 text-xs">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-sm font-bold text-slate-900">
-                  2. Parámetros administrados en Configuración Global
+                  Políticas transversales centralizadas en Configuración Global
                 </h2>
-                <p className="mt-0.5 text-[11px] text-slate-600">
-                  Para evitar configuraciones duplicadas, la cantidad de periodos por año, el umbral
-                  máximo de inasistencia, la valoración de convivencia y las reglas de promoción se
-                  centralizan en <strong>Configuración → Configuración Global</strong>.
+                <p className="mt-1 text-[11px] text-slate-600">
+                  La cantidad de periodos, las reglas de nivelación de periodo y fin de año, el
+                  umbral máximo de inasistencias, la convivencia y los criterios de promoción se
+                  administran desde <strong>Configuración → Configuración Global</strong> para
+                  mantener una sola fuente de verdad en todo el colegio.
                 </p>
               </div>
+              {onOpenGlobalSettings && (
+                <button
+                  type="button"
+                  onClick={() => onOpenGlobalSettings('EVALUATION_5D')}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-90"
+                  style={{ backgroundColor: 'var(--brand-primary)' }}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Editar en Configuración Global
+                </button>
+              )}
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-xl border border-slate-200 bg-white p-3">
-                <p className="text-[11px] font-semibold text-slate-500">Periodos por año</p>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                <p className="text-[11px] font-semibold text-slate-500">Periodos por año lectivo</p>
                 <p className="mt-1 text-base font-bold text-slate-900">
                   {configForm.periodsCount} periodo(s)
                 </p>
@@ -815,15 +756,54 @@ export function SieeConfigManager({
                     onClick={() => onOpenGlobalSettings('EVALUATION_5D')}
                     className="mt-2 text-[11px] font-semibold text-blue-700 hover:underline"
                   >
-                    Cambiar en Config. Global →
+                    Ajustar en Evaluación 5D →
                   </button>
                 )}
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-white p-3">
-                <p className="text-[11px] font-semibold text-slate-500">Máx. inasistencias</p>
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                <p className="text-[11px] font-semibold text-slate-500">Nivelaciones de periodo</p>
+                <p className="mt-1 text-sm font-bold text-slate-900">
+                  {configForm.enablePeriodRecovery
+                    ? PERIOD_RECOVERY_RULE_LABELS[configForm.periodRecoveryRule]?.label ??
+                      configForm.periodRecoveryRule
+                    : 'Deshabilitadas'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Distintivo &quot;Nivelado&quot;:{' '}
+                  {configForm.showRecoveryBadgeOnReport ? 'Visible' : 'Oculto'}
+                </p>
+                {onOpenGlobalSettings && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenGlobalSettings('EVALUATION_5D')}
+                    className="mt-1.5 text-[11px] font-semibold text-blue-700 hover:underline"
+                  >
+                    Cambiar regla de nivelación →
+                  </button>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                <p className="text-[11px] font-semibold text-slate-500">Nivelación fin de año</p>
                 <p className="mt-1 text-base font-bold text-slate-900">
-                  {allowAttendance ? `${configForm.maxAbsencePercent}%` : 'Inactivo'}
+                  {configForm.enableYearEndRecovery ? 'Habilitada' : 'Deshabilitada'}
+                </p>
+                {onOpenGlobalSettings && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenGlobalSettings('EVALUATION_5D')}
+                    className="mt-2 text-[11px] font-semibold text-blue-700 hover:underline"
+                  >
+                    Configurar en Evaluación 5D →
+                  </button>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                <p className="text-[11px] font-semibold text-slate-500">Máximo de inasistencias</p>
+                <p className="mt-1 text-base font-bold text-slate-900">
+                  {allowAttendance ? `${configForm.maxAbsencePercent}%` : 'Inactivo (SuperAdmin)'}
                 </p>
                 {onOpenGlobalSettings && (
                   <button
@@ -836,7 +816,7 @@ export function SieeConfigManager({
                 )}
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
                 <p className="text-[11px] font-semibold text-slate-500">Convivencia por periodo</p>
                 <p className="mt-1 text-base font-bold text-slate-900">
                   {!allowBehavior
@@ -851,14 +831,14 @@ export function SieeConfigManager({
                     onClick={() => onOpenGlobalSettings('EVALUATION_5D')}
                     className="mt-2 text-[11px] font-semibold text-blue-700 hover:underline"
                   >
-                    Configurar en Global →
+                    Configurar en Evaluación 5D →
                   </button>
                 )}
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
                 <p className="text-[11px] font-semibold text-slate-500">Promoción y Reprobación</p>
-                <p className="mt-1 text-xs font-bold text-slate-900">Reglas institucionales</p>
+                <p className="mt-1 text-sm font-bold text-slate-900">Criterios institucionales</p>
                 {onOpenGlobalSettings && (
                   <button
                     type="button"
@@ -871,19 +851,7 @@ export function SieeConfigManager({
               </div>
             </div>
           </div>
-
-          <div className="flex justify-end border-t border-slate-100 pt-4">
-            <button
-              type="submit"
-              disabled={savingConfig}
-              className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
-              style={{ backgroundColor: 'var(--brand-primary)' }}
-            >
-              <Save className="h-4 w-4" />
-              {savingConfig ? 'Guardando Reglas...' : 'Guardar Reglas de Nivelación'}
-            </button>
-          </div>
-        </form>
+        </div>
       )}
     </div>
   );

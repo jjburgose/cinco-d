@@ -359,6 +359,10 @@ export class SchoolAdminController {
           periodsCount: true,
           maxAbsencePercent: true,
           enableBehaviorGrading: true,
+          enablePeriodRecovery: true,
+          periodRecoveryRule: true,
+          showRecoveryBadgeOnReport: true,
+          enableYearEndRecovery: true,
         },
       }),
     ]);
@@ -372,6 +376,11 @@ export class SchoolAdminController {
       academicPeriodsPerYear: activeScale?.periodsCount ?? resolved.academicPeriodsPerYear,
       maxAbsencePercent:
         activeScale !== null ? Number(activeScale.maxAbsencePercent) : resolved.maxAbsencePercent,
+      enablePeriodRecovery: activeScale?.enablePeriodRecovery ?? resolved.enablePeriodRecovery,
+      periodRecoveryRule: activeScale?.periodRecoveryRule ?? resolved.periodRecoveryRule,
+      showRecoveryBadgeOnReport:
+        activeScale?.showRecoveryBadgeOnReport ?? resolved.showRecoveryBadgeOnReport,
+      enableYearEndRecovery: activeScale?.enableYearEndRecovery ?? resolved.enableYearEndRecovery,
       enableBehaviorGrading: allowBehaviorModule
         ? (activeScale?.enableBehaviorGrading ?? resolved.enableBehaviorGrading)
         : false,
@@ -480,6 +489,10 @@ export class SchoolAdminController {
           data: {
             periodsCount: nextResolved.academicPeriodsPerYear,
             maxAbsencePercent: nextResolved.maxAbsencePercent,
+            enablePeriodRecovery: nextResolved.enablePeriodRecovery,
+            periodRecoveryRule: nextResolved.periodRecoveryRule,
+            showRecoveryBadgeOnReport: nextResolved.showRecoveryBadgeOnReport,
+            enableYearEndRecovery: nextResolved.enableYearEndRecovery,
             enableBehaviorGrading: allowBehaviorModule ? nextResolved.enableBehaviorGrading : false,
             maxFailedAreasToPromote: nextResolved.promotionFailAreasThreshold,
           },

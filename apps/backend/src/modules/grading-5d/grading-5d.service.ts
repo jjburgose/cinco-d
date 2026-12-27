@@ -87,13 +87,17 @@ export class Grading5dService {
     };
   }
 
-  private async getClosedJustificationMinLength(): Promise<number> {
+  private async getInstitutionalGradingSettings() {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const cfg = await prisma.schoolConfig.findFirst({
       select: { normativePresetCode: true, normativeRulesJson: true },
     });
-    return resolveInstitutionalSettings(cfg?.normativeRulesJson, cfg?.normativePresetCode)
-      .closedPeriodJustificationMinLength;
+    return resolveInstitutionalSettings(cfg?.normativeRulesJson, cfg?.normativePresetCode);
+  }
+
+  private async getClosedJustificationMinLength(): Promise<number> {
+    const settings = await this.getInstitutionalGradingSettings();
+    return settings.closedPeriodJustificationMinLength;
   }
 
   // ===========================================================================
@@ -371,6 +375,7 @@ export class Grading5dService {
     ]);
 
     const now = new Date();
+    const instSettings = await this.getInstitutionalGradingSettings();
     const periods = periodsRaw.map((p) => this.serializePeriod(p, now));
     const inactiveCatalogCodes = (
       await prisma.groupCatalog.findMany({
@@ -466,6 +471,8 @@ export class Grading5dService {
         mode: isManager ? 'MANAGER' : 'READER',
         gradingProfile: capabilities.gradingProfile,
         capabilities,
+        periodClosingAlertDays: instSettings.periodClosingAlertDays,
+        defaultRecoveryWindowDays: instSettings.defaultRecoveryWindowDays,
         canManageConfig: actor.permissions.includes('grading_config:manage'),
         canManagePeriods: actor.permissions.includes('periods:manage'),
         canModifyClosed: actor.permissions.includes('grades:modify_closed'),
@@ -487,6 +494,8 @@ export class Grading5dService {
         mode: 'TEACHER',
         gradingProfile: capabilities.gradingProfile,
         capabilities,
+        periodClosingAlertDays: instSettings.periodClosingAlertDays,
+        defaultRecoveryWindowDays: instSettings.defaultRecoveryWindowDays,
         hasTeacherProfile: false,
         canManageConfig: false,
         canManagePeriods: false,
@@ -577,6 +586,8 @@ export class Grading5dService {
       mode: 'TEACHER',
       gradingProfile: capabilities.gradingProfile,
       capabilities,
+      periodClosingAlertDays: instSettings.periodClosingAlertDays,
+      defaultRecoveryWindowDays: instSettings.defaultRecoveryWindowDays,
       hasTeacherProfile: true,
       teacherProfile,
       canManageConfig: false,
@@ -1277,6 +1288,9 @@ export class Grading5dService {
 
     await this.validatePeriodsTotalWeight(prisma, dto.academicYearId, dto.weightPct);
 
+    const instSettings = await this.getInstitutionalGradingSettings();
+    const defaultRecDays = instSettings.defaultRecoveryWindowDays ?? 7;
+
     const created = await prisma.academicPeriod.create({
       data: {
         academicYearId: dto.academicYearId,
@@ -1291,7 +1305,7 @@ export class Grading5dService {
         recoveryOpensAt: dto.recoveryOpensAt ? new Date(dto.recoveryOpensAt) : new Date(dto.gradeEntryOpensAt),
         recoveryClosesAt: dto.recoveryClosesAt
           ? new Date(dto.recoveryClosesAt)
-          : new Date(new Date(dto.gradeEntryClosesAt).getTime() + 7 * 24 * 60 * 60 * 1000),
+          : new Date(new Date(dto.gradeEntryClosesAt).getTime() + defaultRecDays * 24 * 60 * 60 * 1000),
         status: dto.status ?? 'UPCOMING',
         closedAt: dto.status === 'CLOSED' ? new Date() : null,
       },
@@ -1347,7 +1361,11 @@ export class Grading5dService {
       );
     }
 
-    const activeScale = await this.getActiveScaleFull(prisma);
+    const [activeScale, instSettings] = await Promise.all([
+      this.getActiveScaleFull(prisma),
+      this.getInstitutionalGradingSettings(),
+    ]);
+    const defaultRecDays = instSettings.defaultRecoveryWindowDays ?? 7;
     const count = dto.periodsCount ?? activeScale.periodsCount;
     const totalMs = Math.max(1000 * 60 * 60 * 24 * count, year.endsAt.getTime() - year.startsAt.getTime());
     const sliceMs = Math.floor(totalMs / count);
@@ -1392,7 +1410,7 @@ export class Grading5dService {
             gradeEntryOpensAt,
             gradeEntryClosesAt,
             recoveryOpensAt: gradeEntryOpensAt,
-            recoveryClosesAt: new Date(gradeEntryClosesAt.getTime() + 7 * 24 * 60 * 60 * 1000),
+            recoveryClosesAt: new Date(gradeEntryClosesAt.getTime() + defaultRecDays * 24 * 60 * 60 * 1000),
             status: isFirstOpen ? 'OPEN' : 'UPCOMING',
           },
           include: {
@@ -4244,6 +4262,10 @@ export class Grading5dService {
             ...prevJson,
             academicPeriodsPerYear: saved.periodsCount,
             maxAbsencePercent: toNum(saved.maxAbsencePercent),
+            enablePeriodRecovery: saved.enablePeriodRecovery,
+            periodRecoveryRule: saved.periodRecoveryRule,
+            showRecoveryBadgeOnReport: saved.showRecoveryBadgeOnReport,
+            enableYearEndRecovery: saved.enableYearEndRecovery,
             enableBehaviorGrading: saved.enableBehaviorGrading,
           } as TenantPrisma.InputJsonValue,
         },

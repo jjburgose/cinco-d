@@ -14,6 +14,8 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  PERIOD_RECOVERY_RULES,
+  PERIOD_RECOVERY_RULE_LABELS,
   PROMOTION_RULE_CATALOG,
   formatPromotionRuleSummary,
   getPromotionRuleMeta,
@@ -691,54 +693,201 @@ export function InstitutionalSettingsManager({
       )}
 
       {tab === 'EVALUATION_5D' && (
-        <div className="space-y-4">
-          <div className="grid gap-4 rounded-xl border border-blue-200 bg-blue-50/40 p-4 sm:grid-cols-2">
-            <FormField
-              label="Cantidad de periodos a trabajar por año lectivo"
-              hint="Define el número exacto de periodos del colegio (1 a 6). Al completar esa cantidad en un año lectivo, se bloqueará automáticamente la creación de periodos adicionales."
-            >
-              <SearchableSelect
-                value={String(settings.academicPeriodsPerYear ?? 4)}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    academicPeriodsPerYear: Math.max(1, Math.min(6, Number(e.target.value) || 4)),
-                  })
-                }
-                className={fieldInputClass(false)}
+        <div className="space-y-5">
+          {/* Bloque 1: Periodos, Ventanas y Auditoría */}
+          <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/40 p-4">
+            <h2 className="text-sm font-bold text-slate-900">
+              1. Periodos Académicos, Alertas de Cierre y Auditoría
+            </h2>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <FormField
+                label="Cantidad de periodos por año lectivo"
+                hint="Límite exacto de periodos del colegio (1–6). Al completarse se bloquea la creación de periodos adicionales."
               >
-                <option value="1">1 Periodo anual (100%)</option>
-                <option value="2">2 Periodos / Semestres (50% c/u)</option>
-                <option value="3">3 Periodos / Trimestres (33.3% c/u)</option>
-                <option value="4">4 Periodos académicos (25% c/u — Decreto 1290)</option>
-                <option value="5">5 Periodos académicos (20% c/u)</option>
-                <option value="6">6 Periodos / Bimestres (16.6% c/u)</option>
-              </SearchableSelect>
-            </FormField>
+                <SearchableSelect
+                  value={String(settings.academicPeriodsPerYear ?? 4)}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      academicPeriodsPerYear: Math.max(1, Math.min(6, Number(e.target.value) || 4)),
+                    })
+                  }
+                  className={fieldInputClass(false)}
+                >
+                  <option value="1">1 Periodo anual (100%)</option>
+                  <option value="2">2 Periodos / Semestres (50%)</option>
+                  <option value="3">3 Periodos / Trimestres (33.3%)</option>
+                  <option value="4">4 Periodos (25% — Decreto 1290)</option>
+                  <option value="5">5 Periodos académicos (20%)</option>
+                  <option value="6">6 Periodos / Bimestres (16.6%)</option>
+                </SearchableSelect>
+              </FormField>
 
-            <FormField
-              label="Mínimo caracteres justificación periodo cerrado (ABAC-03)"
-              hint="Longitud mínima obligatoria cuando un Administrador o Coordinador modifica notas en un periodo ya cerrado (5–100)."
-            >
-              <input
-                type="number"
-                min={5}
-                max={100}
-                value={settings.closedPeriodJustificationMinLength}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    closedPeriodJustificationMinLength: Number(e.target.value) || 15,
-                  })
-                }
-                className={fieldInputClass(false)}
-              />
-            </FormField>
+              <FormField
+                label="Días de aviso previo antes del cierre"
+                hint="Activa la alerta amarilla de cierre próximo en planillas y portal docente (1–15 días)."
+              >
+                <input
+                  type="number"
+                  min={1}
+                  max={15}
+                  value={settings.periodClosingAlertDays ?? 5}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      periodClosingAlertDays: Math.max(1, Math.min(15, Number(e.target.value) || 5)),
+                    })
+                  }
+                  className={fieldInputClass(false)}
+                />
+              </FormField>
+
+              <FormField
+                label="Días sugeridos de nivelación tras cierre"
+                hint="Días adicionales asignados automáticamente a la ventana de nivelación al crear/generar periodos (0–30)."
+              >
+                <input
+                  type="number"
+                  min={0}
+                  max={30}
+                  value={settings.defaultRecoveryWindowDays ?? 7}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      defaultRecoveryWindowDays: Math.max(
+                        0,
+                        Math.min(30, Number(e.target.value) || 0),
+                      ),
+                    })
+                  }
+                  className={fieldInputClass(false)}
+                />
+              </FormField>
+
+              <FormField
+                label="Mín. caracteres justificación periodo cerrado"
+                hint="Longitud mínima obligatoria (ABAC-03) al editar notas tras el cierre definitivo (5–100)."
+              >
+                <input
+                  type="number"
+                  min={5}
+                  max={100}
+                  value={settings.closedPeriodJustificationMinLength}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      closedPeriodJustificationMinLength: Number(e.target.value) || 15,
+                    })
+                  }
+                  className={fieldInputClass(false)}
+                />
+              </FormField>
+            </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
+          {/* Bloque 2: Nivelaciones / Recuperaciones (capa transversal 5A/5B/5C) */}
+          <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  2. Política de Nivelaciones y Recuperaciones
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Regla transversal aplicada a las nivelaciones de periodo y habilitaciones anuales
+                  sin perjudicar nunca la nota original del estudiante.
+                </p>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={settings.enablePeriodRecovery ?? true}
+                  onChange={(e) =>
+                    setSettings({ ...settings, enablePeriodRecovery: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                />
+                Habilitar nivelaciones de periodo
+              </label>
+            </div>
+
+            {(settings.enablePeriodRecovery ?? true) && (
+              <div className="grid gap-3 md:grid-cols-3">
+                {PERIOD_RECOVERY_RULES.map((ruleCode) => {
+                  const meta = PERIOD_RECOVERY_RULE_LABELS[ruleCode];
+                  const selected =
+                    (settings.periodRecoveryRule ?? 'CAP_AT_MIN_PASSING') === ruleCode;
+                  return (
+                    <button
+                      key={ruleCode}
+                      type="button"
+                      onClick={() => setSettings({ ...settings, periodRecoveryRule: ruleCode })}
+                      className={`rounded-xl border p-3.5 text-left transition ${
+                        selected
+                          ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-600'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <p className="font-mono text-[10px] font-bold text-blue-700">{ruleCode}</p>
+                      <p className="mt-1 text-xs font-bold text-slate-900">{meta.label}</p>
+                      <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                        {meta.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={settings.showRecoveryBadgeOnReport ?? true}
+                  onChange={(e) =>
+                    setSettings({ ...settings, showRecoveryBadgeOnReport: e.target.checked })
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                />
+                <span>
+                  <strong className="block text-slate-900">
+                    Mostrar distintivo &quot;Nivelado&quot; en boletines y planillas
+                  </strong>
+                  <span className="mt-0.5 block text-[11px] text-slate-500">
+                    Indica visualmente cuando la nota definitiva proviene de una nivelación o
+                    recuperación aprobada.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={settings.enableYearEndRecovery ?? true}
+                  onChange={(e) =>
+                    setSettings({ ...settings, enableYearEndRecovery: e.target.checked })
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                />
+                <span>
+                  <strong className="block text-slate-900">
+                    Habilitar nivelación / habilitación de fin de año
+                  </strong>
+                  <span className="mt-0.5 block text-[11px] text-slate-500">
+                    Permite registrar nota de recuperación anual en el consolidado final para
+                    estudiantes que reprobaron una asignatura al cierre del año.
+                  </span>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          {/* Bloque 3: Valoración Complementaria */}
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
+            <h2 className="mb-2 text-sm font-bold text-slate-900">
+              3. Valoración Complementaria de Convivencia
+            </h2>
             {capabilities.allowBehaviorModule !== false ? (
-              <label className="flex w-full cursor-pointer items-start gap-2.5 text-xs text-slate-700">
+              <label className="flex w-full cursor-pointer items-start gap-2.5 rounded-xl border border-indigo-200 bg-white p-3.5 text-xs text-slate-700">
                 <input
                   type="checkbox"
                   checked={settings.enableBehaviorGrading ?? true}
@@ -761,7 +910,7 @@ export function InstitutionalSettingsManager({
                 </span>
               </label>
             ) : (
-              <div className="text-xs text-slate-500">
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs text-slate-500">
                 <strong className="block text-slate-700">Convivencia / Comportamiento</strong>
                 Esta capacidad está deshabilitada para la institución desde el plano SuperAdmin.
               </div>

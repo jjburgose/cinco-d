@@ -195,6 +195,7 @@ interface PeriodCalendarAlertBannerProps {
   canModifyClosed?: boolean;
   teacherLabel?: string | null;
   contextLabel?: 'GRADEBOOK' | 'ATTENDANCE';
+  warningDaysThreshold?: number;
   extraRightBadges?: React.ReactNode;
 }
 
@@ -209,6 +210,7 @@ export function PeriodCalendarAlertBanner({
   canModifyClosed = false,
   teacherLabel,
   contextLabel = 'GRADEBOOK',
+  warningDaysThreshold = 5,
   extraRightBadges,
 }: PeriodCalendarAlertBannerProps) {
   const nowMs = useLiveNowMs(60_000);
@@ -250,13 +252,14 @@ export function PeriodCalendarAlertBanner({
   const countdown = regular.remainingMs !== null ? formatCountdownEs(regular.remainingMs) : null;
 
   // Semáforo de urgencia visual
+  const safeWarningDays = Math.max(1, Math.min(30, warningDaysThreshold));
   const isCriticalClosing =
     regular.state === 'WINDOW_OPEN' && regular.remainingMs !== null && regular.remainingMs <= 24 * 60 * 60 * 1000;
   const isWarningClosing =
     regular.state === 'WINDOW_OPEN' &&
     !isCriticalClosing &&
     regular.remainingMs !== null &&
-    regular.remainingMs <= 5 * 24 * 60 * 60 * 1000;
+    regular.remainingMs <= safeWarningDays * 24 * 60 * 60 * 1000;
 
   let containerClass = 'border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-emerald-50/40 text-emerald-950';
   let badgeClass = 'bg-emerald-600 text-white';
@@ -435,6 +438,7 @@ interface TeacherPeriodsCalendarWidgetProps {
   periods: AcademicPeriodItem[];
   academicYearLabel?: string;
   enablePeriodRecovery?: boolean;
+  warningDaysThreshold?: number;
   onOpenGradebook?: () => void;
 }
 
@@ -446,6 +450,7 @@ export function TeacherPeriodsCalendarWidget({
   periods,
   academicYearLabel,
   enablePeriodRecovery = true,
+  warningDaysThreshold = 5,
   onOpenGradebook,
 }: TeacherPeriodsCalendarWidgetProps) {
   const nowMs = useLiveNowMs(60_000);
@@ -515,6 +520,7 @@ export function TeacherPeriodsCalendarWidget({
           period={featuredPeriod}
           allYearPeriods={sorted}
           enablePeriodRecovery={enablePeriodRecovery}
+          warningDaysThreshold={warningDaysThreshold}
           contextLabel="GRADEBOOK"
         />
       )}
@@ -531,7 +537,7 @@ export function TeacherPeriodsCalendarWidget({
           const isUrgent =
             reg.state === 'WINDOW_OPEN' &&
             reg.remainingMs !== null &&
-            reg.remainingMs <= 5 * 24 * 60 * 60 * 1000;
+            reg.remainingMs <= Math.max(1, warningDaysThreshold) * 24 * 60 * 60 * 1000;
 
           let cardClass = 'border-slate-200 bg-slate-50/70';
           let pillClass = 'bg-slate-200 text-slate-700';

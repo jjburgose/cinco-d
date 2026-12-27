@@ -156,6 +156,8 @@ export interface GradingWorkspaceResponse {
   mode: 'MANAGER' | 'READER' | 'TEACHER';
   gradingProfile?: GradingProfileType;
   capabilities?: TenantGradingCapabilities;
+  periodClosingAlertDays?: number;
+  defaultRecoveryWindowDays?: number;
   hasTeacherProfile?: boolean;
   canManageConfig: boolean;
   canManagePeriods: boolean;
@@ -360,6 +362,7 @@ export interface ConsolidatedResponse {
 
 export interface AttendanceWorkspaceResponse {
   mode: 'MANAGER' | 'READER' | 'TEACHER';
+  periodClosingAlertDays?: number;
   hasTeacherProfile?: boolean;
   canWriteDaily: boolean;
   years: SimpleAcademicYear[];

@@ -1612,8 +1612,14 @@ export const institutionalSettingsSchema = z.object({
   attendanceMinRatePct: z.coerce.number().int().min(50).max(100).default(85),
   maxAbsencePercent: z.coerce.number().min(0).max(100).default(25),
 
-  // 3. Evaluación 5D, Auditoría ABAC y Prefijos de Códigos
+  // 3. Evaluación 5D, Periodos, Nivelaciones, Auditoría ABAC y Prefijos de Códigos
   academicPeriodsPerYear: z.coerce.number().int().min(1).max(6).default(4),
+  periodClosingAlertDays: z.coerce.number().int().min(1).max(15).default(5),
+  defaultRecoveryWindowDays: z.coerce.number().int().min(0).max(30).default(7),
+  enablePeriodRecovery: z.boolean().default(true),
+  periodRecoveryRule: z.enum(PERIOD_RECOVERY_RULES).default('CAP_AT_MIN_PASSING'),
+  showRecoveryBadgeOnReport: z.boolean().default(true),
+  enableYearEndRecovery: z.boolean().default(true),
   enableBehaviorGrading: z.boolean().default(true),
   closedPeriodJustificationMinLength: z.coerce.number().int().min(5).max(100).default(15),
   autoSyncAttendanceToGradebook: z.boolean().default(true),

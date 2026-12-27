@@ -613,6 +613,7 @@ export function AttendanceManager({
         period={filteredPeriods.find((p) => p.id === selectedPeriodId) ?? null}
         allYearPeriods={filteredPeriods}
         enablePeriodRecovery={false}
+        warningDaysThreshold={workspace?.periodClosingAlertDays ?? 5}
         contextLabel="ATTENDANCE"
       />
 

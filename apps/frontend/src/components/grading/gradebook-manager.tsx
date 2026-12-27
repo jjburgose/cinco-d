@@ -992,6 +992,7 @@ export function LegacyGradebookManager({
             : null
         }
         contextLabel="GRADEBOOK"
+        warningDaysThreshold={workspace?.periodClosingAlertDays ?? 5}
         extraRightBadges={
           sheet ? (
             <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">

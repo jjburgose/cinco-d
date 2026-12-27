@@ -66,6 +66,8 @@ export function GradingPeriodsManager({
   const [selectedYearId, setSelectedYearId] = useState('');
   const [periods, setPeriods] = useState<AcademicPeriodItem[]>([]);
   const [configuredPeriodsCount, setConfiguredPeriodsCount] = useState<number>(4);
+  const [closingAlertDays, setClosingAlertDays] = useState<number>(5);
+  const [defaultRecoveryDays, setDefaultRecoveryDays] = useState<number>(7);
 
   const [view, setView] = useState<'LIST' | 'FORM'>('LIST');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -86,15 +88,25 @@ export function GradingPeriodsManager({
 
   const loadData = useCallback(async () => {
     try {
-      const [yearsList, periodsList, activeScale] = await Promise.all([
+      const [yearsList, periodsList, activeScale, instSettings] = await Promise.all([
         apiFetch<SimpleAcademicYear[]>('/api/academic/years?scope=ACTIVE', { token }),
         apiFetch<AcademicPeriodItem[]>('/api/grading/periods', { token }),
         apiFetch<GradingScaleItem>('/api/grading/scales/active', { token }).catch(() => null),
+        apiFetch<{ periodClosingAlertDays?: number; defaultRecoveryWindowDays?: number }>(
+          '/api/admin/institutional-settings',
+          { token },
+        ).catch(() => null),
       ]);
       setYears(yearsList);
       setPeriods(periodsList);
       if (activeScale?.periodsCount && activeScale.periodsCount >= 1) {
         setConfiguredPeriodsCount(activeScale.periodsCount);
+      }
+      if (instSettings?.periodClosingAlertDays) {
+        setClosingAlertDays(instSettings.periodClosingAlertDays);
+      }
+      if (typeof instSettings?.defaultRecoveryWindowDays === 'number') {
+        setDefaultRecoveryDays(instSettings.defaultRecoveryWindowDays);
       }
       if (!selectedYearId && yearsList.length > 0) {
         const current = yearsList.find((y) => y.isCurrent) ?? yearsList[0];
@@ -132,7 +144,7 @@ export function GradingPeriodsManager({
     const remaining = Math.max(1, Number((100 - totalWeightPct).toFixed(2)));
     const now = new Date();
     const in60Days = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);
-    const in67Days = new Date(in60Days.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const recClose = new Date(in60Days.getTime() + defaultRecoveryDays * 24 * 60 * 60 * 1000);
     setForm({
       periodNumber: String(nextNum),
       code: `P${nextNum}`,
@@ -143,7 +155,7 @@ export function GradingPeriodsManager({
       gradeEntryOpensAt: toDateTimeLocal(now.toISOString()),
       gradeEntryClosesAt: toDateTimeLocal(in60Days.toISOString()),
       recoveryOpensAt: toDateTimeLocal(now.toISOString()),
-      recoveryClosesAt: toDateTimeLocal(in67Days.toISOString()),
+      recoveryClosesAt: toDateTimeLocal(recClose.toISOString()),
       status: 'UPCOMING',
     });
   }
@@ -325,7 +337,7 @@ export function GradingPeriodsManager({
     if (p.windowStatus === 'WINDOW_OPEN') {
       const rem = new Date(p.gradeEntryClosesAt).getTime() - Date.now();
       const cd = rem > 0 ? formatCountdownEs(rem) : null;
-      const isSoon = rem > 0 && rem <= 5 * 24 * 60 * 60 * 1000;
+      const isSoon = rem > 0 && rem <= closingAlertDays * 24 * 60 * 60 * 1000;
       return (
         <span
           className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
@@ -423,6 +435,7 @@ export function GradingPeriodsManager({
           }
           allYearPeriods={yearPeriods}
           enablePeriodRecovery
+          warningDaysThreshold={closingAlertDays}
           contextLabel="GRADEBOOK"
         />
       )}
