@@ -462,6 +462,7 @@ async function main() {
     const tenants = await masterPrisma.tenant.findMany({
       where: {
         status: 'ACTIVE',
+        deletedAt: null,
         ...(slugFilter !== 'ALL' ? { slug: slugFilter } : {}),
       },
       orderBy: { slug: 'asc' },
@@ -482,8 +483,8 @@ async function main() {
         console.log(`[${tenant.slug}] Capacidad allow_lesson_plans habilitada en db_cincod.`);
       }
 
-      const dbPass = tenant.dbPasswordEnc
-        ? decryptCompactSecret(tenant.dbPasswordEnc)
+      const dbPass = tenant.dbPasswordEncrypted
+        ? decryptCompactSecret(tenant.dbPasswordEncrypted)
         : process.env.DB_PASSWORD || '';
       const host = tenant.dbHost || process.env.DB_HOST || 'localhost';
       const port = tenant.dbPort || Number(process.env.DB_PORT || 3306);

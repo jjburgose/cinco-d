@@ -1,8 +1,8 @@
 # SESSION HANDOFF — CINCO D (5D)
 
-> **Última actualización:** 2026-12-27 (**Fase 5C Ampliada — Entregas 5C-1 + 5C-2 Completadas:** Motor `INTEGRAL_5D` con cascada de componentes `GLOBAL → LEVEL → AREA → SUBJECT → TEACHING_LOAD`, Actividades Normativas MEN con vínculo dual a desempeños y entregas digitales, Evaluación Final de Año 3 modos, **Planeaciones Docentes** transversales con aprobación y publicación a planilla, **Banco de Preguntas (7 tipos)**, **Constructor guiado en 3 pasos de Evaluaciones en Línea estilo Moodle simplificado**, y **Portal Estudiante `/familia`** con `ABAC-10`, tiempo extra PIAR automático, anti-trampa y **calificación automática sincronizada a planilla 5D**)  
+> **Última actualización:** 2026-12-27 (**Fase 5C Ampliada Completada y Desplegada:** Motor `INTEGRAL_5D` con cascada de componentes `GLOBAL → LEVEL → AREA → SUBJECT → TEACHING_LOAD`, Actividades Normativas MEN con vínculo dual a desempeños y entregas digitales, Evaluación Final de Año 3 modos, **Planeaciones Docentes** transversales con modo configurable `COORDINATOR_REVIEW`/`AUTO_APPROVE` y alcance estricto `ABAC-09`, **Banco de Preguntas (7 tipos)**, **Constructor guiado en 3 pasos de Evaluaciones en Línea**, **Portal Estudiante `/familia`** con `ABAC-10` y calificación automática sincronizada a planilla 5D, migración de formularios extensos a pestañas `FormTabs` a ancho completo y sembradores CLI idempotentes de planeaciones, banco de preguntas y evaluaciones)  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git y Verificación:** Fase 5C verificada en local contra MariaDB 11 (`41/41` pruebas unitarias + `14/14` suite E2E en vivo + PDF Chromium QR `VALID` + `0` errores en `typecheck` en los 5 proyectos). Commit local listo en `main` (pendiente `git push` solo con autorización explícita).
+> **Estado Git y Verificación:** Fase 5C y refinamientos verificados en local contra MariaDB 11 (`42/42` pruebas unitarias + `20/20` checks E2E en vivo + PDF Chromium QR `VALID` + `0` errores en `typecheck` en los 5 proyectos + `0` `<select>` nativos), sincronizados con `origin/main` y desplegados en producción (`185.240.88.10`).
 
 ---
 
@@ -386,12 +386,23 @@ Evolucionando limpiamente las tablas existentes de CINCO D (`ten_colegios`, `eva
    - **Portal Estudiante (`/familia` → «Actividades y Evaluaciones»):** muestra actividades MEN, criterios SIEE, desempeños, guías descargables, carga de entregas digitales y **Sala de Evaluación en Línea** sin distracciones con reloj en vivo, autoguardado automático, navegador de preguntas y calificación inmediata.
    - Selector de estudiante real matriculado integrado en `RoleSwitcherMenu` + nuevas entradas **Planeaciones Docentes** y **Banco de Preguntas** en `/admin` y `/docente`.
 
+### Cierre Complementario de Fase 5C — Gobernanza de Planeaciones, Formularios en Pestañas `FormTabs` y Sembradores CLI
+1. **Aprobación configurable de planeaciones y alcance estricto de Coordinación (`989f855`):**
+   - Nuevo campo `lessonPlanApprovalMode` (`COORDINATOR_REVIEW` | `AUTO_APPROVE`) en `InstitutionalSettings` (`cfg_institucion.normative_rules_json`, configurable en **Configuración Global → Evaluación 5D**): permite alternar entre revisión tradicional por Coordinación Académica o aprobación y publicación automática inmediata al enviar.
+   - Alcance **`ABAC-09` estricto** en `lesson-plans.service.ts`: el `ACADEMIC_COORDINATOR` consulta y aprueba únicamente las planeaciones de sus grupos asignados (`0` grupos → lista vacía y `403 FORBIDDEN_COORDINATOR_SCOPE`), mientras que `SCHOOL_ADMIN` y `RECTOR` consultan todas las planeaciones del colegio. Verificado (`42/42` unitarias + `6/6` E2E en vivo).
+2. **Estándar permanente de formularios extensos en pestañas a ancho completo (`2cb348e`, `9dc5bbb`):**
+   - Formalizado en `docs/architecture/ui-ux-standards.md` (Sección 2): todo formulario de creación o edición extenso se abre en pestaña `FormTabs` a ancho completo (sin modales amontonados).
+   - Aplicado a **Banco de Preguntas** (`question-bank-manager.tsx`, con cuadrícula de filtros equilibrada 2×3 y botón *Guardar y crear otra*), **Constructor de Evaluaciones en Línea** (`online-assessment-builder.tsx`: modo `inline`, Paso 2 con `FormTabs` *Listado / Nueva Pregunta / Traer del Banco* y revisión de intentos integrada sin modales apilados) y **Planilla Integral 5D** (`integral-5d-gradebook.tsx`: *Actividades MEN y Entregas* con sub-pestañas *Listado / Nueva o Editando Actividad / Entregas Digitales / Evaluación en Línea*, y *Banco de Desempeños* con `LIST` / `FORM`).
+3. **Sembradores CLI idempotentes de datos de prueba (`73db1b6`, `ba2907f`):**
+   - `pnpm run tenant:seed:lesson-plans -- --slug=<slug> [--replace]` (`scripts/seed-sample-lesson-plans.ts`): habilita `allow_lesson_plans` y siembra 12 planeaciones MEN en 5 estados (`SUBMITTED`, `PUBLISHED`, `APPROVED`, `CHANGES_REQUESTED`, `DRAFT`).
+   - `pnpm run tenant:seed:assessments -- --slug=<slug> [--replace]` (`scripts/seed-sample-assessments.ts`): habilita `allow_online_assessments` y siembra 56 preguntas en el Banco cubriendo los 7 tipos de pregunta, evaluaciones en línea `PUBLISHED` y `DRAFT` (100 pts), intentos de estudiantes (autocalificados + pregunta abierta pendiente de revisión manual) y entregas digitales de ejemplo.
+
 ### Verificación Completa Fase 5C
 - `pnpm -r run typecheck`: **0 errores** en los 5 paquetes (`shared-types`, `shared-validation`, `backend`, `frontend`).
-- Auditoría UI/UX: **0** elementos `<select>` nativos en todos los componentes nuevos.
-- `pnpm --filter @cincod/backend run test`: **41/41 pruebas unitarias aprobadas** (`15` Fase 5A + `7` Fase 5B + `8` Fase 5C-1 + `11` Fase 5C-2).
+- Auditoría UI/UX: **0** elementos `<select>` nativos en todos los componentes nuevos y refactorizados.
+- `pnpm --filter @cincod/backend run test`: **42/42 pruebas unitarias aprobadas** (`15` Fase 5A + `7` Fase 5B + `9` Fase 5C-1 + `11` Fase 5C-2).
 - `pnpm run tenant:migrate:all -- --version=phase5c-integral5d-assessments`: `SUCCESS (1/1)` sobre `db_cincod_demo` sin `--accept-data-loss`.
-- Suite E2E en vivo contra MariaDB 11 + Chromium PDF: **14/14 checks aprobados** (compuertas `403`, cascada `GLOBAL → AREA → SUBJECT → TEACHING_LOAD`, `403 COMPONENT_OVERRIDE_NOT_ALLOWED`, flujo Planeación con `APPROVE_AND_PUBLISH` e idempotencia, scoring `INTEGRAL_5D` + proyección dual, Evaluación Final `WEIGHTED_ANNUAL 20%`, regresión PDF `PLANILLA_NOTAS` + `BOLETIN_PERIODO` + QR `VALID`, Banco 7 tipos, Constructor + sorteo + `equalize-points` + simulador, sesión `STUDENT` real con `+25%` tiempo PIAR, aislamiento `ABAC-10` `403`, entrega digital calificada, anti-trampa con `0` claves filtradas, autocalificación instantánea `AUTO_GRADED` + calificación manual `OPEN_ESSAY` → sincronización automática `5.00` en planilla 5D y bloqueo `409 ASSESSMENT_ATTEMPTS_EXCEEDED`).
+- Suites E2E en vivo contra MariaDB 11 + Chromium PDF: **14/14** (Fase 5C integral + Evaluaciones + Portal Estudiante) + **6/6** (`lessonPlanApprovalMode` + `ABAC-09` estricto) aprobadas.
 
 ---
 
