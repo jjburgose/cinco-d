@@ -398,6 +398,7 @@ export class Grading5dService {
         select: { code: true },
       })
     ).map((c) => c.code);
+    const inactiveCatalogSet = new Set(inactiveCatalogCodes);
     const activeGroupScopeWhere = {
       deletedAt: null,
       academicYear: allowedYearWhere,
@@ -415,15 +416,22 @@ export class Grading5dService {
     };
 
     if (isGlobalReader) {
-      const [groups, subjects, assignments] = await Promise.all([
+      const [groupsRaw, subjects, assignments] = await Promise.all([
         prisma.academicGroup.findMany({
           where: activeGroupScopeWhere,
           include: {
             academicYear: { select: { id: true, yearCode: true, name: true, isCurrent: true } },
-            campus: { select: { id: true, code: true, name: true } },
-            shift: { select: { id: true, code: true, name: true, simatCode: true } },
+            campus: { select: { id: true, code: true, name: true, isMain: true, isActive: true } },
+            shift: { select: { id: true, code: true, name: true, simatCode: true, isActive: true } },
             gradeLevel: {
-              select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                simatGradeCode: true,
+                sortOrder: true,
+                isActive: true,
+              },
             },
             homeroomTeacher: {
               include: {
@@ -456,10 +464,21 @@ export class Grading5dService {
             academicGroup: {
               include: {
                 academicYear: { select: { id: true, yearCode: true, name: true } },
-                campus: { select: { id: true, code: true, name: true } },
-                shift: { select: { id: true, code: true, name: true, simatCode: true } },
+                campus: {
+                  select: { id: true, code: true, name: true, isMain: true, isActive: true },
+                },
+                shift: {
+                  select: { id: true, code: true, name: true, simatCode: true, isActive: true },
+                },
                 gradeLevel: {
-                  select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+                  select: {
+                    id: true,
+                    code: true,
+                    name: true,
+                    simatGradeCode: true,
+                    sortOrder: true,
+                    isActive: true,
+                  },
                 },
               },
             },
@@ -475,7 +494,9 @@ export class Grading5dService {
         }),
       ]);
 
-      groups.sort(compareSimatGroups);
+      const groups = groupsRaw
+        .map((g) => ({ ...g, catalogActive: !inactiveCatalogSet.has(g.code) }))
+        .sort(compareSimatGroups);
       assignments.sort((a, b) => {
         const groupCmp = compareSimatGroups(a.academicGroup, b.academicGroup);
         if (groupCmp !== 0) return groupCmp;
@@ -545,10 +566,21 @@ export class Grading5dService {
           academicGroup: {
             include: {
               academicYear: { select: { id: true, yearCode: true, name: true, isCurrent: true } },
-              campus: { select: { id: true, code: true, name: true } },
-              shift: { select: { id: true, code: true, name: true, simatCode: true } },
+              campus: {
+                select: { id: true, code: true, name: true, isMain: true, isActive: true },
+              },
+              shift: {
+                select: { id: true, code: true, name: true, simatCode: true, isActive: true },
+              },
               gradeLevel: {
-                select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+                select: {
+                  id: true,
+                  code: true,
+                  name: true,
+                  simatGradeCode: true,
+                  sortOrder: true,
+                  isActive: true,
+                },
               },
             },
           },
@@ -569,10 +601,21 @@ export class Grading5dService {
         },
         include: {
           academicYear: { select: { id: true, yearCode: true, name: true, isCurrent: true } },
-          campus: { select: { id: true, code: true, name: true } },
-          shift: { select: { id: true, code: true, name: true, simatCode: true } },
+          campus: {
+            select: { id: true, code: true, name: true, isMain: true, isActive: true },
+          },
+          shift: {
+            select: { id: true, code: true, name: true, simatCode: true, isActive: true },
+          },
           gradeLevel: {
-            select: { id: true, code: true, name: true, simatGradeCode: true, sortOrder: true },
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              simatGradeCode: true,
+              sortOrder: true,
+              isActive: true,
+            },
           },
         },
         orderBy: [{ gradeLevel: { sortOrder: 'asc' } }, { code: 'asc' }],
@@ -2366,8 +2409,14 @@ export class Grading5dService {
   // ===========================================================================
 
   async getGradebookSheet(
-    query: { academicGroupId: string; subjectId: string; academicPeriodId: string },
+    query: {
+      academicGroupId: string;
+      subjectId: string;
+      academicPeriodId: string;
+      ensureDefaultPartial?: boolean;
+    },
     actor: TenantAccessJwtPayload,
+    meta?: RequestAuditMeta,
   ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const access = await this.abacService.assertTeacherLoadAccess(
@@ -2462,28 +2511,31 @@ export class Grading5dService {
     const capabilities = this.getCurrentTenantGradingCapabilities();
     const strategy = this.strategyFactory.getStrategy(capabilities.gradingProfile);
 
-    const activitiesRaw = await prisma.gradeActivity.findMany({
-      where: {
-        academicPeriodId: query.academicPeriodId,
-        deletedAt: null,
-        teacherAssignment: {
-          academicGroupId: query.academicGroupId,
-          subjectId: query.subjectId,
-          ...(access.isTeacherScoped && access.teacherAssignment
-            ? { id: access.teacherAssignment.id }
-            : {}),
+    const fetchActivities = () =>
+      prisma.gradeActivity.findMany({
+        where: {
+          academicPeriodId: query.academicPeriodId,
+          deletedAt: null,
+          teacherAssignment: {
+            academicGroupId: query.academicGroupId,
+            subjectId: query.subjectId,
+            ...(access.isTeacherScoped && access.teacherAssignment
+              ? { id: access.teacherAssignment.id }
+              : {}),
+          },
         },
-      },
-      include: {
-        evaluationComponent: true,
-        scores: true,
-      },
-      orderBy: [
-        { orderIndex: 'asc' },
-        { evaluationComponent: { sortOrder: 'asc' } },
-        { createdAt: 'asc' },
-      ],
-    });
+        include: {
+          evaluationComponent: true,
+          scores: true,
+        },
+        orderBy: [
+          { orderIndex: 'asc' },
+          { evaluationComponent: { sortOrder: 'asc' } },
+          { createdAt: 'asc' },
+        ],
+      });
+
+    let activitiesRaw = await fetchActivities();
 
     const enrollmentIds = enrollments.map((e) => e.id);
 
@@ -2534,6 +2586,83 @@ export class Grading5dService {
           : Promise.resolve([]),
       ]);
 
+    const serializedPeriod = this.serializePeriod(period);
+    const anyLocked = periodGrades.some((g) => g.isLocked);
+    const isYearClosed = groupYear.status === 'FINALIZADO' || groupYear.isClosed;
+    const isClosedOrLocked = period.status === 'CLOSED' || anyLocked || isYearClosed;
+    const isManager = this.abacService.isAcademicManager(actor);
+    const canModifyClosed = actor.permissions.includes('grades:modify_closed');
+    const canWrite = actor.permissions.includes('grades:write');
+
+    const canEditNow =
+      canWrite &&
+      (isClosedOrLocked
+        ? canModifyClosed
+        : isManager || serializedPeriod.isTeacherWindowOpen);
+
+    const canEditRecoveryNow =
+      canWrite &&
+      activeScale.enablePeriodRecovery &&
+      (isClosedOrLocked
+        ? canModifyClosed
+        : isManager || serializedPeriod.isRecoveryWindowOpen);
+
+    // En modo PARTIAL_SIMPLE, si no existe ningún parcial cargado y la planilla es editable
+    // (sin periodo cerrado ni año finalizado), aprovisionar automáticamente "Parcial 1"
+    // de forma idempotente bajo bloqueo de fila (evita duplicados ante peticiones concurrentes).
+    const shouldEnsureDefaultPartial =
+      query.ensureDefaultPartial !== false &&
+      capabilities.gradingProfile === 'PARTIAL_SIMPLE' &&
+      activitiesRaw.length === 0 &&
+      Boolean(access.teacherAssignment) &&
+      !isClosedOrLocked &&
+      canEditNow;
+
+    if (shouldEnsureDefaultPartial && access.teacherAssignment) {
+      const assignmentId = access.teacherAssignment.id;
+      const autoCreated = await prisma.$transaction(async (tx) => {
+        await tx.$queryRawUnsafe(
+          'SELECT id FROM aca_carga_docente WHERE id = ? FOR UPDATE',
+          assignmentId,
+        );
+        const existingLocked = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+          'SELECT id FROM eva_actividades WHERE teacher_assignment_id = ? AND academic_period_id = ? AND deleted_at IS NULL LIMIT 1 FOR UPDATE',
+          assignmentId,
+          query.academicPeriodId,
+        );
+        if (existingLocked.length > 0) {
+          return null;
+        }
+        return tx.gradeActivity.create({
+          data: {
+            teacherAssignmentId: assignmentId,
+            academicPeriodId: query.academicPeriodId,
+            activityKind: 'PARTIAL',
+            title: 'Parcial 1',
+            description: null,
+            weightPct: null,
+            dueDate: null,
+            orderIndex: 1,
+          },
+        });
+      });
+
+      if (autoCreated) {
+        await this.auditService.logTenant({
+          actorId: actor.sub,
+          actorEmail: actor.email,
+          action: 'PARTIAL_ASSESSMENT_AUTO_CREATED',
+          entityType: 'GradeActivity',
+          entityId: autoCreated.id,
+          requestId: meta?.requestId,
+          ipAddress: meta?.ipAddress,
+          after: autoCreated,
+        });
+      }
+
+      activitiesRaw = await fetchActivities();
+    }
+
     const gradeByEnrollment = new Map(periodGrades.map((g) => [g.enrollmentId, g]));
     const absencesByEnrollment = new Map(
       absenceGroups.map((row) => [row.enrollmentId, row._count.id]),
@@ -2578,27 +2707,6 @@ export class Grading5dService {
         studentMap.set(act.id, { score: toNum(s.score), observations: s.observations });
       }
     }
-
-    const serializedPeriod = this.serializePeriod(period);
-    const anyLocked = periodGrades.some((g) => g.isLocked);
-    const isYearClosed = groupYear.status === 'FINALIZADO' || groupYear.isClosed;
-    const isClosedOrLocked = period.status === 'CLOSED' || anyLocked || isYearClosed;
-    const isManager = this.abacService.isAcademicManager(actor);
-    const canModifyClosed = actor.permissions.includes('grades:modify_closed');
-    const canWrite = actor.permissions.includes('grades:write');
-
-    const canEditNow =
-      canWrite &&
-      (isClosedOrLocked
-        ? canModifyClosed
-        : isManager || serializedPeriod.isTeacherWindowOpen);
-
-    const canEditRecoveryNow =
-      canWrite &&
-      activeScale.enablePeriodRecovery &&
-      (isClosedOrLocked
-        ? canModifyClosed
-        : isManager || serializedPeriod.isRecoveryWindowOpen);
 
     const rows = enrollments.map((enr) => {
       const saved = gradeByEnrollment.get(enr.id) ?? null;
@@ -5446,8 +5554,10 @@ export class Grading5dService {
       academicGroupId?: string;
       subjectId?: string;
       academicPeriodId?: string;
+      ensureDefaultPartial?: boolean;
     },
     actor: TenantAccessJwtPayload,
+    meta?: RequestAuditMeta,
   ) {
     const resolvedPeriodId = query.periodId || query.academicPeriodId;
     if (!resolvedPeriodId) {
@@ -5469,8 +5579,10 @@ export class Grading5dService {
           academicGroupId: assignment.academicGroupId,
           subjectId: assignment.subjectId,
           academicPeriodId: resolvedPeriodId,
+          ensureDefaultPartial: query.ensureDefaultPartial,
         },
         actor,
+        meta,
       );
     }
 
@@ -5487,8 +5599,10 @@ export class Grading5dService {
         academicGroupId: query.academicGroupId,
         subjectId: query.subjectId,
         academicPeriodId: resolvedPeriodId,
+        ensureDefaultPartial: query.ensureDefaultPartial,
       },
       actor,
+      meta,
     );
   }
 }

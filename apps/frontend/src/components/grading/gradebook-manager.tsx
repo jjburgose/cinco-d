@@ -230,6 +230,14 @@ export function LegacyGradebookManager({
     [workspace, selectedYearId],
   );
 
+  const selectedYearObj = useMemo(
+    () => (workspace?.years ?? []).find((y) => y.id === selectedYearId) ?? null,
+    [workspace, selectedYearId],
+  );
+  const isViewingHistoricalYear = Boolean(
+    selectedYearObj && (selectedYearObj.status === 'FINALIZADO' || selectedYearObj.isClosed),
+  );
+
   const cascade = useMemo(
     () =>
       deriveAcademicCascade(
@@ -240,9 +248,17 @@ export function LegacyGradebookManager({
           shiftId: selectedShiftId,
           gradeLevelId: selectedGradeId,
         },
-        { onlyActive: roleMode === 'TEACHER' },
+        { onlyActive: roleMode === 'TEACHER' || !isViewingHistoricalYear },
       ),
-    [workspace, selectedYearId, selectedCampusId, selectedShiftId, selectedGradeId, roleMode],
+    [
+      workspace,
+      selectedYearId,
+      selectedCampusId,
+      selectedShiftId,
+      selectedGradeId,
+      roleMode,
+      isViewingHistoricalYear,
+    ],
   );
 
   const filteredGroups = cascade.groups;
@@ -299,6 +315,11 @@ export function LegacyGradebookManager({
       setSheet(null);
       return;
     }
+    const groupObj = filteredGroups.find((g) => g.id === selectedGroupId);
+    const periodObj = filteredPeriods.find((p) => p.id === selectedPeriodId);
+    if (!groupObj || !periodObj || groupObj.academicYearId !== periodObj.academicYearId) {
+      return;
+    }
     setLoadingSheet(true);
     try {
       const qs = new URLSearchParams({
@@ -341,7 +362,7 @@ export function LegacyGradebookManager({
     } finally {
       setLoadingSheet(false);
     }
-  }, [token, selectedGroupId, selectedSubjectId, selectedPeriodId, toast]);
+  }, [token, selectedGroupId, selectedSubjectId, selectedPeriodId, filteredGroups, filteredPeriods, toast]);
 
   useEffect(() => {
     void loadSheet();

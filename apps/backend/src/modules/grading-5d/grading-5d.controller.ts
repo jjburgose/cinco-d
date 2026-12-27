@@ -403,9 +403,11 @@ export class Grading5dController {
   })
   getSheet(
     @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
     @Query('academicGroupId') academicGroupId?: string,
     @Query('subjectId') subjectId?: string,
     @Query('academicPeriodId') academicPeriodId?: string,
+    @Query('ensureDefaultPartial') ensureDefaultPartial?: string,
   ) {
     if (!academicGroupId || !subjectId || !academicPeriodId) {
       throw new DomainException(
@@ -414,9 +416,14 @@ export class Grading5dController {
         HttpStatus.BAD_REQUEST,
       );
     }
+    const ensureDefault =
+      ensureDefaultPartial === undefined
+        ? true
+        : ensureDefaultPartial !== 'false' && ensureDefaultPartial !== '0';
     return this.gradingService.getGradebookSheet(
-      { academicGroupId, subjectId, academicPeriodId },
+      { academicGroupId, subjectId, academicPeriodId, ensureDefaultPartial: ensureDefault },
       actor,
+      extractMeta(req),
     );
   }
 
@@ -549,15 +556,29 @@ export class Grading5dController {
   })
   getGradebook(
     @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
     @Query('teachingLoadId') teachingLoadId?: string,
     @Query('periodId') periodId?: string,
     @Query('academicGroupId') academicGroupId?: string,
     @Query('subjectId') subjectId?: string,
     @Query('academicPeriodId') academicPeriodId?: string,
+    @Query('ensureDefaultPartial') ensureDefaultPartial?: string,
   ) {
+    const ensureDefault =
+      ensureDefaultPartial === undefined
+        ? true
+        : ensureDefaultPartial !== 'false' && ensureDefaultPartial !== '0';
     return this.gradingService.getGradebookByTeachingLoad(
-      { teachingLoadId, periodId, academicGroupId, subjectId, academicPeriodId },
+      {
+        teachingLoadId,
+        periodId,
+        academicGroupId,
+        subjectId,
+        academicPeriodId,
+        ensureDefaultPartial: ensureDefault,
+      },
       actor,
+      extractMeta(req),
     );
   }
 

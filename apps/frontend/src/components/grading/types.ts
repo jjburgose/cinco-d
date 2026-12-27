@@ -125,11 +125,20 @@ export interface SimpleGroup {
   academicYearId: string;
   code: string;
   name: string | null;
+  isActive?: boolean;
+  catalogActive?: boolean;
   homeroomTeacherId?: string | null;
   academicYear: { id: string; yearCode: number; name: string };
-  campus: { id: string; code: string; name: string };
-  shift: { id: string; code: string; name: string; simatCode?: string | null };
-  gradeLevel: { id: string; code: string; name: string; simatGradeCode?: string | null; sortOrder: number };
+  campus: { id: string; code: string; name: string; isMain?: boolean; isActive?: boolean };
+  shift: { id: string; code: string; name: string; simatCode?: string | null; isActive?: boolean };
+  gradeLevel: {
+    id: string;
+    code: string;
+    name: string;
+    simatGradeCode?: string | null;
+    sortOrder: number;
+    isActive?: boolean;
+  };
 }
 
 export interface SimpleSubject {

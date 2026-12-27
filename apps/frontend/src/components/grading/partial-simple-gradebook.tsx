@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -56,6 +56,7 @@ interface PartialSimpleGradebookProps {
   workspace: GradingWorkspaceResponse;
   initialGroupId?: string;
   initialSubjectId?: string;
+  initialTab?: 'PARTIALS' | 'ATTENDANCE' | 'BEHAVIOR' | 'CONSOLIDATED';
 }
 
 function roundClient(value: number, decimals: number, mode: RoundingModeType): number {
@@ -150,19 +151,67 @@ export function PartialSimpleGradebook({
   workspace,
   initialGroupId,
   initialSubjectId,
+  initialTab = 'PARTIALS',
 }: PartialSimpleGradebookProps) {
   const toast = useToast();
+  const sheetRequestIdRef = useRef(0);
 
-  const [selectedYearId, setSelectedYearId] = useState('');
-  const [selectedCampusId, setSelectedCampusId] = useState('');
-  const [selectedShiftId, setSelectedShiftId] = useState('');
-  const [selectedGradeId, setSelectedGradeId] = useState('');
-  const [selectedGroupId, setSelectedGroupId] = useState(initialGroupId ?? '');
-  const [selectedSubjectId, setSelectedSubjectId] = useState(initialSubjectId ?? '');
-  const [selectedPeriodId, setSelectedPeriodId] = useState('');
+  // Derivar selección inicial síncrona y consistente (priorizando año VIGENTE y Sede Principal,
+  // sin filtros ocultos de jornada/grado que oculten el resto de grados y grupos al cargar)
+  const initialSelection = useMemo(() => {
+    const initialGroup = initialGroupId
+      ? workspace.groups.find((g) => g.id === initialGroupId) ?? null
+      : null;
+    const vigenteYear =
+      workspace.years.find((y) => y.status === 'VIGENTE' || y.isCurrent) ??
+      workspace.years[0] ??
+      null;
+    const yearId = initialGroup?.academicYearId || vigenteYear?.id || '';
+    const yearObj = workspace.years.find((y) => y.id === yearId) ?? null;
+    const isHist = Boolean(yearObj && (yearObj.status === 'FINALIZADO' || yearObj.isClosed));
+    const onlyActive = roleMode === 'TEACHER' || !isHist;
+
+    const yCascade = deriveAcademicCascade(
+      workspace.groups,
+      { academicYearId: yearId || undefined },
+      { onlyActive },
+    );
+    const campusId =
+      initialGroup && yCascade.campuses.some((c) => c.id === initialGroup.campus.id)
+        ? initialGroup.campus.id
+        : yCascade.campuses[0]?.id ?? '';
+
+    const cCascade = deriveAcademicCascade(
+      workspace.groups,
+      { academicYearId: yearId || undefined, campusId: campusId || undefined },
+      { onlyActive },
+    );
+    const groupId =
+      initialGroup && cCascade.groups.some((g) => g.id === initialGroup.id)
+        ? initialGroup.id
+        : cCascade.groups[0]?.id ?? '';
+
+    const yPeriods = workspace.periods.filter((p) => !yearId || p.academicYearId === yearId);
+    const periodId = (yPeriods.find((p) => p.status === 'OPEN') ?? yPeriods[0])?.id ?? '';
+
+    const groupAssignments = workspace.assignments.filter((a) => a.academicGroupId === groupId);
+    const subjectId =
+      initialSubjectId ||
+      groupAssignments[0]?.subjectId ||
+      (roleMode === 'ADMIN' ? workspace.subjects[0]?.id : '') ||
+      '';
+
+    return { yearId, campusId, groupId, subjectId, periodId };
+  }, [workspace, initialGroupId, initialSubjectId, roleMode]);
+
+  const [selectedYearId, setSelectedYearId] = useState(initialSelection.yearId);
+  const [selectedCampusId, setSelectedCampusId] = useState(initialSelection.campusId);
+  const [selectedGroupId, setSelectedGroupId] = useState(initialSelection.groupId);
+  const [selectedSubjectId, setSelectedSubjectId] = useState(initialSelection.subjectId);
+  const [selectedPeriodId, setSelectedPeriodId] = useState(initialSelection.periodId);
 
   const [activeTab, setActiveTab] = useState<'PARTIALS' | 'ATTENDANCE' | 'BEHAVIOR' | 'CONSOLIDATED'>(
-    'PARTIALS',
+    initialTab,
   );
   const [viewMode, setViewMode] = useState<'EDIT' | 'TABLE'>('EDIT');
 
@@ -205,42 +254,14 @@ export function PartialSimpleGradebook({
   const [consolidated, setConsolidated] = useState<ConsolidatedResponse | null>(null);
   const [loadingConsolidated, setLoadingConsolidated] = useState(false);
 
-  // Inicializar selección desde workspace — siempre priorizar año VIGENTE como predeterminado
+  // Sincronizar si cambian los props iniciales (navegación desde /docente o recarga de workspace)
   useEffect(() => {
-    const initialGroup = initialGroupId
-      ? workspace.groups.find((g) => g.id === initialGroupId) ?? null
-      : null;
-    const vigenteYear =
-      workspace.years.find((y) => y.status === 'VIGENTE' || y.isCurrent) ??
-      workspace.years[0] ??
-      null;
-    const defaultYear = initialGroup?.academicYearId || vigenteYear?.id || '';
-    const defaultGroup =
-      initialGroup ??
-      workspace.groups.find((g) => g.academicYearId === defaultYear) ??
-      workspace.groups[0] ??
-      null;
-
-    setSelectedYearId(defaultYear);
-    if (defaultGroup) {
-      setSelectedCampusId(defaultGroup.campus.id);
-      setSelectedShiftId(defaultGroup.shift.id);
-      setSelectedGradeId(defaultGroup.gradeLevel.id);
-      setSelectedGroupId(defaultGroup.id);
-    }
-
-    const yearPeriods = workspace.periods.filter((p) => p.academicYearId === defaultYear);
-    const openP = yearPeriods.find((p) => p.status === 'OPEN') ?? yearPeriods[0] ?? null;
-    if (openP) setSelectedPeriodId(openP.id);
-
-    if (initialSubjectId) {
-      setSelectedSubjectId(initialSubjectId);
-    } else if (defaultGroup) {
-      const firstAssign = workspace.assignments.find((a) => a.academicGroupId === defaultGroup.id);
-      if (firstAssign) setSelectedSubjectId(firstAssign.subjectId);
-      else if (workspace.subjects[0]) setSelectedSubjectId(workspace.subjects[0].id);
-    }
-  }, [workspace, initialGroupId, initialSubjectId]);
+    setSelectedYearId(initialSelection.yearId);
+    setSelectedCampusId(initialSelection.campusId);
+    setSelectedGroupId(initialSelection.groupId);
+    setSelectedSubjectId(initialSelection.subjectId);
+    setSelectedPeriodId(initialSelection.periodId);
+  }, [initialSelection]);
 
   const effectiveYearId = useMemo(() => {
     if (selectedYearId && workspace.years.some((y) => y.id === selectedYearId)) {
@@ -260,42 +281,46 @@ export function PartialSimpleGradebook({
   const isViewingHistoricalYear = Boolean(
     selectedYearObj && (selectedYearObj.status === 'FINALIZADO' || selectedYearObj.isClosed),
   );
+  const onlyActiveGroups = roleMode === 'TEACHER' || !isViewingHistoricalYear;
 
-  const cascade = useMemo(
+  // Etapa 1: Sedes disponibles en el año lectivo efectivo (Sede Principal primero)
+  const yearCascade = useMemo(
+    () =>
+      deriveAcademicCascade(
+        workspace.groups,
+        { academicYearId: effectiveYearId || undefined },
+        { onlyActive: onlyActiveGroups },
+      ),
+    [workspace.groups, effectiveYearId, onlyActiveGroups],
+  );
+
+  const effectiveCampusId = useMemo(() => {
+    if (selectedCampusId && yearCascade.campuses.some((c) => c.id === selectedCampusId)) {
+      return selectedCampusId;
+    }
+    return yearCascade.campuses[0]?.id ?? '';
+  }, [yearCascade.campuses, selectedCampusId]);
+
+  // Etapa 2: Todos los grados y grupos de la sede y año lectivo efectivos (orden SIMAT ascendente)
+  const campusCascade = useMemo(
     () =>
       deriveAcademicCascade(
         workspace.groups,
         {
           academicYearId: effectiveYearId || undefined,
-          campusId: selectedCampusId || undefined,
-          shiftId: selectedShiftId || undefined,
-          gradeLevelId: selectedGradeId || undefined,
+          campusId: effectiveCampusId || undefined,
         },
-        { onlyActive: roleMode === 'TEACHER' },
+        { onlyActive: onlyActiveGroups },
       ),
-    [
-      workspace.groups,
-      effectiveYearId,
-      selectedCampusId,
-      selectedShiftId,
-      selectedGradeId,
-      roleMode,
-    ],
+    [workspace.groups, effectiveYearId, effectiveCampusId, onlyActiveGroups],
   );
 
-  const effectiveCampusId = useMemo(() => {
-    if (selectedCampusId && cascade.campuses.some((c) => c.id === selectedCampusId)) {
-      return selectedCampusId;
-    }
-    return cascade.campuses[0]?.id ?? '';
-  }, [cascade.campuses, selectedCampusId]);
-
   const effectiveGroupId = useMemo(() => {
-    if (selectedGroupId && cascade.groups.some((g) => g.id === selectedGroupId)) {
+    if (selectedGroupId && campusCascade.groups.some((g) => g.id === selectedGroupId)) {
       return selectedGroupId;
     }
-    return cascade.groups[0]?.id ?? '';
-  }, [cascade.groups, selectedGroupId]);
+    return campusCascade.groups[0]?.id ?? '';
+  }, [campusCascade.groups, selectedGroupId]);
 
   const availableSubjects = useMemo(() => {
     const groupAssignments = workspace.assignments.filter(
@@ -311,16 +336,14 @@ export function PartialSimpleGradebook({
         })
         .map((a) => a.subject);
     }
-    return workspace.subjects;
-  }, [workspace.assignments, workspace.subjects, effectiveGroupId]);
+    return roleMode === 'TEACHER' ? [] : workspace.subjects;
+  }, [workspace.assignments, workspace.subjects, effectiveGroupId, roleMode]);
 
-  useEffect(() => {
-    if (
-      availableSubjects.length > 0 &&
-      !availableSubjects.some((s) => s.id === selectedSubjectId)
-    ) {
-      setSelectedSubjectId(availableSubjects[0].id);
+  const effectiveSubjectId = useMemo(() => {
+    if (selectedSubjectId && availableSubjects.some((s) => s.id === selectedSubjectId)) {
+      return selectedSubjectId;
     }
+    return availableSubjects[0]?.id ?? '';
   }, [availableSubjects, selectedSubjectId]);
 
   const yearPeriods = useMemo(
@@ -331,66 +354,86 @@ export function PartialSimpleGradebook({
     [workspace.periods, effectiveYearId],
   );
 
-  useEffect(() => {
-    if (yearPeriods.length > 0 && !yearPeriods.some((p) => p.id === selectedPeriodId)) {
-      const openP = yearPeriods.find((p) => p.status === 'OPEN') ?? yearPeriods[0];
-      setSelectedPeriodId(openP.id);
+  const effectivePeriodId = useMemo(() => {
+    if (selectedPeriodId && yearPeriods.some((p) => p.id === selectedPeriodId)) {
+      return selectedPeriodId;
     }
+    return (yearPeriods.find((p) => p.status === 'OPEN') ?? yearPeriods[0])?.id ?? '';
   }, [yearPeriods, selectedPeriodId]);
 
   const currentAssignment = useMemo(
     () =>
       workspace.assignments.find(
-        (a) => a.academicGroupId === effectiveGroupId && a.subjectId === selectedSubjectId,
+        (a) => a.academicGroupId === effectiveGroupId && a.subjectId === effectiveSubjectId,
       ) ?? null,
-    [workspace.assignments, effectiveGroupId, selectedSubjectId],
+    [workspace.assignments, effectiveGroupId, effectiveSubjectId],
   );
 
-  const loadSheet = useCallback(async () => {
-    if (!effectiveGroupId || !selectedSubjectId || !selectedPeriodId) {
-      setSheet(null);
-      return;
-    }
-    setLoadingSheet(true);
-    try {
-      const qs = currentAssignment
-        ? `teachingLoadId=${encodeURIComponent(currentAssignment.id)}&periodId=${encodeURIComponent(selectedPeriodId)}`
-        : `academicGroupId=${encodeURIComponent(effectiveGroupId)}&subjectId=${encodeURIComponent(selectedSubjectId)}&academicPeriodId=${encodeURIComponent(selectedPeriodId)}`;
-      const res = await apiFetch<GradebookSheetResponse>(`/api/grading/gradebook?${qs}`, { token });
-      setSheet(res);
-
-      const nextScores: Record<string, Record<string, string>> = {};
-      const nextBehavior: Record<
-        string,
-        { numericScore: string; performanceLevelId: string; observation: string }
-      > = {};
-
-      for (const row of res.rows) {
-        const studentScores: Record<string, string> = {};
-        for (const act of res.activities) {
-          const val = row.activityScores[act.id];
-          studentScores[act.id] = val !== undefined ? String(val.score) : '';
-        }
-        nextScores[row.enrollmentId] = studentScores;
-        nextBehavior[row.enrollmentId] = {
-          numericScore:
-            row.behaviorGrade?.numericScore !== null &&
-            row.behaviorGrade?.numericScore !== undefined
-              ? String(row.behaviorGrade.numericScore)
-              : '',
-          performanceLevelId: row.behaviorGrade?.performanceLevelId ?? '',
-          observation: row.behaviorGrade?.observation ?? '',
-        };
+  const loadSheet = useCallback(
+    async (options?: { ensureDefaultPartial?: boolean }) => {
+      if (!effectiveGroupId || !effectiveSubjectId || !effectivePeriodId) {
+        setSheet(null);
+        return;
       }
-      setScoreDrafts(nextScores);
-      setBehaviorDrafts(nextBehavior);
-    } catch (err) {
-      toast.error('Error cargando planilla de parciales', err instanceof Error ? err.message : '');
-      setSheet(null);
-    } finally {
-      setLoadingSheet(false);
-    }
-  }, [effectiveGroupId, selectedSubjectId, selectedPeriodId, currentAssignment, token, toast]);
+      const reqId = ++sheetRequestIdRef.current;
+      setLoadingSheet(true);
+      try {
+        const params = new URLSearchParams();
+        if (currentAssignment) {
+          params.set('teachingLoadId', currentAssignment.id);
+          params.set('periodId', effectivePeriodId);
+        } else {
+          params.set('academicGroupId', effectiveGroupId);
+          params.set('subjectId', effectiveSubjectId);
+          params.set('academicPeriodId', effectivePeriodId);
+        }
+        if (options?.ensureDefaultPartial === false) {
+          params.set('ensureDefaultPartial', 'false');
+        }
+        const res = await apiFetch<GradebookSheetResponse>(
+          `/api/grading/gradebook?${params.toString()}`,
+          { token },
+        );
+        if (reqId !== sheetRequestIdRef.current) return;
+        setSheet(res);
+
+        const nextScores: Record<string, Record<string, string>> = {};
+        const nextBehavior: Record<
+          string,
+          { numericScore: string; performanceLevelId: string; observation: string }
+        > = {};
+
+        for (const row of res.rows) {
+          const studentScores: Record<string, string> = {};
+          for (const act of res.activities) {
+            const val = row.activityScores[act.id];
+            studentScores[act.id] = val !== undefined ? String(val.score) : '';
+          }
+          nextScores[row.enrollmentId] = studentScores;
+          nextBehavior[row.enrollmentId] = {
+            numericScore:
+              row.behaviorGrade?.numericScore !== null &&
+              row.behaviorGrade?.numericScore !== undefined
+                ? String(row.behaviorGrade.numericScore)
+                : '',
+            performanceLevelId: row.behaviorGrade?.performanceLevelId ?? '',
+            observation: row.behaviorGrade?.observation ?? '',
+          };
+        }
+        setScoreDrafts(nextScores);
+        setBehaviorDrafts(nextBehavior);
+      } catch (err) {
+        if (reqId !== sheetRequestIdRef.current) return;
+        toast.error('Error cargando planilla de parciales', err instanceof Error ? err.message : '');
+        setSheet(null);
+      } finally {
+        if (reqId === sheetRequestIdRef.current) {
+          setLoadingSheet(false);
+        }
+      }
+    },
+    [effectiveGroupId, effectiveSubjectId, effectivePeriodId, currentAssignment, token, toast],
+  );
 
   useEffect(() => {
     void loadSheet();
@@ -444,7 +487,7 @@ export function PartialSimpleGradebook({
   async function handleSavePartialColumn(e: FormEvent) {
     e.preventDefault();
     const assignmentId = sheet?.teacherAssignment?.id ?? currentAssignment?.id;
-    if (!assignmentId || !selectedPeriodId) {
+    if (!assignmentId || !effectivePeriodId) {
       toast.warning('No existe una carga docente activa asignada a esta asignatura y grupo.');
       return;
     }
@@ -478,7 +521,7 @@ export function PartialSimpleGradebook({
           token,
           body: {
             teacherAssignmentId: assignmentId,
-            academicPeriodId: selectedPeriodId,
+            academicPeriodId: effectivePeriodId,
             ...payload,
           },
         });
@@ -501,6 +544,7 @@ export function PartialSimpleGradebook({
     ) {
       return;
     }
+    const wasLastPartial = (sheet?.activities.length ?? 0) <= 1;
     try {
       const qs = closedModifyReason.trim()
         ? `?closedModifyReason=${encodeURIComponent(closedModifyReason.trim())}`
@@ -510,7 +554,7 @@ export function PartialSimpleGradebook({
         token,
       });
       toast.info('Parcial eliminado', act.title);
-      await loadSheet();
+      await loadSheet({ ensureDefaultPartial: !wasLastPartial });
     } catch (err) {
       toast.error('No se pudo eliminar el parcial', err instanceof Error ? err.message : '');
     }
@@ -776,7 +820,7 @@ export function PartialSimpleGradebook({
         </div>
       </div>
 
-      {/* Cascada de filtros Año → Sede → Jornada → Grado → Grupo → Asignatura → Periodo */}
+      {/* Cascada de filtros Año → Sede → Grado y Grupo → Asignatura → Periodo */}
       <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2 lg:grid-cols-4">
         <FormField label="Año Lectivo">
           <SearchableSelect
@@ -784,9 +828,8 @@ export function PartialSimpleGradebook({
             onChange={(e) => {
               setSelectedYearId(e.target.value);
               setSelectedCampusId('');
-              setSelectedShiftId('');
-              setSelectedGradeId('');
               setSelectedGroupId('');
+              setSelectedPeriodId('');
             }}
             className={fieldInputClass(false)}
           >
@@ -808,13 +851,12 @@ export function PartialSimpleGradebook({
             value={effectiveCampusId}
             onChange={(e) => {
               setSelectedCampusId(e.target.value);
-              setSelectedShiftId('');
-              setSelectedGradeId('');
               setSelectedGroupId('');
             }}
             className={fieldInputClass(false)}
           >
-            {cascade.campuses.map((c) => (
+            {yearCascade.campuses.length === 0 && <option value="">— Sin sedes —</option>}
+            {yearCascade.campuses.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>
@@ -828,7 +870,8 @@ export function PartialSimpleGradebook({
             onChange={(e) => setSelectedGroupId(e.target.value)}
             className={fieldInputClass(false)}
           >
-            {cascade.groups.map((g) => (
+            {campusCascade.groups.length === 0 && <option value="">— Sin grupos —</option>}
+            {campusCascade.groups.map((g) => (
               <option key={g.id} value={g.id}>
                 {formatAcademicGroupLabel(g)} ({g.shift.name})
               </option>
@@ -838,10 +881,11 @@ export function PartialSimpleGradebook({
 
         <FormField label="Asignatura">
           <SearchableSelect
-            value={selectedSubjectId}
+            value={effectiveSubjectId}
             onChange={(e) => setSelectedSubjectId(e.target.value)}
             className={fieldInputClass(false)}
           >
+            {availableSubjects.length === 0 && <option value="">— Sin asignaturas —</option>}
             {availableSubjects.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
@@ -852,10 +896,11 @@ export function PartialSimpleGradebook({
 
         <FormField label="Periodo Académico" className="sm:col-span-2">
           <SearchableSelect
-            value={selectedPeriodId}
+            value={effectivePeriodId}
             onChange={(e) => setSelectedPeriodId(e.target.value)}
             className={fieldInputClass(false)}
           >
+            {yearPeriods.length === 0 && <option value="">— Sin periodos —</option>}
             {yearPeriods.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.code ? `[${p.code}] ` : ''}
@@ -916,7 +961,7 @@ export function PartialSimpleGradebook({
 
       {/* Alerta visual de calendario académico, cuenta regresiva de cierre y ventana de nivelaciones */}
       <PeriodCalendarAlertBanner
-        period={sheet?.period ?? yearPeriods.find((p) => p.id === selectedPeriodId) ?? null}
+        period={sheet?.period ?? yearPeriods.find((p) => p.id === effectivePeriodId) ?? null}
         allYearPeriods={yearPeriods}
         enablePeriodRecovery={
           sheet?.scale.enablePeriodRecovery ?? workspace.activeScale.enablePeriodRecovery
@@ -1048,15 +1093,25 @@ export function PartialSimpleGradebook({
                     <>
                       <button
                         type="button"
+                        disabled={!sheet.teacherAssignment && !currentAssignment}
+                        title={
+                          !sheet.teacherAssignment && !currentAssignment
+                            ? 'Asigna un docente en Carga Académica para crear parciales'
+                            : undefined
+                        }
                         onClick={openNewPartialModal}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <Plus className="h-3.5 w-3.5" />
                         Agregar Parcial
                       </button>
                       <button
                         type="button"
-                        disabled={savingGrades || sheet.activities.length === 0}
+                        disabled={
+                          savingGrades ||
+                          sheet.activities.length === 0 ||
+                          (!sheet.teacherAssignment && !currentAssignment)
+                        }
                         onClick={() => void handleSavePartialGrades()}
                         className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
                         style={{ backgroundColor: 'var(--brand-primary)' }}
@@ -1068,6 +1123,17 @@ export function PartialSimpleGradebook({
                   )}
                 </div>
               </div>
+
+              {!sheet.teacherAssignment && !currentAssignment && (
+                <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-950">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+                  <span>
+                    Esta asignatura aún no tiene un docente asignado en{' '}
+                    <strong>Año Lectivo → Carga Académica</strong> para este grupo. Asígnala para
+                    habilitar el <strong>Parcial 1</strong> automático y guardar calificaciones.
+                  </span>
+                </div>
+              )}
 
               {viewMode === 'TABLE' ? (
                 <DataTable
@@ -1386,7 +1452,7 @@ export function PartialSimpleGradebook({
           schoolName={schoolName}
           roleMode={roleMode}
           initialGroupId={effectiveGroupId}
-          initialSubjectId={selectedSubjectId}
+          initialSubjectId={effectiveSubjectId}
         />
       )}
 

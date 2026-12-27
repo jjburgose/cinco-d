@@ -60,6 +60,7 @@ export function GradebookDispatcher(props: GradebookDispatcherProps) {
         workspace={workspace}
         initialGroupId={props.initialGroupId}
         initialSubjectId={props.initialSubjectId}
+        initialTab={props.initialTab === 'CONSOLIDATED' ? 'CONSOLIDATED' : 'PARTIALS'}
       />
     );
   }
