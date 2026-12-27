@@ -8,6 +8,8 @@ export interface FormTabItem {
   icon: LucideIcon;
   badgeCount?: number;
   hasError?: boolean;
+  disabled?: boolean;
+  disabledTitle?: string;
 }
 
 interface FormTabsProps {
@@ -28,21 +30,29 @@ export function FormTabs({ tabs, activeTab, onChange, dark = false }: FormTabsPr
       {tabs.map((tab) => {
         const Icon = tab.icon;
         const isActive = tab.id === activeTab;
+        const isDisabled = Boolean(tab.disabled) && !isActive;
         return (
           <button
             key={tab.id}
             type="button"
             role="tab"
             aria-selected={isActive}
-            onClick={() => onChange(tab.id)}
+            aria-disabled={isDisabled}
+            disabled={isDisabled}
+            title={isDisabled ? tab.disabledTitle : undefined}
+            onClick={() => {
+              if (!isDisabled) onChange(tab.id);
+            }}
             className={`relative inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-              isActive
-                ? dark
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-white shadow-sm'
-                : dark
-                  ? 'border border-slate-800 bg-slate-900/70 text-slate-300 hover:bg-slate-800'
-                  : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+              isDisabled
+                ? 'cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400'
+                : isActive
+                  ? dark
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-white shadow-sm'
+                  : dark
+                    ? 'border border-slate-800 bg-slate-900/70 text-slate-300 hover:bg-slate-800'
+                    : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
             }`}
             style={
               isActive && !dark ? { backgroundColor: 'var(--brand-primary)' } : undefined

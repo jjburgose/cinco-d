@@ -1226,6 +1226,38 @@ export class Grading5dService {
       );
     }
 
+    const [activeScale, existingYearPeriodsCount] = await Promise.all([
+      this.getActiveScaleFull(prisma),
+      prisma.academicPeriod.count({ where: { academicYearId: dto.academicYearId } }),
+    ]);
+    const maxPeriods = Math.max(1, activeScale.periodsCount || 4);
+    if (existingYearPeriodsCount >= maxPeriods) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `El año lectivo ${year.name} ya completó el máximo de ${maxPeriods} periodo(s) configurados. Para agregar otro periodo, amplía primero la cantidad en Configuración Global o elimina uno existente.`,
+        HttpStatus.BAD_REQUEST,
+        [
+          {
+            field: 'periodNumber',
+            message: `Límite alcanzado: ${existingYearPeriodsCount}/${maxPeriods} periodos configurados.`,
+          },
+        ],
+      );
+    }
+    if (dto.periodNumber > maxPeriods) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `El número de periodo (#${dto.periodNumber}) excede la cantidad máxima de ${maxPeriods} periodo(s) configurados para la institución.`,
+        HttpStatus.BAD_REQUEST,
+        [
+          {
+            field: 'periodNumber',
+            message: `Debe estar entre 1 y ${maxPeriods}.`,
+          },
+        ],
+      );
+    }
+
     const dup = await prisma.academicPeriod.findUnique({
       where: {
         academicYearId_periodNumber: {
@@ -4086,6 +4118,31 @@ export class Grading5dService {
       ? dto.enableBehaviorGrading
       : false;
 
+    if (dto.periodsCount !== undefined) {
+      const activeYears = await prisma.academicYear.findMany({
+        where: { deletedAt: null, status: { in: ['VIGENTE', 'INSCRIPCION'] }, isClosed: false },
+        select: {
+          yearCode: true,
+          name: true,
+          _count: { select: { periods: true } },
+        },
+      });
+      const exceeding = activeYears.find((y) => y._count.periods > dto.periodsCount);
+      if (exceeding) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `No puedes reducir la cantidad de periodos a ${dto.periodsCount} porque "${exceeding.name}" ya tiene ${exceeding._count.periods} periodo(s) creados.`,
+          HttpStatus.BAD_REQUEST,
+          [
+            {
+              field: 'periodsCount',
+              message: `El año ${exceeding.yearCode} ya tiene ${exceeding._count.periods} periodos creados.`,
+            },
+          ],
+        );
+      }
+    }
+
     const existing =
       (dto.academicYearId
         ? await prisma.gradingScaleConfig.findFirst({
@@ -4168,6 +4225,30 @@ export class Grading5dService {
             evaluationComponents: { orderBy: { sortOrder: 'asc' } },
           },
         });
+
+    // Mantener sincronizado con cfg_institucion.normative_rules_json (Configuración Global)
+    const schoolCfg = await prisma.schoolConfig.findFirst({
+      select: { id: true, normativeRulesJson: true },
+    });
+    if (schoolCfg) {
+      const prevJson =
+        schoolCfg.normativeRulesJson &&
+        typeof schoolCfg.normativeRulesJson === 'object' &&
+        !Array.isArray(schoolCfg.normativeRulesJson)
+          ? (schoolCfg.normativeRulesJson as Record<string, unknown>)
+          : {};
+      await prisma.schoolConfig.update({
+        where: { id: schoolCfg.id },
+        data: {
+          normativeRulesJson: {
+            ...prevJson,
+            academicPeriodsPerYear: saved.periodsCount,
+            maxAbsencePercent: toNum(saved.maxAbsencePercent),
+            enableBehaviorGrading: saved.enableBehaviorGrading,
+          } as TenantPrisma.InputJsonValue,
+        },
+      });
+    }
 
     await this.auditService.logTenant({
       actorId: actor.sub,

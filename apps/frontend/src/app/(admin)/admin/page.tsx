@@ -1329,6 +1329,7 @@ export default function SchoolAdminDashboardPage() {
         { id: 'ACADEMIC_SUBJECTS', label: 'Asignaturas', icon: BookMarked },
         { id: 'ACADEMIC_CURRICULUM', label: 'Malla Curricular', icon: TableProperties },
         { id: 'CONFIG_REPORTS', label: 'Informes', icon: FileSpreadsheet },
+        { id: 'GRADING_SCALE', label: 'Escala y Reglas SIEE', icon: SlidersHorizontal },
         { id: 'GLOBAL_SETTINGS', label: 'Configuración Global', icon: SlidersHorizontal },
       ],
     },
@@ -1343,7 +1344,6 @@ export default function SchoolAdminDashboardPage() {
         ...(admissionsEnabled
           ? [{ id: 'ACADEMIC_PUBLIC_ADMISSIONS', label: 'Inscripciones Web', icon: Globe }]
           : []),
-        { id: 'GRADING_SCALE', label: 'Escala y Componentes 5D', icon: SlidersHorizontal },
         { id: 'GRADING_PERIODS', label: 'Periodos y Ventanas ABAC', icon: CalendarClock },
         { id: 'ACADEMIC_ASSIGNMENTS', label: 'Carga Académica', icon: ClipboardList },
         { id: 'ACADEMIC_COORDINATORS', label: 'Coordinadores por Grupo', icon: UserCog },
@@ -4565,10 +4565,25 @@ export default function SchoolAdminDashboardPage() {
 
       {/* FASE 5: MOTOR PARAMETRIZABLE DE CALIFICACIONES 5D Y CONTROL DE ASISTENCIA */}
       {section === 'GRADING_SCALE' && tenantToken && (
-        <GradingScaleManager token={tenantToken} schoolName={schoolConfig?.officialName} />
+        <GradingScaleManager
+          token={tenantToken}
+          schoolName={schoolConfig?.officialName}
+          onOpenGlobalSettings={(targetTab) => {
+            setGlobalSettingsTab(targetTab);
+            setSection('GLOBAL_SETTINGS');
+          }}
+          onOpenPeriods={() => setSection('GRADING_PERIODS')}
+        />
       )}
       {section === 'GRADING_PERIODS' && tenantToken && (
-        <GradingPeriodsManager token={tenantToken} schoolName={schoolConfig?.officialName} />
+        <GradingPeriodsManager
+          token={tenantToken}
+          schoolName={schoolConfig?.officialName}
+          onOpenGlobalSettings={() => {
+            setGlobalSettingsTab('EVALUATION_CODES');
+            setSection('GLOBAL_SETTINGS');
+          }}
+        />
       )}
       {section === 'GRADING_GRADEBOOK' && tenantToken && (
         <GradebookManager

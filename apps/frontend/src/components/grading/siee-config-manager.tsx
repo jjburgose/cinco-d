@@ -32,12 +32,15 @@ import { FormTabs } from '@/components/ui/form-tabs';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
-import { GradingPeriodsManager } from './grading-periods-manager';
 import type { RoundingModeType, SieeConfigResponse } from './types';
 
 interface SieeConfigManagerProps {
   token: string;
   schoolName?: string;
+  onOpenGlobalSettings?: (
+    tab: 'ADMISSIONS' | 'PROMOTION' | 'ATTENDANCE_SIMPADE' | 'EVALUATION_CODES',
+  ) => void;
+  onOpenPeriods?: () => void;
 }
 
 interface ScaleLevelDraft {
@@ -140,14 +143,18 @@ const DEFAULT_NATIONAL_LEVELS: ScaleLevelDraft[] = [
   },
 ];
 
-export function SieeConfigManager({ token, schoolName }: SieeConfigManagerProps) {
+export function SieeConfigManager({
+  token,
+  onOpenGlobalSettings,
+  onOpenPeriods,
+}: SieeConfigManagerProps) {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [savingConfig, setSavingConfig] = useState(false);
   const [savingScales, setSavingScales] = useState(false);
   const [seedingPreset, setSeedingPreset] = useState(false);
 
-  const [tab, setTab] = useState<'SCALES' | 'PERIODS' | 'RULES'>('SCALES');
+  const [tab, setTab] = useState<'SCALES' | 'RULES'>('SCALES');
   const [data, setData] = useState<SieeConfigResponse | null>(null);
   const [configErrors, setConfigErrors] = useState<FieldErrors>({});
 
@@ -407,12 +414,22 @@ export function SieeConfigManager({ token, schoolName }: SieeConfigManagerProps)
           </div>
           <p className="mt-1 text-xs text-slate-500">
             Vista adaptativa al perfil <strong>{data.gradingProfile}</strong> asignado al colegio.
-            Configura escala numérica, equivalencia a la Escala Nacional, periodos con ventanas de
-            nivelación y reglas de recuperación, asistencia y convivencia.
+            Configura escala numérica, equivalencia a la Escala Nacional y reglas de nivelación de
+            periodo.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenPeriods && (
+            <button
+              type="button"
+              onClick={onOpenPeriods}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+            >
+              <CalendarClock className="h-3.5 w-3.5" />
+              Periodos y Ventanas ({data.periods.length}/{configForm.periodsCount})
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void loadConfig()}
@@ -433,7 +450,7 @@ export function SieeConfigManager({ token, schoolName }: SieeConfigManagerProps)
         </div>
       </div>
 
-      {/* Pestañas adaptativas exclusivas de PARTIAL_SIMPLE */}
+      {/* Pestañas adaptativas exclusivas de PARTIAL_SIMPLE (sin duplicar Periodos) */}
       <FormTabs
         activeTab={tab}
         onChange={(id) => setTab(id as typeof tab)}
@@ -445,14 +462,8 @@ export function SieeConfigManager({ token, schoolName }: SieeConfigManagerProps)
             hasError: liveRangeErrors.length > 0 || Object.values(configErrors).some(Boolean),
           },
           {
-            id: 'PERIODS',
-            label: 'Periodos, Pesos y Ventanas',
-            icon: CalendarClock,
-            badgeCount: data.periods.length,
-          },
-          {
             id: 'RULES',
-            label: 'Nivelaciones, Asistencia y Convivencia',
+            label: 'Nivelaciones de Periodo y Resumen Global',
             icon: ShieldCheck,
           },
         ]}
@@ -705,14 +716,7 @@ export function SieeConfigManager({ token, schoolName }: SieeConfigManagerProps)
         </div>
       )}
 
-      {/* PESTAÑA 2: PERIODOS, PESOS (100%) Y VENTANAS DE DIGITACIÓN / NIVELACIÓN */}
-      {tab === 'PERIODS' && (
-        <div className="space-y-4">
-          <GradingPeriodsManager token={token} schoolName={schoolName} />
-        </div>
-      )}
-
-      {/* PESTAÑA 3: REGLAS DE NIVELACIÓN, ASISTENCIA Y CONVIVENCIA */}
+      {/* PESTAÑA 2: REGLAS DE NIVELACIÓN DE PERIODO Y ENLACES A CONFIGURACIÓN GLOBAL */}
       {tab === 'RULES' && (
         <form onSubmit={(e) => void handleSaveConfig(e)} className="space-y-5">
           {/* Bloque 1: Nivelaciones / Recuperaciones de Periodo */}
@@ -784,89 +788,89 @@ export function SieeConfigManager({ token, schoolName }: SieeConfigManagerProps)
             </label>
           </div>
 
-          {/* Bloque 2: Asistencia */}
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+          {/* Resumen de parámetros centralizados en Configuración Global (sin duplicidad) */}
+          <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/40 p-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-slate-900">2. Umbral de Inasistencias</h2>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                  allowAttendance
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'bg-slate-200 text-slate-600'
-                }`}
-              >
-                {allowAttendance
-                  ? 'Capacidad activa (SuperAdmin)'
-                  : 'Deshabilitada por SuperAdmin'}
-              </span>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  2. Parámetros administrados en Configuración Global
+                </h2>
+                <p className="mt-0.5 text-[11px] text-slate-600">
+                  Para evitar configuraciones duplicadas, la cantidad de periodos por año, el umbral
+                  máximo de inasistencia, la valoración de convivencia y las reglas de promoción se
+                  centralizan en <strong>Configuración → Configuración Global</strong>.
+                </p>
+              </div>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <FormField
-                label="Porcentaje máximo de inasistencias permitido (%)"
-                hint="Si un estudiante supera este % de fallas en el periodo, se activa la alerta de inasistencia en planilla (Decreto 1290 habitual: 25%)."
-              >
-                <input
-                  type="number"
-                  step="0.5"
-                  min={0}
-                  max={100}
-                  disabled={!allowAttendance}
-                  value={configForm.maxAbsencePercent}
-                  onChange={(e) =>
-                    setConfigForm({ ...configForm, maxAbsencePercent: e.target.value })
-                  }
-                  className={fieldInputClass(false)}
-                />
-              </FormField>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border border-slate-200 bg-white p-3">
+                <p className="text-[11px] font-semibold text-slate-500">Periodos por año</p>
+                <p className="mt-1 text-base font-bold text-slate-900">
+                  {configForm.periodsCount} periodo(s)
+                </p>
+                {onOpenGlobalSettings && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenGlobalSettings('EVALUATION_CODES')}
+                    className="mt-2 text-[11px] font-semibold text-blue-700 hover:underline"
+                  >
+                    Cambiar en Config. Global →
+                  </button>
+                )}
+              </div>
 
-              <FormField
-                label="Áreas máximas reprobadas para promoción"
-                hint="Referencia usada en el consolidado anual para determinar estado de promoción."
-              >
-                <input
-                  type="number"
-                  min={0}
-                  max={15}
-                  value={configForm.maxFailedAreasToPromote}
-                  onChange={(e) =>
-                    setConfigForm({ ...configForm, maxFailedAreasToPromote: e.target.value })
-                  }
-                  className={fieldInputClass(false)}
-                />
-              </FormField>
+              <div className="rounded-xl border border-slate-200 bg-white p-3">
+                <p className="text-[11px] font-semibold text-slate-500">Máx. inasistencias</p>
+                <p className="mt-1 text-base font-bold text-slate-900">
+                  {allowAttendance ? `${configForm.maxAbsencePercent}%` : 'Inactivo'}
+                </p>
+                {onOpenGlobalSettings && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenGlobalSettings('ATTENDANCE_SIMPADE')}
+                    className="mt-2 text-[11px] font-semibold text-blue-700 hover:underline"
+                  >
+                    Ajustar en Asistencia →
+                  </button>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-3">
+                <p className="text-[11px] font-semibold text-slate-500">Convivencia por periodo</p>
+                <p className="mt-1 text-base font-bold text-slate-900">
+                  {!allowBehavior
+                    ? 'Bloqueado (SuperAdmin)'
+                    : configForm.enableBehaviorGrading
+                      ? 'Habilitada'
+                      : 'Desactivada'}
+                </p>
+                {onOpenGlobalSettings && allowBehavior && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenGlobalSettings('EVALUATION_CODES')}
+                    className="mt-2 text-[11px] font-semibold text-blue-700 hover:underline"
+                  >
+                    Configurar en Global →
+                  </button>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-3">
+                <p className="text-[11px] font-semibold text-slate-500">Promoción y Reprobación</p>
+                <p className="mt-1 text-xs font-bold text-slate-900">Reglas institucionales</p>
+                {onOpenGlobalSettings && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenGlobalSettings('PROMOTION')}
+                    className="mt-2 text-[11px] font-semibold text-blue-700 hover:underline"
+                  >
+                    Ver criterios de promoción →
+                  </button>
+                )}
+              </div>
             </div>
           </div>
-
-          {/* Bloque 3: Convivencia / Comportamiento (visible solo si allowBehaviorModule = true) */}
-          {allowBehavior ? (
-            <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
-              <label className="flex cursor-pointer items-start gap-3 text-xs">
-                <input
-                  type="checkbox"
-                  checked={configForm.enableBehaviorGrading}
-                  onChange={(e) =>
-                    setConfigForm({ ...configForm, enableBehaviorGrading: e.target.checked })
-                  }
-                  className="mt-0.5 h-4 w-4"
-                />
-                <span>
-                  <strong className="block text-sm text-slate-900">
-                    3. Activar Valoración de Convivencia / Comportamiento por Periodo
-                  </strong>
-                  <span className="mt-1 block text-slate-600">
-                    Habilita la pestaña de Convivencia dentro de la planilla docente para registrar
-                    nota numérica o nivel de desempeño y observaciones comportamentales por periodo.
-                  </span>
-                </span>
-              </label>
-            </div>
-          ) : (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
-              La capacidad de <strong>Convivencia / Comportamiento</strong> no está habilitada para
-              este colegio en el plano SuperAdmin.
-            </div>
-          )}
 
           <div className="flex justify-end border-t border-slate-100 pt-4">
             <button
@@ -876,7 +880,7 @@ export function SieeConfigManager({ token, schoolName }: SieeConfigManagerProps)
               style={{ backgroundColor: 'var(--brand-primary)' }}
             >
               <Save className="h-4 w-4" />
-              {savingConfig ? 'Guardando Reglas...' : 'Guardar Reglas SIEE'}
+              {savingConfig ? 'Guardando Reglas...' : 'Guardar Reglas de Nivelación'}
             </button>
           </div>
         </form>

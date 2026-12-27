@@ -40,6 +40,10 @@ import type { SieeConfigResponse } from './types';
 interface GradingScaleManagerProps {
   token: string;
   schoolName?: string;
+  onOpenGlobalSettings?: (
+    tab: 'ADMISSIONS' | 'PROMOTION' | 'ATTENDANCE_SIMPADE' | 'EVALUATION_CODES',
+  ) => void;
+  onOpenPeriods?: () => void;
 }
 
 const MODEL_LABELS: Record<GradingModelType, string> = {
@@ -55,7 +59,12 @@ const ROUNDING_LABELS: Record<RoundingModeType, string> = {
   NONE: 'Sin redondeo artificial (NONE)',
 };
 
-export function GradingScaleManager({ token, schoolName }: GradingScaleManagerProps) {
+export function GradingScaleManager({
+  token,
+  schoolName,
+  onOpenGlobalSettings,
+  onOpenPeriods,
+}: GradingScaleManagerProps) {
   const [resolvedProfile, setResolvedProfile] = useState<'LOADING' | 'PARTIAL_SIMPLE' | 'OTHER'>('LOADING');
 
   useEffect(() => {
@@ -74,7 +83,14 @@ export function GradingScaleManager({ token, schoolName }: GradingScaleManagerPr
   }, [token]);
 
   if (resolvedProfile === 'PARTIAL_SIMPLE') {
-    return <SieeConfigManager token={token} schoolName={schoolName} />;
+    return (
+      <SieeConfigManager
+        token={token}
+        schoolName={schoolName}
+        onOpenGlobalSettings={onOpenGlobalSettings}
+        onOpenPeriods={onOpenPeriods}
+      />
+    );
   }
 
   return <LegacyGradingScaleManager token={token} schoolName={schoolName} />;

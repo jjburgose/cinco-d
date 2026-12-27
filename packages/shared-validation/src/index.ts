@@ -1610,8 +1610,11 @@ export const institutionalSettingsSchema = z.object({
   attendanceAlertThreshold: z.coerce.number().int().min(1).max(30).default(3),
   attendanceHighRiskAbsences: z.coerce.number().int().min(2).max(50).default(5),
   attendanceMinRatePct: z.coerce.number().int().min(50).max(100).default(85),
+  maxAbsencePercent: z.coerce.number().min(0).max(100).default(25),
 
   // 3. Evaluación 5D, Auditoría ABAC y Prefijos de Códigos
+  academicPeriodsPerYear: z.coerce.number().int().min(1).max(6).default(4),
+  enableBehaviorGrading: z.boolean().default(true),
   closedPeriodJustificationMinLength: z.coerce.number().int().min(5).max(100).default(15),
   autoSyncAttendanceToGradebook: z.boolean().default(true),
   enrollmentCodePrefix: z

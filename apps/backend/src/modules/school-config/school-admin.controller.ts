@@ -343,20 +343,50 @@ export class SchoolAdminController {
   @RequirePermissions('school_config:read')
   @ApiOperation({
     summary:
-      'Obtiene las variables operativas globales administradas por la institución (cupos, acudientes, asistencia, SIMPADE, códigos)',
+      'Obtiene las variables operativas globales administradas por la institución (cupos, acudientes, asistencia, SIMPADE, periodos, convivencia y códigos)',
   })
   async getInstitutionalSettings() {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    const cfg = await prisma.schoolConfig.findFirst({
-      select: { normativePresetCode: true, normativeRulesJson: true },
-    });
-    return resolveInstitutionalSettings(cfg?.normativeRulesJson, cfg?.normativePresetCode);
+    const tenant = this.tenantContextStorage.getTenantOrThrow();
+    const [cfg, activeScale] = await Promise.all([
+      prisma.schoolConfig.findFirst({
+        select: { normativePresetCode: true, normativeRulesJson: true },
+      }),
+      prisma.gradingScaleConfig.findFirst({
+        where: { isActive: true },
+        orderBy: { createdAt: 'asc' },
+        select: {
+          periodsCount: true,
+          maxAbsencePercent: true,
+          enableBehaviorGrading: true,
+        },
+      }),
+    ]);
+
+    const resolved = resolveInstitutionalSettings(cfg?.normativeRulesJson, cfg?.normativePresetCode);
+    const allowAttendance = tenant.allowAttendance ?? true;
+    const allowBehaviorModule = tenant.allowBehaviorModule ?? true;
+
+    return {
+      ...resolved,
+      academicPeriodsPerYear: activeScale?.periodsCount ?? resolved.academicPeriodsPerYear,
+      maxAbsencePercent:
+        activeScale !== null ? Number(activeScale.maxAbsencePercent) : resolved.maxAbsencePercent,
+      enableBehaviorGrading: allowBehaviorModule
+        ? (activeScale?.enableBehaviorGrading ?? resolved.enableBehaviorGrading)
+        : false,
+      capabilities: {
+        gradingProfile: tenant.gradingProfile ?? 'PARTIAL_SIMPLE',
+        allowAttendance,
+        allowBehaviorModule,
+      },
+    };
   }
 
   @Patch('institutional-settings')
   @RequirePermissions('school_config:update')
   @ApiOperation({
-    summary: 'Actualiza las variables operativas globales administradas por la institución',
+    summary: 'Actualiza las variables operativas globales administradas por la institución y sincroniza reglas SIEE',
   })
   async updateInstitutionalSettings(
     @Body() body: unknown,
@@ -365,6 +395,10 @@ export class SchoolAdminController {
   ) {
     const dto = parseWithZod(institutionalSettingsUpdateSchema, body);
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const tenant = this.tenantContextStorage.getTenantOrThrow();
+    const allowAttendance = tenant.allowAttendance ?? true;
+    const allowBehaviorModule = tenant.allowBehaviorModule ?? true;
+
     const current = await prisma.schoolConfig.findFirst({
       select: { id: true, normativePresetCode: true, normativeRulesJson: true },
     });
@@ -374,6 +408,33 @@ export class SchoolAdminController {
         'Configuración del colegio no inicializada.',
         HttpStatus.NOT_FOUND,
       );
+    }
+
+    // Validar que academicPeriodsPerYear no sea inferior a los periodos ya creados en años activos
+    if (dto.academicPeriodsPerYear !== undefined) {
+      const activeYears = await prisma.academicYear.findMany({
+        where: { deletedAt: null, status: { in: ['VIGENTE', 'INSCRIPCION'] }, isClosed: false },
+        select: {
+          id: true,
+          name: true,
+          yearCode: true,
+          _count: { select: { periods: true } },
+        },
+      });
+      const exceeding = activeYears.find((y) => y._count.periods > dto.academicPeriodsPerYear!);
+      if (exceeding) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          `No puedes reducir la cantidad de periodos a ${dto.academicPeriodsPerYear} porque "${exceeding.name}" ya tiene ${exceeding._count.periods} periodo(s) creados. Elimina primero los periodos sobrantes.`,
+          HttpStatus.BAD_REQUEST,
+          [
+            {
+              field: 'academicPeriodsPerYear',
+              message: `El año ${exceeding.yearCode} ya tiene ${exceeding._count.periods} periodos creados.`,
+            },
+          ],
+        );
+      }
     }
 
     const prevResolved = resolveInstitutionalSettings(
@@ -390,17 +451,40 @@ export class SchoolAdminController {
       ...existingObj,
       ...prevResolved,
       ...dto,
+      enableBehaviorGrading: allowBehaviorModule
+        ? (dto.enableBehaviorGrading ?? prevResolved.enableBehaviorGrading)
+        : false,
     };
     const nextResolved = resolveInstitutionalSettings(mergedRaw, current.normativePresetCode);
 
-    await prisma.schoolConfig.update({
-      where: { id: current.id },
-      data: {
-        normativeRulesJson: {
-          ...existingObj,
-          ...nextResolved,
-        } as TenantPrisma.InputJsonValue,
-      },
+    await prisma.$transaction(async (tx) => {
+      await tx.schoolConfig.update({
+        where: { id: current.id },
+        data: {
+          normativeRulesJson: {
+            ...existingObj,
+            ...nextResolved,
+          } as TenantPrisma.InputJsonValue,
+        },
+      });
+
+      // Sincronizar hacia la escala SIEE activa (eva_escalas_5d) como fuente operativa de evaluación
+      const activeScale = await tx.gradingScaleConfig.findFirst({
+        where: { isActive: true },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      });
+      if (activeScale) {
+        await tx.gradingScaleConfig.update({
+          where: { id: activeScale.id },
+          data: {
+            periodsCount: nextResolved.academicPeriodsPerYear,
+            maxAbsencePercent: nextResolved.maxAbsencePercent,
+            enableBehaviorGrading: allowBehaviorModule ? nextResolved.enableBehaviorGrading : false,
+            maxFailedAreasToPromote: nextResolved.promotionFailAreasThreshold,
+          },
+        });
+      }
     });
 
     await this.auditService.logTenant({
@@ -415,7 +499,14 @@ export class SchoolAdminController {
       after: nextResolved,
     });
 
-    return nextResolved;
+    return {
+      ...nextResolved,
+      capabilities: {
+        gradingProfile: tenant.gradingProfile ?? 'PARTIAL_SIMPLE',
+        allowAttendance,
+        allowBehaviorModule,
+      },
+    };
   }
 
   // ---------------------------------------------------------------------------

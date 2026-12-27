@@ -29,6 +29,7 @@ import { apiFetch } from '@/lib/api';
 import type {
   AcademicPeriodItem,
   AcademicPeriodStatusType,
+  GradingScaleItem,
   SimpleAcademicYear,
 } from './types';
 import { SearchableSelect } from '@/components/ui/searchable-select';
@@ -37,6 +38,7 @@ import { PeriodCalendarAlertBanner, formatCountdownEs } from './period-calendar-
 interface GradingPeriodsManagerProps {
   token: string;
   schoolName?: string;
+  onOpenGlobalSettings?: () => void;
 }
 
 function toDateTimeLocal(iso?: string | null): string {
@@ -51,7 +53,11 @@ function fromDateTimeLocal(val: string): string {
   return new Date(val).toISOString();
 }
 
-export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManagerProps) {
+export function GradingPeriodsManager({
+  token,
+  schoolName,
+  onOpenGlobalSettings,
+}: GradingPeriodsManagerProps) {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -59,6 +65,7 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
   const [years, setYears] = useState<SimpleAcademicYear[]>([]);
   const [selectedYearId, setSelectedYearId] = useState('');
   const [periods, setPeriods] = useState<AcademicPeriodItem[]>([]);
+  const [configuredPeriodsCount, setConfiguredPeriodsCount] = useState<number>(4);
 
   const [view, setView] = useState<'LIST' | 'FORM'>('LIST');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -79,12 +86,16 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
 
   const loadData = useCallback(async () => {
     try {
-      const [yearsList, periodsList] = await Promise.all([
+      const [yearsList, periodsList, activeScale] = await Promise.all([
         apiFetch<SimpleAcademicYear[]>('/api/academic/years?scope=ACTIVE', { token }),
         apiFetch<AcademicPeriodItem[]>('/api/grading/periods', { token }),
+        apiFetch<GradingScaleItem>('/api/grading/scales/active', { token }).catch(() => null),
       ]);
       setYears(yearsList);
       setPeriods(periodsList);
+      if (activeScale?.periodsCount && activeScale.periodsCount >= 1) {
+        setConfiguredPeriodsCount(activeScale.periodsCount);
+      }
       if (!selectedYearId && yearsList.length > 0) {
         const current = yearsList.find((y) => y.isCurrent) ?? yearsList[0];
         setSelectedYearId(current.id);
@@ -105,6 +116,13 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
   const totalWeightPct = Number(
     yearPeriods.reduce((acc, p) => acc + p.weightPct, 0).toFixed(2),
   );
+  const isPeriodLimitReached = yearPeriods.length >= configuredPeriodsCount;
+
+  useEffect(() => {
+    if (view === 'FORM' && !editingId && isPeriodLimitReached) {
+      setView('LIST');
+    }
+  }, [view, editingId, isPeriodLimitReached]);
 
   function resetForm() {
     setEditingId(null);
@@ -389,7 +407,7 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
               className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              Generar Periodos Automáticamente
+              Generar {configuredPeriodsCount} Periodos Automáticamente
             </button>
           )}
         </div>
@@ -409,12 +427,25 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
         />
       )}
 
-      {/* Barra de ponderación anual */}
-      <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+      {/* Barra de cupo de periodos y ponderación anual */}
+      <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-slate-800">
-            Ponderación acumulada de periodos del año seleccionado
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-slate-800">
+              Ponderación y límite de periodos del año seleccionado
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold ${
+                isPeriodLimitReached
+                  ? 'bg-blue-100 text-blue-900'
+                  : 'bg-slate-200 text-slate-700'
+              }`}
+            >
+              {isPeriodLimitReached && <Lock className="h-3 w-3" />}
+              Periodos: {yearPeriods.length} / {configuredPeriodsCount}
+              {isPeriodLimitReached ? ' (Completo)' : ''}
+            </span>
+          </div>
           <span
             className={`rounded-full px-2.5 py-0.5 font-bold ${
               Math.abs(totalWeightPct - 100) < 0.01
@@ -425,7 +456,7 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
             {totalWeightPct.toFixed(2)}% / 100%
           </span>
         </div>
-        <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
           <div
             className={`h-full transition-all ${
               Math.abs(totalWeightPct - 100) < 0.01 ? 'bg-emerald-600' : 'bg-amber-500'
@@ -433,12 +464,41 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
             style={{ width: `${Math.min(100, totalWeightPct)}%` }}
           />
         </div>
+
+        {isPeriodLimitReached && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50/80 px-3 py-2 text-[11px] text-blue-950">
+            <span className="flex items-center gap-1.5">
+              <Lock className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+              Ya completaste los <strong>{configuredPeriodsCount} periodo(s)</strong> configurados
+              para el colegio; la creación de nuevos periodos está bloqueada. Puedes editar, abrir o
+              cerrar los existentes.
+            </span>
+            {onOpenGlobalSettings && (
+              <button
+                type="button"
+                onClick={onOpenGlobalSettings}
+                className="shrink-0 font-bold text-blue-700 hover:underline"
+              >
+                Cambiar límite en Configuración Global →
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       <FormTabs
         activeTab={view}
         onChange={(tab) => {
-          if (tab === 'FORM' && view === 'LIST') resetForm();
+          if (tab === 'FORM' && view === 'LIST') {
+            if (isPeriodLimitReached) {
+              toast.warning(
+                `Límite de ${configuredPeriodsCount} periodos completado`,
+                'Ajusta la cantidad de periodos en Configuración Global si necesitas más.',
+              );
+              return;
+            }
+            resetForm();
+          }
           if (tab === 'LIST') {
             setEditingId(null);
             setErrors({});
@@ -454,9 +514,15 @@ export function GradingPeriodsManager({ token, schoolName }: GradingPeriodsManag
           },
           {
             id: 'FORM',
-            label: editingId ? `Editando: ${form.name}` : 'Registrar Periodo',
-            icon: editingId ? Pencil : Plus,
+            label: editingId
+              ? `Editando: ${form.name}`
+              : isPeriodLimitReached
+                ? `Límite completo (${yearPeriods.length}/${configuredPeriodsCount})`
+                : 'Registrar Periodo',
+            icon: editingId ? Pencil : isPeriodLimitReached ? Lock : Plus,
             hasError: Object.keys(errors).length > 0,
+            disabled: !editingId && isPeriodLimitReached,
+            disabledTitle: `Ya completaste los ${configuredPeriodsCount} periodos configurados en Configuración Global.`,
           },
         ]}
       />

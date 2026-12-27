@@ -58,13 +58,28 @@ export function InstitutionalSettingsManager({
   const [settings, setSettings] = useState<InstitutionalSettings>(
     initialSettings ?? DEFAULT_INSTITUTIONAL_SETTINGS,
   );
+  const [capabilities, setCapabilities] = useState<{
+    gradingProfile?: string;
+    allowAttendance?: boolean;
+    allowBehaviorModule?: boolean;
+  }>({ allowAttendance: true, allowBehaviorModule: true });
 
   useEffect(() => {
     let cancelled = false;
-    apiFetch<InstitutionalSettings>('/api/admin/institutional-settings', { token })
+    apiFetch<
+      InstitutionalSettings & {
+        capabilities?: {
+          gradingProfile?: string;
+          allowAttendance?: boolean;
+          allowBehaviorModule?: boolean;
+        };
+      }
+    >('/api/admin/institutional-settings', { token })
       .then((data) => {
         if (!cancelled) {
-          setSettings(data);
+          const { capabilities: caps, ...rest } = data;
+          setSettings(rest);
+          if (caps) setCapabilities(caps);
           setLoading(false);
         }
       })
@@ -589,7 +604,7 @@ export function InstitutionalSettingsManager({
             </label>
           </div>
 
-          <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-3">
+          <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
             <FormField
               label="Faltas para Alerta Temprana SSE"
               icon={ShieldAlert}
@@ -647,107 +662,187 @@ export function InstitutionalSettingsManager({
                 className={fieldInputClass(false)}
               />
             </FormField>
+
+            <FormField
+              label="Máximo de Inasistencias en Planilla (%)"
+              hint="Si un estudiante supera este % de fallas en el periodo, se activa la alerta en planillas y boletines (Decreto 1290 habitual: 25%)."
+            >
+              <input
+                type="number"
+                step="0.5"
+                min={0}
+                max={100}
+                disabled={capabilities.allowAttendance === false}
+                value={settings.maxAbsencePercent ?? 25}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    maxAbsencePercent: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                  })
+                }
+                className={`${fieldInputClass(false)} disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400`}
+              />
+            </FormField>
           </div>
         </div>
       )}
 
       {tab === 'EVALUATION_CODES' && (
-        <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
-          <FormField
-            label="Informes por página en menú"
-            hint="Cantidad de informes mostrados por página en la categoría Informes del menú lateral (3–25, predeterminado: 5)."
-          >
-            <input
-              type="number"
-              min={3}
-              max={25}
-              value={settings.reportsPerPage ?? 5}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  reportsPerPage: Math.max(3, Math.min(25, Number(e.target.value) || 5)),
-                })
-              }
-              className={fieldInputClass(false)}
-            />
-          </FormField>
-
-          <FormField
-            label="Mínimo caracteres justificación periodo cerrado (ABAC-03)"
-            hint="Longitud mínima obligatoria al modificar notas en periodos cerrados (5–100)."
-          >
-            <input
-              type="number"
-              min={5}
-              max={100}
-              value={settings.closedPeriodJustificationMinLength}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  closedPeriodJustificationMinLength: Number(e.target.value) || 15,
-                })
-              }
-              className={fieldInputClass(false)}
-            />
-          </FormField>
-
-          <FormField
-            label="Prefijo Códigos de Matrícula"
-            hint="Ej. MAT, SJ-MAT (se genera PREFIJO-AÑO-XXXXXX)."
-          >
-            <input
-              maxLength={10}
-              value={settings.enrollmentCodePrefix}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  enrollmentCodePrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''),
-                })
-              }
-              className={fieldInputClass(false)}
-            />
-          </FormField>
-
-          <FormField
-            label="Prefijo Códigos de Inscripción"
-            hint="Ej. INS, ADM (se genera PREFIJO-AÑO-XXXXXX)."
-          >
-            <input
-              maxLength={10}
-              value={settings.inscriptionCodePrefix}
-              onChange={(e) =>
-                setSettings({
-                  ...settings,
-                  inscriptionCodePrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''),
-                })
-              }
-              className={fieldInputClass(false)}
-            />
-          </FormField>
-
-          <div className="sm:col-span-2 lg:col-span-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-            <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-700">
-              <input
-                type="checkbox"
-                checked={settings.allowStaffSelfSignatureManagement ?? true}
+        <div className="space-y-4">
+          <div className="grid gap-4 rounded-xl border border-blue-200 bg-blue-50/40 p-4 sm:grid-cols-2">
+            <FormField
+              label="Cantidad de periodos a trabajar por año lectivo"
+              hint="Define el número exacto de periodos del colegio (1 a 6). Al completar esa cantidad en un año lectivo, se bloqueará automáticamente la creación de periodos adicionales."
+            >
+              <SearchableSelect
+                value={String(settings.academicPeriodsPerYear ?? 4)}
                 onChange={(e) =>
                   setSettings({
                     ...settings,
-                    allowStaffSelfSignatureManagement: e.target.checked,
+                    academicPeriodsPerYear: Math.max(1, Math.min(6, Number(e.target.value) || 4)),
                   })
                 }
-                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                className={fieldInputClass(false)}
+              >
+                <option value="1">1 Periodo anual (100%)</option>
+                <option value="2">2 Periodos / Semestres (50% c/u)</option>
+                <option value="3">3 Periodos / Trimestres (33.3% c/u)</option>
+                <option value="4">4 Periodos académicos (25% c/u — Decreto 1290)</option>
+                <option value="5">5 Periodos académicos (20% c/u)</option>
+                <option value="6">6 Periodos / Bimestres (16.6% c/u)</option>
+              </SearchableSelect>
+            </FormField>
+
+            <div className="flex items-center">
+              {capabilities.allowBehaviorModule !== false ? (
+                <label className="flex w-full cursor-pointer items-start gap-2.5 rounded-xl border border-indigo-200 bg-white p-3.5 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={settings.enableBehaviorGrading ?? true}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        enableBehaviorGrading: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600"
+                  />
+                  <span>
+                    <strong className="text-slate-900">
+                      Activar Valoración de Convivencia / Comportamiento por Periodo
+                    </strong>
+                    <span className="mt-0.5 block text-[11px] text-slate-500">
+                      Habilita la pestaña de Convivencia en las planillas docentes para registrar
+                      valoración comportamental y observaciones por periodo.
+                    </span>
+                  </span>
+                </label>
+              ) : (
+                <div className="w-full rounded-xl border border-slate-200 bg-slate-100/80 p-3.5 text-xs text-slate-500">
+                  <strong className="block text-slate-700">Convivencia / Comportamiento</strong>
+                  Esta capacidad está deshabilitada para la institución desde el plano SuperAdmin.
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
+            <FormField
+              label="Informes por página en menú"
+              hint="Cantidad de informes mostrados por página en la categoría Informes del menú lateral (3–25, predeterminado: 5)."
+            >
+              <input
+                type="number"
+                min={3}
+                max={25}
+                value={settings.reportsPerPage ?? 5}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    reportsPerPage: Math.max(3, Math.min(25, Number(e.target.value) || 5)),
+                  })
+                }
+                className={fieldInputClass(false)}
               />
-              <span>
-                <strong className="text-slate-900">
-                  Permitir autogestión de firma digital a docentes y coordinadores
-                </strong>
-                <span className="mt-0.5 block text-[11px] text-slate-500">
-                  Habilita la sección &quot;Mi Firma Digital&quot; en el portal docente y perfil de
-                  coordinadores para cargar o dibujar su propia firma PNG (siempre auditado).
+            </FormField>
+
+            <FormField
+              label="Mínimo caracteres justificación periodo cerrado (ABAC-03)"
+              hint="Longitud mínima obligatoria al modificar notas en periodos cerrados (5–100)."
+            >
+              <input
+                type="number"
+                min={5}
+                max={100}
+                value={settings.closedPeriodJustificationMinLength}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    closedPeriodJustificationMinLength: Number(e.target.value) || 15,
+                  })
+                }
+                className={fieldInputClass(false)}
+              />
+            </FormField>
+
+            <FormField
+              label="Prefijo Códigos de Matrícula"
+              hint="Ej. MAT, SJ-MAT (se genera PREFIJO-AÑO-XXXXXX)."
+            >
+              <input
+                maxLength={10}
+                value={settings.enrollmentCodePrefix}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    enrollmentCodePrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''),
+                  })
+                }
+                className={fieldInputClass(false)}
+              />
+            </FormField>
+
+            <FormField
+              label="Prefijo Códigos de Inscripción"
+              hint="Ej. INS, ADM (se genera PREFIJO-AÑO-XXXXXX)."
+            >
+              <input
+                maxLength={10}
+                value={settings.inscriptionCodePrefix}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    inscriptionCodePrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''),
+                  })
+                }
+                className={fieldInputClass(false)}
+              />
+            </FormField>
+
+            <div className="sm:col-span-2 lg:col-span-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+              <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={settings.allowStaffSelfSignatureManagement ?? true}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      allowStaffSelfSignatureManagement: e.target.checked,
+                    })
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                />
+                <span>
+                  <strong className="text-slate-900">
+                    Permitir autogestión de firma digital a docentes y coordinadores
+                  </strong>
+                  <span className="mt-0.5 block text-[11px] text-slate-500">
+                    Habilita la sección &quot;Mi Firma Digital&quot; en el portal docente y perfil de
+                    coordinadores para cargar o dibujar su propia firma PNG (siempre auditado).
+                  </span>
                 </span>
-              </span>
-            </label>
+              </label>
+            </div>
           </div>
         </div>
       )}
