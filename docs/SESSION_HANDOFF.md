@@ -1,8 +1,8 @@
 # SESSION HANDOFF — CINCO D (5D)
 
-> **Última actualización:** 2026-12-26 (Consulta Pública de Matrícula configurable + **Fase 5A completada**: Cimientos del Motor de Calificaciones Multi-Modelo `IGradingStrategy` / `GradingStrategyFactory` / `PeriodRecoveryService` / `SieePresetService` y Módulo 1 `PARTIAL_SIMPLE` 100% funcional extremo a extremo en SuperAdmin, Admin SIEE y Planilla Docente)  
+> **Última actualización:** 2026-12-26 (cierre de sesión y despliegue en producción `185.240.88.10`: Consulta Pública de Matrícula configurable, **Fase 5A completada** — Motor Multi-Modelo `PARTIAL_SIMPLE` —, alertas en vivo de calendario y cierre de plataforma, reorganización de *Escala y Reglas SIEE* + *Configuración Global*, bloqueo al completar cantidad de periodos y visibilidad de años lectivos por rol en planillas)  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git:** Commits locales en `main` (`94c9023` Consulta Pública de Matrícula + Fase 5A lista en local, **sin `git push`** hasta autorización explícita del usuario). Bases de datos locales `db_cincod` y `db_cincod_demo` migradas y verificadas en vivo (`15/15` pruebas unitarias + `19/19` E2E).
+> **Estado Git:** Todo el avance verificado en vivo, commiteado en `main`, sincronizado con `origin/main` y desplegado en producción (`185.240.88.10`). Bases de datos migradas y verificadas (`15/15` unit tests + `19/19` E2E Fase 5A + `5/5` E2E límites/sincronización + `5/5` E2E visibilidad por rol).
 
 ---
 
@@ -298,6 +298,15 @@ Evolucionando limpiamente las tablas existentes de CINCO D (`ten_colegios`, `eva
    - `pnpm --filter @cincod/backend run test` (`src/modules/grading-5d/__tests__/phase5a-grading.spec.ts`): **15/15 pruebas unitarias aprobadas** (4 modos de redondeo, continuidad de Escala Nacional, 3 reglas de `PeriodRecoveryService`, `PartialSimpleStrategy` simple/ponderado/nivelación/asistencia/anual y validaciones ABAC regular/nivelación/cierre).
    - Migraciones en MariaDB 11: `prisma:push:master` OK sobre `db_cincod` y `tenant:migrate:all --version=phase5a-multi-model-grading --accept-data-loss` `SUCCESS (1/1)` sobre `db_cincod_demo`.
    - Suite E2E en vivo contra MariaDB 11 (`db_cincod` + `db_cincod_demo`): **19/19 aprobados** (SuperAdmin asignación `PARTIAL_SIMPLE`, SIEE config + rechazo `400` solapamiento + guardado Escala Nacional, ventanas de periodo, creación de 3 parciales, cálculo masivo `4.70 SUPERIOR` / `2.20 BAJO`, sincronización de asistencia y `absenceAlert`, convivencia + bloqueo `403 BEHAVIOR_MODULE_DISABLED`, rechazo `400` nivelación en aprobado, las 3 reglas `CAP_AT_MIN_PASSING` → `3.00 BASICO` / `REPLACE_IF_HIGHER` → `4.10 ALTO` / `AVERAGE` → `3.20 BASICO`, bloqueo `423 RECOVERY_WINDOW_CLOSED` fuera de ventana y regresión PDF Boletín con QR).
+
+### C. Refinamientos de UX, Gobierno de Periodos y Visibilidad por Rol (Commits `8b1fe86`, `7c665b3`, `72c3cf7`, `b77e654`, `cb14b67`)
+- **Alertas visuales de calendario y cierre de plataforma (`period-calendar-alert-banner.tsx`):** `PeriodCalendarAlertBanner` y `TeacherPeriodsCalendarWidget` integrados en planillas (`PartialSimpleGradebook`, `GradebookManager`), asistencia (`AttendanceManager`), *Periodos y Ventanas ABAC* y al inicio del portal `/docente`, con cuenta regresiva en vivo (días/horas/min), semáforo configurable (`periodClosingAlertDays`), barra de progreso, fechas exactas de apertura/cierre, ventana de nivelaciones y anuncio del siguiente periodo.
+- **Reorganización de Configuración Global vs. Escala y Reglas SIEE:**
+  - **`Escala y Reglas SIEE`** movida al grupo **`Configuración`** del menú lateral `/admin`, enfocada únicamente en la escala numérica, redondeo, pesos en parciales y Escala Nacional (sin duplicar la pestaña de Periodos).
+  - **`Configuración Global`** dividida en **5 pestañas limpias**: *Inscripciones/Matrículas/Cupos*, *Promoción y Reprobación*, *Asistencia/SIMAT/SIMPADE* (incluyendo `% máx. inasistencias`), ***Evaluación 5D y Periodos*** (cantidad de periodos `1–6`, días de aviso previo de cierre, días sugeridos de nivelación, justificación `ABAC-03`, política transversal de nivelaciones de periodo y habilitación de fin de año, y convivencia) e ***Informes, Firmas y Códigos***, con sincronización transaccional bidireccional hacia `eva_escalas_5d`.
+- **Bloqueo estricto al completar la cantidad de periodos (`periodsCount`):** validación en `createPeriod` (`400` si `count >= periodsCount` o `periodNumber > periodsCount`), protección contra reducción por debajo de periodos ya existentes y bloqueo visual con candado en la pestaña **Registrar Periodo** de *Periodos y Ventanas ABAC* (`5/5` E2E).
+- **Visibilidad de años lectivos por rol en Planillas y Asistencia:** los **Docentes** ven únicamente el año **`VIGENTE`** (bloqueo `403` si intentan abrir años finalizados), los **Administradores/Coordinadores** ven **`VIGENTE` (predeterminado)** + **`FINALIZADO` (histórico)** con override auditado `ABAC-03`, y los años en **`INSCRIPCION`** nunca aparecen en planillas (`5/5` E2E).
+- **Script de despliegue (`scripts/deploy-update.sh`):** soporta bandera `--accept-data-loss` opt-in para trasladar de forma controlada a `tenant:migrate:all` tras validar el diff SQL.
 
 ---
 

@@ -25,6 +25,7 @@ SKIP_MIGRATE=0
 SKIP_SEED=0
 SKIP_FRONTEND=0
 SKIP_HEALTHCHECK=0
+ACCEPT_DATA_LOSS=0
 ORIG_ARGS=("$@")
 
 usage() {
@@ -40,6 +41,7 @@ Opciones:
   --skip-seed          Omitir pnpm run db:seed:master (idempotente)
   --skip-frontend      Omitir compilación del frontend Next.js
   --skip-healthcheck   Omitir verificación HTTP local post-recarga
+  --accept-data-loss   Pasa --accept-data-loss a tenant:migrate:all tras revisión previa del diff
   -h, --help           Mostrar esta ayuda
 EOF
 }
@@ -76,6 +78,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-healthcheck)
       SKIP_HEALTHCHECK=1
+      shift
+      ;;
+    --accept-data-loss)
+      ACCEPT_DATA_LOSS=1
       shift
       ;;
     -h|--help)
@@ -252,7 +258,11 @@ if [[ "$SKIP_MIGRATE" -eq 0 ]]; then
   if [[ "$SKIP_SEED" -eq 0 ]]; then
     pnpm run db:seed:master
   fi
-  pnpm run tenant:migrate:all -- --version="deploy-${DEPLOY_STAMP}-${NEW_COMMIT}"
+  MIGRATE_EXTRA_ARGS=()
+  if [[ "$ACCEPT_DATA_LOSS" -eq 1 ]]; then
+    MIGRATE_EXTRA_ARGS+=(--accept-data-loss)
+  fi
+  pnpm run tenant:migrate:all -- --version="deploy-${DEPLOY_STAMP}-${NEW_COMMIT}" "${MIGRATE_EXTRA_ARGS[@]+"${MIGRATE_EXTRA_ARGS[@]}"}"
 else
   log_step "6/10 Omitiendo migraciones (--skip-migrate)"
   if [[ "$SKIP_SEED" -eq 0 ]]; then
