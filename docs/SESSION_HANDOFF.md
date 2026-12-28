@@ -1,8 +1,8 @@
 # SESSION HANDOFF — CINCO D (5D)
 
-> **Última actualización:** 2026-12-28 (**UX de Inscripciones con `Nueva Inscripción (3 Pasos)` primero y reinicio continuo** + Seguridad de Cuenta, Expiración Global de Sesión, Login Contraseña Predeterminada, SMTP Multinivel con `SMTP_ENCRYPTION_KEY` (.env) + Google OAuth 2.0 (XOAUTH2) y Datos de Ejemplo Completos en los 3 Sistemas de Calificación)  
+> **Última actualización:** 2026-12-28 (**Importador CLI reutilizable AVACOL → CINCO D (`tenant:import:avacol`) + migración histórica completa de `avacol_pioxii` (2007–2027, 21 años, `PERFORMANCE_ONLY` + `INFORME_FINAL_SOLO`)** + UX de Inscripciones con `Nueva Inscripción (3 Pasos)` primero y reinicio continuo + Seguridad de Cuenta, Expiración Global de Sesión, SMTP Multinivel + Google OAuth 2.0)  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git y Verificación:** Verificado en local (`0` errores en `pnpm -r run typecheck` en los 5 proyectos + `0` `<select>` nativos; suite previa `54/54` unit backend + `4/4` unit frontend y `nest build` limpio) y sincronizado con `origin/main` (despliegue previo en `185.240.88.10` · `app.nexuscloud.com.co`; pendiente `update-cinco-d.sh` en producción si se desea publicar este ajuste UX de Inscripciones).
+> **Estado Git y Verificación:** Verificado en local (`0` errores en `pnpm -r run typecheck` en los 5 proyectos + `0` notas fuera de rango en los `4.53M` registros migrados en `db_cincod_pioxii` + `0` `<select>` nativos; suite previa `54/54` unit backend + `4/4` unit frontend y `nest build` limpio). Commit local en `main` (pendiente `git push` cuando el usuario autorice).
 
 ---
 
@@ -444,10 +444,24 @@ Evolucionando limpiamente las tablas existentes de CINCO D (`ten_colegios`, `eva
 
 ---
 
+## 2.15 Importador CLI Reutilizable AVACOL → CINCO D (`tenant:import:avacol`) y Migración Histórica Completa `avacol_pioxii` (2007–2027)
+
+- **Nuevo script CLI idempotente (`scripts/import-avacol-tenant.ts`, comando `pnpm run tenant:import:avacol`):**
+  - Soporta `--source-db=<avacol_*>`, `--slug=<slug>`, `--all-years` o `--years=2025,2026,2027`, `--grading-profile=PARTIAL_SIMPLE|PERFORMANCE_ONLY|INTEGRAL_5D`, `--use-informe-final=true|false`, `--copy-admin-password-from=<db>` y `--import-attendance=true|false`.
+  - Extrae automáticamente escudo institucional embebido en `sg_configuracion.logo` (`doc_archivos` + `storage/tenants/{slug}/branding/`), estructura institucional completa (`aca_sedes`, `aca_jornadas`, `aca_grados` marcando activos solo los usados en años `VIGENTE`/`INSCRIPCION`, `aca_catalogo_grupos`, `aca_grupos`, `aca_areas`, `aca_asignaturas`, `aca_mallas_curriculares`), personal multi-rol con único `RECTOR` activo, `aca_docentes`, `aca_carga_docente`, `aca_asignacion_coordinadores`, estudiantes SIMAT, acudientes con regla estricta de acudiente principal único, matrículas deduplicadas por `(estudiante, año)` con continuidad `previous_enrollment_id`, banco de desempeños (`eva_desempenos_aprendizaje`), notas por desempeño (`eva_notas_desempenos` enlazadas vía `COALESCE(db.id_matricula, b.id_matricula)`), calificaciones de periodo (`eva_calificaciones_periodo`, marcando Preescolar como `QUALITATIVE` Decreto 2247), **Informe Final** (`eva_calificaciones_finales`, respetando el juicio de `sg_boletin.informe_final`), convivencia (`eva_convivencia_periodo`) y asistencias (`asi_asistencias`).
+  - Procesa año por año dentro de transacciones InnoDB por lote y aplica **normalización tramo a tramo de la escala histórica `1.0–10.0` (`id_escalaestado = 1`, años `2010–2012`) hacia `1.0–5.0`** preservando el nivel nacional exacto (`BAJO`, `BASICO`, `ALTO`, `SUPERIOR`) y corrigiendo errores históricos de punto decimal.
+- **Colegio `pioxii` (`db_cincod_pioxii`, `http://pioxii.localhost:3100`) aprovisionado e importado completo (`2007–2027`, 21 años):**
+  - Institución: `INSTITUCION EDUCATIVA PIOXII` (`I. E. PIO XII`, DANE `186001000175`, NIT `891201442-8`, Mocoa — Putumayo, Rector `JAMES NOLBERTO MEZA SEVILLANO`).
+  - Configuración: `grading_profile = PERFORMANCE_ONLY`, `promotionRuleType = INFORME_FINAL_SOLO` (umbral `1` asignatura, `maxAbsencePercent = 30%`), escala `1.0–5.0` a `1` decimal (`1.0–2.9 Bajo`, `3.0–3.9 Básico`, `4.0–4.5 Alto`, `4.6–5.0 Superior`), Preescolar `QUALITATIVE` sin nota numérica en boletín.
+  - Volumen verificado (`5m 54s`, `0` notas fuera de rango): `21` años lectivos, `1,822` grupos, `950` asignaciones de coordinadores, `14,495` cargas docentes, `3,721` ítems de malla, `72` periodos, `216` usuarios de personal (`182` docentes), `15,261` estudiantes, `11,787` acudientes (`16,391` vínculos), `59,436` matrículas (`44,175` con continuidad enlazada), `12,175` desempeños, `2,320,201` notas por desempeño, `1,745,497` calificaciones de periodo, `463,988` registros de Informe Final, `118,016` convivencias y `131,631` asistencias.
+- **Verificación:** `pnpm -r run typecheck` aprobado con **0 errores** en los 5 proyectos del workspace.
+
+---
+
 ## 3. Estado de Base de Datos y Multi-Tenancy
 
 - **BD Maestra:** `db_cincod` (MariaDB 11 en `localhost:3306`).
-- **BD por Colegio:** `db_cincod_{slug}` (demo local: `db_cincod_demo` con datos de prueba migrados de `avacol_santajuliana`), **prefijo funcional de 3 letras + `_`** en todas las tablas.
+- **BD por Colegio:** `db_cincod_{slug}` (tenants locales activos: `db_cincod_demo` migrado de `avacol_santajuliana`, y `db_cincod_pioxii` migrado completo `2007–2027` desde `avacol_pioxii`), **prefijo funcional de 3 letras + `_`** en todas las tablas.
 - **Cambios de esquema tenant acumulados desde `7a1af91` (aplicables automáticamente vía `pnpm run tenant:migrate:all`):**
   - `est_estados_matricula` (catálogo oficial de 8 estados de matrícula + sincronización idempotente).
   - `aca_catalogo_grupos` (catálogo SIMAT de grupos `01, 02, 03` + `is_active`).
