@@ -357,7 +357,7 @@ export default function SchoolAdminDashboardPage() {
   const [profileInitialTab, setProfileInitialTab] = useState<ProfileTabKey>('PROFILE');
   const [profileTabVersion, setProfileTabVersion] = useState(0);
   const [documentsTab, setDocumentsTab] = useState<DocumentsTabKey>('REPORT_CARDS');
-  const [inscriptionsTab, setInscriptionsTab] = useState<InscriptionsTabKey>('LIST');
+  const [inscriptionsTab, setInscriptionsTab] = useState<InscriptionsTabKey>('WIZARD');
   const [institutionTab, setInstitutionTab] = useState<'GENERAL' | 'GOVERNANCE' | 'LOGO'>('GENERAL');
   const [webDesignTab, setWebDesignTab] = useState<'COLORS' | 'FOOTER' | 'LOGIN_BG'>('COLORS');
   const [loginBgOverlay, setLoginBgOverlay] = useState<number>(DEFAULT_LOGIN_BG_OVERLAY);
@@ -659,12 +659,12 @@ export default function SchoolAdminDashboardPage() {
             setDocumentsTab(tab as DocumentsTabKey);
           } else if (
             sec === 'ENROLLMENT_INSCRIPTIONS' &&
-            ['LIST', 'WEB_REQUESTS', 'WIZARD', 'BULK_ENROLL'].includes(tab)
+            ['WIZARD', 'LIST', 'WEB_REQUESTS', 'BULK_ENROLL'].includes(tab)
           ) {
             setInscriptionsTab(tab as InscriptionsTabKey);
           }
         } else if (sec === 'ENROLLMENT_INSCRIPTIONS') {
-          setInscriptionsTab(rawSec === 'INSCRIPTIONS' ? 'WEB_REQUESTS' : 'LIST');
+          setInscriptionsTab(rawSec === 'INSCRIPTIONS' ? 'WEB_REQUESTS' : 'WIZARD');
         }
         if (tenantToken) {
           void loadAll(tenantToken);
@@ -1770,7 +1770,7 @@ export default function SchoolAdminDashboardPage() {
         }
         setSection(id as AdminSection);
         if (id === 'ENROLLMENT_INSCRIPTIONS') {
-          setInscriptionsTab('LIST');
+          setInscriptionsTab('WIZARD');
         }
         setPostsView('LIST');
         setMemoriesView('LIST');
@@ -4713,7 +4713,10 @@ export default function SchoolAdminDashboardPage() {
           }}
           onGoToAcademicYears={() => setSection('ACADEMIC_YEARS')}
           onGoToModules={() => setSection('MODULES')}
-          onGoToInscriptions={() => setSection('ENROLLMENT_INSCRIPTIONS')}
+          onGoToInscriptions={() => {
+            setInscriptionsTab('LIST');
+            setSection('ENROLLMENT_INSCRIPTIONS');
+          }}
         />
       )}
 
@@ -4748,7 +4751,12 @@ export default function SchoolAdminDashboardPage() {
           }}
           onGoToGradebook={() => setSection('GRADING_GRADEBOOK')}
           onGoToInscriptions={
-            admissionsEnabled ? () => setSection('ENROLLMENT_INSCRIPTIONS') : undefined
+            admissionsEnabled
+              ? () => {
+                  setInscriptionsTab('LIST');
+                  setSection('ENROLLMENT_INSCRIPTIONS');
+                }
+              : undefined
           }
         />
       )}
@@ -4770,6 +4778,7 @@ export default function SchoolAdminDashboardPage() {
                   if (formalizedId) {
                     setRecentFormalizedInscriptionId(formalizedId);
                   }
+                  setInscriptionsTab('LIST');
                   setSection('ENROLLMENT_INSCRIPTIONS');
                 }
               : undefined

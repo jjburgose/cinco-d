@@ -87,7 +87,7 @@ const ENROLLMENT_STATUS_BADGE: Record<string, string> = {
 
 const INSCRIPTION_ALLOWED_STATUSES = new Set(['INSCRITO', 'MATRICULADO', 'CANCELADO']);
 
-export type InscriptionsTabKey = 'LIST' | 'WEB_REQUESTS' | 'WIZARD' | 'BULK_ENROLL';
+export type InscriptionsTabKey = 'WIZARD' | 'LIST' | 'WEB_REQUESTS' | 'BULK_ENROLL';
 
 interface InscriptionsManagerProps {
   token: string;
@@ -107,7 +107,7 @@ export function InscriptionsManager({
   schoolName,
   campuses,
   institutionalSettings,
-  initialTab = 'LIST',
+  initialTab = 'WIZARD',
   onFormalizeInscription,
   initialRecentlyFormalizedId = null,
   onClearInitialRecentlyFormalized,
@@ -194,7 +194,61 @@ export function InscriptionsManager({
     EMPTY_INLINE_GUARDIAN_DRAFT,
   );
 
-  const loadAll = useCallback(async () => {
+  const buildDefaultOfferForm = useCallback(
+    (
+      sourceYears: AcademicYearItem[],
+      sourceGroups: AcademicGroupItem[],
+      preferredFilters?: { campusId?: string; shiftId?: string; gradeLevelId?: string },
+    ) => {
+      const allowedYear =
+        sourceYears.find((y) => resolveAcademicYearStatus(y) === 'INSCRIPCION') ??
+        sourceYears.find((y) => resolveAcademicYearStatus(y) === 'VIGENTE');
+      const initialYearId = allowedYear?.id ?? '';
+      const cascadeInit = deriveAcademicCascade(
+        sourceGroups,
+        { academicYearId: initialYearId },
+        { onlyActive: true },
+      );
+      const validCampusId =
+        preferredFilters?.campusId &&
+        cascadeInit.campuses.some((c) => c.id === preferredFilters.campusId)
+          ? preferredFilters.campusId
+          : cascadeInit.campuses[0]?.id ?? '';
+      const cascadeAfterCampus = deriveAcademicCascade(
+        sourceGroups,
+        { academicYearId: initialYearId, campusId: validCampusId },
+        { onlyActive: true },
+      );
+      const validShiftId =
+        preferredFilters?.shiftId &&
+        cascadeAfterCampus.shifts.some((s) => s.id === preferredFilters.shiftId)
+          ? preferredFilters.shiftId
+          : cascadeAfterCampus.shifts[0]?.id ?? '';
+      const cascadeAfterShift = deriveAcademicCascade(
+        sourceGroups,
+        { academicYearId: initialYearId, campusId: validCampusId, shiftId: validShiftId },
+        { onlyActive: true },
+      );
+      const validGradeId =
+        preferredFilters?.gradeLevelId &&
+        cascadeAfterShift.grades.some((g) => g.id === preferredFilters.gradeLevelId)
+          ? preferredFilters.gradeLevelId
+          : cascadeAfterShift.grades[0]?.id ?? '';
+
+      return {
+        academicYearId: initialYearId,
+        campusId: validCampusId,
+        shiftId: validShiftId,
+        gradeLevelId: validGradeId,
+        academicGroupId: '',
+        previousInstitution: '',
+        status: 'INSCRITO' as 'INSCRITO' | 'MATRICULADO',
+      };
+    },
+    [],
+  );
+
+  const loadAllData = useCallback(async () => {
     setLoading(true);
     try {
       const [yList, sList, gList, grpList, grdList, insList, statusList] = await Promise.all([
@@ -212,10 +266,11 @@ export function InscriptionsManager({
             })),
         ),
       ]);
+      const sortedGroups = [...grpList].sort(compareSimatGroups);
       setYears(yList);
       setShifts([...sList].sort(compareSimatShifts));
       setGrades([...gList].sort(compareSimatGrades));
-      setGroups([...grpList].sort(compareSimatGroups));
+      setGroups(sortedGroups);
       setGuardians(grdList);
       setInscriptions(insList);
       setStatusCatalog(statusList);
@@ -227,15 +282,25 @@ export function InscriptionsManager({
       if (targetInsYear) {
         setYearFilter(targetInsYear.id);
       }
+
+      setOfferForm((prev) =>
+        prev.academicYearId ? prev : buildDefaultOfferForm(yList, sortedGroups),
+      );
+      return { years: yList, groups: sortedGroups };
     } catch (err) {
       toast.error(
         'Error cargando inscripciones',
         err instanceof Error ? err.message : 'Verifica si el módulo Inscripciones está habilitado.',
       );
+      return null;
     } finally {
       setLoading(false);
     }
-  }, [token, toast]);
+  }, [token, toast, buildDefaultOfferForm]);
+
+  const loadAll = useCallback(async () => {
+    await loadAllData();
+  }, [loadAllData]);
 
   useEffect(() => {
     void loadAll();
@@ -270,48 +335,15 @@ export function InscriptionsManager({
     };
   }, [token]);
 
-  function openWizard() {
-    const allowedYear =
-      years.find((y) => resolveAcademicYearStatus(y) === 'INSCRIPCION') ??
-      years.find((y) => resolveAcademicYearStatus(y) === 'VIGENTE');
-    const initialYearId = allowedYear?.id ?? '';
-    const cascadeInit = deriveAcademicCascade(
-      groups,
-      { academicYearId: initialYearId },
-      { onlyActive: true },
+  function openWizard(sourceYears = years, sourceGroups = groups) {
+    setOfferForm(
+      buildDefaultOfferForm(sourceYears, sourceGroups, {
+        campusId: campusFilter,
+        shiftId: shiftFilter,
+        gradeLevelId: gradeFilter,
+      }),
     );
-    const validCampusId =
-      campusFilter && cascadeInit.campuses.some((c) => c.id === campusFilter)
-        ? campusFilter
-        : cascadeInit.campuses[0]?.id ?? '';
-    const cascadeAfterCampus = deriveAcademicCascade(
-      groups,
-      { academicYearId: initialYearId, campusId: validCampusId },
-      { onlyActive: true },
-    );
-    const validShiftId =
-      shiftFilter && cascadeAfterCampus.shifts.some((s) => s.id === shiftFilter)
-        ? shiftFilter
-        : cascadeAfterCampus.shifts[0]?.id ?? '';
-    const cascadeAfterShift = deriveAcademicCascade(
-      groups,
-      { academicYearId: initialYearId, campusId: validCampusId, shiftId: validShiftId },
-      { onlyActive: true },
-    );
-    const validGradeId =
-      gradeFilter && cascadeAfterShift.grades.some((g) => g.id === gradeFilter)
-        ? gradeFilter
-        : cascadeAfterShift.grades[0]?.id ?? '';
-
-    setOfferForm({
-      academicYearId: initialYearId,
-      campusId: validCampusId,
-      shiftId: validShiftId,
-      gradeLevelId: validGradeId,
-      academicGroupId: '',
-      previousInstitution: '',
-      status: 'INSCRITO',
-    });
+    setRecentlyFormalized(null);
     setMatchedStudent(null);
     setStudentForm({
       documentType: 'TI',
@@ -799,15 +831,18 @@ export function InscriptionsManager({
             ? `${created.enrollmentCode} registrada (sin acudiente asignado todavía; podrás agregarlo al formalizar la matrícula).`
             : `${created.enrollmentCode} lista para formalizar matrícula.`,
       );
-      if (isEnrolledDirect) {
-        setRecentlyFormalized(created);
-      }
-      await loadAll();
+      const refreshed = await loadAllData();
       setStatusFilter((prev) => {
         if (prev === '') return prev;
         return isEnrolledDirect ? 'MATRICULADO' : 'INSCRITO';
       });
-      setView('LIST');
+      openWizard(refreshed?.years, refreshed?.groups);
+      if (isEnrolledDirect) {
+        setRecentlyFormalized(created);
+      }
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     } catch (err) {
       toast.error(
         offerForm.status === 'MATRICULADO'
@@ -982,12 +1017,17 @@ export function InscriptionsManager({
       <FormTabs
         activeTab={view}
         onChange={(id) => {
-          const next = id as 'LIST' | 'WEB_REQUESTS' | 'WIZARD' | 'BULK_ENROLL';
+          const next = id as InscriptionsTabKey;
           clearSessionEnrolledFromList();
           if (next === 'WIZARD') openWizard();
           else setView(next);
         }}
         tabs={[
+          {
+            id: 'WIZARD',
+            label: 'Nueva Inscripción (3 Pasos)',
+            icon: UserPlus,
+          },
           {
             id: 'LIST',
             label: 'Bandeja de Inscritos',
@@ -999,11 +1039,6 @@ export function InscriptionsManager({
             label: 'Solicitudes Web',
             icon: Globe,
             badgeCount: pendingWebRequestsCount,
-          },
-          {
-            id: 'WIZARD',
-            label: 'Nueva Inscripción (3 Pasos)',
-            icon: UserPlus,
           },
           {
             id: 'BULK_ENROLL',
@@ -1775,6 +1810,36 @@ export function InscriptionsManager({
       ) : (
         /* ASISTENTE DE INSCRIPCIÓN EN 3 PASOS */
         <div className="space-y-6">
+          {recentlyFormalized && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-950">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                <span>
+                  <strong>{recentlyFormalized.student.fullName}</strong> fue matriculado automáticamente en{' '}
+                  <strong>{formatAcademicGroupLabel(recentlyFormalized.academicGroup)}</strong>.
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPreviewSheetItem(recentlyFormalized)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  Ver Ficha PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRecentlyFormalized(null)}
+                  className="rounded-lg p-1 text-emerald-700 hover:bg-emerald-100"
+                  aria-label="Cerrar aviso"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Indicador de pasos */}
           <div className="grid gap-2 sm:grid-cols-3">
             {[

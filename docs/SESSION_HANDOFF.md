@@ -1,8 +1,8 @@
 # SESSION HANDOFF — CINCO D (5D)
 
-> **Última actualización:** 2026-12-28 (**Seguridad de Cuenta, Expiración Global de Sesión, Login Contraseña Predeterminada, SMTP Multinivel con `SMTP_ENCRYPTION_KEY` (.env) + Google OAuth 2.0 (XOAUTH2) y Datos de Ejemplo Completos en los 3 Sistemas de Calificación:** Menú desplegable de usuario `Perfil / Cambio de contraseña / Salir`, formulario de cambio de contraseña segura Argon2id (`POST /api/auth/me/password`), monitor global de expiración de token con alerta previa y redirección al login (`SessionExpiryMonitor`), login con Contraseña como pestaña predeterminada, configuración SMTP en SuperAdmin (`adm_smtp_config`) y Colegio (`cfg_smtp`) con Google OAuth 2.0 XOAUTH2 (`/api/oauth/google/smtp/callback`) y sembrador integral `tenant:seed:grading-profiles` cubriendo `PARTIAL_SIMPLE`, `PERFORMANCE_ONLY`, `INTEGRAL_5D`, convivencia, planeaciones, banco de preguntas y exámenes en línea)  
+> **Última actualización:** 2026-12-28 (**UX de Inscripciones con `Nueva Inscripción (3 Pasos)` primero y reinicio continuo** + Seguridad de Cuenta, Expiración Global de Sesión, Login Contraseña Predeterminada, SMTP Multinivel con `SMTP_ENCRYPTION_KEY` (.env) + Google OAuth 2.0 (XOAUTH2) y Datos de Ejemplo Completos en los 3 Sistemas de Calificación)  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git y Verificación:** Verificado en local (`54/54` pruebas unitarias backend + `4/4` pruebas unitarias frontend + `0` errores en `typecheck` en los 5 proyectos + `nest build` limpio + `0` `<select>` nativos), migrado en MariaDB 11 (`db_cincod` + `db_cincod_demo`) y publicado en producción (`185.240.88.10` · `app.nexuscloud.com.co`).
+> **Estado Git y Verificación:** Verificado en local (`0` errores en `pnpm -r run typecheck` en los 5 proyectos + `0` `<select>` nativos; suite previa `54/54` unit backend + `4/4` unit frontend y `nest build` limpio) y sincronizado con `origin/main` (despliegue previo en `185.240.88.10` · `app.nexuscloud.com.co`; pendiente `update-cinco-d.sh` en producción si se desea publicar este ajuste UX de Inscripciones).
 
 ---
 
@@ -428,6 +428,19 @@ Evolucionando limpiamente las tablas existentes de CINCO D (`ten_colegios`, `eva
 6. **Verificación y Despliegue en Producción (`185.240.88.10` · `app.nexuscloud.com.co`):**
    - `pnpm -r run typecheck`: **0 errores** (5 proyectos); `nest build`: **0 errores**; **54/54 pruebas unitarias backend** + **4/4 pruebas unitarias frontend** aprobadas.
    - Publicado en producción bajo usuario `deploy` con configuración de `SMTP_ENCRYPTION_KEY` y Google OAuth 2.0 (`https://app.nexuscloud.com.co/api/oauth/google/smtp/callback`) y datos de ejemplo cargados en `santajuliana` para los 3 modelos de calificación, planeaciones, banco de preguntas (7 tipos) y evaluaciones en línea.
+
+---
+
+## 2.14 Cierre de Sesión (2026-12-28 — Ajuste Puntual UX en Inscripciones)
+
+- **Reordenamiento de pestañas y apertura predeterminada en `InscriptionsManager` (`apps/frontend/src/components/admin/academic/inscriptions-manager.tsx`):**
+  - Nuevo orden oficial en `FormTabs`: **`Nueva Inscripción (3 Pasos)` (`WIZARD`) → `Bandeja de Inscritos` (`LIST`) → `Solicitudes Web` (`WEB_REQUESTS`) → `Matrícula Masiva` (`BULK_ENROLL`)**, dejando `WIZARD` como pestaña inicial predeterminada (`initialTab = 'WIZARD'`).
+  - Precarga automática de la cascada inicial del Paso 1 (`Año Lectivo` `INSCRIPCION`/`VIGENTE` → `Sede` → `Jornada` → `Grado`) al finalizar `loadAllData`, sin sobreescribir el estado del asistente cuando se recargan datos en medio de los pasos (p. ej. al vincular acudientes en Paso 3).
+  - **Flujo continuo al finalizar inscripción (`submitInscription`):** al confirmar el registro, recarga cupos y contadores actualizados (`loadAllData`), conserva la notificación toast y reinicia inmediatamente el asistente en **Nueva Inscripción (3 Pasos)** (Paso 1 limpio, con scroll al inicio). Si se registró directamente en estado `MATRICULADO`, muestra un aviso descartable con acceso rápido **Ver Ficha PDF** sobre el Paso 1.
+- **Enrutamiento y accesos directos consistentes (`apps/frontend/src/app/(admin)/admin/page.tsx`, `apps/frontend/src/components/admin/school-executive-dashboard.tsx`):**
+  - Al ingresar a **Inscripciones** desde el menú lateral, navegación general o botón **Inscripciones** de la cabecera del Dashboard, abre directamente en `Nueva Inscripción (3 Pasos)` (`WIZARD`).
+  - Los enlaces explícitos a la bandeja o flujos específicos (*Volver a Bandeja de Inscritos*, *Ver Inscritos en Inscripciones*, *Ir a Bandeja e Inscripciones*, tarjetas KPI del Dashboard y alertas SSE `section=INSCRIPTIONS`) mantienen su pestaña dedicada (`LIST`, `WEB_REQUESTS` o `BULK_ENROLL`).
+- **Verificación:** `pnpm -r run typecheck` aprobado con **0 errores** en los 5 proyectos del workspace (`0` `<select>` nativos).
 
 ---
 
