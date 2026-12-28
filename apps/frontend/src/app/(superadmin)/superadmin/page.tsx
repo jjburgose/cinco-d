@@ -44,6 +44,7 @@ import {
 import { TenantManagePanel } from '@/components/superadmin/tenant-manage-panel';
 import { GlobalReportsManager } from '@/components/superadmin/global-reports-manager';
 import { SuperAdminTemplatesManager } from '@/components/superadmin/superadmin-templates-manager';
+import { SmtpConfigManager } from '@/components/settings/smtp-config-manager';
 import { buildTenantPortalUrl } from '@/lib/tenant-url';
 import {
   PLAN_LABELS,
@@ -68,6 +69,7 @@ import {
 import { FormTabs } from '@/components/ui/form-tabs';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+import { isSessionExpiring, triggerSessionExpired } from '@/lib/session-expiry';
 import { useAuthStore, type SuperAdminSessionUser } from '@/stores/auth.store';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 
@@ -78,6 +80,7 @@ type SuperAdminSection =
   | 'MODULES'
   | 'REPORTS'
   | 'TEMPLATES'
+  | 'SMTP'
   | 'MIGRATIONS'
   | 'AUDIT'
   | 'TEAM';
@@ -89,6 +92,28 @@ export default function SuperAdminConsolePage() {
     useAuthStore();
 
   const [section, setSection] = useState<SuperAdminSection>('OVERVIEW');
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.location.search) return;
+    const sec = new URLSearchParams(window.location.search).get('section');
+    if (
+      sec &&
+      [
+        'OVERVIEW',
+        'TENANTS',
+        'PROVISION',
+        'MODULES',
+        'REPORTS',
+        'TEMPLATES',
+        'SMTP',
+        'MIGRATIONS',
+        'AUDIT',
+        'TEAM',
+      ].includes(sec)
+    ) {
+      setSection(sec as SuperAdminSection);
+    }
+  }, []);
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
   const [provTab, setProvTab] = useState<'IDENTITY' | 'NORMATIVE' | 'PLAN' | 'ADMIN'>('IDENTITY');
   const [modulesTab, setModulesTab] = useState<'CATALOG' | 'EDIT'>('CATALOG');
@@ -177,6 +202,7 @@ export default function SuperAdminConsolePage() {
 
   useEffect(() => {
     async function init() {
+      if (isSessionExpiring()) return;
       let token = superAdminToken;
       if (!token) {
         try {
@@ -187,7 +213,10 @@ export default function SuperAdminConsolePage() {
           setSuperAdminSession(refreshed.accessToken, refreshed.superAdmin);
           token = refreshed.accessToken;
         } catch {
-          router.push('/superadmin-login');
+          triggerSessionExpired(
+            'SUPER_ADMIN',
+            'Tu sesión de SuperAdministrador ha expirado o no está activa. Redirigiendo al inicio de sesión...',
+          );
           return;
         }
       }
@@ -466,6 +495,7 @@ export default function SuperAdminConsolePage() {
       icon: Server,
       defaultOpen: false,
       items: [
+        { id: 'SMTP', label: 'Correo SMTP Global', icon: Mail },
         { id: 'MIGRATIONS', label: 'Migraciones en Bucle', icon: Database, badgeCount: migrations.length },
         { id: 'AUDIT', label: 'Auditoría Maestra', icon: History, badgeCount: auditLogs.length },
         { id: 'TEAM', label: 'Equipo SuperAdmin', icon: ShieldCheck, badgeCount: admins.length },
@@ -1655,6 +1685,16 @@ export default function SuperAdminConsolePage() {
             </form>
           )}
         </div>
+      )}
+
+      {/* CORREO SMTP GLOBAL DE PLATAFORMA */}
+      {section === 'SMTP' && superAdminToken && (
+        <SmtpConfigManager
+          mode="SUPERADMIN"
+          token={superAdminToken}
+          defaultTestEmail={superAdmin?.email}
+          readOnly={!canOperate}
+        />
       )}
     </AccordionSidebarShell>
   );

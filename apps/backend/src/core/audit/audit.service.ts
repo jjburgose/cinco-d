@@ -6,6 +6,11 @@ import { TenantContextStorage } from '../tenancy/tenant-context.storage';
 
 const REDACTED_KEYS = new Set([
   'password',
+  'smtpPassword',
+  'passwordEncrypted',
+  'oauthClientSecret',
+  'oauthClientSecretEncrypted',
+  'oauthRefreshTokenEncrypted',
   'newPassword',
   'passwordHash',
   'password_hash',

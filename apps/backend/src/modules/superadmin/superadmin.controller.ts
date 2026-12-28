@@ -6,7 +6,10 @@ import {
   globalModuleUpdateSchema,
   globalReportCreateSchema,
   globalReportUpdateSchema,
+  googleSmtpOauthStartSchema,
   provisionTenantSchema,
+  smtpConfigUpsertSchema,
+  smtpTestConnectionSchema,
   superAdminTemplateDesignCreateSchema,
   superAdminTemplateDesignUpdateSchema,
   tenantEntitlementsUpdateSchema,
@@ -277,6 +280,89 @@ export class SuperAdminController {
     @Req() req: AuthenticatedTenantRequest,
   ) {
     return this.service.deleteTemplateDesign(id, this.actor(admin, req));
+  }
+
+  private extractRequestOrigin(req: AuthenticatedTenantRequest): string | undefined {
+    const rawProto = req.headers['x-forwarded-proto'];
+    const proto =
+      typeof rawProto === 'string' && rawProto.trim()
+        ? rawProto.split(',')[0].trim()
+        : req.protocol || 'http';
+    const rawHost = req.headers['x-forwarded-host'] || req.headers.host;
+    const host = typeof rawHost === 'string' && rawHost.trim() ? rawHost.split(',')[0].trim() : '';
+    return host ? `${proto}://${host}` : undefined;
+  }
+
+  @Get('smtp')
+  @ApiOperation({
+    summary:
+      'Consulta la configuración SMTP global de plataforma (adm_smtp_config), estado de clave .env y Google OAuth 2.0',
+  })
+  getPlatformSmtp(@Req() req: AuthenticatedTenantRequest) {
+    return this.service.getPlatformSmtp(this.extractRequestOrigin(req));
+  }
+
+  @Patch('smtp')
+  @ApiOperation({
+    summary:
+      'Actualiza el servidor SMTP global de plataforma cifrando credenciales con SMTP_ENCRYPTION_KEY (.env)',
+  })
+  updatePlatformSmtp(
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(smtpConfigUpsertSchema, body);
+    return this.service.updatePlatformSmtp(
+      dto,
+      this.actor(admin, req),
+      this.extractRequestOrigin(req),
+    );
+  }
+
+  @Post('smtp/oauth/google/start')
+  @ApiOperation({
+    summary:
+      'Genera la URL firmada de autorización Google OAuth 2.0 (XOAUTH2) para conectar Gmail / Workspace global',
+  })
+  startPlatformGoogleOAuth(
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(googleSmtpOauthStartSchema, body ?? {});
+    return this.service.startPlatformGoogleOAuth(
+      dto,
+      this.actor(admin, req),
+      this.extractRequestOrigin(req),
+    );
+  }
+
+  @Delete('smtp/oauth/google')
+  @ApiOperation({
+    summary: 'Revoca y desconecta la cuenta Google OAuth 2.0 del SMTP global de plataforma',
+  })
+  disconnectPlatformGoogleOAuth(
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.service.disconnectPlatformGoogleOAuth(
+      this.actor(admin, req),
+      this.extractRequestOrigin(req),
+    );
+  }
+
+  @Post('smtp/test')
+  @ApiOperation({
+    summary: 'Prueba conexión SMTP global y envía correo de verificación al destinatario indicado',
+  })
+  testPlatformSmtp(
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(smtpTestConnectionSchema, body);
+    return this.service.testPlatformSmtp(dto, this.actor(admin, req));
   }
 
   @Get('migrations')

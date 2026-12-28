@@ -16,6 +16,17 @@ const envSchema = z.object({
   APP_KEK_V1: z
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, 'APP_KEK_V1 debe ser una clave hexadecimal de 64 caracteres (32 bytes)'),
+  SMTP_ENCRYPTION_KEY: z
+    .union([
+      z.literal(''),
+      z
+        .string()
+        .regex(
+          /^[0-9a-fA-F]{64}$/,
+          'SMTP_ENCRYPTION_KEY debe ser una clave hexadecimal de 64 caracteres (32 bytes)',
+        ),
+    ])
+    .optional(),
   TENANT_POOL_MAX_SIZE: z.coerce.number().int().min(5).max(500).default(50),
   TENANT_CACHE_TTL_MS: z.coerce.number().int().min(1000).max(300000).default(30000),
   STORAGE_ROOT: z.string().default('./storage/tenants'),
@@ -28,6 +39,9 @@ const envSchema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().default('CINCO D <no-reply@cincod.edu.co>'),
+  GOOGLE_OAUTH_CLIENT_ID: z.string().optional().default(''),
+  GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional().default(''),
+  GOOGLE_OAUTH_REDIRECT_URI: z.string().optional().default(''),
   DEV_LOG_OTP: z.string().optional().default('false'),
   PDF_CHROME_PATH: z.string().optional(),
   PUBLIC_APP_BASE_URL: z.string().optional(),

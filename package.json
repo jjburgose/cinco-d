@@ -29,7 +29,8 @@
     "tenant:migrate:all": "tsx scripts/migrate-all-tenants.ts",
     "tenant:seed:performances": "tsx scripts/seed-sample-performances.ts",
     "tenant:seed:lesson-plans": "tsx scripts/seed-sample-lesson-plans.ts",
-    "tenant:seed:assessments": "tsx scripts/seed-sample-assessments.ts"
+    "tenant:seed:assessments": "tsx scripts/seed-sample-assessments.ts",
+    "tenant:seed:grading-profiles": "tsx scripts/seed-sample-grading-profiles.ts"
   },
   "devDependencies": {
     "@cincod/shared-types": "workspace:*",

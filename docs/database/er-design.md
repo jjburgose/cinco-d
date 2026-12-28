@@ -23,7 +23,7 @@ Este documento describe la arquitectura de persistencia multi-tenant sobre **Mar
 #### Base Maestra (`db_cincod`)
 | Prefijo | Función / Dominio | Tablas |
 | :---: | --- | --- |
-| `adm_` | Administración de Plataforma (SuperAdmins y Auth) | `adm_super_admins`, `adm_refresh_tokens`, `adm_codigos_otp` |
+| `adm_` | Administración de Plataforma (SuperAdmins, Auth y SMTP Global) | `adm_super_admins`, `adm_refresh_tokens`, `adm_codigos_otp`, `adm_smtp_config` |
 | `ten_` | Tenants / Colegios y Entitlements | `ten_colegios`, `ten_modulos_habilitados`, `ten_plantillas_habilitadas` |
 | `mod_` | Catálogo Global de Módulos e Informes | `mod_catalogo_global`, `mod_catalogo_informes` |
 | `tpl_` | Catálogo Global de Paquetes de Plantillas PDF | `tpl_paquetes`, `tpl_plantillas` |
@@ -33,7 +33,7 @@ Este documento describe la arquitectura de persistencia multi-tenant sobre **Mar
 #### Base por Colegio (`db_cincod_template` / `db_cincod_{slug}`)
 | Prefijo | Función / Dominio | Tablas |
 | :---: | --- | --- |
-| `cfg_` | Configuración White-Label, Acceso, Feature Flags, Plantillas, Firmantes e Informes | `cfg_colegio`, `cfg_acceso`, `cfg_modulos`, `cfg_informes`, `cfg_plantillas`, `cfg_plantillas_documento`, `cfg_firmantes_documentos` |
+| `cfg_` | Configuración White-Label, Acceso, SMTP Propio, Feature Flags, Plantillas, Firmantes e Informes | `cfg_colegio`, `cfg_acceso`, `cfg_smtp`, `cfg_modulos`, `cfg_informes`, `cfg_plantillas`, `cfg_plantillas_documento`, `cfg_firmantes_documentos` |
 | `web_` | Portal Público Modular y PQRS | `web_landing_modulos`, `web_publicaciones`, `web_memorias`, `web_documentos_publicos`, `web_pqrs` |
 | `seg_` | Seguridad, Usuarios, Auth Dual, Registro Público y RBAC | `seg_usuarios`, `seg_roles`, `seg_permisos`, `seg_rol_permisos`, `seg_usuario_roles`, `seg_refresh_tokens`, `seg_codigos_otp`, `seg_solicitudes_registro` |
 | `aca_` | Estructura Académica, Carga Docente y Coordinadores Anuales | `aca_anios_lectivos`, `aca_sedes`, `aca_jornadas`, `aca_grados`, `aca_catalogo_grupos`, `aca_grupos`, `aca_asignacion_coordinadores`, `aca_areas`, `aca_asignaturas`, `aca_mallas_curriculares`, `aca_docentes`, `aca_carga_docente` |
@@ -143,6 +143,7 @@ Para cumplir con la **Ley 1581 de 2012 (Habeas Data)**, el **Decreto 1421 de 201
    - `cnv_observador`: Obligatorio cuando `is_confidential = true` (situaciones Tipo II / Tipo III graves según Ley 1620).
    - `est_perfiles_simpade`: Factores sociofamiliares sensibles cifrados en `sensitive_ciphertext` + `sensitive_encrypted_dek`.
    - `ten_colegios` (en `db_cincod`): Contraseña de conexión de la BD del colegio cifrada en `db_password_encrypted`.
+   - `adm_smtp_config` (en `db_cincod`) y `cfg_smtp` (en `db_cincod_{slug}`): Contraseña/API Key SMTP (`password_encrypted`), Google OAuth Client Secret (`oauth_client_secret_encrypted`) y Refresh Token (`oauth_refresh_token_encrypted`) cifrados con AES-256-GCM usando la clave dedicada `SMTP_ENCRYPTION_KEY` de `.env` (con respaldo transparente a `APP_KEK_V1`).
 2. **Flujo Envelope Encryption:**
    - Se genera una **DEK** aleatoria de 256 bits por registro.
    - El payload JSON se cifra con `AES-256-GCM` usando la **DEK** y un `IV` único de 96 bits, obteniendo `ciphertext` + `auth_tag`.

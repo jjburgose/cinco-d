@@ -23,7 +23,7 @@ export default function TenantLoginPage() {
   const { bootstrap } = useBrand();
   const setTenantSession = useAuthStore((s) => s.setTenantSession);
 
-  const [tab, setTab] = useState<'OTP' | 'PASSWORD'>('OTP');
+  const [tab, setTab] = useState<'PASSWORD' | 'OTP'>('PASSWORD');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [otpRequested, setOtpRequested] = useState(false);
@@ -169,12 +169,12 @@ export default function TenantLoginPage() {
           <FormTabs
             activeTab={tab}
             onChange={(id) => {
-              setTab(id as 'OTP' | 'PASSWORD');
+              setTab(id as 'PASSWORD' | 'OTP');
               setErrors({});
             }}
             tabs={[
-              { id: 'OTP', label: 'Correo + OTP', icon: MailCheck },
               { id: 'PASSWORD', label: 'Contraseña', icon: KeyRound },
+              { id: 'OTP', label: 'Correo + OTP', icon: MailCheck },
             ]}
           />
         </div>

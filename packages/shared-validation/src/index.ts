@@ -175,6 +175,123 @@ export const strongPasswordSchema = z
   .regex(/[a-z]/, 'Debe incluir al menos una letra minúscula')
   .regex(/[0-9]/, 'Debe incluir al menos un número');
 
+export const securePasswordSchema = z
+  .string()
+  .min(8, 'La contraseña debe tener al menos 8 caracteres')
+  .max(128, 'La contraseña no debe superar 128 caracteres')
+  .refine((v) => !/\s/.test(v), 'La contraseña no puede contener espacios en blanco')
+  .refine((v) => /[A-Z]/.test(v), 'Debe incluir al menos una letra mayúscula (A–Z)')
+  .refine((v) => /[a-z]/.test(v), 'Debe incluir al menos una letra minúscula (a–z)')
+  .refine((v) => /[0-9]/.test(v), 'Debe incluir al menos un número (0–9)')
+  .refine(
+    (v) => /[^A-Za-z0-9\s]/.test(v),
+    'Debe incluir al menos un carácter especial (!@#$%&*._-)',
+  );
+
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().max(128).optional(),
+    newPassword: securePasswordSchema,
+    confirmPassword: z.string().min(1, 'Confirma la nueva contraseña').max(128),
+    revokeOtherSessions: z.boolean().optional().default(true),
+  })
+  .superRefine((data, ctx) => {
+    if (data.newPassword !== data.confirmPassword) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['confirmPassword'],
+        message: 'La confirmación no coincide con la nueva contraseña',
+      });
+    }
+    if (data.currentPassword && data.currentPassword === data.newPassword) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['newPassword'],
+        message: 'La nueva contraseña debe ser diferente a la contraseña actual',
+      });
+    }
+  });
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+
+export interface PasswordStrengthEvaluation {
+  score: 0 | 1 | 2 | 3 | 4;
+  label: 'Muy débil' | 'Débil' | 'Media' | 'Fuerte' | 'Muy segura';
+  isValid: boolean;
+  checks: {
+    minLength: boolean;
+    recommendedLength: boolean;
+    hasUppercase: boolean;
+    hasLowercase: boolean;
+    hasNumber: boolean;
+    hasSpecial: boolean;
+    noSpaces: boolean;
+    differentFromCurrent: boolean;
+  };
+}
+
+export function evaluatePasswordStrength(
+  password: string,
+  currentPassword?: string,
+): PasswordStrengthEvaluation {
+  const checks = {
+    minLength: password.length >= 8,
+    recommendedLength: password.length >= 12,
+    hasUppercase: /[A-Z]/.test(password),
+    hasLowercase: /[a-z]/.test(password),
+    hasNumber: /[0-9]/.test(password),
+    hasSpecial: /[^A-Za-z0-9\s]/.test(password),
+    noSpaces: password.length > 0 && !/\s/.test(password),
+    differentFromCurrent:
+      !currentPassword || password.length === 0 || password !== currentPassword,
+  };
+
+  const isValid =
+    checks.minLength &&
+    checks.hasUppercase &&
+    checks.hasLowercase &&
+    checks.hasNumber &&
+    checks.hasSpecial &&
+    checks.noSpaces &&
+    checks.differentFromCurrent;
+
+  if (!password) {
+    return { score: 0, label: 'Muy débil', isValid: false, checks };
+  }
+
+  let points = 0;
+  if (checks.minLength) points += 1;
+  if (checks.recommendedLength) points += 1;
+  if (checks.hasUppercase && checks.hasLowercase) points += 1;
+  if (checks.hasNumber) points += 1;
+  if (checks.hasSpecial) points += 1;
+  if (password.length >= 16) points += 1;
+  if (!checks.noSpaces || !checks.differentFromCurrent) {
+    points = Math.min(points, 1);
+  }
+
+  let score: 0 | 1 | 2 | 3 | 4 = 1;
+  let label: PasswordStrengthEvaluation['label'] = 'Débil';
+
+  if (points <= 1) {
+    score = 0;
+    label = 'Muy débil';
+  } else if (points === 2) {
+    score = 1;
+    label = 'Débil';
+  } else if (points === 3 || !isValid) {
+    score = 2;
+    label = 'Media';
+  } else if (points === 4) {
+    score = 3;
+    label = 'Fuerte';
+  } else {
+    score = 4;
+    label = 'Muy segura';
+  }
+
+  return { score, label, isValid, checks };
+}
+
 export const loginPasswordSchema = z.object({
   email: normalizedEmailSchema,
   password: z.string().min(1, 'Ingrese su contraseña').max(128),
@@ -3390,3 +3507,215 @@ export const manualGradeAttemptSchema = z.object({
   syncToGradebook: z.boolean().optional().default(true),
 });
 export type ManualGradeAttemptInput = z.infer<typeof manualGradeAttemptSchema>;
+
+// =============================================================================
+// CONFIGURACIÓN SMTP (GLOBAL SUPERADMIN + OPCIONAL POR COLEGIO CON CIFRADO .ENV)
+// =============================================================================
+
+export const SMTP_ENCRYPTION_MODES = ['STARTTLS', 'SSL_TLS', 'NONE'] as const;
+export type SmtpEncryptionMode = (typeof SMTP_ENCRYPTION_MODES)[number];
+
+export const SMTP_AUTH_METHODS = ['PASSWORD', 'GOOGLE_OAUTH2'] as const;
+export type SmtpAuthMethod = (typeof SMTP_AUTH_METHODS)[number];
+
+export const SMTP_PROVIDER_PRESETS = [
+  'CUSTOM',
+  'GMAIL',
+  'OUTLOOK',
+  'BREVO',
+  'RESEND',
+  'MAILGUN',
+  'SES',
+  'MAILPIT',
+] as const;
+export type SmtpProviderPreset = (typeof SMTP_PROVIDER_PRESETS)[number];
+
+export interface SmtpProviderPresetSpec {
+  code: SmtpProviderPreset;
+  label: string;
+  host: string;
+  port: number;
+  encryptionMode: SmtpEncryptionMode;
+  requireAuth: boolean;
+  hint: string;
+}
+
+export const SMTP_PROVIDER_PRESET_CATALOG: readonly SmtpProviderPresetSpec[] = [
+  {
+    code: 'CUSTOM',
+    label: 'Servidor SMTP Personalizado',
+    host: '',
+    port: 587,
+    encryptionMode: 'STARTTLS',
+    requireAuth: true,
+    hint: 'Configura manualmente cualquier servidor SMTP corporativo, cPanel o proveedor propio.',
+  },
+  {
+    code: 'GMAIL',
+    label: 'Google Workspace / Gmail',
+    host: 'smtp.gmail.com',
+    port: 587,
+    encryptionMode: 'STARTTLS',
+    requireAuth: true,
+    hint: 'Usa una Contraseña de Aplicación (App Password) generada con 2FA activo en Google.',
+  },
+  {
+    code: 'OUTLOOK',
+    label: 'Microsoft 365 / Outlook',
+    host: 'smtp.office365.com',
+    port: 587,
+    encryptionMode: 'STARTTLS',
+    requireAuth: true,
+    hint: 'Habilita Authenticated SMTP en el buzón de Microsoft 365 y usa el correo remitente como usuario.',
+  },
+  {
+    code: 'BREVO',
+    label: 'Brevo (Sendinblue)',
+    host: 'smtp-relay.brevo.com',
+    port: 587,
+    encryptionMode: 'STARTTLS',
+    requireAuth: true,
+    hint: 'Usa tu usuario SMTP de Brevo y la clave SMTP generada en el panel SMTP & API.',
+  },
+  {
+    code: 'RESEND',
+    label: 'Resend SMTP',
+    host: 'smtp.resend.com',
+    port: 465,
+    encryptionMode: 'SSL_TLS',
+    requireAuth: true,
+    hint: 'Usa "resend" como usuario y tu API Key (re_...) como contraseña SMTP.',
+  },
+  {
+    code: 'MAILGUN',
+    label: 'Mailgun SMTP',
+    host: 'smtp.mailgun.org',
+    port: 587,
+    encryptionMode: 'STARTTLS',
+    requireAuth: true,
+    hint: 'Usa las credenciales SMTP del dominio verificado en Mailgun (postmaster@...).',
+  },
+  {
+    code: 'SES',
+    label: 'Amazon SES',
+    host: 'email-smtp.us-east-1.amazonaws.com',
+    port: 587,
+    encryptionMode: 'STARTTLS',
+    requireAuth: true,
+    hint: 'Ajusta la región en el host (ej. us-east-1) y usa las credenciales SMTP IAM de SES.',
+  },
+  {
+    code: 'MAILPIT',
+    label: 'Mailpit / Desarrollo Local',
+    host: '127.0.0.1',
+    port: 1026,
+    encryptionMode: 'NONE',
+    requireAuth: false,
+    hint: 'Captura correos localmente en Mailpit (puerto 1026 en CINCO D) sin envío real a internet.',
+  },
+] as const;
+
+export const smtpConfigUpsertSchema = z
+  .object({
+    enabled: z.boolean(),
+    providerPreset: z.enum(SMTP_PROVIDER_PRESETS).default('CUSTOM'),
+    authMethod: z.enum(SMTP_AUTH_METHODS).default('PASSWORD'),
+    host: z.string().trim().max(255, 'El host SMTP no debe superar 255 caracteres'),
+    port: z.coerce
+      .number()
+      .int('El puerto debe ser un número entero')
+      .min(1, 'El puerto debe ser mayor o igual a 1')
+      .max(65535, 'El puerto no puede superar 65535'),
+    encryptionMode: z.enum(SMTP_ENCRYPTION_MODES).default('STARTTLS'),
+    requireAuth: z.boolean().default(true),
+    username: z.string().trim().max(255).nullable().optional(),
+    smtpPassword: z.string().max(512).optional(),
+    clearPassword: z.boolean().optional().default(false),
+    oauthClientId: z.string().trim().max(255).nullable().optional(),
+    oauthClientSecret: z.string().max(512).optional(),
+    clearOauthClientSecret: z.boolean().optional().default(false),
+    fromName: z
+      .string()
+      .trim()
+      .min(1, 'Ingresa el nombre visible del remitente')
+      .max(160, 'El nombre del remitente no debe superar 160 caracteres'),
+    fromEmail: normalizedEmailSchema,
+    replyToEmail: z
+      .union([z.literal(''), normalizedEmailSchema])
+      .nullable()
+      .optional()
+      .transform((v) => (v && v.trim() ? v.trim().toLowerCase() : null)),
+    connectionTimeoutMs: z.coerce
+      .number()
+      .int()
+      .min(2000, 'El tiempo de espera mínimo es 2000 ms')
+      .max(60000, 'El tiempo de espera máximo es 60000 ms')
+      .default(10000),
+    allowSelfSignedTls: z.boolean().optional().default(false),
+  })
+  .superRefine((data, ctx) => {
+    if (data.enabled) {
+      if (!data.host || data.host.trim().length < 3) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['host'],
+          message: 'Ingresa el servidor SMTP (host) para activar el envío.',
+        });
+      }
+      if (
+        data.authMethod === 'PASSWORD' &&
+        data.requireAuth &&
+        (!data.username || data.username.trim().length === 0)
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['username'],
+          message: 'Ingresa el usuario o correo SMTP cuando la autenticación está activa.',
+        });
+      }
+    }
+  });
+export type SmtpConfigUpsertInput = z.infer<typeof smtpConfigUpsertSchema>;
+
+export const googleSmtpOauthStartSchema = z.object({
+  loginHint: z
+    .union([z.literal(''), normalizedEmailSchema])
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.trim() ? v.trim().toLowerCase() : undefined)),
+  oauthClientId: z.string().trim().max(255).nullable().optional(),
+  oauthClientSecret: z.string().max(512).optional(),
+  fromName: z.string().trim().max(160).optional(),
+  fromEmail: z
+    .union([z.literal(''), normalizedEmailSchema])
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.trim() ? v.trim().toLowerCase() : undefined)),
+  returnOrigin: z.string().trim().max(255).optional(),
+});
+export type GoogleSmtpOauthStartInput = z.infer<typeof googleSmtpOauthStartSchema>;
+
+export const smtpTestConnectionSchema = z.object({
+  recipientEmail: normalizedEmailSchema,
+  useSavedConfig: z.boolean().optional().default(true),
+  overrideConfig: z
+    .object({
+      host: z.string().trim().min(3, 'Ingresa el host SMTP').max(255),
+      port: z.coerce.number().int().min(1).max(65535),
+      encryptionMode: z.enum(SMTP_ENCRYPTION_MODES).default('STARTTLS'),
+      requireAuth: z.boolean().default(true),
+      username: z.string().trim().max(255).nullable().optional(),
+      smtpPassword: z.string().max(512).optional(),
+      fromName: z.string().trim().min(1).max(160),
+      fromEmail: normalizedEmailSchema,
+      replyToEmail: z
+        .union([z.literal(''), normalizedEmailSchema])
+        .nullable()
+        .optional()
+        .transform((v) => (v && v.trim() ? v.trim().toLowerCase() : null)),
+      connectionTimeoutMs: z.coerce.number().int().min(2000).max(60000).default(10000),
+      allowSelfSignedTls: z.boolean().optional().default(false),
+    })
+    .optional(),
+});
+export type SmtpTestConnectionInput = z.infer<typeof smtpTestConnectionSchema>;

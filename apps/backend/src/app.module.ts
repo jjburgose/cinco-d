@@ -15,6 +15,7 @@ import { DocumentsPdfService } from './modules/documents-pdf/documents-pdf.servi
 import { PdfRendererService } from './modules/documents-pdf/pdf-renderer.service';
 import { TemplateStudioService } from './modules/documents-pdf/template-studio.service';
 import { TemplatesController } from './modules/documents-pdf/templates.controller';
+import { GoogleSmtpOAuthController } from './modules/auth/google-smtp-oauth.controller';
 import { SuperAdminAuthController } from './modules/auth/superadmin-auth.controller';
 import { SuperAdminAuthService } from './modules/auth/superadmin-auth.service';
 import { TenantAuthController } from './modules/auth/tenant-auth.controller';
@@ -78,7 +79,11 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
             'req.headers.authorization',
             'req.headers.cookie',
             'req.body.password',
+            'req.body.smtpPassword',
+            'req.body.oauthClientSecret',
+            'req.body.currentPassword',
             'req.body.newPassword',
+            'req.body.confirmPassword',
             'req.body.code',
             'req.body.token',
             'res.headers["set-cookie"]',
@@ -103,6 +108,7 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
   controllers: [
     TenantAuthController,
     SuperAdminAuthController,
+    GoogleSmtpOAuthController,
     PublicRegistrationController,
     SuperAdminController,
     SchoolAdminController,

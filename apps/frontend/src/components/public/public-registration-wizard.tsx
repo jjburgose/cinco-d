@@ -126,7 +126,7 @@ export function PublicRegistrationWizard({ mode }: PublicRegistrationWizardProps
 
   // Paso 3: Cuenta del Acudiente (Crear con OTP + contraseña opcional | Iniciar sesión OTP o Contraseña)
   const [accountTab, setAccountTab] = useState<'REGISTER' | 'LOGIN'>('REGISTER');
-  const [loginMethod, setLoginMethod] = useState<'OTP' | 'PASSWORD'>('OTP');
+  const [loginMethod, setLoginMethod] = useState<'PASSWORD' | 'OTP'>('PASSWORD');
   const [accountEmail, setAccountEmail] = useState('');
   const [accountFirstName, setAccountFirstName] = useState('');
   const [accountLastName, setAccountLastName] = useState('');
@@ -1407,7 +1407,7 @@ export function PublicRegistrationWizard({ mode }: PublicRegistrationWizardProps
                               setShowMyInscriptionsView(true);
                             } else {
                               setAccountTab('LOGIN');
-                              setLoginMethod('OTP');
+                              setLoginMethod('PASSWORD');
                               setAccountOtpRequested(false);
                               setTermsAccepted(true);
                               setHabeasDataAccepted(true);
@@ -1461,7 +1461,7 @@ export function PublicRegistrationWizard({ mode }: PublicRegistrationWizardProps
                       <RadicadoLookupCard
                         onRequestLogin={() => {
                           setAccountTab('LOGIN');
-                          setLoginMethod('OTP');
+                          setLoginMethod('PASSWORD');
                           setAccountOtpRequested(false);
                           setTermsAccepted(true);
                           setHabeasDataAccepted(true);
@@ -1928,26 +1928,10 @@ export function PublicRegistrationWizard({ mode }: PublicRegistrationWizardProps
                             </div>
                           )}
 
-                          {/* TAB B: YA TENGO CUENTA (INICIAR SESIÓN OTP PRINCIPAL O CONTRASEÑA) */}
+                          {/* TAB B: YA TENGO CUENTA (CONTRASEÑA POR DEFECTO O CORREO + OTP) */}
                           {accountTab === 'LOGIN' && (
                             <div className="space-y-5">
                               <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs font-semibold">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setLoginMethod('OTP');
-                                    setAccountOtpRequested(false);
-                                    setErrors({});
-                                  }}
-                                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
-                                    loginMethod === 'OTP'
-                                      ? 'bg-white text-slate-900 shadow-sm'
-                                      : 'text-slate-600 hover:text-slate-900'
-                                  }`}
-                                >
-                                  <Mail className="h-3.5 w-3.5" />
-                                  Código OTP al correo (Recomendado)
-                                </button>
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1962,6 +1946,22 @@ export function PublicRegistrationWizard({ mode }: PublicRegistrationWizardProps
                                 >
                                   <KeyRound className="h-3.5 w-3.5" />
                                   Contraseña
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setLoginMethod('OTP');
+                                    setAccountOtpRequested(false);
+                                    setErrors({});
+                                  }}
+                                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                                    loginMethod === 'OTP'
+                                      ? 'bg-white text-slate-900 shadow-sm'
+                                      : 'text-slate-600 hover:text-slate-900'
+                                  }`}
+                                >
+                                  <Mail className="h-3.5 w-3.5" />
+                                  Correo + OTP
                                 </button>
                               </div>
 

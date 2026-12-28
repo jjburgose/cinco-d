@@ -16,6 +16,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import {
+  changePasswordSchema,
   emailOtpRequestSchema,
   emailOtpVerifySchema,
   loginPasswordSchema,
@@ -159,6 +160,34 @@ export class TenantAuthController {
   ) {
     const dto = parseWithZod(userProfileUpdateSchema, body);
     return this.authService.updateMyProfile(user, dto, this.extractMeta(req));
+  }
+
+  @Post('me/password')
+  @UseGuards(TenantJwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Cambia o define de forma segura la contraseña del usuario autenticado (Argon2id + revocación opcional de sesiones)',
+  })
+  async changeMyPassword(
+    @Body() body: unknown,
+    @CurrentUser() user: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const dto = parseWithZod(changePasswordSchema, body);
+    const result = await this.authService.changeMyPassword(user, dto, this.extractMeta(req));
+    if (result.refreshToken && result.refreshExpiresAt) {
+      this.setRefreshCookie(res, result.refreshToken, result.refreshExpiresAt);
+    }
+    return {
+      message: result.message,
+      hasPassword: result.hasPassword,
+      revokedSessionsCount: result.revokedSessionsCount,
+      ...(result.accessToken && result.user
+        ? { accessToken: result.accessToken, user: result.user }
+        : {}),
+    };
   }
 
   @Post('me/avatar')

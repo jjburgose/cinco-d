@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Briefcase,
@@ -28,6 +27,7 @@ import { FormTabs } from '@/components/ui/form-tabs';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth.store';
+import { ChangePasswordPanel } from './change-password-panel';
 import { UserAvatar } from './user-avatar';
 
 export interface CurrentUserProfileDto {
@@ -104,13 +104,18 @@ async function processSquareAvatar(file: File): Promise<File> {
   }
 }
 
-export type ProfileTabKey = 'PROFILE' | 'SIGNATURE';
+export type ProfileTabKey = 'PROFILE' | 'PASSWORD' | 'SIGNATURE';
 
 interface UserProfilePanelProps {
   initialTab?: ProfileTabKey;
+  /** Incrementar desde el contenedor padre cuando se solicita activar una pestaña explícita desde el menú de usuario. */
+  tabVersion?: number;
 }
 
-export function UserProfilePanel({ initialTab = 'PROFILE' }: UserProfilePanelProps) {
+export function UserProfilePanel({
+  initialTab = 'PROFILE',
+  tabVersion = 0,
+}: UserProfilePanelProps) {
   const toast = useToast();
   const { tenantToken, tenantUser, rolePreview, updateTenantUser } = useAuthStore();
 
@@ -134,7 +139,7 @@ export function UserProfilePanel({ initialTab = 'PROFILE' }: UserProfilePanelPro
 
   useEffect(() => {
     setActiveTab(initialTab);
-  }, [initialTab]);
+  }, [initialTab, tabVersion]);
 
   const loadProfile = useCallback(async () => {
     if (!tenantToken) return;
@@ -293,19 +298,21 @@ export function UserProfilePanel({ initialTab = 'PROFILE' }: UserProfilePanelPro
           <div className="min-w-0">
             <h1 className="truncate text-lg font-bold text-slate-900">Mi Perfil</h1>
             <p className="truncate text-xs text-slate-500">
-              Administra tu fotografía de perfil, datos de contacto y firma digital institucional.
+              Administra tu fotografía, datos de contacto, contraseña segura y firma digital
+              institucional.
             </p>
           </div>
         </div>
 
-        {!isPreview && profile && (
-          <Link
-            href="/setup-password"
+        {!isPreview && profile && activeTab !== 'PASSWORD' && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('PASSWORD')}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
           >
             <KeyRound className="h-3.5 w-3.5 text-blue-700" />
             {profile.hasPassword ? 'Cambiar contraseña' : 'Configurar contraseña'}
-          </Link>
+          </button>
         )}
       </div>
 
@@ -315,13 +322,13 @@ export function UserProfilePanel({ initialTab = 'PROFILE' }: UserProfilePanelPro
           <Eye className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
           <p>
             <strong>Modo Vista Previa de Rol activo:</strong> estás inspeccionando el perfil en modo
-            solo lectura. Regresa a tu sesión de Administrador para editar tu fotografía, tus datos
-            o tu firma digital.
+            solo lectura. Regresa a tu sesión de Administrador para editar tu fotografía, tus datos,
+            tu contraseña o tu firma digital.
           </p>
         </div>
       )}
 
-      {/* Pestañas: 1) Foto y Datos Personales · 2) Mi Firma Digital */}
+      {/* Pestañas: 1) Foto y Datos Personales · 2) Cambio de Contraseña · 3) Mi Firma Digital */}
       <FormTabs
         activeTab={activeTab}
         onChange={(id) => setActiveTab(id as ProfileTabKey)}
@@ -330,6 +337,11 @@ export function UserProfilePanel({ initialTab = 'PROFILE' }: UserProfilePanelPro
             id: 'PROFILE',
             label: 'Foto y Datos Personales',
             icon: User,
+          },
+          {
+            id: 'PASSWORD',
+            label: 'Cambio de Contraseña',
+            icon: KeyRound,
           },
           {
             id: 'SIGNATURE',
@@ -648,6 +660,14 @@ export function UserProfilePanel({ initialTab = 'PROFILE' }: UserProfilePanelPro
             </div>
           </div>
         )
+      ) : activeTab === 'PASSWORD' ? (
+        <ChangePasswordPanel
+          hasPassword={profile?.hasPassword ?? tenantUser.hasPassword}
+          readOnly={isPreview}
+          onPasswordChanged={() => {
+            setProfile((prev) => (prev ? { ...prev, hasPassword: true } : prev));
+          }}
+        />
       ) : (
         <MySignaturePanel token={tenantToken} embedded readOnly={isPreview} />
       )}

@@ -14,7 +14,7 @@ export interface RequestWithTenant extends Request {
   requestId?: string;
 }
 
-const PLATFORM_EXEMPT_PREFIXES = ['/api/health', '/api/docs', '/api/superadmin'];
+const PLATFORM_EXEMPT_PREFIXES = ['/api/health', '/api/docs', '/api/superadmin', '/api/oauth'];
 
 @Injectable()
 export class TenantResolutionMiddleware implements NestMiddleware {

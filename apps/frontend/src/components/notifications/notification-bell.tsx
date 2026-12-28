@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+import { decodeJwtExpMs, triggerSessionExpired } from '@/lib/session-expiry';
 import { useAuthStore } from '@/stores/auth.store';
 
 export interface UserNotificationItem {
@@ -117,6 +118,14 @@ export function NotificationBell({ onNavigateTarget }: NotificationBellProps) {
 
     es.onerror = () => {
       setConnected(false);
+      const expMs = decodeJwtExpMs(tenantToken);
+      if (expMs !== null && Date.now() >= expMs) {
+        es.close();
+        triggerSessionExpired(
+          'TENANT',
+          'Tu token de acceso ha expirado por seguridad. Redirigiendo al inicio de sesión...',
+        );
+      }
     };
 
     return () => {

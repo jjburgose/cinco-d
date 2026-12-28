@@ -35,7 +35,6 @@ import {
   LayoutTemplate,
   Link2,
   Lock,
-  LogOut,
   Mail,
   MapPin,
   MessageSquare,
@@ -139,6 +138,7 @@ import {
 import { RoleSwitcherMenu } from '@/components/layout/role-switcher-menu';
 import { UserProfileChip } from '@/components/profile/user-profile-menu';
 import { UserProfilePanel, type ProfileTabKey } from '@/components/profile/user-profile-panel';
+import { SmtpConfigManager } from '@/components/settings/smtp-config-manager';
 import { DataTable } from '@/components/ui/data-table';
 import {
   FormField,
@@ -149,6 +149,7 @@ import {
 import { FormTabs } from '@/components/ui/form-tabs';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+import { isSessionExpiring, triggerSessionExpired } from '@/lib/session-expiry';
 import { useAuthStore, type TenantSessionUser } from '@/stores/auth.store';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 
@@ -301,6 +302,7 @@ type AdminSection =
   | 'DASHBOARD'
   | 'INSTITUTION'
   | 'GLOBAL_SETTINGS'
+  | 'CONFIG_SMTP'
   | 'CAMPUSES'
   | 'ACADEMIC_YEARS'
   | 'ACADEMIC_SHIFTS'
@@ -353,6 +355,7 @@ export default function SchoolAdminDashboardPage() {
 
   const [section, setSection] = useState<AdminSection>('DASHBOARD');
   const [profileInitialTab, setProfileInitialTab] = useState<ProfileTabKey>('PROFILE');
+  const [profileTabVersion, setProfileTabVersion] = useState(0);
   const [documentsTab, setDocumentsTab] = useState<DocumentsTabKey>('REPORT_CARDS');
   const [inscriptionsTab, setInscriptionsTab] = useState<InscriptionsTabKey>('LIST');
   const [institutionTab, setInstitutionTab] = useState<'GENERAL' | 'GOVERNANCE' | 'LOGO'>('GENERAL');
@@ -567,6 +570,7 @@ export default function SchoolAdminDashboardPage() {
             'DASHBOARD',
             'INSTITUTION',
             'GLOBAL_SETTINGS',
+            'CONFIG_SMTP',
             'CAMPUSES',
             'ACADEMIC_YEARS',
             'ACADEMIC_SHIFTS',
@@ -618,10 +622,18 @@ export default function SchoolAdminDashboardPage() {
         if (sec) {
           if (sec === 'MY_SIGNATURE') {
             setProfileInitialTab('SIGNATURE');
+            setProfileTabVersion((v) => v + 1);
             setSection('MY_PROFILE');
           } else {
             if (sec === 'MY_PROFILE') {
-              setProfileInitialTab(tab === 'SIGNATURE' ? 'SIGNATURE' : 'PROFILE');
+              setProfileInitialTab(
+                tab === 'SIGNATURE'
+                  ? 'SIGNATURE'
+                  : tab === 'PASSWORD'
+                    ? 'PASSWORD'
+                    : 'PROFILE',
+              );
+              setProfileTabVersion((v) => v + 1);
             }
             setSection(sec);
           }
@@ -685,6 +697,7 @@ export default function SchoolAdminDashboardPage() {
 
   useEffect(() => {
     async function init() {
+      if (isSessionExpiring()) return;
       let token = tenantToken;
       if (!token) {
         try {
@@ -695,7 +708,10 @@ export default function SchoolAdminDashboardPage() {
           setTenantSession(refreshed.accessToken, refreshed.user);
           token = refreshed.accessToken;
         } catch {
-          router.push('/login');
+          triggerSessionExpired(
+            'TENANT',
+            'Tu sesión ha expirado o no está activa. Redirigiendo al inicio de sesión...',
+          );
           return;
         }
       }
@@ -1421,7 +1437,10 @@ export default function SchoolAdminDashboardPage() {
           ? [{ id: 'GRADING_SCALE', label: 'Escala y Reglas SIEE', icon: SlidersHorizontal }]
           : []),
         ...(hasPerm('school_config:update')
-          ? [{ id: 'GLOBAL_SETTINGS', label: 'Configuración Global', icon: SlidersHorizontal }]
+          ? [
+              { id: 'GLOBAL_SETTINGS', label: 'Configuración Global', icon: SlidersHorizontal },
+              { id: 'CONFIG_SMTP', label: 'Correo SMTP', icon: Mail },
+            ]
           : []),
       ],
     },
@@ -1747,6 +1766,7 @@ export default function SchoolAdminDashboardPage() {
         }
         if (id === 'MY_PROFILE') {
           setProfileInitialTab('PROFILE');
+          setProfileTabVersion((v) => v + 1);
         }
         setSection(id as AdminSection);
         if (id === 'ENROLLMENT_INSCRIPTIONS') {
@@ -1773,18 +1793,16 @@ export default function SchoolAdminDashboardPage() {
             active={section === 'MY_PROFILE' || section === 'MY_SIGNATURE'}
             onOpenProfile={() => {
               setProfileInitialTab('PROFILE');
+              setProfileTabVersion((v) => v + 1);
               setSection('MY_PROFILE');
             }}
+            onOpenChangePassword={() => {
+              setProfileInitialTab('PASSWORD');
+              setProfileTabVersion((v) => v + 1);
+              setSection('MY_PROFILE');
+            }}
+            onLogout={handleLogout}
           />
-          <button
-            type="button"
-            onClick={handleLogout}
-            title="Cerrar sesión"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Salir</span>
-          </button>
         </>
       }
     >
@@ -4610,6 +4628,16 @@ export default function SchoolAdminDashboardPage() {
         />
       )}
 
+      {/* CONFIGURACIÓN SMTP DEL COLEGIO (CON RESPALDO GLOBAL DE PLATAFORMA) */}
+      {section === 'CONFIG_SMTP' && tenantToken && (
+        <SmtpConfigManager
+          mode="TENANT"
+          token={tenantToken}
+          defaultTestEmail={tenantUser?.email}
+          schoolName={schoolConfig?.officialName}
+        />
+      )}
+
       {/* CONFIGURACIÓN BASE: AÑOS LECTIVOS, JORNADAS, GRADOS/CLEI Y GRUPOS (VISTA DIRECTA SIN DOBLE PESTAÑA) */}
       {activeStructureTab && tenantToken && (
         <AcademicStructureManager
@@ -4653,8 +4681,9 @@ export default function SchoolAdminDashboardPage() {
 
       {(section === 'MY_PROFILE' || section === 'MY_SIGNATURE') && tenantToken && (
         <UserProfilePanel
-          key={`${tenantToken}:${section === 'MY_SIGNATURE' ? 'SIGNATURE' : profileInitialTab}`}
+          key={tenantToken}
           initialTab={section === 'MY_SIGNATURE' ? 'SIGNATURE' : profileInitialTab}
+          tabVersion={profileTabVersion}
         />
       )}
 

@@ -1,16 +1,16 @@
 # SESSION HANDOFF — CINCO D (5D)
 
-> **Última actualización:** 2026-12-27 (**Fase 5C Ampliada Completada y Desplegada:** Motor `INTEGRAL_5D` con cascada de componentes `GLOBAL → LEVEL → AREA → SUBJECT → TEACHING_LOAD`, Actividades Normativas MEN con vínculo dual a desempeños y entregas digitales, Evaluación Final de Año 3 modos, **Planeaciones Docentes** transversales con modo configurable `COORDINATOR_REVIEW`/`AUTO_APPROVE` y alcance estricto `ABAC-09`, **Banco de Preguntas (7 tipos)**, **Constructor guiado en 3 pasos de Evaluaciones en Línea**, **Portal Estudiante `/familia`** con `ABAC-10` y calificación automática sincronizada a planilla 5D, migración de formularios extensos a pestañas `FormTabs` a ancho completo y sembradores CLI idempotentes de planeaciones, banco de preguntas y evaluaciones)  
+> **Última actualización:** 2026-12-28 (**Seguridad de Cuenta, Expiración Global de Sesión, Login Contraseña Predeterminada, SMTP Multinivel con `SMTP_ENCRYPTION_KEY` (.env) + Google OAuth 2.0 (XOAUTH2) y Datos de Ejemplo Completos en los 3 Sistemas de Calificación:** Menú desplegable de usuario `Perfil / Cambio de contraseña / Salir`, formulario de cambio de contraseña segura Argon2id (`POST /api/auth/me/password`), monitor global de expiración de token con alerta previa y redirección al login (`SessionExpiryMonitor`), login con Contraseña como pestaña predeterminada, configuración SMTP en SuperAdmin (`adm_smtp_config`) y Colegio (`cfg_smtp`) con Google OAuth 2.0 XOAUTH2 (`/api/oauth/google/smtp/callback`) y sembrador integral `tenant:seed:grading-profiles` cubriendo `PARTIAL_SIMPLE`, `PERFORMANCE_ONLY`, `INTEGRAL_5D`, convivencia, planeaciones, banco de preguntas y exámenes en línea)  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git y Verificación:** Fase 5C y refinamientos verificados en local contra MariaDB 11 (`42/42` pruebas unitarias + `20/20` checks E2E en vivo + PDF Chromium QR `VALID` + `0` errores en `typecheck` en los 5 proyectos + `0` `<select>` nativos), sincronizados con `origin/main` y desplegados en producción (`185.240.88.10`).
+> **Estado Git y Verificación:** Verificado en local (`54/54` pruebas unitarias backend + `4/4` pruebas unitarias frontend + `0` errores en `typecheck` en los 5 proyectos + `nest build` limpio + `0` `<select>` nativos), migrado en MariaDB 11 (`db_cincod` + `db_cincod_demo`) y publicado en producción (`185.240.88.10` · `app.nexuscloud.com.co`).
 
 ---
 
 ## 1. Estado General
 
-- **Fases completadas:** **Fase 1, Fase 2, Fase 3, Fase 4, Fase 5 (base + Rediseño Multi-Modelo Completo 3/3: Fases 5A, 5B y 5C Ampliada con Evaluaciones en Línea + Portal Estudiante) y Fase 6 de 9 + Consola SuperAdmin SaaS Completa** (100% funcionales, compiladas y verificadas en vivo contra MariaDB 11).
+- **Fases completadas:** **Fase 1, Fase 2, Fase 3 (incl. SMTP Multinivel + Google OAuth 2.0 + Seguridad de Sesión y Contraseña), Fase 4, Fase 5 (Motor Multi-Modelo 3/3: Fases 5A, 5B y 5C Ampliada con Evaluaciones en Línea + Portal Estudiante) y Fase 6 de 9 + Consola SuperAdmin SaaS Completa** (100% funcionales, compiladas y verificadas en vivo contra MariaDB 11).
 - **Siguiente paso tras revisión del usuario:** **Fase 7 — Convivencia Escolar (Ley 1620), Orientación / PIAR Cifrado AES-256-GCM y Reportes SIMAT / SIMPADE**.
-- **Avance estimado global del proyecto:** **~86%** (6 de 9 fases + Motor Multi-Modelo 3/3 `PARTIAL_SIMPLE` / `PERFORMANCE_ONLY` / `INTEGRAL_5D` + Planeaciones Docentes + Evaluaciones en Línea autocalificables + Portal Estudiante operativo).
+- **Avance estimado global del proyecto:** **~88%** (6 de 9 fases + Motor Multi-Modelo 3/3 `PARTIAL_SIMPLE` / `PERFORMANCE_ONLY` / `INTEGRAL_5D` + Planeaciones Docentes + Evaluaciones en Línea autocalificables + Portal Estudiante + SMTP/OAuth 2.0 Google).
 
 | Fase | Estado | Resumen |
 | :--- | :--- | :--- |
@@ -406,6 +406,31 @@ Evolucionando limpiamente las tablas existentes de CINCO D (`ten_colegios`, `eva
 
 ---
 
+## 2.13 Cierre de Sesión (2026-12-28): Menú de Usuario, Cambio de Contraseña Segura, Expiración de Sesión, Login Contraseña Predeterminada, SMTP Multinivel + Google OAuth 2.0 (XOAUTH2) y Semilla Integral de los 3 Sistemas de Calificación
+
+1. **Menú desplegable de usuario y Cambio de contraseña segura (`user-profile-menu.tsx`, `change-password-panel.tsx`, `user-profile-panel.tsx`, `tenant-auth.controller.ts`, `tenant-auth.service.ts`):**
+   - El chip de usuario en la cabecera de `/admin`, `/docente` y `/familia` despliega un menú con **Perfil**, **Cambio de contraseña** y **Salir** (retirando el botón independiente redundante `Salir` y soportando cierre por clic externo/`Escape` y deep-link `?tab=PASSWORD`).
+   - Nuevo formulario full-width **Cambio de Contraseña** en `FormTabs` dentro de `UserProfilePanel`: validación en tiempo real (`securePasswordSchema` y `changePasswordSchema` en `@cincod/shared-validation`), medidor visual de fortaleza de 4 niveles, checklist interactivo de 7 requisitos, generador criptográfico (`crypto.getRandomValues`) con copia al portapapeles, ver/ocultar contraseña, opción de revocar otras sesiones y bloqueo solo lectura en Vista Previa de Rol.
+   - Endpoint `POST /api/auth/me/password` con verificación Argon2id, re-hash Argon2id, rotación de cookie HttpOnly `cincod_rt`, auditoría (`AUTH_PASSWORD_CHANGED` / `AUTH_PASSWORD_CHANGE_FAILED`) y redacción en logs Pino (`currentPassword`, `confirmPassword`, `smtpPassword`, `oauthClientSecret`).
+2. **Expiración de token con alerta previa y redirección al login (`session-expiry.ts`, `session-expiry-monitor.tsx`, `providers.tsx`, `api.ts`, `toast-provider.tsx`, `notification-bell.tsx`, `auth.store.ts`):**
+   - Interceptor global en `apiFetch` y `apiDownloadBlob` ante `401` en rutas autenticadas + vigilancia proactiva del claim `exp` del JWT (temporizador + `visibilitychange`/`focus`) y cierre limpio de SSE.
+   - Muestra una sola alerta deduplicada (`ToastProvider` + aviso modal con botón *Ir al login ahora*), silencia errores secundarios paralelos, limpia cookie residual y redirige a `/login` o `/superadmin-login` tras 2 s.
+3. **Login con Contraseña predeterminada y Correo + OTP de segundo (`login/page.tsx`, `superadmin-login/page.tsx`, `public-registration-wizard.tsx`):**
+   - Reordenadas pestañas y estado inicial a `PASSWORD` en el login institucional, consola SuperAdmin y acceso de acudiente en inscripciones web.
+4. **Configuración SMTP Multinivel (`adm_smtp_config` + `cfg_smtp`), clave `SMTP_ENCRYPTION_KEY` en `.env` y Google OAuth 2.0 (`XOAUTH2`):**
+   - Clave dedicada `SMTP_ENCRYPTION_KEY` (64 hex = 32 bytes) en `.env` / `.env.example` con respaldo transparente a `APP_KEK_V1` en `EnvelopeCryptoService` (`encryptSmtpSecret` / `decryptSmtpSecret`).
+   - Tablas `db_cincod.adm_smtp_config` (Global SuperAdmin) y `db_cincod_{slug}.cfg_smtp` (opcional propio por colegio con cascada `Colegio propio → Plataforma global → Respaldo .env` y caché de 30 s en `MailService`).
+   - Integración completa **Google OAuth 2.0 (Gmail SMTP XOAUTH2)** con callback único multi-tenant `GET /api/oauth/google/smtp/callback` (exento en `TenantResolutionMiddleware`, cabecera `location` reenviada en proxy Next.js, `state` firmado HMAC-SHA256 con protección anti Open-Redirect, renovación automática con caché del `access_token` y transporte Nodemailer `auth.type = 'OAuth2'`).
+   - Endpoints `GET/PATCH /api/superadmin/smtp`, `POST .../test`, `POST .../oauth/google/start`, `DELETE .../oauth/google` y equivalentes en `/api/admin/smtp` (`school_config:update`).
+   - Componente reutilizable `SmtpConfigManager` (`apps/frontend/src/components/settings/smtp-config-manager.tsx`, modo oscuro en `/superadmin` → *Correo SMTP Global* y modo institucional en `/admin` → *Correo SMTP*) con selector **Google OAuth 2.0 vs SMTP Estándar**, 8 presets rápidos, panel de URLs copiables para Google Cloud Console y diagnóstico real de conexión y envío.
+5. **Sembrador integral de datos de ejemplo para los 3 sistemas de calificación (`scripts/seed-sample-grading-profiles.ts`):**
+   - Nuevo script idempotente `pnpm run tenant:seed:grading-profiles -- --slug=<slug>` que complementa `tenant:seed:performances`, `tenant:seed:lesson-plans` y `tenant:seed:assessments` poblando datos de ejemplo en `PARTIAL_SIMPLE` (3 parciales + notas), `PERFORMANCE_ONLY` (desempeños numéricos, Preescolar cualitativo Decreto 2247 y ajustes PIAR Decreto 1421), `INTEGRAL_5D` (esquema GLOBAL 100% con `EVAL_PERIODO`, actividades MEN vinculadas N:M + notas + definitivas con nivelación) y `eva_convivencia_periodo`.
+6. **Verificación y Despliegue en Producción (`185.240.88.10` · `app.nexuscloud.com.co`):**
+   - `pnpm -r run typecheck`: **0 errores** (5 proyectos); `nest build`: **0 errores**; **54/54 pruebas unitarias backend** + **4/4 pruebas unitarias frontend** aprobadas.
+   - Publicado en producción bajo usuario `deploy` con configuración de `SMTP_ENCRYPTION_KEY` y Google OAuth 2.0 (`https://app.nexuscloud.com.co/api/oauth/google/smtp/callback`) y datos de ejemplo cargados en `santajuliana` para los 3 modelos de calificación, planeaciones, banco de preguntas (7 tipos) y evaluaciones en línea.
+
+---
+
 ## 3. Estado de Base de Datos y Multi-Tenancy
 
 - **BD Maestra:** `db_cincod` (MariaDB 11 en `localhost:3306`).
@@ -425,6 +450,7 @@ Evolucionando limpiamente las tablas existentes de CINCO D (`ten_colegios`, `eva
   - **Fase 5A (Multi-Modelo `PARTIAL_SIMPLE`):** `db_cincod.ten_colegios` (`grading_profile` + 5 banderas `allow_*`); en tenant: `eva_escalas_5d` (`academic_year_id`, `max_absence_percent`, `allow_partial_weights`, `enable_behavior_grading`, `period_recovery_rule`, `show_recovery_badge_on_report`, `RoundingMode.NONE`), `eva_desempenos_5d.national_level`, `eva_periodos` (`code`, `recovery_opens_at`, `recovery_closes_at`), `eva_actividades` (`activity_kind`, `order_index`, `weight_pct` nullable), `eva_notas_actividades.graded_by_id`, `eva_calificaciones_periodo` (`recovery_date`, `recovery_observation`, `is_recovered`, `absence_alert`), `eva_calificaciones_finales` (`final_exam_score`, `total_absences`, `promotion_status`) y nueva tabla `eva_convivencia_periodo` + backfill idempotente en `scripts/lib/sync-grading-phase5a.ts`.
   - **Fase 5B (Multi-Modelo `PERFORMANCE_ONLY`):** en tenant: nuevas tablas `eva_siee_niveles`, `eva_desempenos_aprendizaje`, `eva_notas_desempenos` y `eva_ajustes_piar_periodo`; columnas `is_qualitative`, `qualitative_code`, `qualitative_label`, `is_piar_evaluated` en `eva_calificaciones_periodo` + sincronización idempotente en `scripts/lib/sync-grading-phase5b.ts`.
   - **Fase 5C (Ampliada `INTEGRAL_5D` + Planeaciones + Evaluaciones en Línea):** en maestro `db_cincod.ten_colegios.allow_online_assessments`; en tenant: 12 tablas nuevas (`eva_esquemas_componentes`, `eva_actividad_desempenos`, `eva_entregas_actividades`, `eva_planeaciones`, `eva_planeacion_desempenos`, `eva_planeacion_actividades`, `eva_planeacion_act_desemp`, `eva_planeacion_historial`, `eva_banco_preguntas`, `eva_evaluaciones_linea`, `eva_evaluacion_preguntas`, `eva_evaluacion_intentos`, `eva_evaluacion_respuestas`) + extensiones en `eva_componentes_5d`, `eva_actividades`, `eva_escalas_5d` y sincronización idempotente en `scripts/lib/sync-grading-phase5c.ts`.
+  - **SMTP Multinivel + Google OAuth 2.0 (2026-12-28):** en maestro `db_cincod.adm_smtp_config` y en tenant `db_cincod_{slug}.cfg_smtp` (credenciales y `refresh_token` cifrados AES-256-GCM con `SMTP_ENCRYPTION_KEY` de `.env`).
 - **Despliegue en producción (`185.240.88.10`):** automatizado mediante `/usr/local/bin/update-cinco-d.sh` (versionado en `scripts/deploy-update.sh`, ejecuta respaldo SQL automático de `db_cincod*`, `git pull --ff-only`, `pnpm install`, build `@cincod/shared-types` / `@cincod/shared-validation`, `prisma:generate`, `prisma db push` maestro + `db:seed:master`, `tenant:migrate:all`, build backend/frontend, reinicio selectivo de `cincod-*` en PM2 y verificación HTTP).
 
 ---

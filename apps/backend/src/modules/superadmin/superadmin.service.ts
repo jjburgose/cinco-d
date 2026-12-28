@@ -14,7 +14,10 @@ import type {
   GlobalModuleUpdateInput,
   GlobalReportCreateInput,
   GlobalReportUpdateInput,
+  GoogleSmtpOauthStartInput,
   ProvisionTenantInput,
+  SmtpConfigUpsertInput,
+  SmtpTestConnectionInput,
   SuperAdminTemplateDesignCreateInput,
   SuperAdminTemplateDesignUpdateInput,
   TenantEntitlementsUpdateInput,
@@ -31,6 +34,7 @@ import { SieePresetService } from '../grading-5d/siee-preset.service';
 import { AuditService } from '../../core/audit/audit.service';
 import { PasswordService } from '../../core/crypto/password.service';
 import { DomainException } from '../../core/exceptions/domain.exception';
+import { MailService } from '../../core/mail/mail.service';
 import { MasterPrismaService } from '../../core/prisma/master-prisma.service';
 import { TenantPrismaManager } from '../../core/prisma/tenant-prisma.manager';
 import { TenantCacheService } from '../../core/tenancy/tenant-cache.service';
@@ -53,6 +57,7 @@ export class SuperAdminService {
     private readonly tenantCache: TenantCacheService,
     private readonly auditService: AuditService,
     private readonly passwordService: PasswordService,
+    private readonly mailService: MailService,
     private readonly sieePresetService: SieePresetService,
   ) {}
 
@@ -1828,5 +1833,84 @@ export class SuperAdminService {
           ? `Cambio de perfil aplicado y auditado existiendo ${closedPeriodsCount} periodo(s) cerrado(s).`
           : null,
     };
+  }
+
+  // ---------------------------------------------------------------------------
+  // CONFIGURACIÓN SMTP GLOBAL DE PLATAFORMA (adm_smtp_config)
+  // ---------------------------------------------------------------------------
+
+  getPlatformSmtp(requestOrigin?: string) {
+    return this.mailService.getPlatformSmtpSummary(requestOrigin);
+  }
+
+  async updatePlatformSmtp(
+    dto: SmtpConfigUpsertInput,
+    actor: SuperAdminActor,
+    requestOrigin?: string,
+  ) {
+    this.assertCanOperate(actor);
+    const result = await this.mailService.savePlatformSmtpConfig(dto, actor.id, requestOrigin);
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'PLATFORM_SMTP_CONFIG_UPDATED',
+      entityType: 'PLATFORM_SMTP_CONFIG',
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      before: result.auditBefore,
+      after: result.auditAfter,
+    });
+    return result.summary;
+  }
+
+  async startPlatformGoogleOAuth(
+    dto: GoogleSmtpOauthStartInput,
+    actor: SuperAdminActor,
+    requestOrigin?: string,
+  ) {
+    this.assertCanOperate(actor);
+    return this.mailService.startGoogleOAuthFlow({
+      scope: 'PLATFORM',
+      actorId: actor.id,
+      actorEmail: actor.email,
+      dto,
+      requestOrigin,
+    });
+  }
+
+  async disconnectPlatformGoogleOAuth(actor: SuperAdminActor, requestOrigin?: string) {
+    this.assertCanOperate(actor);
+    const summary = await this.mailService.disconnectPlatformGoogleOAuth(actor.id, requestOrigin);
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'PLATFORM_SMTP_GOOGLE_OAUTH_DISCONNECTED',
+      entityType: 'PLATFORM_SMTP_CONFIG',
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+    });
+    return summary;
+  }
+
+  async testPlatformSmtp(dto: SmtpTestConnectionInput, actor: SuperAdminActor) {
+    this.assertCanOperate(actor);
+    const result = await this.mailService.testPlatformSmtpConfig(dto);
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'PLATFORM_SMTP_CONFIG_TESTED',
+      entityType: 'PLATFORM_SMTP_CONFIG',
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      after: {
+        ok: result.ok,
+        source: result.source,
+        host: result.host,
+        port: result.port,
+        sentTo: result.sentTo,
+        latencyMs: result.latencyMs,
+      },
+    });
+    return result;
   }
 }

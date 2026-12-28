@@ -9,16 +9,30 @@ export interface EnvelopeEncryptedPayload {
   authTag: string;
   encryptedDek: string;
   keyVersion: number;
+  keySource?: 'APP_KEK' | 'SMTP_ENCRYPTION_KEY';
+}
+
+export interface SmtpEncryptionKeyStatus {
+  usesDedicatedKey: boolean;
+  envVarName: 'SMTP_ENCRYPTION_KEY' | 'APP_KEK_V1';
+  keyVersion: number;
 }
 
 @Injectable()
 export class EnvelopeCryptoService {
   private readonly kekRegistry = new Map<number, Buffer>();
+  private readonly smtpKek: Buffer | null;
   private readonly activeKeyVersion = 1;
 
   constructor(private readonly configService: ConfigService<EnvConfig, true>) {
     const kekV1Hex = this.configService.get('APP_KEK_V1', { infer: true });
     this.kekRegistry.set(1, Buffer.from(kekV1Hex, 'hex'));
+
+    const smtpKeyHex = this.configService.get('SMTP_ENCRYPTION_KEY', { infer: true });
+    this.smtpKek =
+      smtpKeyHex && /^[0-9a-fA-F]{64}$/.test(smtpKeyHex)
+        ? Buffer.from(smtpKeyHex, 'hex')
+        : null;
 
     // Soporte de rotación futura de KEK (APP_KEK_V2, APP_KEK_V3, ...)
     for (let version = 2; version <= 10; version += 1) {
@@ -29,7 +43,15 @@ export class EnvelopeCryptoService {
     }
   }
 
-  private getKek(version: number): Buffer {
+  private getKek(version: number, keySource: 'APP_KEK' | 'SMTP_ENCRYPTION_KEY' = 'APP_KEK'): Buffer {
+    if (keySource === 'SMTP_ENCRYPTION_KEY') {
+      if (!this.smtpKek) {
+        throw new Error(
+          'SMTP_ENCRYPTION_KEY no está configurada en .env para descifrar una credencial SMTP cifrada con clave dedicada.',
+        );
+      }
+      return this.smtpKek;
+    }
     const kek = this.kekRegistry.get(version);
     if (!kek) {
       throw new Error(`No existe clave KEK configurada para keyVersion=${version}`);
@@ -37,11 +59,23 @@ export class EnvelopeCryptoService {
     return kek;
   }
 
+  getSmtpEncryptionStatus(): SmtpEncryptionKeyStatus {
+    return {
+      usesDedicatedKey: Boolean(this.smtpKek),
+      envVarName: this.smtpKek ? 'SMTP_ENCRYPTION_KEY' : 'APP_KEK_V1',
+      keyVersion: this.activeKeyVersion,
+    };
+  }
+
   /**
    * Cifra un texto plano mediante Envelope Encryption AES-256-GCM (DEK por registro + KEK externa).
    */
-  encryptEnvelope(plaintext: string, keyVersion = this.activeKeyVersion): EnvelopeEncryptedPayload {
-    const kek = this.getKek(keyVersion);
+  encryptEnvelope(
+    plaintext: string,
+    keyVersion = this.activeKeyVersion,
+    keySource: 'APP_KEK' | 'SMTP_ENCRYPTION_KEY' = 'APP_KEK',
+  ): EnvelopeEncryptedPayload {
+    const kek = this.getKek(keyVersion, keySource);
     const dek = randomBytes(32);
 
     // 1. Cifrar payload con DEK
@@ -68,6 +102,7 @@ export class EnvelopeCryptoService {
       authTag: dataAuthTag.toString('base64'),
       encryptedDek,
       keyVersion,
+      ...(keySource !== 'APP_KEK' ? { keySource } : {}),
     };
   }
 
@@ -75,7 +110,7 @@ export class EnvelopeCryptoService {
    * Descifra un sobre AES-256-GCM previamente generado por encryptEnvelope.
    */
   decryptEnvelope(payload: EnvelopeEncryptedPayload): string {
-    const kek = this.getKek(payload.keyVersion);
+    const kek = this.getKek(payload.keyVersion, payload.keySource ?? 'APP_KEK');
     const packedDek = Buffer.from(payload.encryptedDek, 'base64');
     const dekIv = packedDek.subarray(0, 12);
     const dekAuthTag = packedDek.subarray(12, 28);
@@ -103,7 +138,7 @@ export class EnvelopeCryptoService {
    * Cifrado compacto en una sola cadena JSON-base64 (usado para ten_colegios.db_password_encrypted).
    */
   encryptCompact(plaintext: string, keyVersion = this.activeKeyVersion): string {
-    const envelope = this.encryptEnvelope(plaintext, keyVersion);
+    const envelope = this.encryptEnvelope(plaintext, keyVersion, 'APP_KEK');
     return Buffer.from(JSON.stringify(envelope), 'utf8').toString('base64');
   }
 
@@ -112,5 +147,21 @@ export class EnvelopeCryptoService {
       Buffer.from(compactToken, 'base64').toString('utf8'),
     ) as EnvelopeEncryptedPayload;
     return this.decryptEnvelope(decoded);
+  }
+
+  /**
+   * Cifra contraseñas o API keys SMTP usando SMTP_ENCRYPTION_KEY de .env (con respaldo a APP_KEK_V1).
+   */
+  encryptSmtpSecret(plaintext: string): { encrypted: string; keyVersion: number } {
+    const keySource = this.smtpKek ? 'SMTP_ENCRYPTION_KEY' : 'APP_KEK';
+    const envelope = this.encryptEnvelope(plaintext, this.activeKeyVersion, keySource);
+    return {
+      encrypted: Buffer.from(JSON.stringify(envelope), 'utf8').toString('base64'),
+      keyVersion: this.activeKeyVersion,
+    };
+  }
+
+  decryptSmtpSecret(compactToken: string): string {
+    return this.decryptCompact(compactToken);
   }
 }

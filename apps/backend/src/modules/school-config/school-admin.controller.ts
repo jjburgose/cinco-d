@@ -27,16 +27,20 @@ import {
   approveRegistrationOptionsSchema,
   campusCreateSchema,
   campusUpdateSchema,
+  googleSmtpOauthStartSchema,
   institutionalSettingsUpdateSchema,
   normalizedEmailSchema,
   resolveInstitutionalSettings,
   schoolConfigUpdateSchema,
+  smtpConfigUpsertSchema,
+  smtpTestConnectionSchema,
   strongPasswordSchema,
   tenantReportConfigUpdateSchema,
 } from '@cincod/shared-validation';
 import { AuditService } from '../../core/audit/audit.service';
 import { PasswordService } from '../../core/crypto/password.service';
 import { DomainException } from '../../core/exceptions/domain.exception';
+import { MailService } from '../../core/mail/mail.service';
 import { parseWithZod } from '../../core/pipes/zod-validation.pipe';
 import { MasterPrismaService } from '../../core/prisma/master-prisma.service';
 import { StorageService } from '../../core/storage/storage.service';
@@ -89,6 +93,7 @@ export class SchoolAdminController {
     private readonly passwordService: PasswordService,
     private readonly storageService: StorageService,
     private readonly auditService: AuditService,
+    private readonly mailService: MailService,
     private readonly notificationsService: NotificationsService,
     private readonly schoolDashboardService: SchoolDashboardService,
     private readonly enrollmentsService: EnrollmentsService,
@@ -1652,6 +1657,131 @@ export class SchoolAdminController {
     });
 
     return { id, status: 'REJECTED' };
+  }
+
+  private extractRequestOrigin(req: AuthenticatedTenantRequest): string | undefined {
+    const rawProto = req.headers['x-forwarded-proto'];
+    const proto =
+      typeof rawProto === 'string' && rawProto.trim()
+        ? rawProto.split(',')[0].trim()
+        : req.protocol || 'http';
+    const rawHost = req.headers['x-forwarded-host'] || req.headers.host;
+    const host = typeof rawHost === 'string' && rawHost.trim() ? rawHost.split(',')[0].trim() : '';
+    return host ? `${proto}://${host}` : undefined;
+  }
+
+  @Get('smtp')
+  @RequirePermissions('school_config:update')
+  @ApiOperation({
+    summary:
+      'Consulta la configuración SMTP del colegio (cfg_smtp), estado de clave .env, Google OAuth 2.0 y respaldo global',
+  })
+  async getTenantSmtp(@Req() req: AuthenticatedTenantRequest) {
+    return this.mailService.getTenantSmtpSummary(this.extractRequestOrigin(req));
+  }
+
+  @Patch('smtp')
+  @RequirePermissions('school_config:update')
+  @ApiOperation({
+    summary:
+      'Guarda o desactiva el servidor SMTP propio del colegio cifrando credenciales con SMTP_ENCRYPTION_KEY (.env)',
+  })
+  async updateTenantSmtp(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(smtpConfigUpsertSchema, body);
+    const result = await this.mailService.saveTenantSmtpConfig(
+      dto,
+      actor.sub,
+      this.extractRequestOrigin(req),
+    );
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'TENANT_SMTP_CONFIG_UPDATED',
+      entityType: 'TENANT_SMTP_CONFIG',
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+      before: result.auditBefore,
+      after: result.auditAfter,
+    });
+    return result.summary;
+  }
+
+  @Post('smtp/oauth/google/start')
+  @RequirePermissions('school_config:update')
+  @ApiOperation({
+    summary:
+      'Genera la URL firmada de autorización Google OAuth 2.0 (XOAUTH2) para conectar Gmail / Workspace del colegio',
+  })
+  async startTenantGoogleOAuth(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(googleSmtpOauthStartSchema, body ?? {});
+    return this.mailService.startGoogleOAuthFlow({
+      scope: 'TENANT',
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      dto,
+      requestOrigin: this.extractRequestOrigin(req),
+    });
+  }
+
+  @Delete('smtp/oauth/google')
+  @RequirePermissions('school_config:update')
+  @ApiOperation({
+    summary: 'Revoca y desconecta la cuenta Google OAuth 2.0 del SMTP propio del colegio',
+  })
+  async disconnectTenantGoogleOAuth(
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const summary = await this.mailService.disconnectTenantGoogleOAuth(
+      actor.sub,
+      this.extractRequestOrigin(req),
+    );
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'TENANT_SMTP_GOOGLE_OAUTH_DISCONNECTED',
+      entityType: 'TENANT_SMTP_CONFIG',
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+    });
+    return summary;
+  }
+
+  @Post('smtp/test')
+  @RequirePermissions('school_config:update')
+  @ApiOperation({
+    summary: 'Prueba conexión SMTP y envía un correo de verificación al destinatario indicado',
+  })
+  async testTenantSmtp(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(smtpTestConnectionSchema, body);
+    const result = await this.mailService.testTenantSmtpConfig(dto);
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'TENANT_SMTP_CONFIG_TESTED',
+      entityType: 'TENANT_SMTP_CONFIG',
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+      after: {
+        ok: result.ok,
+        source: result.source,
+        sentTo: result.sentTo,
+        latencyMs: result.latencyMs,
+      },
+    });
+    return result;
   }
 
   @Get('audit')

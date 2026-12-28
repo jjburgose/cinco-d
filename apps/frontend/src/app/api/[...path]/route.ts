@@ -49,6 +49,7 @@ async function proxyToBackend(
     'content-disposition',
     'content-length',
     'cache-control',
+    'location',
     'x-content-type-options',
     'x-document-verification-code',
     'x-document-sha256',

@@ -20,7 +20,6 @@ import {
   GraduationCap,
   LayoutDashboard,
   LayoutGrid,
-  LogOut,
   MapPin,
   Printer,
   Table2,
@@ -52,6 +51,7 @@ import { DataTable } from '@/components/ui/data-table';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+import { isSessionExpiring, triggerSessionExpired } from '@/lib/session-expiry';
 import { useAuthStore, type TenantSessionUser } from '@/stores/auth.store';
 
 interface ActiveYearRef {
@@ -83,6 +83,7 @@ export default function TeacherShellPage() {
   const [allowLessonPlans, setAllowLessonPlans] = useState(false);
   const [allowOnlineAssessments, setAllowOnlineAssessments] = useState(true);
   const [profileInitialTab, setProfileInitialTab] = useState<ProfileTabKey>('PROFILE');
+  const [profileTabVersion, setProfileTabVersion] = useState(0);
   const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(undefined);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
@@ -150,9 +151,18 @@ export default function TeacherShellPage() {
         setActive('lesson_plans');
       } else if (sec === 'signature') {
         setProfileInitialTab('SIGNATURE');
+        setProfileTabVersion((v) => v + 1);
         setActive('profile');
       } else if (sec === 'profile') {
-        setProfileInitialTab(parsed.searchParams.get('tab') === 'SIGNATURE' ? 'SIGNATURE' : 'PROFILE');
+        const tabParam = parsed.searchParams.get('tab');
+        setProfileInitialTab(
+          tabParam === 'SIGNATURE'
+            ? 'SIGNATURE'
+            : tabParam === 'PASSWORD'
+              ? 'PASSWORD'
+              : 'PROFILE',
+        );
+        setProfileTabVersion((v) => v + 1);
         setActive('profile');
       }
     } catch {
@@ -168,6 +178,7 @@ export default function TeacherShellPage() {
 
   useEffect(() => {
     async function init() {
+      if (isSessionExpiring()) return;
       setLoading(true);
       setSelectedGroupId(undefined);
       setSelectedSubjectId(undefined);
@@ -184,7 +195,10 @@ export default function TeacherShellPage() {
           setTenantSession(refreshed.accessToken, refreshed.user);
           token = refreshed.accessToken;
         } catch {
-          router.push('/login');
+          triggerSessionExpired(
+            'TENANT',
+            'Tu sesión ha expirado o no está activa. Redirigiendo al inicio de sesión...',
+          );
           return;
         }
       }
@@ -385,6 +399,7 @@ export default function TeacherShellPage() {
       onSelectItem={(id) => {
         if (id === 'profile') {
           setProfileInitialTab('PROFILE');
+          setProfileTabVersion((v) => v + 1);
         }
         setActive(
           id as
@@ -414,18 +429,16 @@ export default function TeacherShellPage() {
             active={active === 'profile'}
             onOpenProfile={() => {
               setProfileInitialTab('PROFILE');
+              setProfileTabVersion((v) => v + 1);
               setActive('profile');
             }}
+            onOpenChangePassword={() => {
+              setProfileInitialTab('PASSWORD');
+              setProfileTabVersion((v) => v + 1);
+              setActive('profile');
+            }}
+            onLogout={handleLogout}
           />
-          <button
-            type="button"
-            onClick={handleLogout}
-            title="Cerrar sesión"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Salir</span>
-          </button>
         </>
       }
     >
@@ -973,8 +986,9 @@ export default function TeacherShellPage() {
         />
       ) : active === 'profile' && tenantToken ? (
         <UserProfilePanel
-          key={`${tenantToken}:${profileInitialTab}`}
+          key={tenantToken}
           initialTab={profileInitialTab}
+          tabVersion={profileTabVersion}
         />
       ) : null}
     </AccordionSidebarShell>

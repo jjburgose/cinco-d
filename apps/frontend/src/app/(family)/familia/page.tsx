@@ -12,7 +12,6 @@ import {
   FileText,
   GraduationCap,
   LayoutDashboard,
-  LogOut,
   ShieldAlert,
   UserCircle,
 } from 'lucide-react';
@@ -24,10 +23,11 @@ import {
 } from '@/components/layout/accordion-sidebar-shell';
 import { RoleSwitcherMenu } from '@/components/layout/role-switcher-menu';
 import { UserProfileChip } from '@/components/profile/user-profile-menu';
-import { UserProfilePanel } from '@/components/profile/user-profile-panel';
+import { UserProfilePanel, type ProfileTabKey } from '@/components/profile/user-profile-panel';
 import { StudentActivitiesPortal } from '@/components/student/student-activities-portal';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+import { isSessionExpiring, triggerSessionExpired } from '@/lib/session-expiry';
 import { useAuthStore, type TenantSessionUser } from '@/stores/auth.store';
 
 type FamilySection =
@@ -47,11 +47,21 @@ export default function FamilyShellPage() {
     useAuthStore();
 
   const [active, setActive] = useState<FamilySection>('dashboard');
+  const [profileInitialTab, setProfileInitialTab] = useState<ProfileTabKey>('PROFILE');
+  const [profileTabVersion, setProfileTabVersion] = useState(0);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location.search) {
-      const sec = new URLSearchParams(window.location.search).get('section');
+      const params = new URLSearchParams(window.location.search);
+      const sec = params.get('section');
+      const tab = params.get('tab');
       if (sec === 'activities' || sec === 'reports' || sec === 'profile') {
+        if (sec === 'profile') {
+          setProfileInitialTab(
+            tab === 'SIGNATURE' ? 'SIGNATURE' : tab === 'PASSWORD' ? 'PASSWORD' : 'PROFILE',
+          );
+          setProfileTabVersion((v) => v + 1);
+        }
         setActive(sec);
       }
     }
@@ -59,6 +69,7 @@ export default function FamilyShellPage() {
 
   useEffect(() => {
     async function init() {
+      if (isSessionExpiring()) return;
       if (!tenantToken) {
         try {
           const refreshed = await apiFetch<{ accessToken: string; user: TenantSessionUser }>(
@@ -67,7 +78,10 @@ export default function FamilyShellPage() {
           );
           setTenantSession(refreshed.accessToken, refreshed.user);
         } catch {
-          router.push('/login');
+          triggerSessionExpired(
+            'TENANT',
+            'Tu sesión ha expirado o no está activa. Redirigiendo al inicio de sesión...',
+          );
         }
       }
     }
@@ -155,7 +169,13 @@ export default function FamilyShellPage() {
       brandLogoUrl={bootstrap?.schoolConfig?.logoUrl}
       groups={groups}
       activeItemId={active}
-      onSelectItem={(id) => setActive(id as FamilySection)}
+      onSelectItem={(id) => {
+        if (id === 'profile') {
+          setProfileInitialTab('PROFILE');
+          setProfileTabVersion((v) => v + 1);
+        }
+        setActive(id as FamilySection);
+      }}
       headerActions={
         <>
           <RoleSwitcherMenu />
@@ -170,17 +190,18 @@ export default function FamilyShellPage() {
           <span aria-hidden="true" className="hidden h-5 w-px bg-slate-200 sm:inline-block" />
           <UserProfileChip
             active={active === 'profile'}
-            onOpenProfile={() => setActive('profile')}
+            onOpenProfile={() => {
+              setProfileInitialTab('PROFILE');
+              setProfileTabVersion((v) => v + 1);
+              setActive('profile');
+            }}
+            onOpenChangePassword={() => {
+              setProfileInitialTab('PASSWORD');
+              setProfileTabVersion((v) => v + 1);
+              setActive('profile');
+            }}
+            onLogout={handleLogout}
           />
-          <button
-            type="button"
-            onClick={handleLogout}
-            title="Cerrar sesión"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Salir</span>
-          </button>
         </>
       }
     >
@@ -197,7 +218,11 @@ export default function FamilyShellPage() {
       ) : active === 'activities' && tenantToken ? (
         <StudentActivitiesPortal key={tenantToken} token={tenantToken} />
       ) : active === 'profile' ? (
-        <UserProfilePanel key={tenantToken ?? 'profile'} />
+        <UserProfilePanel
+          key={tenantToken ?? 'profile'}
+          initialTab={profileInitialTab}
+          tabVersion={profileTabVersion}
+        />
       ) : (
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex items-center justify-between gap-2">

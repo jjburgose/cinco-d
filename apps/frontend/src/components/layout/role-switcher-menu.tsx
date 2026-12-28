@@ -23,6 +23,7 @@ import type { PreviewableTenantRoleCode } from '@cincod/shared-validation';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
+import { triggerSessionExpired } from '@/lib/session-expiry';
 import {
   useAuthStore,
   type RolePreviewMeta,
@@ -212,6 +213,7 @@ export function RoleSwitcherMenu() {
       try {
         const res = await apiFetch<PreviewOptionsResponse>('/api/auth/preview-options', {
           token: adminToken,
+          skipSessionExpiredHandler: true,
         });
         setOptions(res.roles);
         const teacherOpt = res.roles.find((r) => r.code === 'TEACHER');
@@ -324,8 +326,10 @@ export function RoleSwitcherMenu() {
     try {
       let adminToken = await getValidAdminToken();
       if (!adminToken) {
-        toast.error('Sesión expirada', 'Inicia sesión nuevamente como Administrador.');
-        router.push('/login');
+        triggerSessionExpired(
+          'TENANT',
+          'Tu sesión ha expirado. Redirigiendo al inicio de sesión...',
+        );
         return;
       }
 
@@ -347,6 +351,7 @@ export function RoleSwitcherMenu() {
           method: 'POST',
           token: adminToken,
           body,
+          skipSessionExpiredHandler: true,
         });
       } catch {
         // Reintentar refrescando el token del administrador real desde la cookie HttpOnly

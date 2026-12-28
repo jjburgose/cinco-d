@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 import type { PreviewableTenantRoleCode } from '@cincod/shared-validation';
+import { resetSessionExpiryState } from '@/lib/session-expiry';
 
 export interface TenantSessionUser {
   id: string;
@@ -61,13 +62,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   rolePreview: null,
   superAdminToken: null,
   superAdmin: null,
-  setTenantSession: (tenantToken, tenantUser) =>
+  setTenantSession: (tenantToken, tenantUser) => {
+    resetSessionExpiryState();
     set({
       tenantToken,
       tenantUser,
       originalAdminSession: null,
       rolePreview: null,
-    }),
+    });
+  },
   updateTenantUser: (patch) =>
     set((state) => ({
       tenantUser: state.tenantUser ? { ...state.tenantUser, ...patch } : null,
@@ -107,7 +110,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       originalAdminSession: null,
       rolePreview: null,
     }),
-  setSuperAdminSession: (superAdminToken, superAdmin) =>
-    set({ superAdminToken, superAdmin }),
+  setSuperAdminSession: (superAdminToken, superAdmin) => {
+    resetSessionExpiryState();
+    set({ superAdminToken, superAdmin });
+  },
   clearSuperAdminSession: () => set({ superAdminToken: null, superAdmin: null }),
 }));

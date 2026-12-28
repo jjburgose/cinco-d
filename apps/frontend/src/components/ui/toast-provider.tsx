@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
+import { isSessionExpiring } from '@/lib/session-expiry';
 
 export type ToastVariant = 'success' | 'error' | 'warning' | 'info';
 
@@ -17,6 +18,8 @@ export interface ToastInput {
   title: string;
   description?: string;
   durationMs?: number;
+  /** Permite mostrar alertas críticas (p. ej. expiración de sesión) aun cuando otros errores están silenciados. */
+  bypassSessionExpiry?: boolean;
 }
 
 interface ToastItem extends ToastInput {
@@ -84,6 +87,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const toast = useCallback(
     (input: ToastInput) => {
+      if (isSessionExpiring() && !input.bypassSessionExpiry && input.variant === 'error') {
+        return;
+      }
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const duration = input.durationMs ?? (input.variant === 'error' ? 7000 : 4800);
       setItems((prev) => [...prev.slice(-4), { ...input, id }]);

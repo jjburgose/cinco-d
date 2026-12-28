@@ -21,7 +21,7 @@ export default function SuperAdminLoginPage() {
   const toast = useToast();
   const setSuperAdminSession = useAuthStore((s) => s.setSuperAdminSession);
 
-  const [mode, setMode] = useState<'OTP' | 'PASSWORD'>('OTP');
+  const [mode, setMode] = useState<'PASSWORD' | 'OTP'>('PASSWORD');
   const [email, setEmail] = useState('jjburgose@gmail.com');
   const [password, setPassword] = useState('');
   const [otpSent, setOtpSent] = useState(false);
@@ -126,12 +126,12 @@ export default function SuperAdminLoginPage() {
             dark
             activeTab={mode}
             onChange={(id) => {
-              setMode(id as 'OTP' | 'PASSWORD');
+              setMode(id as 'PASSWORD' | 'OTP');
               setErrors({});
             }}
             tabs={[
-              { id: 'OTP', label: 'Correo + OTP', icon: MailCheck },
               { id: 'PASSWORD', label: 'Contraseña', icon: KeyRound },
+              { id: 'OTP', label: 'Correo + OTP', icon: MailCheck },
             ]}
           />
         </div>

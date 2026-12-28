@@ -457,6 +457,40 @@ model AccessConfig {
   @@map("cfg_acceso")
 }
 
+model TenantSmtpConfig {
+  id                  String    @id @default(uuid()) @db.Char(36)
+  configKey           String    @unique @default("DEFAULT") @map("config_key") @db.VarChar(32)
+  useCustomSmtp       Boolean   @default(false) @map("use_custom_smtp")
+  providerPreset      String    @default("CUSTOM") @map("provider_preset") @db.VarChar(32)
+  host                String    @default("") @db.VarChar(255)
+  port                Int       @default(587)
+  encryptionMode      String    @default("STARTTLS") @map("encryption_mode") @db.VarChar(16)
+  authMethod          String    @default("PASSWORD") @map("auth_method") @db.VarChar(24)
+  requireAuth         Boolean   @default(true) @map("require_auth")
+  username            String?   @db.VarChar(255)
+  passwordEncrypted   String?   @map("password_encrypted") @db.Text
+  passwordKeyVersion  Int       @default(1) @map("password_key_version")
+  oauthClientId              String?   @map("oauth_client_id") @db.VarChar(255)
+  oauthClientSecretEncrypted String?   @map("oauth_client_secret_encrypted") @db.Text
+  oauthRefreshTokenEncrypted String?   @map("oauth_refresh_token_encrypted") @db.Text
+  oauthConnectedEmail        String?   @map("oauth_connected_email") @db.VarChar(255)
+  oauthConnectedAt           DateTime? @map("oauth_connected_at") @db.DateTime(3)
+  fromName            String    @default("CINCO D") @map("from_name") @db.VarChar(160)
+  fromEmail           String    @default("no-reply@cincod.edu.co") @map("from_email") @db.VarChar(255)
+  replyToEmail        String?   @map("reply_to_email") @db.VarChar(255)
+  connectionTimeoutMs Int       @default(10000) @map("connection_timeout_ms")
+  allowSelfSignedTls  Boolean   @default(false) @map("allow_self_signed_tls")
+  lastTestedAt        DateTime? @map("last_tested_at") @db.DateTime(3)
+  lastTestStatus      String?   @map("last_test_status") @db.VarChar(16)
+  lastTestMessage     String?   @map("last_test_message") @db.VarChar(500)
+  updatedById         String?   @map("updated_by_id") @db.Char(36)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@map("cfg_smtp")
+}
+
 model TenantModule {
   id           String   @id @default(uuid()) @db.Char(36)
   moduleCode   String   @unique @map("module_code") @db.VarChar(64)

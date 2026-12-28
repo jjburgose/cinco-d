@@ -5,6 +5,7 @@ import * as jwt from 'jsonwebtoken';
 import { ErrorCode } from '@cincod/shared-types';
 import {
   PREVIEWABLE_TENANT_ROLES,
+  type ChangePasswordInput,
   type PreviewableTenantRoleCode,
   type RolePreviewRequestInput,
   type UserProfileUpdateInput,
@@ -739,6 +740,144 @@ export class TenantAuthService {
     });
 
     return this.getCurrentProfile(actor);
+  }
+
+  async changeMyPassword(
+    actor: TenantAccessJwtPayload,
+    dto: ChangePasswordInput,
+    meta: SessionMetadata,
+  ) {
+    this.assertNotPreviewMutation(actor);
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+
+    const user = await prisma.user.findUnique({
+      where: { id: actor.sub },
+      select: {
+        id: true,
+        email: true,
+        status: true,
+        deletedAt: true,
+        passwordHash: true,
+      },
+    });
+
+    if (!user || user.deletedAt) {
+      throw new DomainException(
+        ErrorCode.UNAUTHORIZED,
+        'Usuario no encontrado.',
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+
+    if (user.status !== 'ACTIVE') {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        'Tu cuenta no se encuentra activa para actualizar la contraseña.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    const hadPreviousPassword = Boolean(user.passwordHash);
+
+    if (user.passwordHash) {
+      const current = dto.currentPassword ?? '';
+      if (!current) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'Debes ingresar tu contraseña actual para autorizar el cambio.',
+          HttpStatus.BAD_REQUEST,
+          [{ field: 'currentPassword', message: 'Ingresa tu contraseña actual' }],
+        );
+      }
+
+      const validCurrent = this.passwordService.verifyPassword(current, user.passwordHash);
+      if (!validCurrent) {
+        await this.auditService.logTenant({
+          actorId: user.id,
+          actorEmail: user.email,
+          action: 'AUTH_PASSWORD_CHANGE_FAILED',
+          entityType: 'USER',
+          entityId: user.id,
+          ipAddress: meta.ipAddress,
+          requestId: meta.requestId,
+        });
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'La contraseña actual ingresada es incorrecta.',
+          HttpStatus.BAD_REQUEST,
+          [{ field: 'currentPassword', message: 'La contraseña actual ingresada es incorrecta' }],
+        );
+      }
+
+      const sameAsCurrent = this.passwordService.verifyPassword(dto.newPassword, user.passwordHash);
+      if (sameAsCurrent) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_ERROR,
+          'La nueva contraseña debe ser diferente a la contraseña actual.',
+          HttpStatus.BAD_REQUEST,
+          [
+            {
+              field: 'newPassword',
+              message: 'La nueva contraseña debe ser diferente a la contraseña actual',
+            },
+          ],
+        );
+      }
+    }
+
+    const newHash = this.passwordService.hashPassword(dto.newPassword);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash: newHash,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+      },
+    });
+
+    const revokeOtherSessions = dto.revokeOtherSessions !== false;
+    let revokedSessionsCount = 0;
+    let refreshedSession: Awaited<ReturnType<TenantAuthService['issueSession']>> | null = null;
+
+    if (revokeOtherSessions) {
+      const revoked = await prisma.refreshToken.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      revokedSessionsCount = revoked.count;
+      refreshedSession = await this.issueSession(user.id, meta);
+    }
+
+    await this.auditService.logTenant({
+      actorId: user.id,
+      actorEmail: user.email,
+      action: 'AUTH_PASSWORD_CHANGED',
+      entityType: 'USER',
+      entityId: user.id,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      after: {
+        hadPreviousPassword,
+        revokeOtherSessions,
+        revokedSessionsCount,
+      },
+    });
+
+    return {
+      message: hadPreviousPassword
+        ? 'Contraseña actualizada de forma segura.'
+        : 'Contraseña configurada de forma segura.',
+      hasPassword: true,
+      revokedSessionsCount,
+      ...(refreshedSession
+        ? {
+            accessToken: refreshedSession.accessToken,
+            user: refreshedSession.user,
+            refreshToken: refreshedSession.refreshToken,
+            refreshExpiresAt: refreshedSession.refreshExpiresAt,
+          }
+        : {}),
+    };
   }
 
   async uploadMyAvatar(

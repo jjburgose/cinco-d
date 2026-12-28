@@ -1,4 +1,8 @@
 import type { ApiErrorResponse, ApiSuccessResponse } from '@cincod/shared-types';
+import {
+  shouldTriggerSessionExpiryForPath,
+  triggerSessionExpired,
+} from '@/lib/session-expiry';
 
 export class ApiClientError extends Error {
   public readonly code: string;
@@ -25,6 +29,8 @@ export async function apiFetch<T>(
     body?: unknown;
     token?: string | null;
     isFormData?: boolean;
+    /** Evita disparar la redirección automática por 401 cuando el llamador manejará un reintento explícito. */
+    skipSessionExpiredHandler?: boolean;
   } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
@@ -54,6 +60,19 @@ export async function apiFetch<T>(
 
   if (!res.ok || !json || !json.success) {
     const errObj = json && !json.success ? json.error : null;
+    if (
+      res.status === 401 &&
+      Boolean(options.token) &&
+      !options.skipSessionExpiredHandler &&
+      shouldTriggerSessionExpiryForPath(path)
+    ) {
+      const scope = path.startsWith('/api/superadmin') ? 'SUPER_ADMIN' : 'TENANT';
+      triggerSessionExpired(
+        scope,
+        errObj?.message ||
+          'Tu token de acceso ha expirado por seguridad. Redirigiendo al inicio de sesión...',
+      );
+    }
     throw new ApiClientError(
       errObj?.code ?? 'HTTP_ERROR',
       errObj?.message ?? `Error HTTP ${res.status}`,
@@ -67,7 +86,7 @@ export async function apiFetch<T>(
 
 export async function apiDownloadBlob(
   path: string,
-  options: { token?: string | null } = {},
+  options: { token?: string | null; skipSessionExpiredHandler?: boolean } = {},
 ): Promise<{
   blob: Blob;
   filename: string;
@@ -89,6 +108,19 @@ export async function apiDownloadBlob(
   if (!res.ok) {
     const json = (await res.json().catch(() => null)) as ApiErrorResponse | null;
     const errObj = json && !json.success ? json.error : null;
+    if (
+      res.status === 401 &&
+      Boolean(options.token) &&
+      !options.skipSessionExpiredHandler &&
+      shouldTriggerSessionExpiryForPath(path)
+    ) {
+      const scope = path.startsWith('/api/superadmin') ? 'SUPER_ADMIN' : 'TENANT';
+      triggerSessionExpired(
+        scope,
+        errObj?.message ||
+          'Tu token de acceso ha expirado por seguridad. Redirigiendo al inicio de sesión...',
+      );
+    }
     throw new ApiClientError(
       errObj?.code ?? 'HTTP_ERROR',
       errObj?.message ?? `Error HTTP ${res.status}`,
