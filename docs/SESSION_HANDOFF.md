@@ -1,16 +1,16 @@
 # SESSION HANDOFF — CINCO D (5D)
 
-> **Última actualización:** 2026-12-28 (**Importador CLI reutilizable AVACOL → CINCO D (`tenant:import:avacol`) + migración histórica completa de `avacol_pioxii` (2007–2027, 21 años, `PERFORMANCE_ONLY` + `INFORME_FINAL_SOLO`)** + UX de Inscripciones con `Nueva Inscripción (3 Pasos)` primero y reinicio continuo + Seguridad de Cuenta, Expiración Global de Sesión, SMTP Multinivel + Google OAuth 2.0)  
+> **Última actualización:** 2026-12-30 (**Dashboard de Alistamiento + Histórico de Años Lectivos** + **Barra Multi-Pestaña en `/admin`** + **Entrega 1 de Formatos PDF, Certificado Unificado, Gobernanza SuperAdmin de Plantillas, Segundo Escudo bidireccional y Pie de Página PDF en margen inferior** + **Gobernanza SuperAdmin de Perfil de Matrícula `BASIC` / `COMPLETE`** y plan maestro unificado)  
 > **Rama Git:** `main` (repositorio remoto `https://github.com/jjburgose/cinco-d.git`, formato `object-format=sha256`)  
-> **Estado Git y Verificación:** Verificado en local (`0` errores en `pnpm -r run typecheck` en los 5 proyectos + `0` notas fuera de rango en los `4.53M` registros migrados en `db_cincod_pioxii` + `0` `<select>` nativos; suite previa `54/54` unit backend + `4/4` unit frontend y `nest build` limpio). Commit local en `main` (pendiente `git push` cuando el usuario autorice).
+> **Estado Git y Verificación:** Verificado en local (`0` errores en `pnpm -r run typecheck` en los 5 proyectos + `nest build` limpio + `54/54` pruebas unitarias backend + `0` `<select>` nativos + verificaciones E2E contra MariaDB 11 y PDF Chromium). Pendiente commit/push según autorización del usuario.
 
 ---
 
 ## 1. Estado General
 
-- **Fases completadas:** **Fase 1, Fase 2, Fase 3 (incl. SMTP Multinivel + Google OAuth 2.0 + Seguridad de Sesión y Contraseña), Fase 4, Fase 5 (Motor Multi-Modelo 3/3: Fases 5A, 5B y 5C Ampliada con Evaluaciones en Línea + Portal Estudiante) y Fase 6 de 9 + Consola SuperAdmin SaaS Completa** (100% funcionales, compiladas y verificadas en vivo contra MariaDB 11).
-- **Siguiente paso tras revisión del usuario:** **Fase 7 — Convivencia Escolar (Ley 1620), Orientación / PIAR Cifrado AES-256-GCM y Reportes SIMAT / SIMPADE**.
-- **Avance estimado global del proyecto:** **~88%** (6 de 9 fases + Motor Multi-Modelo 3/3 `PARTIAL_SIMPLE` / `PERFORMANCE_ONLY` / `INTEGRAL_5D` + Planeaciones Docentes + Evaluaciones en Línea autocalificables + Portal Estudiante + SMTP/OAuth 2.0 Google).
+- **Fases completadas:** **Fase 1, Fase 2, Fase 3 (incl. SMTP Multinivel + Google OAuth 2.0 + Seguridad de Sesión/Contraseña + Barra Multi-Pestaña `/admin`), Fase 4 (incl. Histórico y Dashboard de Alistamiento de Año Lectivo), Fase 5 (Motor Multi-Modelo 3/3: Fases 5A, 5B y 5C Ampliada con Evaluaciones en Línea + Portal Estudiante) y Fase 6 (incl. Entrega 1 de Formatos PDF, Certificado Unificado, Segundo Escudo, Pie de Página inferior y Gobernanza SuperAdmin de Plantillas y Perfiles de Matrícula)** — 100% funcionales, compiladas y verificadas en vivo contra MariaDB 11.
+- **Siguiente paso tras revisión del usuario (plan único consolidado):** **Fase 7 — Convivencia Escolar (Ley 1620), Orientación / PIAR Cifrado AES-256-GCM y Reportes SIMAT / SIMPADE**, seguida de **Fase 7B (Matrícula Completa Interna `/admin` + Entrega 2 de Formatos PDF)**, **Fase 8 (Portal Familias, Finanzas y Horarios)** y **Fase 9 (Dashboards por Rol y Endurecimiento)**.
+- **Avance estimado global del proyecto:** **~90%**.
 
 | Fase | Estado | Resumen |
 | :--- | :--- | :--- |
@@ -24,7 +24,8 @@
 | **Fase 5B — Módulo 2 `PERFORMANCE_ONLY` (Parte 2/3)** | **Completada** | Tablas `eva_siee_niveles`, `eva_desempenos_aprendizaje`, `eva_notas_desempenos`, `eva_ajustes_piar_periodo` y campos cualitativos/PIAR en `eva_calificaciones_periodo`; estrategia `PerformanceOnlyStrategy` (modos `NUMERIC`/`QUALITATIVE`/`MIXED`, pesos 100% compatibles con desempeños PIAR sin peso, nota aprobatoria diferencial Decreto 1421 y nivelaciones transversales), `PerformanceOnlyService`, compuertas `403 QUALITATIVE_LEVELS_DISABLED`/`PIAR_ADJUSTMENTS_DISABLED`, integración en Boletines PDF, panel SIEE de Niveles Educativos y `PerformanceOnlyGradebook` (`21/21` unit + `10/10` E2E). |
 | **Fase 5C — Módulo 3 `INTEGRAL_5D` + Planeaciones + Evaluaciones en Línea (Parte 3/3)** | **Completada** | Herencia en cascada de componentes (`GLOBAL → LEVEL → AREA → SUBJECT → TEACHING_LOAD`), actividades normativas MEN con vínculo dual a desempeños y entregas digitales, Evaluación Final de Año (`DISABLED`/`WEIGHTED_ANNUAL`/`RECOVERY_ONLY`), **Planeaciones Docentes** transversales con flujo de aprobación/publicación y SSE, **Banco de Preguntas (7 tipos)**, **Constructor guiado en 3 pasos de Evaluaciones en Línea**, y **Portal Estudiante (`/familia`)** con `ABAC-10`, tiempo extra PIAR, anti-trampa y autocalificación sincronizada a planilla 5D (`41/41` unit + `14/14` E2E). |
 | **Fase 7 — Convivencia, PIAR y SIMAT/SIMPADE** | **Siguiente** | Observador Ley 1620, fichas PIAR/Orientación cifradas AES-256-GCM (`aud_datos_sensibles`) e importador/exportador CSV/XLSX SIMAT/SIMPADE. |
-| Fases 8 a 9 | Pendientes | Finanzas/Horarios/Admisiones → Calidad, endurecimiento y despliegue. |
+| **Fase 7B — Matrícula Completa Interna (`/admin`) y Entrega 2 Formatos PDF** | **Pendiente (tras Fase 7)** | Asistente interno de 6 bloques configurables para colegios `COMPLETE` (sin recargar `/inscripciones` público), foto del estudiante, Ficha PDF extendida + `CARNET_ESTUDIANTE` y `CERTIFICADO_INSCRIPCION`. |
+| Fases 8 a 9 | Pendientes | Complemento `/familia`, Finanzas y Horarios → Dashboards por Rol, endurecimiento y despliegue. |
 
 ---
 
@@ -458,6 +459,26 @@ Evolucionando limpiamente las tablas existentes de CINCO D (`ten_colegios`, `eva
 
 ---
 
+## 2.16 Cierre de Sesión (2026-12-30): Dashboard de Alistamiento de Años Lectivos, Navegación Multi-Pestaña `/admin`, Entrega 1 Formatos PDF, Segundo Escudo, Pie de Página PDF y Perfil de Matrícula SuperAdmin
+
+1. **Años Lectivos — Pestaña de Histórico + Dashboard de Alistamiento (`academic.service.ts`, `academic.controller.ts`, `academic-structure-manager.tsx`, `academic-year-readiness-dashboard.tsx`):**
+   - Reorganizado **Años Lectivos** en 3 pestañas (`Años Activos y Alistamiento`, `Histórico de Años` y `Registrar / Editar Año Lectivo`).
+   - Nuevo endpoint `GET /api/academic/years/readiness` y tablero `AcademicYearReadinessDashboard` que evalúa **13 variables requeridas en 4 categorías** (Estructura y Oferta, Plan de Estudios y Planta, Evaluación 5D y SIEE, Matrículas y Operación) para el año `INSCRIPCION` o `VIGENTE` con barra de progreso, badges de estado y navegación directa a cada módulo pendiente.
+2. **Navegación en Pestañas Multi-Módulo exclusivo `/admin` (`workspace-tab-bar.tsx`, `accordion-sidebar-shell.tsx`, `admin/page.tsx`, `docs/architecture/ui-ux-standards.md` Sección 11):**
+   - Barra de pestañas horizontales integrada opcionalmente en `AccordionSidebarShell` y activada únicamente en `/admin` (`Inicio` fija + hasta 10 pestañas cerrables con clic medio/botón ×, persistencia en `sessionStorage` por tenant/usuario/rol y limpieza automática al cambiar rol en Vista Previa o cerrar sesión).
+3. **Formatos Documentales PDF — Entrega 1 y Gobernanza SuperAdmin (`template-studio.service.ts`, `templates.controller.ts`, `document-template-studio.tsx`, `default-document-templates.ts`, `superadmin.service.ts`, `superadmin.controller.ts`, `tenant-manage-panel.tsx`):**
+   - Nueva pestaña rápida **`Formatos`** (primera/predeterminada en `DocumentTemplateStudio`, sin casillas de firmas — mantenidas en *Firmas y Autoridades*): selección directa de diseño por nivel (Transición/Preescolar cualitativo predeterminado en colegios nuevos, Primaria, Secundaria, Media, CLEI), Informe Final y **modelo unificado de Certificados** (`cert_formato_01`, `cert_formato_02` sincronizados simultáneamente en `CERTIFICADO_ESTUDIO`, `CERTIFICADO_NOTAS` y `CERTIFICADO_MATRICULA`), más toggles de municipio en certificados, puestos en Transición, segundo escudo y color de informes vía `PUT /api/templates/formats-matrix`.
+   - Gobernanza SuperAdmin en `db_cincod.ten_colegios.template_policy_json` (`GET/PATCH /api/superadmin/tenants/:id/template-policy` + sección en `TenantManagePanel`) controlando qué tipos de informe puede cambiar el colegio y cuáles permanecen fijos por plan.
+4. **Escudo Institucional + Segundo Escudo bidireccional y Corrección de Pie de Página PDF (`school-admin.controller.ts`, `admin/page.tsx`, `document-composition.engine.ts`, `pdf-renderer.service.ts`):**
+   - Corregido el botón *Escudo Institucional* para abrir directamente `INSTITUTION → LOGO` (no `GOVERNANCE`), añadida la carga/eliminación del **Segundo Escudo / Escudo Nacional** bajo el escudo principal con sincronización bidireccional hacia `cfg_plantillas.secondary_logo_file_id` y corregido el error 500 en `PATCH /api/admin/school-config`.
+   - Reubicado el pie de página institucional (datos de contacto y nota) fuera del flujo flotante del cuerpo hacia el `footerTemplate` nativo de Chromium al borde inferior real de cada hoja: contacto/nota alineado a la izquierda y `Página X de Y` alineado a la derecha (verificado visualmente en PDF renderizado).
+5. **Gobernanza SuperAdmin de Perfil de Matrícula (`BASIC` vs `COMPLETE`) y Plan Guardado para Fase 7B (`packages/shared-types`, `packages/shared-validation`, `prisma/master/schema.prisma`, `superadmin.service.ts`, `superadmin.controller.ts`, `tenant-manage-panel.tsx`, `docs/architecture/enrollment-complete-profile-plan.md`):**
+   - Agregadas columnas `enrollment_profile` (`ENUM('BASIC','COMPLETE') DEFAULT 'BASIC'`) y `enrollment_policy_json` en `db_cincod.ten_colegios`.
+   - `BASIC` permanece predeterminado para todos los colegios; `COMPLETE` queda reservado para planes superiores (`PREMIUM`/`ENTERPRISE` o override SuperAdmin) con 6 bloques internos configurables (`SIMAT_IDENTITY`, `HEALTH_EMERGENCY_INCLUSION`, `FAMILY_NUCLEUS`, `SOCIOECONOMIC_SIMPADE`, `ACADEMIC_ORIGIN`, `REQUIREMENTS_PHOTO`) y regla inmutable `applyToPublicPortal: false` (el portal público `/inscripciones` permanece siempre ágil).
+   - Endpoints `GET/PATCH /api/superadmin/tenants/:id/enrollment-config` y pestaña **`Perfil de Matrícula`** en `TenantManagePanel`. El formulario avanzado en `/admin` quedó especificado en [enrollment-complete-profile-plan.md](file:///c:/Users/jjbur/OneDrive/Documentos/PROYECTOS/CINCO%20D/docs/architecture/enrollment-complete-profile-plan.md) e integrado en la **Fase 7B** del plan único.
+
+---
+
 ## 3. Estado de Base de Datos y Multi-Tenancy
 
 - **BD Maestra:** `db_cincod` (MariaDB 11 en `localhost:3306`).
@@ -478,6 +499,7 @@ Evolucionando limpiamente las tablas existentes de CINCO D (`ten_colegios`, `eva
   - **Fase 5B (Multi-Modelo `PERFORMANCE_ONLY`):** en tenant: nuevas tablas `eva_siee_niveles`, `eva_desempenos_aprendizaje`, `eva_notas_desempenos` y `eva_ajustes_piar_periodo`; columnas `is_qualitative`, `qualitative_code`, `qualitative_label`, `is_piar_evaluated` en `eva_calificaciones_periodo` + sincronización idempotente en `scripts/lib/sync-grading-phase5b.ts`.
   - **Fase 5C (Ampliada `INTEGRAL_5D` + Planeaciones + Evaluaciones en Línea):** en maestro `db_cincod.ten_colegios.allow_online_assessments`; en tenant: 12 tablas nuevas (`eva_esquemas_componentes`, `eva_actividad_desempenos`, `eva_entregas_actividades`, `eva_planeaciones`, `eva_planeacion_desempenos`, `eva_planeacion_actividades`, `eva_planeacion_act_desemp`, `eva_planeacion_historial`, `eva_banco_preguntas`, `eva_evaluaciones_linea`, `eva_evaluacion_preguntas`, `eva_evaluacion_intentos`, `eva_evaluacion_respuestas`) + extensiones en `eva_componentes_5d`, `eva_actividades`, `eva_escalas_5d` y sincronización idempotente en `scripts/lib/sync-grading-phase5c.ts`.
   - **SMTP Multinivel + Google OAuth 2.0 (2026-12-28):** en maestro `db_cincod.adm_smtp_config` y en tenant `db_cincod_{slug}.cfg_smtp` (credenciales y `refresh_token` cifrados AES-256-GCM con `SMTP_ENCRYPTION_KEY` de `.env`).
+  - **Gobernanza SuperAdmin de Plantillas y Perfiles de Matrícula (2026-12-30):** en maestro `db_cincod.ten_colegios` nuevas columnas `template_policy_json` (`JSON NULL`), `enrollment_profile` (`ENUM('BASIC','COMPLETE') DEFAULT 'BASIC'`) y `enrollment_policy_json` (`JSON NULL`), sincronizadas en MariaDB 11.
 - **Despliegue en producción (`185.240.88.10`):** automatizado mediante `/usr/local/bin/update-cinco-d.sh` (versionado en `scripts/deploy-update.sh`, ejecuta respaldo SQL automático de `db_cincod*`, `git pull --ff-only`, `pnpm install`, build `@cincod/shared-types` / `@cincod/shared-validation`, `prisma:generate`, `prisma db push` maestro + `db:seed:master`, `tenant:migrate:all`, build backend/frontend, reinicio selectivo de `cincod-*` en PM2 y verificación HTTP).
 
 ---
@@ -490,20 +512,32 @@ Evolucionando limpiamente las tablas existentes de CINCO D (`ten_colegios`, `eva
 
 ---
 
-## 5. Siguiente Paso Exacto (Hoja de Ruta Ordenada)
+## 5. Siguiente Paso Exacto (Plan Maestro Único Consolidado)
+
+> Fuente de verdad sincronizada con [phase-action-plan.md](file:///c:/Users/jjbur/OneDrive/Documentos/PROYECTOS/CINCO%20D/docs/architecture/phase-action-plan.md).
 
 1. **Siguiente inmediato — Fase 7 (Convivencia Ley 1620, Orientación / PIAR Cifrado y Reportes SIMAT / SIMPADE):**
    - Observador del estudiante (`cnv_observador`, situaciones Tipo I/II/III, actas y compromisos).
    - Fichas de Orientación y PIAR cifradas con **AES-256-GCM** (`cnv_fichas_orientacion_piar`) y auditoría `seg_acceso_sensible`.
    - Importación/Exportación oficial **SIMAT / SIMPADE** (CSV/XLSX).
-2. **Fase 8 — Complemento Portal Familias (`/familia` Boletines QR, Desempeños, Asistencia) y Finanzas / Cartera:**
+2. **Fase 7B — Matrícula Completa Interna (`/admin`) y Entrega 2 de Formatos PDF:**
+   - **Matrícula Completa Interna en `/admin`** (ver detalle completo en [enrollment-complete-profile-plan.md](file:///c:/Users/jjbur/OneDrive/Documentos/PROYECTOS/CINCO%20D/docs/architecture/enrollment-complete-profile-plan.md)):
+     - Activada únicamente para colegios con `ten_colegios.enrollment_profile = COMPLETE` (planes `PREMIUM`/`ENTERPRISE` o override SuperAdmin); `BASIC` continúa como flujo ágil predeterminado y el portal público `/inscripciones` permanece **siempre básico/ágil**.
+     - Columnas mínimas en tenant: `est_estudiantes.photo_file_id` y `est_estudiantes.extended_profile_json`, reutilizando el resto de columnas SIMAT/Decreto 1421/Acudientes/Requisitos/SIMPADE ya existentes.
+     - Asistente interno de 6 bloques configurables en `FormTabs` (Oferta/Procedencia, Identificación/Residencia SIMAT, Salud/Emergencia/Inclusión Decreto 1421, Núcleo Familiar Madre/Padre/Acudiente 1-clic, Socioeconómico SIMPADE/PAE/Transporte, Foto y Checklist de Requisitos), precarga de estudiantes antiguos/preinscritos y `FICHA_MATRICULA` PDF extendida con foto.
+   - **Entrega 2 de Formatos PDF:**
+     - `CARNET_ESTUDIANTE` (2 plantillas con foto del estudiante y QR verificable).
+     - `CERTIFICADO_INSCRIPCION` (toggle ya preparado en `Formatos`).
+     - Ampliación de diseños visuales adicionales de boletín por nivel.
+3. **Fase 8 — Complemento Portal Familias (`/familia`), Finanzas / Cartera y Horarios:**
    - Consulta autenticada ABAC Familiar de boletines PDF con QR, desempeños parciales 5D, asistencia y observador autorizado (sobre la base ya operativa de **Actividades y Evaluaciones** de Fase 5C).
-   - Módulo opcional de facturación/cartera escolar (`fin_*`).
-3. **Fase Final de Consolidación — Dashboards Especializados por Rol (`RoleDashboardDispatcher`):**
-   - Una vez concluidos todos los módulos operativos anteriores, implementar los endpoints agregados y tableros en vivo en las ranuras ya preparadas de `RoleDashboardDispatcher`:
+   - Módulo opcional de facturación/cartera escolar (`fin_*`) y generador de horarios.
+4. **Fase 9 (Final) — Dashboards Especializados por Rol (`RoleDashboardDispatcher`), Endurecimiento y Despliegue:**
+   - Implementar los endpoints agregados y tableros en vivo en las ranuras ya preparadas de `RoleDashboardDispatcher`:
      - **Coordinador Académico:** avance de digitación docente por periodo, alertas de cierre de ventanas ABAC, bandeja de planeaciones docentes pendientes de revisión (Fase 5C) y riesgo académico/nivelaciones.
      - **Coordinador de Convivencia:** alertas de inasistencia crítica, casos Ley 1620 abiertos, semáforo SIMPADE y PQRS asignadas.
-     - **Secretaría Académica:** inscripciones web pendientes, requisitos SIMAT faltantes, cuentas por aprobar y volumen de certificados emitidos.
+     - **Secretaría Académica:** inscripciones web pendientes, requisitos SIMAT faltantes, expedientes incompletos (`COMPLETE`), cuentas por aprobar y volumen de certificados emitidos.
      - **Orientación / PIAR:** seguimiento de estudiantes PIAR (Decreto 1421), alertas tempranas SIMPADE y casos confidenciales.
      - **Estudiante y Acudiente (`/familia`):** progreso por periodo, alertas de inasistencia, boletines recientes y comunicados.
      - **Refinamiento del Dashboard Docente (`/docente`):** integrar estado de planeaciones enviadas y alertas de convivencia/PIAR de sus grupos.
+   - Pruebas integrales de seguridad/aislamiento multi-tenant, endurecimiento y respaldo cifrado.

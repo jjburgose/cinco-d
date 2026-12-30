@@ -49,4 +49,9 @@ Estos estándares rigen **todos los módulos actuales y futuros (Fases 3 a 9)** 
 - Las **jornadas, grados y grupos** se muestran siempre en orden ascendente numérico por código SIMAT (`compareSimatShifts`, `compareSimatGrades`, `compareSimatGroups` de `@cincod/shared-validation`).
 - Dado que `aca_grupos.name` es opcional (`null` por defecto), todas las etiquetas de grupo en tablas, selectores, modales y notificaciones deben renderizarse con `formatAcademicGroupLabel` o `formatAcademicGroupShortLabel`, incluyendo el nombre del grupo únicamente cuando tenga valor.
 
+## 11. Barra de Pestañas Multi-Módulo en el Panel Administrativo (`/admin`)
+- El panel `/admin` integra una barra de pestañas de navegación (`WorkspaceTabBar`, `src/components/layout/workspace-tab-bar.tsx`) acoplada a la franja superior de `AccordionSidebarShell` (exclusiva de `/admin`, sin afectar `/docente`, `/familia` ni `/superadmin`).
+- Mantiene la pestaña **`Inicio`** fijada al inicio (sin botón de cierre) y abre automáticamente cada módulo visitado desde el menú lateral, alertas SSE, accesos del dashboard o el tablero de alistamiento (máximo 10 pestañas activas, enfoque sin duplicados, cierre con `×` o clic central del mouse, desplazamiento horizontal automático y menú *Cerrar pestaña actual / Cerrar otras / Cerrar todas*).
+- Al cambiar de pestaña se monta únicamente la vista activa para garantizar datos siempre actualizados y bajo consumo de memoria; la lista de pestañas se conserva en `sessionStorage` por colegio/usuario/rol y se reinicia automáticamente al cambiar de rol (Vista Previa) o cerrar sesión.
+
 

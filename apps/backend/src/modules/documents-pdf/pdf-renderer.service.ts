@@ -12,6 +12,10 @@ export interface RenderPdfOptions {
   format?: PdfPageFormatCode;
   landscape?: boolean;
   showPageNumbers?: boolean;
+  footerText?: {
+    line1?: string | null;
+    line2?: string | null;
+  } | null;
   margin?: {
     top?: string;
     right?: string;
@@ -177,21 +181,43 @@ export class PdfRendererService implements OnModuleDestroy {
       await page.emulateMediaType('print');
 
       const showPageNums = Boolean(options.showPageNumbers);
+      const footerLine1 = options.footerText?.line1?.trim() || '';
+      const footerLine2 = options.footerText?.line2?.trim() || '';
+      const hasFooterText = Boolean(footerLine1 || footerLine2);
+      const showFooterBar = showPageNums || hasFooterText;
+      const sidePad = options.margin?.left ?? (options.landscape ? '10mm' : '12mm');
+
+      const footerTemplate = showFooterBar
+        ? `<div style="width:100%;box-sizing:border-box;padding:0 ${sidePad} 0 ${sidePad};margin:0 0 -2mm 0;font-family:'Segoe UI',Arial,sans-serif;font-size:7.4px;color:#475569;line-height:1.3;">
+            <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px;border-top:0.6px solid #cbd5e1;padding-top:3px;width:100%;">
+              <div style="flex:1;min-width:0;text-align:left;">
+                ${footerLine1 ? `<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(footerLine1)}</div>` : ''}
+                ${footerLine2 ? `<div style="color:#64748b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(footerLine2)}</div>` : ''}
+              </div>
+              ${showPageNums ? `<div style="flex-shrink:0;text-align:right;white-space:nowrap;font-weight:600;color:#334155;">Página <span class="pageNumber"></span> de <span class="totalPages"></span></div>` : ''}
+            </div>
+          </div>`
+        : undefined;
+
+      const defaultBottomMargin = showFooterBar
+        ? footerLine1 && footerLine2
+          ? '15mm'
+          : '13mm'
+        : '11mm';
+
       const pdfBytes = await page.pdf({
         format: this.toPaperFormat(options.format),
         landscape: Boolean(options.landscape),
         printBackground: true,
         preferCSSPageSize: false,
-        displayHeaderFooter: showPageNums,
-        headerTemplate: showPageNums ? '<div></div>' : undefined,
-        footerTemplate: showPageNums
-          ? `<div style="width:100%;font-size:8px;color:#64748b;text-align:center;font-family:'Segoe UI',Arial,sans-serif;padding:0 12mm;">Página <span class="pageNumber"></span> de <span class="totalPages"></span></div>`
-          : undefined,
+        displayHeaderFooter: showFooterBar,
+        headerTemplate: showFooterBar ? '<div></div>' : undefined,
+        footerTemplate,
         margin: {
-          top: options.margin?.top ?? '12mm',
-          right: options.margin?.right ?? '12mm',
-          bottom: options.margin?.bottom ?? (showPageNums ? '16mm' : '14mm'),
-          left: options.margin?.left ?? '12mm',
+          top: options.margin?.top ?? (options.landscape ? '10mm' : '11mm'),
+          right: options.margin?.right ?? sidePad,
+          bottom: options.margin?.bottom ?? defaultBottomMargin,
+          left: options.margin?.left ?? sidePad,
         },
       });
 

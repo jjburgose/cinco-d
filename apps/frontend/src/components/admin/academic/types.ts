@@ -31,7 +31,72 @@ export interface AcademicYearItem {
     groups: number;
     enrollments: number;
     curriculumPlans: number;
+    periods?: number;
   };
+}
+
+export type ReadinessItemStatus = 'READY' | 'WARNING' | 'MISSING' | 'OPTIONAL';
+
+export type ReadinessCategoryKey =
+  | 'INSTITUTION_BASE'
+  | 'ACADEMIC_OFFER'
+  | 'GRADING_SIEE'
+  | 'ENROLLMENT_OPERATIONS';
+
+export interface AcademicYearReadinessCheck {
+  key: string;
+  category: ReadinessCategoryKey;
+  title: string;
+  status: ReadinessItemStatus;
+  required: boolean;
+  metricLabel: string;
+  summary: string;
+  details: string[];
+  progressPct?: number | null;
+  actionLabel?: string;
+  targetSection?: string;
+  targetTab?: string;
+}
+
+export interface AcademicYearReadinessData {
+  targetYear: {
+    id: string;
+    yearCode: number;
+    name: string;
+    status: AcademicYearStatusCode;
+    startsAt: string;
+    endsAt: string;
+  } | null;
+  hasInscriptionYear: boolean;
+  currentYear: { id: string; yearCode: number; name: string } | null;
+  inscriptionYear: { id: string; yearCode: number; name: string } | null;
+  gradingProfile: string;
+  gradingProfileName: string;
+  admissionsEnabled: boolean;
+  summary: {
+    readinessPct: number;
+    totalChecks: number;
+    requiredChecks: number;
+    readyCount: number;
+    warningCount: number;
+    missingCount: number;
+    optionalCount: number;
+    missingRequiredCount: number;
+    canStartYear: boolean;
+    statusLabel: string;
+  };
+  categories: Array<{
+    key: ReadinessCategoryKey;
+    title: string;
+    subtitle: string;
+    readyCount: number;
+    warningCount: number;
+    missingCount: number;
+    optionalCount: number;
+    totalCount: number;
+  }>;
+  checks: AcademicYearReadinessCheck[];
+  generatedAt: string;
 }
 
 export interface ShiftItem {

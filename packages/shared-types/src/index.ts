@@ -563,6 +563,117 @@ export const GRADING_PROFILES = [
 ] as const;
 export type GradingProfileCode = (typeof GRADING_PROFILES)[number];
 
+export const ENROLLMENT_PROFILES = ['BASIC', 'COMPLETE'] as const;
+export type EnrollmentProfileCode = (typeof ENROLLMENT_PROFILES)[number];
+
+export const ENROLLMENT_COMPLETE_SECTIONS = [
+  'SIMAT_IDENTITY',
+  'HEALTH_EMERGENCY_INCLUSION',
+  'FAMILY_NUCLEUS',
+  'SOCIOECONOMIC_SIMPADE',
+  'ACADEMIC_ORIGIN',
+  'REQUIREMENTS_PHOTO',
+] as const;
+export type EnrollmentCompleteSectionCode = (typeof ENROLLMENT_COMPLETE_SECTIONS)[number];
+
+export interface EnrollmentProfileMeta {
+  code: EnrollmentProfileCode;
+  name: string;
+  shortName: string;
+  minPlan: 'STARTER' | 'STANDARD' | 'PREMIUM' | 'ENTERPRISE';
+  isDefault: boolean;
+  adminFormReady: boolean;
+  description: string;
+  highlights: string[];
+}
+
+export const ENROLLMENT_PROFILE_CATALOG: readonly EnrollmentProfileMeta[] = [
+  {
+    code: 'BASIC',
+    name: 'Matrícula Básica (Ágil)',
+    shortName: 'Básica',
+    minPlan: 'STARTER',
+    isDefault: true,
+    adminFormReady: true,
+    description:
+      'Flujo ágil predeterminado para todos los colegios (3 pasos en Secretaría + portal público liviano) capturando oferta, identificación esencial, residencia y acudiente.',
+    highlights: [
+      'Predeterminada para todos los colegios nuevos y planes base',
+      'Asistente rápido de 3 pasos en Inscripciones y Matrículas (/admin)',
+      'Portal público (/inscripciones) siempre ágil para los acudientes',
+      'Compatible con Ficha de Matrícula PDF, requisitos y promoción anual',
+    ],
+  },
+  {
+    code: 'COMPLETE',
+    name: 'Matrícula Completa (Ficha Integral)',
+    shortName: 'Completa',
+    minPlan: 'PREMIUM',
+    isDefault: false,
+    adminFormReady: false,
+    description:
+      'Ficha integral interna en Secretaría (/admin) con captura ampliada SIMAT/DIVIPOLA, salud y emergencia, núcleo familiar (Madre, Padre y Acudiente), SIMPADE y foto, conservando el portal público liviano.',
+    highlights: [
+      'Disponible en planes superiores (PREMIUM / ENTERPRISE) o bajo habilitación SuperAdmin',
+      'Aplicación exclusiva en gestión interna (/admin); el portal público permanece ágil',
+      'Bloques parametrizables: SIMAT, Salud/Emergencia, Núcleo Familiar, SIMPADE y Foto',
+      'Formulario ampliado en /admin programado en la hoja de ruta principal (Fase 7B)',
+    ],
+  },
+] as const;
+
+export interface EnrollmentCompleteSectionMeta {
+  code: EnrollmentCompleteSectionCode;
+  name: string;
+  description: string;
+  defaultEnabled: boolean;
+}
+
+export const ENROLLMENT_COMPLETE_SECTION_CATALOG: readonly EnrollmentCompleteSectionMeta[] = [
+  {
+    code: 'SIMAT_IDENTITY',
+    name: 'Identificación, Expedición y Residencia (SIMAT / DIVIPOLA)',
+    description:
+      'Departamento y municipio de expedición/nacimiento, barrio o vereda, zona y contacto del estudiante.',
+    defaultEnabled: true,
+  },
+  {
+    code: 'HEALTH_EMERGENCY_INCLUSION',
+    name: 'Salud, Emergencia e Inclusión (Decreto 1421)',
+    description:
+      'EPS, régimen, IPS, RH, alergias/medicamentos, seguro, contacto de emergencia, PIAR, discapacidad, etnia y población vulnerable.',
+    defaultEnabled: true,
+  },
+  {
+    code: 'FAMILY_NUCLEUS',
+    name: 'Núcleo Familiar (Madre, Padre y Acudiente)',
+    description:
+      'Registro de madre, padre y acudiente con copia en 1 clic, convivencia, ocupación, nivel educativo y autorizados de recogida.',
+    defaultEnabled: true,
+  },
+  {
+    code: 'SOCIOECONOMIC_SIMPADE',
+    name: 'Socioeconómico y Prevención de Deserción (SIMPADE)',
+    description:
+      'Estrato, grupo SISBEN, vivienda, conectividad, desplazamiento, PAE, transporte escolar y programas sociales.',
+    defaultEnabled: true,
+  },
+  {
+    code: 'ACADEMIC_ORIGIN',
+    name: 'Procedencia Académica y Continuidad',
+    description:
+      'Institución anterior, municipio de procedencia, último grado cursado/aprobado, repitencia y extraedad.',
+    defaultEnabled: true,
+  },
+  {
+    code: 'REQUIREMENTS_PHOTO',
+    name: 'Fotografía del Estudiante y Checklist de Requisitos',
+    description:
+      'Fotografía oficial del estudiante para ficha/carnet y verificación integrada de documentos entregados por nivel.',
+    defaultEnabled: true,
+  },
+] as const;
+
 export interface GradingProfileMeta {
   code: GradingProfileCode;
   name: string;
@@ -1336,12 +1447,141 @@ export interface DocumentLayoutMeta {
   supportsCommitmentClause?: boolean;
 }
 
+export const CERTIFICATE_DOCUMENT_KINDS = [
+  'CERTIFICADO_ESTUDIO',
+  'CERTIFICADO_NOTAS',
+  'CERTIFICADO_MATRICULA',
+] as const;
+export type CertificateDocumentKindCode = (typeof CERTIFICATE_DOCUMENT_KINDS)[number];
+
+export function isCertificateDocumentKind(kind: string): kind is CertificateDocumentKindCode {
+  return (CERTIFICATE_DOCUMENT_KINDS as readonly string[]).includes(kind);
+}
+
+export const FORMAT_FAMILY_CODES = [
+  'BOLETIN_PERIODO',
+  'BOLETIN_ANUAL',
+  'CERTIFICADOS',
+  'FICHA_MATRICULA',
+  'PLANILLAS',
+] as const;
+export type FormatFamilyCode = (typeof FORMAT_FAMILY_CODES)[number];
+
+export interface FormatFamilyMeta {
+  code: FormatFamilyCode;
+  name: string;
+  description: string;
+  defaultEditable: boolean;
+  documentKinds: readonly DocumentKindCode[];
+}
+
+export const FORMAT_FAMILY_CATALOG: readonly FormatFamilyMeta[] = [
+  {
+    code: 'BOLETIN_PERIODO',
+    name: 'Boletines por Periodo (por Nivel)',
+    description:
+      'Permite asignar una plantilla de boletín para cada nivel educativo activo (Preescolar, Primaria, Secundaria, Media y CLEI).',
+    defaultEditable: true,
+    documentKinds: ['BOLETIN_PERIODO'],
+  },
+  {
+    code: 'BOLETIN_ANUAL',
+    name: 'Informe Final Anual',
+    description: 'Formato consolidado anual con evaluación de promoción por áreas o asignaturas.',
+    defaultEditable: true,
+    documentKinds: ['BOLETIN_ANUAL'],
+  },
+  {
+    code: 'CERTIFICADOS',
+    name: 'Certificados y Constancias (Modelo Único)',
+    description:
+      'Un solo formato base (Certificado 01, Certificado 02...) del que heredan todos los certificados institucionales (estudio, notas, matrícula y constancias).',
+    defaultEditable: true,
+    documentKinds: ['CERTIFICADO_ESTUDIO', 'CERTIFICADO_NOTAS', 'CERTIFICADO_MATRICULA'],
+  },
+  {
+    code: 'FICHA_MATRICULA',
+    name: 'Ficha de Matrícula',
+    description: 'Formato oficial de matrícula SIMAT / Decreto 1421 o con cláusula de compromiso.',
+    defaultEditable: true,
+    documentKinds: ['FICHA_MATRICULA'],
+  },
+  {
+    code: 'PLANILLAS',
+    name: 'Planillas y Listas Docentes',
+    description: 'Planillas de notas, control de asistencia y listas oficiales de estudiantes.',
+    defaultEditable: false,
+    documentKinds: ['PLANILLA_NOTAS', 'PLANILLA_ASISTENCIA', 'LISTA_ESTUDIANTES'],
+  },
+] as const;
+
+export const DEFAULT_EDITABLE_FORMAT_FAMILIES: readonly FormatFamilyCode[] = FORMAT_FAMILY_CATALOG
+  .filter((f) => f.defaultEditable)
+  .map((f) => f.code);
+
+export function mapDocumentKindToFormatFamily(kind: DocumentKindCode | string): FormatFamilyCode {
+  if (kind === 'BOLETIN_PERIODO') return 'BOLETIN_PERIODO';
+  if (kind === 'BOLETIN_ANUAL') return 'BOLETIN_ANUAL';
+  if (isCertificateDocumentKind(kind)) return 'CERTIFICADOS';
+  if (kind === 'FICHA_MATRICULA') return 'FICHA_MATRICULA';
+  return 'PLANILLAS';
+}
+
+export interface UnifiedCertificateLayoutMeta {
+  code: string;
+  name: string;
+  description: string;
+  recommendedOrientation: PdfOrientationCode;
+  supportsCustomBodyText: boolean;
+}
+
+export const UNIFIED_CERTIFICATE_LAYOUTS: readonly UnifiedCertificateLayoutMeta[] = [
+  {
+    code: 'cert_formato_01',
+    name: 'Formato Certificado 01 — Solemne Tradicional',
+    description:
+      'Modelo institucional clásico con marco solemne, encabezado oficial y cuerpo adaptable a todos los certificados y constancias.',
+    recommendedOrientation: 'PORTRAIT',
+    supportsCustomBodyText: true,
+  },
+  {
+    code: 'cert_formato_02',
+    name: 'Formato Certificado 02 — Moderno con Tarjeta de Datos',
+    description:
+      'Modelo contemporáneo con ficha estructurada de identificación del estudiante y declaración institucional aplicable a todos los certificados.',
+    recommendedOrientation: 'PORTRAIT',
+    supportsCustomBodyText: true,
+  },
+] as const;
+
+export function normalizeCertificateLayoutCode(code: string | null | undefined): string {
+  const raw = (code ?? '').trim();
+  if (!raw) return 'cert_formato_01';
+  if (
+    raw === 'cert_solemne' ||
+    raw === 'cert_notas_solemne' ||
+    raw === 'cert_matricula_solemne' ||
+    raw === 'cert_formato_01'
+  ) {
+    return 'cert_formato_01';
+  }
+  if (
+    raw === 'cert_moderno_ficha' ||
+    raw === 'cert_notas_moderno' ||
+    raw === 'cert_matricula_moderno' ||
+    raw === 'cert_formato_02'
+  ) {
+    return 'cert_formato_02';
+  }
+  return raw;
+}
+
 export const BUILTIN_DOCUMENT_LAYOUTS: readonly DocumentLayoutMeta[] = [
   // BOLETIN_PERIODO
   {
     code: 'boletin_clasico_areas',
     documentKind: 'BOLETIN_PERIODO',
-    name: 'Clásico por Áreas y Logros',
+    name: 'Boletín 01 — Clásico por Áreas y Logros',
     description: 'Tabla detallada agrupada por áreas con intensidad horaria, nota, nivelación, desempeño 5D, inasistencias e indicadores de logro.',
     recommendedOrientation: 'PORTRAIT',
     supportsIndicators: true,
@@ -1350,7 +1590,7 @@ export const BUILTIN_DOCUMENT_LAYOUTS: readonly DocumentLayoutMeta[] = [
   {
     code: 'boletin_compacto_1p',
     documentKind: 'BOLETIN_PERIODO',
-    name: 'Compacto 1 Hoja (Resumen Ejecutivo)',
+    name: 'Boletín 02 — Compacto 1 Hoja (Resumen Ejecutivo)',
     description: 'Formato condensado de alta legibilidad diseñado para imprimir todo el boletín en una sola hoja sin logros extensos.',
     recommendedOrientation: 'PORTRAIT',
     supportsIndicators: false,
@@ -1359,7 +1599,7 @@ export const BUILTIN_DOCUMENT_LAYOUTS: readonly DocumentLayoutMeta[] = [
   {
     code: 'boletin_historico_periodos',
     documentKind: 'BOLETIN_PERIODO',
-    name: 'Histórico Acumulado (P1–Pn + Barras 5D)',
+    name: 'Boletín 03 — Histórico Acumulado (P1–Pn + Barras 5D)',
     description: 'Muestra evolución comparativa de periodos anteriores junto al periodo actual, barra visual de rendimiento y cuadro de observaciones.',
     recommendedOrientation: 'PORTRAIT',
     supportsIndicators: true,
@@ -1369,7 +1609,7 @@ export const BUILTIN_DOCUMENT_LAYOUTS: readonly DocumentLayoutMeta[] = [
   {
     code: 'boletin_preescolar_cualitativo',
     documentKind: 'BOLETIN_PERIODO',
-    name: 'Preescolar / Cualitativo por Dimensiones',
+    name: 'Boletín 04 — Preescolar / Cualitativo por Dimensiones',
     description: 'Enfoque descriptivo por dimensiones del desarrollo, logros alcanzados, fortalezas y acompañamiento sin énfasis numérico pesado.',
     recommendedOrientation: 'PORTRAIT',
     recommendedLevels: ['PREESCOLAR'],
@@ -1381,7 +1621,7 @@ export const BUILTIN_DOCUMENT_LAYOUTS: readonly DocumentLayoutMeta[] = [
   {
     code: 'anual_sabana_completa',
     documentKind: 'BOLETIN_ANUAL',
-    name: 'Sábana Anual Completa por Áreas',
+    name: 'Informe Final 01 — Sábana Anual Completa por Áreas',
     description: 'Tabla integral con P1..Pn, acumulado, nivelación fin de año, nota definitiva, desempeño 5D y dictamen oficial de promoción.',
     recommendedOrientation: 'PORTRAIT',
     supportsRanking: true,
@@ -1389,7 +1629,7 @@ export const BUILTIN_DOCUMENT_LAYOUTS: readonly DocumentLayoutMeta[] = [
   {
     code: 'anual_resumen_ejecutivo',
     documentKind: 'BOLETIN_ANUAL',
-    name: 'Resumen Final Ejecutivo de Promoción',
+    name: 'Informe Final 02 — Resumen Ejecutivo de Promoción',
     description: 'Presentación sintética orientada a padres con dictamen destacado de promoción, resumen de áreas aprobadas/reprobadas y promedio general.',
     recommendedOrientation: 'PORTRAIT',
     supportsRanking: true,
@@ -1399,64 +1639,64 @@ export const BUILTIN_DOCUMENT_LAYOUTS: readonly DocumentLayoutMeta[] = [
   {
     code: 'ficha_simat_completa',
     documentKind: 'FICHA_MATRICULA',
-    name: 'Ficha Integral SIMAT / Decreto 1421',
+    name: 'Ficha 01 — Integral SIMAT / Decreto 1421',
     description: 'Incluye datos completos de identificación SIMAT, salud/inclusión, acudiente principal, otros autorizados y observaciones de matrícula.',
     recommendedOrientation: 'PORTRAIT',
   },
   {
     code: 'ficha_contrato_compromiso',
     documentKind: 'FICHA_MATRICULA',
-    name: 'Ficha + Compromiso / Contrato de Matrícula',
+    name: 'Ficha 02 — Ficha + Compromiso / Contrato de Matrícula',
     description: 'Combina la ficha de matrícula con cláusula personalizable de corresponsabilidad, aceptación del Manual de Convivencia y firmas de familia/estudiante.',
     recommendedOrientation: 'PORTRAIT',
     supportsCommitmentClause: true,
   },
 
-  // CERTIFICADOS
+  // CERTIFICADOS (MODELO UNIFICADO APLICABLE A TODOS LOS CERTIFICADOS INSTITUCIONALES)
   {
-    code: 'cert_solemne',
+    code: 'cert_formato_01',
     documentKind: 'CERTIFICADO_ESTUDIO',
-    name: 'Solemne Tradicional',
-    description: 'Formato jurídico clásico con marco institucional y párrafo declarativo personalizable con variables.',
+    name: 'Formato Certificado 01 — Solemne Tradicional',
+    description: 'Formato jurídico clásico con marco institucional aplicable a certificados de estudio, notas, matrícula y constancias.',
     recommendedOrientation: 'PORTRAIT',
     supportsCustomBodyText: true,
   },
   {
-    code: 'cert_moderno_ficha',
+    code: 'cert_formato_02',
     documentKind: 'CERTIFICADO_ESTUDIO',
-    name: 'Moderno con Tarjeta de Datos',
-    description: 'Presenta una tarjeta estructurada de identificación escolar acompañada de declaración institucional editable.',
+    name: 'Formato Certificado 02 — Moderno con Tarjeta de Datos',
+    description: 'Formato moderno con tarjeta estructurada de identificación escolar aplicable a todos los certificados institucionales.',
     recommendedOrientation: 'PORTRAIT',
     supportsCustomBodyText: true,
   },
   {
-    code: 'cert_notas_solemne',
+    code: 'cert_formato_01',
     documentKind: 'CERTIFICADO_NOTAS',
-    name: 'Certificado de Notas Solemne',
-    description: 'Declaración formal con tabla oficial de calificaciones definitivas por área/asignatura, intensidad horaria y escala 5D.',
+    name: 'Formato Certificado 01 — Solemne Tradicional',
+    description: 'Formato solemne con tabla oficial de calificaciones definitivas por área/asignatura, intensidad horaria y escala 5D.',
     recommendedOrientation: 'PORTRAIT',
     supportsCustomBodyText: true,
   },
   {
-    code: 'cert_notas_moderno',
+    code: 'cert_formato_02',
     documentKind: 'CERTIFICADO_NOTAS',
-    name: 'Certificado de Notas Moderno',
+    name: 'Formato Certificado 02 — Moderno con Tarjeta de Datos',
     description: 'Ficha de datos destacada, tabla moderna con badges de desempeño y resumen de promedio/promoción.',
     recommendedOrientation: 'PORTRAIT',
     supportsCustomBodyText: true,
   },
   {
-    code: 'cert_matricula_solemne',
+    code: 'cert_formato_01',
     documentKind: 'CERTIFICADO_MATRICULA',
-    name: 'Constancia Solemne',
+    name: 'Formato Certificado 01 — Solemne Tradicional',
     description: 'Constancia oficial clásica con redacción editable para trámites de EPS, subsidios o cajas de compensación.',
     recommendedOrientation: 'PORTRAIT',
     supportsCustomBodyText: true,
   },
   {
-    code: 'cert_matricula_moderno',
+    code: 'cert_formato_02',
     documentKind: 'CERTIFICADO_MATRICULA',
-    name: 'Constancia Moderna con Ficha',
+    name: 'Formato Certificado 02 — Moderno con Tarjeta de Datos',
     description: 'Constancia contemporánea con tarjeta de sede, jornada, grado, código de matrícula y estado.',
     recommendedOrientation: 'PORTRAIT',
     supportsCustomBodyText: true,
@@ -1466,48 +1706,49 @@ export const BUILTIN_DOCUMENT_LAYOUTS: readonly DocumentLayoutMeta[] = [
   {
     code: 'planilla_notas_estandar',
     documentKind: 'PLANILLA_NOTAS',
-    name: 'Planilla Horizontal Estándar',
+    name: 'Planilla Notas 01 — Horizontal Estándar',
     description: 'Columnas de actividades, nota, nivelación, definitiva, desempeño y fallas con espacio cómodo de lectura.',
     recommendedOrientation: 'LANDSCAPE',
   },
   {
     code: 'planilla_notas_compacta',
     documentKind: 'PLANILLA_NOTAS',
-    name: 'Planilla Alta Densidad (Compacta)',
+    name: 'Planilla Notas 02 — Alta Densidad (Compacta)',
     description: 'Filas reducidas que permiten imprimir hasta 45 estudiantes por página.',
     recommendedOrientation: 'LANDSCAPE',
   },
   {
     code: 'planilla_asistencia_estandar',
     documentKind: 'PLANILLA_ASISTENCIA',
-    name: 'Planilla de Asistencia Estándar',
+    name: 'Planilla Asistencia 01 — Estándar',
     description: 'Resumen de asistencias, fallas, tardanzas y excusas más casillas manuales de control.',
     recommendedOrientation: 'LANDSCAPE',
   },
   {
     code: 'planilla_asistencia_compacta',
     documentKind: 'PLANILLA_ASISTENCIA',
-    name: 'Planilla de Asistencia Compacta',
+    name: 'Planilla Asistencia 02 — Compacta (20 Casillas)',
     description: 'Alta densidad con 20 casillas rápidas de control diario en una sola hoja.',
     recommendedOrientation: 'LANDSCAPE',
   },
   {
     code: 'lista_estudiantes_estandar',
     documentKind: 'LISTA_ESTUDIANTES',
-    name: 'Lista Oficial Estándar',
+    name: 'Lista 01 — Oficial Estándar',
     description: 'Directorio completo del grupo con documento, fecha de nacimiento, sexo, estado y teléfono de acudiente.',
     recommendedOrientation: 'PORTRAIT',
   },
   {
     code: 'lista_estudiantes_compacta',
     documentKind: 'LISTA_ESTUDIANTES',
-    name: 'Lista Compacta de Llamado / Firmas',
+    name: 'Lista 02 — Compacta de Llamado / Firmas',
     description: 'Formato ágil de una línea por estudiante con columna adicional para firma de asistencia o entrega de boletines.',
     recommendedOrientation: 'PORTRAIT',
   },
 ] as const;
 
 export function getDefaultLayoutCodeForKind(kind: DocumentKindCode): string {
+  if (isCertificateDocumentKind(kind)) return 'cert_formato_01';
   return (
     BUILTIN_DOCUMENT_LAYOUTS.find((l) => l.documentKind === kind)?.code ?? 'boletin_clasico_areas'
   );
@@ -1999,4 +2240,5 @@ export interface ResolvedTenantContext {
   allowQualitativeLevels?: boolean;
   allowLessonPlans?: boolean;
   allowOnlineAssessments?: boolean;
+  enrollmentProfile?: EnrollmentProfileCode;
 }

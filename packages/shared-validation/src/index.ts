@@ -13,13 +13,17 @@ import {
   BIOLOGICAL_SEX_VALUES,
   COMPONENT_SCOPE_TYPES,
   COORDINATOR_TYPES,
+  DEFAULT_EDITABLE_FORMAT_FAMILIES,
   DEFAULT_QUALITATIVE_SCALE_PREESCOLAR,
   DOCUMENT_KINDS,
   DOCUMENT_TYPES,
   EDUCATION_LEVELS,
+  ENROLLMENT_COMPLETE_SECTIONS,
   ENROLLMENT_ORIGIN_TYPES,
+  ENROLLMENT_PROFILES,
   ENROLLMENT_STATUSES,
   FOOTER_PRESET_CODES,
+  FORMAT_FAMILY_CODES,
   GRADE_ACTIVITY_KINDS,
   GRADING_MODEL_TYPES,
   GRADING_PROFILES,
@@ -2351,6 +2355,7 @@ export function formatAcademicGroupLabel(
 export const templateOverridesSchema = z.object({
   pageFormat: z.enum(PDF_PAGE_FORMATS).default('LETTER'),
   showLogo: z.boolean().default(true),
+  showSecondaryLogo: z.boolean().default(false),
   showRectorSignature: z.boolean().default(true),
   showSecretarySignature: z.boolean().default(true),
   showIndicators: z.boolean().default(true),
@@ -2358,6 +2363,13 @@ export const templateOverridesSchema = z.object({
   showAreaSummary: z.boolean().default(true),
   showStudentRanking: z.boolean().default(true),
   showQrCode: z.boolean().default(true),
+  allowInscriptionCertificate: z.boolean().default(true),
+  reportAccentBgHex: z
+    .string()
+    .trim()
+    .regex(/^#[0-9A-Fa-f]{6}$/, 'Color hexadecimal inválido (ej. #F9EBEA)')
+    .nullable()
+    .optional(),
   cityExpedition: z.string().trim().max(120).nullable().optional(),
   headerNote: z.string().trim().max(250).nullable().optional(),
   footerNote: z.string().trim().max(400).nullable().optional(),
@@ -2729,6 +2741,7 @@ export const documentContentOptionsSchema = z.object({
   showNumericScore: z.boolean().default(true),
   showTeacherComments: z.boolean().default(true),
   showHomeroomObservationBox: z.boolean().default(true),
+  showCityOnCertificates: z.boolean().default(true),
   cityExpedition: z.string().trim().max(120).nullable().optional(),
   certificatePurposeDefault: z.string().trim().max(250).nullable().optional(),
   certificateBodyTemplate: z.string().trim().max(4000).nullable().optional(),
@@ -2790,6 +2803,129 @@ export const applyTemplatePackagePresetSchema = z.object({
   resetDocumentOverrides: z.boolean().optional().default(false),
 });
 export type ApplyTemplatePackagePresetInput = z.infer<typeof applyTemplatePackagePresetSchema>;
+
+// Gobernanza de formatos y plantillas permitidas por colegio (SuperAdmin -> Tenant)
+export const tenantTemplatePolicySchema = z.object({
+  editableFamilies: z
+    .array(z.enum(FORMAT_FAMILY_CODES))
+    .default([...DEFAULT_EDITABLE_FORMAT_FAMILIES]),
+  allowedLayoutCodesByFamily: z
+    .record(z.enum(FORMAT_FAMILY_CODES), z.array(z.string().trim().min(2).max(80)))
+    .default({}),
+});
+export type TenantTemplatePolicy = z.infer<typeof tenantTemplatePolicySchema>;
+
+export const DEFAULT_TENANT_TEMPLATE_POLICY: TenantTemplatePolicy =
+  tenantTemplatePolicySchema.parse({});
+
+export function resolveTenantTemplatePolicy(raw: unknown): TenantTemplatePolicy {
+  const obj =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const parsed = tenantTemplatePolicySchema.safeParse(obj);
+  return parsed.success ? parsed.data : { ...DEFAULT_TENANT_TEMPLATE_POLICY };
+}
+
+export const superAdminTenantTemplatePolicyUpdateSchema = z.object({
+  editableFamilies: z.array(z.enum(FORMAT_FAMILY_CODES)),
+  allowedLayoutCodesByFamily: z
+    .record(z.enum(FORMAT_FAMILY_CODES), z.array(z.string().trim().min(2).max(80)))
+    .optional()
+    .default({}),
+});
+export type SuperAdminTenantTemplatePolicyUpdateInput = z.infer<
+  typeof superAdminTenantTemplatePolicyUpdateSchema
+>;
+
+// Gobernanza de Perfil de Inscripción y Matrícula interna (/admin) desde SuperAdmin
+export const tenantEnrollmentPolicySchema = z.object({
+  enabledSections: z
+    .array(z.enum(ENROLLMENT_COMPLETE_SECTIONS))
+    .default([...ENROLLMENT_COMPLETE_SECTIONS]),
+  applyToPublicPortal: z.literal(false).default(false),
+  notes: z.string().trim().max(300).nullable().optional(),
+});
+export type TenantEnrollmentPolicy = z.infer<typeof tenantEnrollmentPolicySchema>;
+
+export const DEFAULT_TENANT_ENROLLMENT_POLICY: TenantEnrollmentPolicy =
+  tenantEnrollmentPolicySchema.parse({});
+
+export function resolveTenantEnrollmentPolicy(raw: unknown): TenantEnrollmentPolicy {
+  const obj =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const parsed = tenantEnrollmentPolicySchema.safeParse({
+    ...obj,
+    applyToPublicPortal: false,
+  });
+  return parsed.success ? parsed.data : { ...DEFAULT_TENANT_ENROLLMENT_POLICY };
+}
+
+export const superAdminTenantEnrollmentConfigUpdateSchema = z.object({
+  enrollmentProfile: z.enum(ENROLLMENT_PROFILES),
+  enabledSections: z
+    .array(z.enum(ENROLLMENT_COMPLETE_SECTIONS))
+    .optional()
+    .default([...ENROLLMENT_COMPLETE_SECTIONS]),
+  notes: z.string().trim().max(300).nullable().optional(),
+});
+export type SuperAdminTenantEnrollmentConfigUpdateInput = z.infer<
+  typeof superAdminTenantEnrollmentConfigUpdateSchema
+>;
+
+// Asignación rápida de Matriz de Formatos en /admin (sin firmas: gestionadas aparte)
+export const formatsMatrixUpdateSchema = z.object({
+  boletinByLevel: z
+    .array(
+      z.object({
+        educationLevel: z.enum(TEMPLATE_EDUCATION_LEVELS),
+        layoutCode: z.string().trim().min(2).max(80),
+        customTemplateItemId: z.string().uuid().nullable().optional(),
+        showStudentRanking: z.boolean().optional(),
+      }),
+    )
+    .optional(),
+  boletinAnual: z
+    .object({
+      layoutCode: z.string().trim().min(2).max(80),
+      customTemplateItemId: z.string().uuid().nullable().optional(),
+    })
+    .optional(),
+  certificadoUnificado: z
+    .object({
+      layoutCode: z.string().trim().min(2).max(80),
+      customTemplateItemId: z.string().uuid().nullable().optional(),
+      showCityOnCertificates: z.boolean().optional(),
+      cityExpedition: z.string().trim().max(120).nullable().optional(),
+    })
+    .optional(),
+  fichaMatricula: z
+    .object({
+      layoutCode: z.string().trim().min(2).max(80),
+      customTemplateItemId: z.string().uuid().nullable().optional(),
+    })
+    .optional(),
+  planillas: z
+    .object({
+      planillaNotasLayoutCode: z.string().trim().min(2).max(80).optional(),
+      planillaAsistenciaLayoutCode: z.string().trim().min(2).max(80).optional(),
+      listaEstudiantesLayoutCode: z.string().trim().min(2).max(80).optional(),
+    })
+    .optional(),
+  quickOptions: z
+    .object({
+      reportAccentBgHex: z
+        .string()
+        .trim()
+        .regex(/^#[0-9A-Fa-f]{6}$/, 'Color hexadecimal inválido (ej. #F9EBEA)')
+        .nullable()
+        .optional(),
+      showSecondaryLogo: z.boolean().optional(),
+      allowInscriptionCertificate: z.boolean().optional(),
+      showRankingPreescolar: z.boolean().optional(),
+      showRankingGeneral: z.boolean().optional(),
+    })
+    .optional(),
+});
+export type FormatsMatrixUpdateInput = z.infer<typeof formatsMatrixUpdateSchema>;
 
 // SuperAdmin (Entrega 2): gestión de diseños de catálogo y plantillas a medida exclusivas por colegio
 export const superAdminTemplateDesignCreateSchema = z.object({

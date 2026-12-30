@@ -76,6 +76,11 @@ enum GradingProfile {
   INTEGRAL_5D
 }
 
+enum EnrollmentProfile {
+  BASIC
+  COMPLETE
+}
+
 // -----------------------------------------------------------------------------
 // SUPERADMINISTRADORES DE PLATAFORMA (No acceden a notas ni operación escolar)
 // -----------------------------------------------------------------------------
@@ -176,6 +181,13 @@ model Tenant {
   allowQualitativeLevels Boolean        @default(true) @map("allow_qualitative_levels")
   allowLessonPlans       Boolean        @default(false) @map("allow_lesson_plans")
   allowOnlineAssessments Boolean        @default(true) @map("allow_online_assessments")
+
+  // Gobernanza de formatos y plantillas PDF editables por el colegio
+  templatePolicyJson     Json?          @map("template_policy_json")
+
+  // Perfil de Inscripción y Matrícula interna (/admin) gobernado por SuperAdmin (BASIC por defecto)
+  enrollmentProfile      EnrollmentProfile @default(BASIC) @map("enrollment_profile")
+  enrollmentPolicyJson   Json?             @map("enrollment_policy_json")
 
   // Conexión aislada por colegio (contraseña cifrada con KEK maestra AES-256-GCM)
   dbName              String  @unique @map("db_name") @db.VarChar(100)

@@ -2,17 +2,23 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   COORDINATOR_TYPE_LABELS,
   ErrorCode,
+  GRADING_PROFILE_CATALOG,
+  getAcademicYearStatusLabel,
+  getPromotionRuleMeta,
   resolveAcademicYearStatus,
   type CoordinatorTypeCode,
+  type GradingProfileCode,
 } from '@cincod/shared-types';
 import {
   compareGroupCatalogItems,
   compareSimatGrades,
   compareSimatGroups,
   compareSimatShifts,
+  evaluatePublicAdmissionsWindow,
   formatAcademicGroupLabel,
   formatAcademicGroupShortLabel,
   resolveInstitutionalSettings,
+  resolvePublicAdmissionsConfig,
   type AcademicGroupBulkDeleteInput,
   type AcademicGroupBulkGenerateInput,
   type AcademicGroupBulkUpdateInput,
@@ -44,6 +50,7 @@ import {
 } from '@cincod/shared-validation';
 import { AuditService } from '../../core/audit/audit.service';
 import { DomainException } from '../../core/exceptions/domain.exception';
+import { MasterPrismaService } from '../../core/prisma/master-prisma.service';
 import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AbacService } from '../rbac/abac.service';
@@ -54,10 +61,70 @@ export interface RequestAuditMeta {
   requestId?: string;
 }
 
+export type ReadinessItemStatus = 'READY' | 'WARNING' | 'MISSING' | 'OPTIONAL';
+
+export type ReadinessCategoryKey =
+  | 'INSTITUTION_BASE'
+  | 'ACADEMIC_OFFER'
+  | 'GRADING_SIEE'
+  | 'ENROLLMENT_OPERATIONS';
+
+export interface AcademicYearReadinessCheck {
+  key: string;
+  category: ReadinessCategoryKey;
+  title: string;
+  status: ReadinessItemStatus;
+  required: boolean;
+  metricLabel: string;
+  summary: string;
+  details: string[];
+  progressPct?: number | null;
+  actionLabel?: string;
+  targetSection?: string;
+  targetTab?: string;
+}
+
+const READINESS_EDUCATION_LEVEL_LABELS: Record<string, string> = {
+  PREESCOLAR: 'Preescolar',
+  BASICA_PRIMARIA: 'Básica Primaria',
+  BASICA_SECUNDARIA: 'Básica Secundaria',
+  MEDIA: 'Educación Media',
+  CLEI: 'CLEI (Adultos)',
+  OTRO: 'Otro',
+};
+
+const READINESS_CATEGORIES_META: Array<{
+  key: ReadinessCategoryKey;
+  title: string;
+  subtitle: string;
+}> = [
+  {
+    key: 'INSTITUTION_BASE',
+    title: 'Estructura Base e Institución',
+    subtitle: 'Vigencia del año, identidad legal, firmas y catálogos SIMAT activos.',
+  },
+  {
+    key: 'ACADEMIC_OFFER',
+    title: 'Oferta Académica, Malla y Planta Docente',
+    subtitle: 'Grados, grupos con cupos, áreas/asignaturas, malla curricular, carga y coordinadores.',
+  },
+  {
+    key: 'GRADING_SIEE',
+    title: 'Sistema de Evaluación SIEE 5D y Periodos',
+    subtitle: 'Escala numérica/cualitativa, Escala Nacional, componentes y ventanas ABAC de periodos.',
+  },
+  {
+    key: 'ENROLLMENT_OPERATIONS',
+    title: 'Matrículas, Promoción y Operación',
+    subtitle: 'Requisitos, continuidad estudiantil, inscripciones web, plantillas PDF y correo SMTP.',
+  },
+];
+
 @Injectable()
 export class AcademicService {
   constructor(
     private readonly tenantContextStorage: TenantContextStorage,
+    private readonly masterPrisma: MasterPrismaService,
     private readonly auditService: AuditService,
     private readonly notificationsService: NotificationsService,
     private readonly abacService: AbacService,
@@ -180,6 +247,7 @@ export class AcademicService {
             groups: { where: { deletedAt: null } },
             enrollments: { where: { deletedAt: null } },
             curriculumPlans: true,
+            periods: true,
           },
         },
       },
@@ -206,6 +274,1428 @@ export class AcademicService {
     }
 
     return allYears;
+  }
+
+  async getAcademicYearReadiness(
+    academicYearId: string | undefined,
+    actor: TenantAccessJwtPayload,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const tenant = this.tenantContextStorage.getTenantOrThrow();
+    const allowedCampuses = await this.abacService.getUserAllowedCampusIds(actor.sub);
+    const campusFilter = allowedCampuses !== null ? { in: allowedCampuses } : undefined;
+
+    const gradingProfile: GradingProfileCode = tenant.gradingProfile ?? 'PERFORMANCE_ONLY';
+    const allowQualitativeLevels = tenant.allowQualitativeLevels ?? true;
+    const gradingProfileMeta =
+      GRADING_PROFILE_CATALOG.find((p) => p.code === gradingProfile) ?? GRADING_PROFILE_CATALOG[1];
+
+    const [
+      allYearsRaw,
+      schoolConfig,
+      campuses,
+      shifts,
+      grades,
+      groupCatalog,
+      areasCount,
+      activeSubjectsCount,
+      activeTeachersCount,
+      activeCoordinatorUsersCount,
+      allScales,
+      activeRequirements,
+      activeEnrollmentStatusesCount,
+      tenantModules,
+      accessConfig,
+      pendingWebRequestsCount,
+      documentTemplateConfigs,
+      tenantSmtpConfig,
+      platformSmtpConfig,
+    ] = await Promise.all([
+      prisma.academicYear.findMany({
+        where: { deletedAt: null },
+        orderBy: [{ yearCode: 'desc' }],
+        select: {
+          id: true,
+          yearCode: true,
+          name: true,
+          status: true,
+          startsAt: true,
+          endsAt: true,
+          isCurrent: true,
+          isClosed: true,
+        },
+      }),
+      prisma.schoolConfig.findFirst({
+        select: {
+          officialName: true,
+          daneCode: true,
+          nit: true,
+          logoFileId: true,
+          rectorUserId: true,
+          rectorName: true,
+          rectorSignatureId: true,
+          secretaryUserId: true,
+          secretaryName: true,
+          secretarySignatureId: true,
+          normativeRulesJson: true,
+        },
+      }),
+      prisma.campus.findMany({
+        where: {
+          deletedAt: null,
+          ...(campusFilter ? { id: campusFilter } : {}),
+        },
+        select: { id: true, name: true, isMain: true, isActive: true },
+      }),
+      prisma.shift.findMany({
+        select: { id: true, code: true, name: true, simatCode: true, isActive: true },
+      }),
+      prisma.gradeLevel.findMany({
+        where: { deletedAt: null },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          simatGradeCode: true,
+          educationLevel: true,
+          sortOrder: true,
+          isActive: true,
+        },
+      }),
+      prisma.groupCatalog.findMany({
+        select: { id: true, code: true, name: true, isActive: true },
+      }),
+      prisma.area.count({ where: { deletedAt: null } }),
+      prisma.subject.count({ where: { deletedAt: null, isActive: true } }),
+      prisma.teacherProfile.count({ where: { deletedAt: null, isActive: true } }),
+      prisma.user.count({
+        where: {
+          deletedAt: null,
+          status: 'ACTIVE',
+          userRoles: {
+            some: {
+              role: { code: { in: ['ACADEMIC_COORDINATOR', 'DISCIPLINE_COORDINATOR'] } },
+            },
+          },
+        },
+      }),
+      prisma.gradingScaleConfig.findMany({
+        orderBy: [{ isActive: 'desc' }, { createdAt: 'asc' }],
+        include: {
+          performanceLevels: {
+            select: {
+              id: true,
+              code: true,
+              nationalLevel: true,
+              minScore: true,
+              maxScore: true,
+            },
+          },
+          levelConfigs: {
+            where: { isActive: true },
+            select: { id: true, educationLevel: true, evaluationMode: true },
+          },
+          componentSchemes: {
+            where: { isActive: true },
+            include: {
+              components: { select: { id: true, weightPct: true } },
+            },
+          },
+          evaluationComponents: {
+            where: { schemeId: null },
+            select: { id: true, weightPct: true },
+          },
+        },
+      }),
+      prisma.enrollmentRequirement.findMany({
+        where: { isActive: true, deletedAt: null },
+        select: { id: true, educationLevel: true },
+      }),
+      prisma.enrollmentStatusCatalog.count({ where: { isActive: true } }),
+      prisma.tenantModule.findMany({
+        where: { moduleCode: { in: ['admissions', 'public_registration'] } },
+        select: { moduleCode: true, isEnabled: true, settingsJson: true },
+      }),
+      prisma.accessConfig.findFirst({
+        select: { allowPublicRegistration: true },
+      }),
+      prisma.publicRegistrationRequest.count({ where: { status: 'PENDING' } }),
+      prisma.documentTemplateConfig.findMany({
+        select: { documentKind: true, educationLevel: true },
+      }),
+      prisma.tenantSmtpConfig.findFirst({
+        select: {
+          useCustomSmtp: true,
+          host: true,
+          authMethod: true,
+          oauthConnectedEmail: true,
+          lastTestStatus: true,
+        },
+      }),
+      this.masterPrisma.platformSmtpConfig
+        .findFirst({
+          select: {
+            isEnabled: true,
+            host: true,
+            authMethod: true,
+            oauthConnectedEmail: true,
+            lastTestStatus: true,
+          },
+        })
+        .catch(() => null),
+    ]);
+
+    const allYears = allYearsRaw.map((y) => ({
+      ...y,
+      status: resolveAcademicYearStatus(y),
+    }));
+    const inscriptionYear =
+      allYears.find((y) => y.status === 'INSCRIPCION') ?? null;
+    const currentYear =
+      allYears.find((y) => y.status === 'VIGENTE' || y.isCurrent) ?? null;
+
+    let targetYear = inscriptionYear ?? currentYear ?? allYears[0] ?? null;
+    if (academicYearId) {
+      const requested = allYears.find((y) => y.id === academicYearId);
+      if (!requested) {
+        throw new DomainException(
+          ErrorCode.NOT_FOUND,
+          'Año lectivo no encontrado para evaluar alistamiento.',
+          HttpStatus.NOT_FOUND,
+        );
+      }
+      targetYear = requested;
+    }
+
+    const activeCampuses = campuses.filter((c) => c.isActive);
+    const hasMainCampus = activeCampuses.some((c) => c.isMain);
+    const activeShifts = shifts.filter((s) => s.isActive);
+    const activeGrades = grades.filter((g) => g.isActive).sort(compareSimatGrades);
+    const activeGroupCatalog = groupCatalog.filter((gc) => gc.isActive);
+    const inactiveCatalogCodeSet = new Set(
+      groupCatalog.filter((gc) => !gc.isActive).map((gc) => gc.code.trim().toUpperCase()),
+    );
+
+    const institutionalSettings = resolveInstitutionalSettings(schoolConfig?.normativeRulesJson);
+    const admissionsMod = tenantModules.find((m) => m.moduleCode === 'admissions');
+    const publicRegMod = tenantModules.find((m) => m.moduleCode === 'public_registration');
+    const admissionsEnabled = Boolean(admissionsMod?.isEnabled);
+    const publicRegistrationModuleEnabled = Boolean(publicRegMod?.isEnabled);
+    const admissionsConfig = resolvePublicAdmissionsConfig(admissionsMod?.settingsJson);
+    const admissionsWindow = evaluatePublicAdmissionsWindow(admissionsConfig);
+
+    // Consultas indexadas filtradas estrictamente por el año evaluado
+    const [
+      targetGroupsRaw,
+      targetCurriculumPlans,
+      targetTeacherAssignments,
+      targetCoordinatorAssignments,
+      targetPeriods,
+      targetEnrollmentStatusGroups,
+      missingPrimaryGuardianCount,
+      pendingPromotionFromCurrentCount,
+    ] = targetYear
+      ? await Promise.all([
+          prisma.academicGroup.findMany({
+            where: {
+              deletedAt: null,
+              academicYearId: targetYear.id,
+              ...(campusFilter ? { campusId: campusFilter } : {}),
+            },
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              maxCapacity: true,
+              enrolledCount: true,
+              isActive: true,
+              homeroomTeacherId: true,
+              gradeLevelId: true,
+              campus: { select: { isActive: true } },
+              shift: { select: { isActive: true } },
+              gradeLevel: {
+                select: {
+                  id: true,
+                  code: true,
+                  name: true,
+                  simatGradeCode: true,
+                  educationLevel: true,
+                  sortOrder: true,
+                  isActive: true,
+                },
+              },
+            },
+          }),
+          prisma.curriculumPlan.findMany({
+            where: { academicYearId: targetYear.id },
+            select: { gradeLevelId: true, subjectId: true },
+          }),
+          prisma.teacherAssignment.findMany({
+            where: {
+              isActive: true,
+              academicGroup: {
+                academicYearId: targetYear.id,
+                deletedAt: null,
+                ...(campusFilter ? { campusId: campusFilter } : {}),
+              },
+            },
+            select: { academicGroupId: true, subjectId: true },
+          }),
+          prisma.groupCoordinatorAssignment.findMany({
+            where: {
+              academicYearId: targetYear.id,
+              isActive: true,
+              ...(campusFilter ? { academicGroup: { campusId: campusFilter } } : {}),
+            },
+            select: { academicGroupId: true, coordinatorType: true },
+          }),
+          prisma.academicPeriod.findMany({
+            where: { academicYearId: targetYear.id },
+            orderBy: { periodNumber: 'asc' },
+            select: {
+              id: true,
+              periodNumber: true,
+              name: true,
+              weightPct: true,
+              startsAt: true,
+              endsAt: true,
+              gradeEntryOpensAt: true,
+              gradeEntryClosesAt: true,
+              status: true,
+            },
+          }),
+          prisma.enrollment.groupBy({
+            by: ['status'],
+            where: {
+              academicYearId: targetYear.id,
+              deletedAt: null,
+              ...(campusFilter ? { academicGroup: { campusId: campusFilter } } : {}),
+            },
+            _count: { _all: true },
+          }),
+          prisma.enrollment.count({
+            where: {
+              academicYearId: targetYear.id,
+              deletedAt: null,
+              status: { in: ['INSCRITO', 'MATRICULADO'] },
+              ...(campusFilter ? { academicGroup: { campusId: campusFilter } } : {}),
+              student: {
+                guardians: { none: { isPrimaryGuardian: true } },
+              },
+            },
+          }),
+          targetYear.status === 'INSCRIPCION' && currentYear && currentYear.id !== targetYear.id
+            ? prisma.enrollment.count({
+                where: {
+                  academicYearId: currentYear.id,
+                  deletedAt: null,
+                  status: 'MATRICULADO',
+                  ...(campusFilter ? { academicGroup: { campusId: campusFilter } } : {}),
+                  nextEnrollments: {
+                    none: {
+                      academicYearId: targetYear.id,
+                      deletedAt: null,
+                      status: { not: 'CANCELADO' },
+                    },
+                  },
+                },
+              })
+            : Promise.resolve(0),
+        ])
+      : [[], [], [], [], [], [], 0, 0];
+
+    const activeTargetGroups = targetGroupsRaw.filter(
+      (g) =>
+        g.isActive &&
+        g.campus.isActive &&
+        g.shift.isActive &&
+        g.gradeLevel.isActive &&
+        !inactiveCatalogCodeSet.has(g.code.trim().toUpperCase()),
+    );
+
+    const offeredGradeIdSet = new Set(activeTargetGroups.map((g) => g.gradeLevelId));
+    const offeredGrades = activeGrades.filter((g) => offeredGradeIdSet.has(g.id));
+    const offeredEducationLevels = new Set(
+      activeTargetGroups.map((g) => g.gradeLevel.educationLevel),
+    );
+    const totalTargetCapacity = activeTargetGroups.reduce((acc, g) => acc + g.maxCapacity, 0);
+    const zeroCapacityGroupsCount = activeTargetGroups.filter((g) => g.maxCapacity <= 0).length;
+
+    const checks: AcademicYearReadinessCheck[] = [];
+
+    const formatListPreview = (items: string[], max = 5) =>
+      items.length <= max
+        ? items.join(', ')
+        : `${items.slice(0, max).join(', ')} y ${items.length - max} más`;
+
+    // -------------------------------------------------------------------------
+    // CATEGORÍA 1: ESTRUCTURA BASE E INSTITUCIÓN
+    // -------------------------------------------------------------------------
+
+    // 1.1 Año Lectivo Aperturado
+    if (!targetYear) {
+      checks.push({
+        key: 'ACADEMIC_YEAR_OPEN',
+        category: 'INSTITUTION_BASE',
+        title: 'Año Lectivo Aperturado',
+        status: 'MISSING',
+        required: true,
+        metricLabel: '0 años activos',
+        summary: 'Aún no hay ningún año lectivo creado para iniciar la operación académica.',
+        details: ['Crea el año lectivo inicial con sus fechas de inicio y finalización.'],
+        progressPct: 0,
+        actionLabel: 'Aperturar Año',
+        targetSection: 'ACADEMIC_YEARS',
+        targetTab: 'FORM',
+      });
+    } else {
+      const validDates = targetYear.endsAt > targetYear.startsAt;
+      const startIso = targetYear.startsAt.toISOString().slice(0, 10);
+      const endIso = targetYear.endsAt.toISOString().slice(0, 10);
+      if (!validDates) {
+        checks.push({
+          key: 'ACADEMIC_YEAR_OPEN',
+          category: 'INSTITUTION_BASE',
+          title: 'Año Lectivo Aperturado',
+          status: 'MISSING',
+          required: true,
+          metricLabel: `${targetYear.yearCode} · Fechas inválidas`,
+          summary: `La fecha de finalización de ${targetYear.name} debe ser posterior a la fecha de inicio.`,
+          details: [`Fechas actuales: ${startIso} a ${endIso}`],
+          progressPct: 50,
+          actionLabel: 'Corregir Fechas',
+          targetSection: 'ACADEMIC_YEARS',
+          targetTab: 'EDIT_TARGET_YEAR',
+        });
+      } else if (!inscriptionYear && targetYear.status === 'VIGENTE') {
+        checks.push({
+          key: 'ACADEMIC_YEAR_OPEN',
+          category: 'INSTITUTION_BASE',
+          title: 'Año Lectivo Siguiente en Inscripción',
+          status: 'WARNING',
+          required: true,
+          metricLabel: `Solo Vigente (${targetYear.yearCode})`,
+          summary: `El año ${targetYear.yearCode} está vigente (${startIso} a ${endIso}), pero aún no has aperturado ${targetYear.yearCode + 1} en estado En Inscripción para preparar el nuevo año.`,
+          details: [
+            `Apertura el año ${targetYear.yearCode + 1} en estado En Inscripción para clonar grupos, periodos y preparar matrículas.`,
+          ],
+          progressPct: 50,
+          actionLabel: `Aperturar ${targetYear.yearCode + 1}`,
+          targetSection: 'ACADEMIC_YEARS',
+          targetTab: 'FORM',
+        });
+      } else {
+        checks.push({
+          key: 'ACADEMIC_YEAR_OPEN',
+          category: 'INSTITUTION_BASE',
+          title: 'Año Lectivo Aperturado',
+          status: 'READY',
+          required: true,
+          metricLabel: `${targetYear.yearCode} · ${getAcademicYearStatusLabel(targetYear.status)}`,
+          summary: `${targetYear.name} configurado del ${startIso} al ${endIso}.`,
+          details: [],
+          progressPct: 100,
+          actionLabel: 'Editar Año',
+          targetSection: 'ACADEMIC_YEARS',
+          targetTab: 'EDIT_TARGET_YEAR',
+        });
+      }
+    }
+
+    // 1.2 Sedes, Jornadas, Grados y Catálogo SIMAT de Grupos
+    {
+      const missingCatalogs: Array<{ label: string; section: string }> = [];
+      if (activeCampuses.length === 0) {
+        missingCatalogs.push({ label: 'Al menos 1 sede educativa activa', section: 'CAMPUSES' });
+      }
+      if (activeShifts.length === 0) {
+        missingCatalogs.push({ label: 'Al menos 1 jornada escolar activa', section: 'ACADEMIC_SHIFTS' });
+      }
+      if (activeGrades.length === 0) {
+        missingCatalogs.push({ label: 'Al menos 1 grado / CLEI activo', section: 'ACADEMIC_GRADES' });
+      }
+      if (activeGroupCatalog.length === 0) {
+        missingCatalogs.push({
+          label: 'Al menos 1 código activo en Grupos (Catálogo SIMAT)',
+          section: 'ACADEMIC_GROUP_CATALOG',
+        });
+      }
+
+      const catalogProgress = Math.round(((4 - missingCatalogs.length) / 4) * 100);
+      if (missingCatalogs.length > 0) {
+        checks.push({
+          key: 'STRUCTURAL_CATALOGS',
+          category: 'INSTITUTION_BASE',
+          title: 'Sedes, Jornadas, Grados y Catálogo',
+          status: 'MISSING',
+          required: true,
+          metricLabel: `${activeCampuses.length} sedes · ${activeShifts.length} jornadas · ${activeGrades.length} grados`,
+          summary: 'Faltan catálogos base activos indispensables para construir la oferta anual.',
+          details: missingCatalogs.map((m) => `Falta: ${m.label}`),
+          progressPct: catalogProgress,
+          actionLabel: 'Configurar Catálogo',
+          targetSection: missingCatalogs[0].section,
+        });
+      } else if (!hasMainCampus) {
+        checks.push({
+          key: 'STRUCTURAL_CATALOGS',
+          category: 'INSTITUTION_BASE',
+          title: 'Sedes, Jornadas, Grados y Catálogo',
+          status: 'WARNING',
+          required: true,
+          metricLabel: `${activeCampuses.length} sedes · ${activeShifts.length} jornadas · ${activeGrades.length} grados · ${activeGroupCatalog.length} códigos`,
+          summary: 'Todos los catálogos tienen registros activos, pero ninguna sede está marcada como Sede Principal.',
+          details: ['Designa una sede principal para encabezados, certificados y selección predeterminada.'],
+          progressPct: 90,
+          actionLabel: 'Ir a Sedes',
+          targetSection: 'CAMPUSES',
+        });
+      } else {
+        checks.push({
+          key: 'STRUCTURAL_CATALOGS',
+          category: 'INSTITUTION_BASE',
+          title: 'Sedes, Jornadas, Grados y Catálogo',
+          status: 'READY',
+          required: true,
+          metricLabel: `${activeCampuses.length} sedes · ${activeShifts.length} jornadas · ${activeGrades.length} grados · ${activeGroupCatalog.length} códigos`,
+          summary: 'Estructura base SIMAT completa y activa para ofertar grupos y matrículas.',
+          details: [],
+          progressPct: 100,
+          actionLabel: 'Ver Grados y CLEI',
+          targetSection: 'ACADEMIC_GRADES',
+        });
+      }
+    }
+
+    // 1.3 Identidad Institucional, Rectoría y Firmas Digitales
+    {
+      const missingItems: string[] = [];
+      const hasDane = Boolean(schoolConfig?.daneCode?.trim());
+      const hasLogo = Boolean(schoolConfig?.logoFileId);
+      const hasRector = Boolean(schoolConfig?.rectorUserId || schoolConfig?.rectorName?.trim());
+      const hasSecretary = Boolean(
+        schoolConfig?.secretaryUserId || schoolConfig?.secretaryName?.trim(),
+      );
+      const hasRectorSig = Boolean(schoolConfig?.rectorSignatureId);
+      const hasSecretarySig = Boolean(schoolConfig?.secretarySignatureId);
+
+      if (!hasDane) missingItems.push('Código DANE sin registrar');
+      if (!hasLogo) missingItems.push('Escudo institucional pendiente');
+      if (!hasRector) missingItems.push('Rector(a) sin designar');
+      if (!hasSecretary) missingItems.push('Secretaría Académica sin designar');
+      if (hasRector && !hasRectorSig) missingItems.push('Firma digital de Rectoría sin cargar');
+      if (hasSecretary && !hasSecretarySig) missingItems.push('Firma digital de Secretaría sin cargar');
+
+      const completedPieces =
+        (hasDane ? 1 : 0) +
+        (hasLogo ? 1 : 0) +
+        (hasRector ? 1 : 0) +
+        (hasSecretary ? 1 : 0) +
+        (hasRectorSig ? 1 : 0) +
+        (hasSecretarySig ? 1 : 0);
+      const pct = Math.round((completedPieces / 6) * 100);
+      const onlySignaturesMissing = hasDane && hasLogo && hasRector && hasSecretary && (!hasRectorSig || !hasSecretarySig);
+
+      checks.push({
+        key: 'INSTITUTION_GOVERNANCE_SIGNATURES',
+        category: 'INSTITUTION_BASE',
+        title: 'Identidad, Gobierno y Firmas',
+        status: missingItems.length === 0 ? 'READY' : 'WARNING',
+        required: false,
+        metricLabel:
+          missingItems.length === 0
+            ? 'DANE, Escudo y Firmas listos'
+            : `${completedPieces}/6 elementos listos`,
+        summary:
+          missingItems.length === 0
+            ? 'Datos institucionales, Rectoría, Secretaría y firmas digitales configurados para PDF y QR.'
+            : 'Completa los datos legales y firmas para emitir Fichas de Matrícula, Boletines y Certificados.',
+        details: missingItems,
+        progressPct: pct,
+        actionLabel: onlySignaturesMissing ? 'Cargar Firmas' : 'Datos de la Institución',
+        targetSection: onlySignaturesMissing ? 'CONFIG_SIGNATURES' : 'INSTITUTION',
+        targetTab: !hasRector || !hasSecretary ? 'GOVERNANCE' : undefined,
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // CATEGORÍA 2: OFERTA ACADÉMICA, MALLA Y PLANTA DOCENTE
+    // -------------------------------------------------------------------------
+
+    // 2.1 Grados y Grupos Ofertados (Cupos)
+    {
+      const missingGrades = activeGrades.filter((g) => !offeredGradeIdSet.has(g.id));
+      const coveragePct =
+        activeGrades.length > 0
+          ? Math.round((offeredGrades.length / activeGrades.length) * 100)
+          : 0;
+
+      if (!targetYear || activeTargetGroups.length === 0) {
+        checks.push({
+          key: 'GROUPS_AND_QUOTAS',
+          category: 'ACADEMIC_OFFER',
+          title: 'Grados y Grupos Ofertados (Cupos)',
+          status: 'MISSING',
+          required: true,
+          metricLabel: '0 grupos ofertados',
+          summary: targetYear
+            ? `No hay grupos activos creados para ${targetYear.yearCode}. Genera la oferta masiva o clona los grupos del año anterior.`
+            : 'Primero apertura un año lectivo para crear la oferta de grupos.',
+          details:
+            activeGrades.length > 0
+              ? [`${activeGrades.length} grado(s) activo(s) sin grupos asignados en este año.`]
+              : [],
+          progressPct: 0,
+          actionLabel: 'Configurar Grupos',
+          targetSection: 'ACADEMIC_GROUPS',
+        });
+      } else if (missingGrades.length > 0 || zeroCapacityGroupsCount > 0) {
+        const details: string[] = [];
+        if (missingGrades.length > 0) {
+          details.push(
+            `Grados activos sin grupo ofertado (${missingGrades.length}): ${formatListPreview(missingGrades.map((g) => g.name))}`,
+          );
+        }
+        if (zeroCapacityGroupsCount > 0) {
+          details.push(`${zeroCapacityGroupsCount} grupo(s) tienen cupo máximo en 0.`);
+        }
+        checks.push({
+          key: 'GROUPS_AND_QUOTAS',
+          category: 'ACADEMIC_OFFER',
+          title: 'Grados y Grupos Ofertados (Cupos)',
+          status: 'WARNING',
+          required: true,
+          metricLabel: `${activeTargetGroups.length} grupos · ${offeredGrades.length}/${activeGrades.length} grados · ${totalTargetCapacity.toLocaleString('es-CO')} cupos`,
+          summary: `Oferta parcial en ${targetYear.yearCode}: revisa grados activos sin grupo o cupos pendientes.`,
+          details,
+          progressPct: coveragePct,
+          actionLabel: 'Completar Grupos',
+          targetSection: 'ACADEMIC_GROUPS',
+        });
+      } else {
+        checks.push({
+          key: 'GROUPS_AND_QUOTAS',
+          category: 'ACADEMIC_OFFER',
+          title: 'Grados y Grupos Ofertados (Cupos)',
+          status: 'READY',
+          required: true,
+          metricLabel: `${activeTargetGroups.length} grupos · ${offeredGrades.length}/${activeGrades.length} grados · ${totalTargetCapacity.toLocaleString('es-CO')} cupos`,
+          summary: `Todos los grados activos tienen grupos ofertados y cupos configurados para ${targetYear.yearCode}.`,
+          details: [],
+          progressPct: 100,
+          actionLabel: 'Ver Grupos y Cupos',
+          targetSection: 'ACADEMIC_GROUPS',
+        });
+      }
+    }
+
+    // 2.2 Áreas, Asignaturas y Malla Curricular
+    const curriculumSubjectsByGrade = new Map<string, Set<string>>();
+    for (const row of targetCurriculumPlans) {
+      let set = curriculumSubjectsByGrade.get(row.gradeLevelId);
+      if (!set) {
+        set = new Set<string>();
+        curriculumSubjectsByGrade.set(row.gradeLevelId, set);
+      }
+      set.add(row.subjectId);
+    }
+
+    {
+      const referenceGrades = offeredGrades.length > 0 ? offeredGrades : activeGrades;
+      const gradesWithCurriculum = referenceGrades.filter(
+        (g) => (curriculumSubjectsByGrade.get(g.id)?.size ?? 0) > 0,
+      );
+      const gradesWithoutCurriculum = referenceGrades.filter(
+        (g) => (curriculumSubjectsByGrade.get(g.id)?.size ?? 0) === 0,
+      );
+      const coveragePct =
+        referenceGrades.length > 0
+          ? Math.round((gradesWithCurriculum.length / referenceGrades.length) * 100)
+          : 0;
+
+      if (areasCount === 0 || activeSubjectsCount === 0) {
+        checks.push({
+          key: 'CURRICULUM_PLAN',
+          category: 'ACADEMIC_OFFER',
+          title: 'Áreas, Asignaturas y Malla Curricular',
+          status: 'MISSING',
+          required: true,
+          metricLabel: `${areasCount} áreas · ${activeSubjectsCount} asignaturas`,
+          summary: 'Registra primero las Áreas y Asignaturas activas para poder estructurar la malla curricular.',
+          details: [
+            ...(areasCount === 0 ? ['Faltan áreas académicas.'] : []),
+            ...(activeSubjectsCount === 0 ? ['Faltan asignaturas activas.'] : []),
+          ],
+          progressPct: 0,
+          actionLabel: areasCount === 0 ? 'Crear Áreas' : 'Crear Asignaturas',
+          targetSection: areasCount === 0 ? 'ACADEMIC_AREAS' : 'ACADEMIC_SUBJECTS',
+        });
+      } else if (!targetYear || targetCurriculumPlans.length === 0) {
+        checks.push({
+          key: 'CURRICULUM_PLAN',
+          category: 'ACADEMIC_OFFER',
+          title: 'Áreas, Asignaturas y Malla Curricular',
+          status: 'MISSING',
+          required: true,
+          metricLabel: `0 ítems en malla (${areasCount} áreas · ${activeSubjectsCount} asig.)`,
+          summary: targetYear
+            ? `El año ${targetYear.yearCode} no tiene malla curricular configurada. Puedes clonarla desde el año anterior en Malla Curricular.`
+            : 'Crea un año lectivo para configurar su malla curricular.',
+          details:
+            referenceGrades.length > 0
+              ? [`${referenceGrades.length} grado(s) sin asignaturas asignadas en la malla.`]
+              : [],
+          progressPct: 0,
+          actionLabel: 'Configurar Malla',
+          targetSection: 'ACADEMIC_CURRICULUM',
+        });
+      } else if (gradesWithoutCurriculum.length > 0) {
+        checks.push({
+          key: 'CURRICULUM_PLAN',
+          category: 'ACADEMIC_OFFER',
+          title: 'Áreas, Asignaturas y Malla Curricular',
+          status: 'WARNING',
+          required: true,
+          metricLabel: `${gradesWithCurriculum.length}/${referenceGrades.length} grados · ${targetCurriculumPlans.length} asignaturas`,
+          summary: `Falta malla curricular en ${gradesWithoutCurriculum.length} grado(s) ofertado(s) de ${targetYear.yearCode}.`,
+          details: [
+            `Sin malla: ${formatListPreview(gradesWithoutCurriculum.map((g) => g.name))}`,
+          ],
+          progressPct: coveragePct,
+          actionLabel: 'Completar Malla',
+          targetSection: 'ACADEMIC_CURRICULUM',
+        });
+      } else {
+        checks.push({
+          key: 'CURRICULUM_PLAN',
+          category: 'ACADEMIC_OFFER',
+          title: 'Áreas, Asignaturas y Malla Curricular',
+          status: 'READY',
+          required: true,
+          metricLabel: `${gradesWithCurriculum.length}/${referenceGrades.length} grados · ${targetCurriculumPlans.length} registros`,
+          summary: `El 100% de los grados ofertados en ${targetYear.yearCode} cuenta con malla curricular e intensidad horaria.`,
+          details: [],
+          progressPct: 100,
+          actionLabel: 'Ver Malla',
+          targetSection: 'ACADEMIC_CURRICULUM',
+        });
+      }
+    }
+
+    // 2.3 Planta Docente, Carga Académica y Directores de Grupo
+    {
+      const assignedSlotKeySet = new Set(
+        targetTeacherAssignments.map((a) => `${a.academicGroupId}:${a.subjectId}`),
+      );
+      let expectedSlotsCount = 0;
+      let assignedSlotsCount = 0;
+
+      for (const grp of activeTargetGroups) {
+        const gradeSubjects = curriculumSubjectsByGrade.get(grp.gradeLevelId);
+        if (!gradeSubjects) continue;
+        for (const subjectId of gradeSubjects) {
+          expectedSlotsCount += 1;
+          if (assignedSlotKeySet.has(`${grp.id}:${subjectId}`)) {
+            assignedSlotsCount += 1;
+          }
+        }
+      }
+
+      const groupsWithHomeroomCount = activeTargetGroups.filter(
+        (g) => Boolean(g.homeroomTeacherId),
+      ).length;
+      const missingHomeroomCount = Math.max(0, activeTargetGroups.length - groupsWithHomeroomCount);
+      const loadCoveragePct =
+        expectedSlotsCount > 0
+          ? Math.round((assignedSlotsCount / expectedSlotsCount) * 100)
+          : 0;
+
+      if (activeTeachersCount === 0) {
+        checks.push({
+          key: 'TEACHING_STAFF_AND_LOAD',
+          category: 'ACADEMIC_OFFER',
+          title: 'Planta Docente y Carga Académica',
+          status: 'MISSING',
+          required: true,
+          metricLabel: '0 docentes activos',
+          summary: 'No hay docentes registrados en la planta docente activa del colegio.',
+          details: ['Registra los docentes activos para asignar asignaturas y direcciones de grupo.'],
+          progressPct: 0,
+          actionLabel: 'Registrar Docentes',
+          targetSection: 'ACADEMIC_TEACHERS',
+        });
+      } else if (expectedSlotsCount === 0) {
+        checks.push({
+          key: 'TEACHING_STAFF_AND_LOAD',
+          category: 'ACADEMIC_OFFER',
+          title: 'Planta Docente y Carga Académica',
+          status: 'WARNING',
+          required: true,
+          metricLabel: `${activeTeachersCount} docentes · Pendiente oferta/malla`,
+          summary: `Hay ${activeTeachersCount} docente(s) activo(s), pero primero debes definir grupos y malla curricular para asignar carga.`,
+          details: [],
+          progressPct: 0,
+          actionLabel: 'Ir a Carga Académica',
+          targetSection: 'ACADEMIC_ASSIGNMENTS',
+        });
+      } else if (assignedSlotsCount === 0) {
+        checks.push({
+          key: 'TEACHING_STAFF_AND_LOAD',
+          category: 'ACADEMIC_OFFER',
+          title: 'Planta Docente y Carga Académica',
+          status: 'MISSING',
+          required: true,
+          metricLabel: `0/${expectedSlotsCount} cargas (0%) · ${groupsWithHomeroomCount}/${activeTargetGroups.length} directores`,
+          summary: `Ninguna asignatura de los grupos de ${targetYear?.yearCode ?? ''} tiene docente asignado todavía.`,
+          details: [
+            `${expectedSlotsCount} asignación(es) docente(s) pendientes.`,
+            ...(missingHomeroomCount > 0
+              ? [`${missingHomeroomCount} grupo(s) sin director de grupo.`]
+              : []),
+          ],
+          progressPct: 0,
+          actionLabel: 'Asignar Carga',
+          targetSection: 'ACADEMIC_ASSIGNMENTS',
+        });
+      } else if (assignedSlotsCount < expectedSlotsCount || missingHomeroomCount > 0) {
+        const missingSlots = expectedSlotsCount - assignedSlotsCount;
+        const details: string[] = [];
+        if (missingSlots > 0) {
+          details.push(
+            `${missingSlots} combinación(es) grupo–asignatura de la malla sin docente asignado.`,
+          );
+        }
+        if (missingHomeroomCount > 0) {
+          details.push(`${missingHomeroomCount} grupo(s) sin director de grupo designado.`);
+        }
+        checks.push({
+          key: 'TEACHING_STAFF_AND_LOAD',
+          category: 'ACADEMIC_OFFER',
+          title: 'Planta Docente y Carga Académica',
+          status: 'WARNING',
+          required: true,
+          metricLabel: `${assignedSlotsCount}/${expectedSlotsCount} cargas (${loadCoveragePct}%) · ${groupsWithHomeroomCount}/${activeTargetGroups.length} directores`,
+          summary: `Avance parcial en asignación docente (${activeTeachersCount} docentes activos disponibles).`,
+          details,
+          progressPct: loadCoveragePct,
+          actionLabel: 'Completar Carga',
+          targetSection: 'ACADEMIC_ASSIGNMENTS',
+        });
+      } else {
+        checks.push({
+          key: 'TEACHING_STAFF_AND_LOAD',
+          category: 'ACADEMIC_OFFER',
+          title: 'Planta Docente y Carga Académica',
+          status: 'READY',
+          required: true,
+          metricLabel: `${assignedSlotsCount}/${expectedSlotsCount} cargas (100%) · ${groupsWithHomeroomCount}/${activeTargetGroups.length} directores`,
+          summary: `Toda la malla curricular de todos los grupos está cubierta con docentes y directores de grupo.`,
+          details: [],
+          progressPct: 100,
+          actionLabel: 'Ver Carga',
+          targetSection: 'ACADEMIC_ASSIGNMENTS',
+        });
+      }
+    }
+
+    // 2.4 Coordinadores por Grupo (ABAC-09)
+    {
+      if (activeCoordinatorUsersCount === 0) {
+        checks.push({
+          key: 'COORDINATORS_ASSIGNMENT',
+          category: 'ACADEMIC_OFFER',
+          title: 'Coordinadores por Grupo',
+          status: 'OPTIONAL',
+          required: false,
+          metricLabel: 'Sin coordinadores registrados',
+          summary:
+            'Opcional: actualmente no hay usuarios activos con rol Coordinador Académico o de Convivencia.',
+          details: [],
+          progressPct: null,
+          actionLabel: 'Ir a Coordinadores',
+          targetSection: 'ACADEMIC_COORDINATORS',
+        });
+      } else if (activeTargetGroups.length === 0) {
+        checks.push({
+          key: 'COORDINATORS_ASSIGNMENT',
+          category: 'ACADEMIC_OFFER',
+          title: 'Coordinadores por Grupo',
+          status: 'OPTIONAL',
+          required: false,
+          metricLabel: `${activeCoordinatorUsersCount} coordinador(es) · Sin grupos`,
+          summary: 'Crea los grupos del año antes de distribuir las coordinaciones anuales.',
+          details: [],
+          progressPct: 0,
+          actionLabel: 'Ir a Coordinadores',
+          targetSection: 'ACADEMIC_COORDINATORS',
+        });
+      } else {
+        const activeGroupIdSet = new Set(activeTargetGroups.map((g) => g.id));
+        const coveredGroupIds = new Set(
+          targetCoordinatorAssignments
+            .filter((c) => activeGroupIdSet.has(c.academicGroupId))
+            .map((c) => c.academicGroupId),
+        );
+        const pct = Math.round((coveredGroupIds.size / activeTargetGroups.length) * 100);
+        const uncoveredCount = activeTargetGroups.length - coveredGroupIds.size;
+
+        checks.push({
+          key: 'COORDINATORS_ASSIGNMENT',
+          category: 'ACADEMIC_OFFER',
+          title: 'Coordinadores por Grupo',
+          status: uncoveredCount === 0 ? 'READY' : 'WARNING',
+          required: false,
+          metricLabel: `${coveredGroupIds.size}/${activeTargetGroups.length} grupos (${pct}%)`,
+          summary:
+            uncoveredCount === 0
+              ? `Todos los grupos tienen coordinación asignada (${activeCoordinatorUsersCount} coordinador(es) activo(s)).`
+              : `Hay ${uncoveredCount} grupo(s) sin coordinador asignado; puedes clonarlos del año anterior.`,
+          details:
+            uncoveredCount > 0
+              ? [`${activeCoordinatorUsersCount} coordinador(es) activo(s) disponibles para asignar.`]
+              : [],
+          progressPct: pct,
+          actionLabel: uncoveredCount === 0 ? 'Ver Coordinadores' : 'Asignar Coordinadores',
+          targetSection: 'ACADEMIC_COORDINATORS',
+        });
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // CATEGORÍA 3: SISTEMA DE EVALUACIÓN SIEE 5D Y PERIODOS
+    // -------------------------------------------------------------------------
+
+    const activeScale =
+      (targetYear ? allScales.find((s) => s.academicYearId === targetYear.id) : null) ??
+      allScales.find((s) => s.isActive) ??
+      allScales[0] ??
+      null;
+
+    // 3.1 Escala de Calificación y Reglas SIEE (adaptado al perfil activo)
+    {
+      if (!activeScale) {
+        checks.push({
+          key: 'GRADING_SCALE_SIEE',
+          category: 'GRADING_SIEE',
+          title: 'Escala de Calificación y Reglas SIEE',
+          status: 'MISSING',
+          required: true,
+          metricLabel: `Sin escala · ${gradingProfileMeta.shortName}`,
+          summary: 'No existe una escala numérica SIEE activa configurada para calificar.',
+          details: ['Inicializa el preset Colombia MEN o crea la escala institucional en Escala y Reglas SIEE.'],
+          progressPct: 0,
+          actionLabel: 'Configurar SIEE',
+          targetSection: 'GRADING_SCALE',
+        });
+      } else {
+        const minS = Number(activeScale.minScore);
+        const maxS = Number(activeScale.maxScore);
+        const passS = Number(activeScale.passingScore);
+        const validScaleBounds = minS < passS && passS <= maxS;
+
+        const nationalSet = new Set(
+          activeScale.performanceLevels.map((pl) =>
+            (pl.nationalLevel ?? pl.code ?? '').trim().toUpperCase(),
+          ),
+        );
+        const expectedNational = ['SUPERIOR', 'ALTO', 'BASICO', 'BAJO'];
+        const missingNational = expectedNational.filter((n) => !nationalSet.has(n));
+
+        const sieeWarnings: string[] = [];
+        if (!validScaleBounds) {
+          sieeWarnings.push(`Rango de escala inconsistente (${minS} – ${maxS}, aprueba ${passS}).`);
+        }
+        if (missingNational.length > 0) {
+          sieeWarnings.push(`Niveles de Escala Nacional faltantes: ${missingNational.join(', ')}.`);
+        }
+
+        if (gradingProfile === 'INTEGRAL_5D') {
+          const globalScheme = activeScale.componentSchemes.find((sc) => sc.scopeType === 'GLOBAL');
+          const globalComponents = globalScheme?.components ?? activeScale.evaluationComponents;
+          const totalCompWeight = globalComponents.reduce(
+            (acc, c) => acc + Number(c.weightPct),
+            0,
+          );
+          if (globalComponents.length === 0) {
+            sieeWarnings.push(
+              'El perfil Integral 5D requiere definir el esquema GLOBAL de componentes (100%).',
+            );
+          } else if (Math.abs(totalCompWeight - 100) > 0.05) {
+            sieeWarnings.push(
+              `Los componentes globales suman ${totalCompWeight.toFixed(1)}% (deben sumar 100%).`,
+            );
+          }
+        }
+
+        if (
+          (gradingProfile === 'PERFORMANCE_ONLY' || gradingProfile === 'INTEGRAL_5D') &&
+          allowQualitativeLevels &&
+          offeredEducationLevels.has('PREESCOLAR')
+        ) {
+          const hasPreescolarConfig = activeScale.levelConfigs.some(
+            (lc) => lc.educationLevel === 'PREESCOLAR',
+          );
+          if (!hasPreescolarConfig) {
+            sieeWarnings.push(
+              'Hay grupos de Preescolar ofertados sin configuración cualitativa (Decreto 2247) en Niveles Educativos SIEE.',
+            );
+          }
+        }
+
+        const isCritical = !validScaleBounds || activeScale.performanceLevels.length < 2;
+        checks.push({
+          key: 'GRADING_SCALE_SIEE',
+          category: 'GRADING_SIEE',
+          title: 'Escala de Calificación y Reglas SIEE',
+          status: isCritical ? 'MISSING' : sieeWarnings.length > 0 ? 'WARNING' : 'READY',
+          required: true,
+          metricLabel: `${minS.toFixed(1)}–${maxS.toFixed(1)} (aprueba ${passS.toFixed(1)}) · ${gradingProfileMeta.shortName}`,
+          summary:
+            sieeWarnings.length === 0
+              ? `Escala, ${activeScale.performanceLevels.length} niveles de desempeño y reglas del perfil ${gradingProfileMeta.shortName} listos.`
+              : `Escala activa con observaciones para el perfil ${gradingProfileMeta.shortName}.`,
+          details: sieeWarnings,
+          progressPct: isCritical ? 25 : sieeWarnings.length > 0 ? 75 : 100,
+          actionLabel: sieeWarnings.length === 0 ? 'Ver Reglas SIEE' : 'Ajustar SIEE',
+          targetSection: 'GRADING_SCALE',
+        });
+      }
+    }
+
+    // 3.2 Periodos Académicos y Ventanas ABAC
+    {
+      const expectedPeriodsCount =
+        activeScale?.periodsCount ?? institutionalSettings.academicPeriodsPerYear ?? 4;
+      const totalPeriodWeight = targetPeriods.reduce((acc, p) => acc + Number(p.weightPct), 0);
+      const openPeriodsCount = targetPeriods.filter((p) => p.status === 'OPEN').length;
+      const upcomingPeriodsCount = targetPeriods.filter((p) => p.status === 'UPCOMING').length;
+      const invalidWindowCount = targetPeriods.filter(
+        (p) => p.endsAt <= p.startsAt || p.gradeEntryClosesAt <= p.gradeEntryOpensAt,
+      ).length;
+
+      if (!targetYear || targetPeriods.length === 0) {
+        checks.push({
+          key: 'ACADEMIC_PERIODS',
+          category: 'GRADING_SIEE',
+          title: 'Periodos Académicos y Ventanas ABAC',
+          status: 'MISSING',
+          required: true,
+          metricLabel: `0/${expectedPeriodsCount} periodos`,
+          summary: targetYear
+            ? `No se han creado los periodos académicos para ${targetYear.yearCode}. Genéralos automáticamente o regístralos manualmente.`
+            : 'Crea un año lectivo para generar sus periodos académicos.',
+          details: [`Se esperan ${expectedPeriodsCount} periodo(s) con suma total de 100%.`],
+          progressPct: 0,
+          actionLabel: 'Generar Periodos',
+          targetSection: 'GRADING_PERIODS',
+        });
+      } else {
+        const periodWarnings: string[] = [];
+        if (targetPeriods.length < expectedPeriodsCount) {
+          periodWarnings.push(
+            `Faltan ${expectedPeriodsCount - targetPeriods.length} periodo(s) por registrar según la configuración SIEE (${expectedPeriodsCount}).`,
+          );
+        } else if (targetPeriods.length > expectedPeriodsCount) {
+          periodWarnings.push(
+            `Hay ${targetPeriods.length} periodos registrados pero la configuración SIEE espera ${expectedPeriodsCount}.`,
+          );
+        }
+        if (Math.abs(totalPeriodWeight - 100) > 0.05) {
+          periodWarnings.push(
+            `La ponderación de los periodos suma ${totalPeriodWeight.toFixed(1)}% (debe sumar exactamente 100%).`,
+          );
+        }
+        if (invalidWindowCount > 0) {
+          periodWarnings.push(
+            `${invalidWindowCount} periodo(s) tienen fechas o ventanas de digitación inconsistentes.`,
+          );
+        }
+        if (
+          targetYear.status === 'VIGENTE' &&
+          openPeriodsCount === 0 &&
+          upcomingPeriodsCount > 0
+        ) {
+          periodWarnings.push(
+            'El año está VIGENTE pero ningún periodo está en estado ABIERTO para digitación docente.',
+          );
+        }
+
+        const pct = Math.min(
+          100,
+          Math.round((targetPeriods.length / Math.max(1, expectedPeriodsCount)) * 100),
+        );
+        checks.push({
+          key: 'ACADEMIC_PERIODS',
+          category: 'GRADING_SIEE',
+          title: 'Periodos Académicos y Ventanas ABAC',
+          status: periodWarnings.length > 0 ? 'WARNING' : 'READY',
+          required: true,
+          metricLabel: `${targetPeriods.length}/${expectedPeriodsCount} periodos · ${Math.round(totalPeriodWeight)}% · ${openPeriodsCount} abierto(s)`,
+          summary:
+            periodWarnings.length === 0
+              ? `Calendario completo de ${targetPeriods.length} periodos con ventanas ABAC y ponderación del 100%.`
+              : `Periodos creados en ${targetYear.yearCode} con ajustes pendientes antes de calificar.`,
+          details: periodWarnings,
+          progressPct: periodWarnings.length === 0 ? 100 : Math.min(90, pct),
+          actionLabel: periodWarnings.length === 0 ? 'Ver Periodos' : 'Configurar Periodos',
+          targetSection: 'GRADING_PERIODS',
+        });
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // CATEGORÍA 4: MATRÍCULAS, PROMOCIÓN Y OPERACIÓN
+    // -------------------------------------------------------------------------
+
+    // 4.1 Requisitos de Matrícula y Regla de Promoción
+    {
+      const promotionMeta = getPromotionRuleMeta(institutionalSettings.promotionRuleType);
+      const reqLevels = new Set(activeRequirements.map((r) => r.educationLevel));
+      const hasTodosReq = reqLevels.has('TODOS');
+      const uncoveredLevels = Array.from(offeredEducationLevels).filter(
+        (lvl) => !hasTodosReq && !reqLevels.has(lvl),
+      );
+
+      if (activeEnrollmentStatusesCount < 2) {
+        checks.push({
+          key: 'ENROLLMENT_REQUIREMENTS_AND_RULES',
+          category: 'ENROLLMENT_OPERATIONS',
+          title: 'Requisitos de Matrícula y Promoción',
+          status: 'MISSING',
+          required: true,
+          metricLabel: `${activeEnrollmentStatusesCount} estados activos`,
+          summary: 'Faltan estados de matrícula activos (Inscrito / Matriculado) en el catálogo.',
+          details: ['Verifica el catálogo de estados de matrícula y requisitos documentales.'],
+          progressPct: 0,
+          actionLabel: 'Configurar Requisitos',
+          targetSection: 'ENROLLMENT_REQUIREMENTS',
+        });
+      } else if (activeRequirements.length === 0 || uncoveredLevels.length > 0) {
+        const details: string[] = [];
+        if (activeRequirements.length === 0) {
+          details.push('No hay requisitos documentales activos para el checklist de matrícula.');
+        } else if (uncoveredLevels.length > 0) {
+          details.push(
+            `Niveles ofertados sin requisitos configurados: ${uncoveredLevels
+              .map((l) => READINESS_EDUCATION_LEVEL_LABELS[l] ?? l)
+              .join(', ')}`,
+          );
+        }
+        checks.push({
+          key: 'ENROLLMENT_REQUIREMENTS_AND_RULES',
+          category: 'ENROLLMENT_OPERATIONS',
+          title: 'Requisitos de Matrícula y Promoción',
+          status: 'WARNING',
+          required: false,
+          metricLabel: `${activeRequirements.length} requisitos · ${promotionMeta.shortLabel}`,
+          summary: `Regla de promoción "${promotionMeta.shortLabel}" activa; revisa requisitos documentales por nivel.`,
+          details,
+          progressPct: activeRequirements.length === 0 ? 40 : 75,
+          actionLabel: 'Configurar Requisitos',
+          targetSection: 'ENROLLMENT_REQUIREMENTS',
+        });
+      } else {
+        checks.push({
+          key: 'ENROLLMENT_REQUIREMENTS_AND_RULES',
+          category: 'ENROLLMENT_OPERATIONS',
+          title: 'Requisitos de Matrícula y Promoción',
+          status: 'READY',
+          required: false,
+          metricLabel: `${activeRequirements.length} requisitos · ${promotionMeta.shortLabel}`,
+          summary: `Requisitos documentales activos y regla de promoción "${promotionMeta.shortLabel}" listos.`,
+          details: [],
+          progressPct: 100,
+          actionLabel: 'Ver Requisitos',
+          targetSection: 'ENROLLMENT_REQUIREMENTS',
+        });
+      }
+    }
+
+    // 4.2 Continuidad, Promoción y Matrículas del Año
+    {
+      const statusCountMap = new Map<string, number>();
+      for (const row of targetEnrollmentStatusGroups) {
+        statusCountMap.set(row.status, row._count._all);
+      }
+      const inscritoCount = statusCountMap.get('INSCRITO') ?? 0;
+      const matriculadoCount = statusCountMap.get('MATRICULADO') ?? 0;
+      const totalActiveFlow = inscritoCount + matriculadoCount;
+
+      const details: string[] = [];
+      if (pendingPromotionFromCurrentCount > 0 && currentYear) {
+        details.push(
+          `${pendingPromotionFromCurrentCount.toLocaleString('es-CO')} estudiante(s) del año vigente ${currentYear.yearCode} aún pendientes de promoción/continuidad hacia ${targetYear?.yearCode ?? ''}.`,
+        );
+      }
+      if (inscritoCount > 0) {
+        details.push(
+          `${inscritoCount.toLocaleString('es-CO')} estudiante(s) en estado INSCRITO pendientes de formalizar matrícula.`,
+        );
+      }
+      if (missingPrimaryGuardianCount > 0) {
+        details.push(
+          `${missingPrimaryGuardianCount.toLocaleString('es-CO')} estudiante(s) sin acudiente principal asignado.`,
+        );
+      }
+
+      const isVigente = targetYear?.status === 'VIGENTE';
+      let status: ReadinessItemStatus;
+      let summary: string;
+
+      if (!targetYear) {
+        status = 'MISSING';
+        summary = 'Sin año lectivo seleccionado para consultar matrículas.';
+      } else if (isVigente) {
+        if (matriculadoCount === 0) {
+          status = 'MISSING';
+          summary = `El año vigente ${targetYear.yearCode} no registra estudiantes en estado MATRICULADO.`;
+        } else if (details.length > 0) {
+          status = 'WARNING';
+          summary = `${matriculadoCount.toLocaleString('es-CO')} matriculados activos con pendientes por completar.`;
+        } else {
+          status = 'READY';
+          summary = `${matriculadoCount.toLocaleString('es-CO')} estudiantes matriculados con acudiente principal al día.`;
+        }
+      } else {
+        // Año EN INSCRIPCIÓN (o histórico)
+        if (totalActiveFlow === 0) {
+          status = 'WARNING';
+          summary = `Aún no hay estudiantes inscritos ni matriculados en ${targetYear.yearCode}.`;
+        } else if (details.length > 0) {
+          status = 'WARNING';
+          summary = `Proceso de continuidad/matrícula en curso para ${targetYear.yearCode}.`;
+        } else {
+          status = 'READY';
+          summary = `${matriculadoCount.toLocaleString('es-CO')} estudiantes formalizados en ${targetYear.yearCode} sin pendientes.`;
+        }
+      }
+
+      const targetSection =
+        pendingPromotionFromCurrentCount > 0 && targetYear?.status === 'INSCRIPCION'
+          ? 'ENROLLMENT_PROMOTION'
+          : inscritoCount > 0 && admissionsEnabled
+            ? 'ENROLLMENT_INSCRIPTIONS'
+            : 'ENROLLMENT_MATRICULAS';
+
+      const actionLabel =
+        targetSection === 'ENROLLMENT_PROMOTION'
+          ? 'Ir a Promoción'
+          : targetSection === 'ENROLLMENT_INSCRIPTIONS'
+            ? 'Ver Inscritos'
+            : 'Ir a Matrículas';
+
+      checks.push({
+        key: 'PROMOTION_AND_ENROLLMENTS',
+        category: 'ENROLLMENT_OPERATIONS',
+        title: 'Promoción, Continuidad y Matrículas',
+        status,
+        required: Boolean(isVigente),
+        metricLabel: `${matriculadoCount.toLocaleString('es-CO')} mat. · ${inscritoCount.toLocaleString('es-CO')} insc.`,
+        summary,
+        details,
+        progressPct:
+          totalActiveFlow > 0
+            ? Math.round((matriculadoCount / totalActiveFlow) * 100)
+            : 0,
+        actionLabel,
+        targetSection,
+        targetTab: targetSection === 'ENROLLMENT_INSCRIPTIONS' ? 'LIST' : undefined,
+      });
+    }
+
+    // 4.3 Convocatoria e Inscripciones Web (si módulo admissions está activo)
+    if (admissionsEnabled) {
+      const windowStatusLabels: Record<string, string> = {
+        OPEN: 'Abierta',
+        NOT_OPEN_YET: 'Programada',
+        CLOSED: 'Cerrada',
+        DISABLED: 'Desactivada',
+      };
+      const winLabel = windowStatusLabels[admissionsWindow.status] ?? admissionsWindow.status;
+      const publicRegActive = Boolean(
+        publicRegistrationModuleEnabled && accessConfig?.allowPublicRegistration,
+      );
+      const isInscriptionTarget = targetYear?.status === 'INSCRIPCION';
+      const details: string[] = [];
+      if (isInscriptionTarget && !publicRegistrationModuleEnabled) {
+        details.push('El módulo de registro público está apagado en Módulos del Colegio.');
+      } else if (isInscriptionTarget && !accessConfig?.allowPublicRegistration) {
+        details.push('El registro público está apagado en Configuración de Acceso.');
+      }
+      if (isInscriptionTarget && !admissionsWindow.isOpen) {
+        details.push(
+          admissionsWindow.reasonMessage ||
+            'La ventana de convocatoria web no está abierta actualmente.',
+        );
+      }
+      if (pendingWebRequestsCount > 0) {
+        details.push(
+          `${pendingWebRequestsCount} solicitud(es) web en estado PENDIENTE esperando revisión.`,
+        );
+      }
+
+      const isWarning = details.length > 0;
+      const targetSection =
+        pendingWebRequestsCount > 0
+          ? 'ENROLLMENT_INSCRIPTIONS'
+          : isInscriptionTarget && !publicRegActive && publicRegistrationModuleEnabled
+            ? 'ACCESS'
+            : 'ACADEMIC_PUBLIC_ADMISSIONS';
+
+      checks.push({
+        key: 'PUBLIC_ADMISSIONS_PORTAL',
+        category: 'ENROLLMENT_OPERATIONS',
+        title: 'Convocatoria e Inscripciones Web',
+        status: isWarning ? 'WARNING' : 'READY',
+        required: false,
+        metricLabel: `Ventana ${winLabel} · ${pendingWebRequestsCount} pendientes`,
+        summary:
+          !isWarning
+            ? 'Portal público de inscripciones habilitado y sin solicitudes atrasadas.'
+            : pendingWebRequestsCount > 0
+              ? `Hay ${pendingWebRequestsCount} solicitud(es) web por revisar y aprobar.`
+              : !publicRegActive
+                ? 'Habilita el registro público si deseas recibir solicitudes web de aspirantes.'
+                : 'Activa o programa las fechas de convocatoria web si recibirás aspirantes en línea.',
+        details,
+        progressPct: isWarning ? 50 : 100,
+        actionLabel:
+          pendingWebRequestsCount > 0
+            ? 'Revisar Solicitudes'
+            : targetSection === 'ACCESS'
+              ? 'Configurar Acceso'
+              : 'Configurar Web',
+        targetSection,
+        targetTab: pendingWebRequestsCount > 0 ? 'WEB_REQUESTS' : undefined,
+      });
+    }
+
+    // 4.4 Plantillas Documentales PDF y Correo SMTP
+    {
+      const configuredKinds = new Set(documentTemplateConfigs.map((t) => t.documentKind));
+      const essentialKinds = ['FICHA_MATRICULA', 'BOLETIN_PERIODO', 'CERTIFICADO_ESTUDIO'];
+      const missingKinds = essentialKinds.filter((k) => !configuredKinds.has(k));
+
+      const tenantSmtpReady = Boolean(
+        tenantSmtpConfig?.useCustomSmtp &&
+          (tenantSmtpConfig.host?.trim() || tenantSmtpConfig.oauthConnectedEmail?.trim()),
+      );
+      const platformSmtpReady = Boolean(
+        platformSmtpConfig?.isEnabled &&
+          (platformSmtpConfig.host?.trim() || platformSmtpConfig.oauthConnectedEmail?.trim()),
+      );
+      const envSmtpReady = Boolean(process.env.SMTP_HOST?.trim());
+      const smtpReady = tenantSmtpReady || platformSmtpReady || envSmtpReady;
+      const smtpSource = tenantSmtpReady
+        ? 'Propio del colegio'
+        : platformSmtpReady
+          ? 'Global plataforma'
+          : envSmtpReady
+            ? 'Respaldo servidor'
+            : 'Sin configurar';
+
+      const details: string[] = [];
+      if (missingKinds.length > 0) {
+        details.push(`Plantillas PDF por revisar: ${missingKinds.join(', ')}`);
+      }
+      if (!smtpReady) {
+        details.push(
+          'No hay servidor SMTP ni Google OAuth configurado para envío de códigos OTP y notificaciones.',
+        );
+      }
+
+      checks.push({
+        key: 'TEMPLATES_AND_SMTP',
+        category: 'ENROLLMENT_OPERATIONS',
+        title: 'Plantillas PDF y Correo SMTP',
+        status: details.length === 0 ? 'READY' : 'WARNING',
+        required: false,
+        metricLabel: `${configuredKinds.size} plantillas · SMTP: ${smtpSource}`,
+        summary:
+          details.length === 0
+            ? 'Plantillas documentales PDF con QR y envío de correo electrónico listos para operar.'
+            : 'Revisa las plantillas PDF o la conexión de correo SMTP para notificaciones y OTP.',
+        details,
+        progressPct: details.length === 0 ? 100 : 50,
+        actionLabel: !smtpReady ? 'Configurar SMTP' : 'Ver Plantillas PDF',
+        targetSection: !smtpReady ? 'CONFIG_SMTP' : 'REPORTS_TEMPLATES',
+      });
+    }
+
+    // Resumen global y por categoría
+    const requiredItems = checks.filter((c) => c.required);
+    const requiredScoreSum = requiredItems.reduce(
+      (acc, c) => acc + (c.status === 'READY' ? 1 : c.status === 'WARNING' ? 0.5 : 0),
+      0,
+    );
+    const readinessPct =
+      requiredItems.length > 0
+        ? Math.round((requiredScoreSum / requiredItems.length) * 100)
+        : 100;
+
+    const readyCount = checks.filter((c) => c.status === 'READY').length;
+    const warningCount = checks.filter((c) => c.status === 'WARNING').length;
+    const missingCount = checks.filter((c) => c.status === 'MISSING').length;
+    const optionalCount = checks.filter((c) => c.status === 'OPTIONAL').length;
+    const missingRequiredCount = requiredItems.filter((c) => c.status === 'MISSING').length;
+    const canStartYear = missingRequiredCount === 0;
+
+    const statusLabel =
+      missingRequiredCount > 0
+        ? 'Requiere configuración inicial'
+        : warningCount > 0
+          ? 'En preparación (con observaciones)'
+          : 'Listo para iniciar';
+
+    const categories = READINESS_CATEGORIES_META.map((cat) => {
+      const catChecks = checks.filter((c) => c.category === cat.key);
+      return {
+        ...cat,
+        readyCount: catChecks.filter((c) => c.status === 'READY').length,
+        warningCount: catChecks.filter((c) => c.status === 'WARNING').length,
+        missingCount: catChecks.filter((c) => c.status === 'MISSING').length,
+        optionalCount: catChecks.filter((c) => c.status === 'OPTIONAL').length,
+        totalCount: catChecks.length,
+      };
+    });
+
+    return {
+      targetYear: targetYear
+        ? {
+            id: targetYear.id,
+            yearCode: targetYear.yearCode,
+            name: targetYear.name,
+            status: targetYear.status,
+            startsAt: targetYear.startsAt.toISOString(),
+            endsAt: targetYear.endsAt.toISOString(),
+          }
+        : null,
+      hasInscriptionYear: Boolean(inscriptionYear),
+      currentYear: currentYear
+        ? { id: currentYear.id, yearCode: currentYear.yearCode, name: currentYear.name }
+        : null,
+      inscriptionYear: inscriptionYear
+        ? { id: inscriptionYear.id, yearCode: inscriptionYear.yearCode, name: inscriptionYear.name }
+        : null,
+      gradingProfile,
+      gradingProfileName: gradingProfileMeta.shortName,
+      admissionsEnabled,
+      summary: {
+        readinessPct,
+        totalChecks: checks.length,
+        requiredChecks: requiredItems.length,
+        readyCount,
+        warningCount,
+        missingCount,
+        optionalCount,
+        missingRequiredCount,
+        canStartYear,
+        statusLabel,
+      },
+      categories,
+      checks,
+      generatedAt: new Date().toISOString(),
+    };
   }
 
   async createAcademicYear(

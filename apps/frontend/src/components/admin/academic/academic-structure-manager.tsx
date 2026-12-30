@@ -11,6 +11,7 @@ import {
   GraduationCap,
   Grid2x2Plus,
   Hash,
+  History,
   Layers,
   LayoutList,
   Lock,
@@ -50,6 +51,7 @@ import { FormTabs } from '@/components/ui/form-tabs';
 import { useToast } from '@/components/ui/toast-provider';
 import { deriveAcademicCascade } from '@/lib/academic-cascade';
 import { apiFetch } from '@/lib/api';
+import { AcademicYearReadinessDashboard } from './academic-year-readiness-dashboard';
 import type {
   AcademicGroupItem,
   AcademicYearItem,
@@ -107,6 +109,7 @@ interface AcademicStructureManagerProps {
   initialTab?: StructureTabKey;
   singleView?: boolean;
   defaultGroupCapacity?: number;
+  onNavigate?: (section: string, tab?: string) => void;
 }
 
 const STRUCTURE_VIEW_META: Record<StructureTabKey, { title: string; subtitle: string }> = {
@@ -171,6 +174,7 @@ export function AcademicStructureManager({
   initialTab = 'YEARS',
   singleView = false,
   defaultGroupCapacity = 35,
+  onNavigate,
 }: AcademicStructureManagerProps) {
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<StructureTabKey>(initialTab);
@@ -184,8 +188,11 @@ export function AcademicStructureManager({
   const [groups, setGroups] = useState<AcademicGroupItem[]>([]);
   const [teachers, setTeachers] = useState<TeacherProfileItem[]>([]);
 
-  // Vistas LIST / FORM estilo CampusesManager por cada pestaña
-  const [yearView, setYearView] = useState<'LIST' | 'FORM'>('LIST');
+  // Vistas LIST / FORM estilo CampusesManager por cada pestaña (Años Lectivos agrega pestaña HISTORY)
+  const [yearView, setYearView] = useState<'ACTIVE' | 'HISTORY' | 'FORM'>('ACTIVE');
+  const [yearReturnTab, setYearReturnTab] = useState<'ACTIVE' | 'HISTORY'>('ACTIVE');
+  const [readinessYearId, setReadinessYearId] = useState<string>('');
+  const [readinessRefreshKey, setReadinessRefreshKey] = useState<number>(0);
   const [shiftView, setShiftView] = useState<'LIST' | 'FORM'>('LIST');
   const [gradeView, setGradeView] = useState<'LIST' | 'FORM'>('LIST');
   const [gradeSubTab, setGradeSubTab] = useState<'GENERAL' | 'SIMAT'>('GENERAL');
@@ -315,7 +322,7 @@ export function AcademicStructureManager({
 
   useEffect(() => {
     setActiveTab(initialTab);
-    setYearView('LIST');
+    setYearView('ACTIVE');
     setShiftView('LIST');
     setGradeView('LIST');
     setGroupCatalogView('LIST');
@@ -376,6 +383,7 @@ export function AcademicStructureManager({
     const nextYear = vigente ? Math.max(vigente.yearCode + 1, maxCode + 1) : new Date().getFullYear();
     setEditingYearId(null);
     setEditingYearOriginalStatus(null);
+    setYearReturnTab('ACTIVE');
     setYearForm({
       yearCode: nextYear,
       name: `Año Lectivo ${nextYear}`,
@@ -393,10 +401,11 @@ export function AcademicStructureManager({
     scrollTopSmooth();
   }
 
-  function openEditYear(y: AcademicYearItem) {
+  function openEditYear(y: AcademicYearItem, returnTo?: 'ACTIVE' | 'HISTORY') {
     const st = resolveAcademicYearStatus(y);
     setEditingYearId(y.id);
     setEditingYearOriginalStatus(st);
+    setYearReturnTab(returnTo ?? (st === 'FINALIZADO' ? 'HISTORY' : 'ACTIVE'));
     setYearForm({
       yearCode: y.yearCode,
       name: y.name,
@@ -484,8 +493,10 @@ export function AcademicStructureManager({
         );
       }
       await loadAll();
+      setReadinessYearId('');
+      setReadinessRefreshKey((k) => k + 1);
       setEditingYearId(null);
-      setYearView('LIST');
+      setYearView(yearForm.status === 'FINALIZADO' ? 'HISTORY' : 'ACTIVE');
     } catch (err) {
       setYearErrors(extractFieldErrors(err));
       toast.error('Error guardando año lectivo', err instanceof Error ? err.message : '');
@@ -506,6 +517,8 @@ export function AcademicStructureManager({
           : `${y.name} pasó a estado EN INSCRIPCIÓN sin alterar el año vigente.`,
       );
       await loadAll();
+      setReadinessYearId('');
+      setReadinessRefreshKey((k) => k + 1);
     } catch (err) {
       toast.error('No se pudo habilitar en inscripción', err instanceof Error ? err.message : '');
     }
@@ -523,6 +536,8 @@ export function AcademicStructureManager({
           : `${y.name} es ahora VIGENTE y el año vigente anterior pasó a FINALIZADO.`,
       );
       await loadAll();
+      setReadinessYearId('');
+      setReadinessRefreshKey((k) => k + 1);
     } catch (err) {
       toast.error('No se pudo activar el año como vigente', err instanceof Error ? err.message : '');
     }
@@ -543,6 +558,8 @@ export function AcademicStructureManager({
       );
       setFinalizeModalYear(null);
       await loadAll();
+      setReadinessYearId('');
+      setReadinessRefreshKey((k) => k + 1);
     } catch (err) {
       toast.error('No se pudo finalizar el año', err instanceof Error ? err.message : '');
     } finally {
@@ -555,6 +572,8 @@ export function AcademicStructureManager({
       await apiFetch(`/api/academic/years/${y.id}`, { method: 'DELETE', token });
       toast.success('Año lectivo archivado', `${y.name} fue retirado.`);
       await loadAll();
+      setReadinessYearId('');
+      setReadinessRefreshKey((k) => k + 1);
     } catch (err) {
       toast.error('No se pudo archivar el año', err instanceof Error ? err.message : '');
     }
@@ -1388,6 +1407,19 @@ export function AcademicStructureManager({
     () => years.filter((y) => resolveAcademicYearStatus(y) !== 'FINALIZADO'),
     [years],
   );
+  const finalizedYears = useMemo(
+    () => years.filter((y) => resolveAcademicYearStatus(y) === 'FINALIZADO'),
+    [years],
+  );
+  const effectiveReadinessYearId = useMemo(() => {
+    if (readinessYearId && openYears.some((y) => y.id === readinessYearId)) {
+      return readinessYearId;
+    }
+    return inscriptionYear?.id ?? currentYear?.id ?? '';
+  }, [readinessYearId, openYears, inscriptionYear, currentYear]);
+  const nextSuggestedYearCode = currentYear
+    ? Math.max(currentYear.yearCode + 1, (maxYearCode ?? currentYear.yearCode) + 1)
+    : new Date().getFullYear();
 
   const activeMeta = STRUCTURE_VIEW_META[activeTab];
 
@@ -1410,6 +1442,7 @@ export function AcademicStructureManager({
       </div>
 
       {(currentYear || inscriptionYear) &&
+        !(activeTab === 'YEARS' && yearView === 'ACTIVE') &&
         (!singleView || activeTab === 'YEARS' || activeTab === 'GROUPS') && (
           <div className="grid gap-3 md:grid-cols-2">
             {currentYear && (
@@ -1474,18 +1507,29 @@ export function AcademicStructureManager({
               <FormTabs
                 activeTab={yearView}
                 onChange={(id) => {
-                  const next = id as 'LIST' | 'FORM';
+                  const next = id as 'ACTIVE' | 'HISTORY' | 'FORM';
                   if (next === 'FORM') {
                     if (!editingYearId) openNewYear();
                     else setYearView('FORM');
                   } else {
                     setEditingYearId(null);
                     setEditingYearOriginalStatus(null);
-                    setYearView('LIST');
+                    setYearView(next);
                   }
                 }}
                 tabs={[
-                  { id: 'LIST', label: 'Directorio de Años Lectivos', icon: Calendar, badgeCount: years.length },
+                  {
+                    id: 'ACTIVE',
+                    label: 'Años Activos y Alistamiento',
+                    icon: Calendar,
+                    badgeCount: openYears.length,
+                  },
+                  {
+                    id: 'HISTORY',
+                    label: 'Histórico de Años',
+                    icon: History,
+                    badgeCount: finalizedYears.length,
+                  },
                   {
                     id: 'FORM',
                     label: editingYearId ? `Editando: ${yearForm.yearCode}` : 'Registrar Año Lectivo',
@@ -1495,42 +1539,329 @@ export function AcademicStructureManager({
                 ]}
               />
 
-              {yearView === 'LIST' && (
+              {yearView === 'ACTIVE' && (
+                <div className="space-y-6">
+                  {/* Tarjetas superiores: Año en Inscripción y Año Lectivo Vigente */}
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    {/* Tarjeta 1: Año en Inscripción */}
+                    {inscriptionYear ? (
+                      (() => {
+                        const hasDeps =
+                          (inscriptionYear._count?.groups ?? 0) > 0 ||
+                          (inscriptionYear._count?.enrollments ?? 0) > 0;
+                        const isInspected = effectiveReadinessYearId === inscriptionYear.id;
+                        return (
+                          <div
+                            className={`flex flex-col justify-between rounded-2xl border p-5 transition ${
+                              isInspected
+                                ? 'border-indigo-300 bg-indigo-50/60 shadow-sm ring-1 ring-indigo-200'
+                                : 'border-indigo-200 bg-indigo-50/35'
+                            }`}
+                          >
+                            <div className="space-y-3">
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div className="flex items-center gap-2.5">
+                                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
+                                    <Calendar className="h-5 w-5" />
+                                  </div>
+                                  <div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="font-mono text-base font-bold text-indigo-950">
+                                        {inscriptionYear.yearCode}
+                                      </span>
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-bold uppercase text-indigo-800">
+                                        <CheckCircle2 className="h-3 w-3" />
+                                        En Inscripción
+                                      </span>
+                                    </div>
+                                    <p className="text-xs font-semibold text-indigo-900">
+                                      {inscriptionYear.name}
+                                    </p>
+                                  </div>
+                                </div>
+                                <span className="rounded-lg bg-white/90 px-2.5 py-1 font-mono text-[11px] font-medium text-indigo-900 ring-1 ring-indigo-200/80">
+                                  {toDateInput(inscriptionYear.startsAt)} →{' '}
+                                  {toDateInput(inscriptionYear.endsAt)}
+                                </span>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                                <div className="rounded-xl bg-white/90 px-3 py-2 ring-1 ring-indigo-100">
+                                  <p className="text-[10px] text-slate-500">Grupos</p>
+                                  <p className="font-mono text-sm font-bold text-slate-900">
+                                    {inscriptionYear._count?.groups ?? 0}
+                                  </p>
+                                </div>
+                                <div className="rounded-xl bg-white/90 px-3 py-2 ring-1 ring-indigo-100">
+                                  <p className="text-[10px] text-slate-500">Matrículas</p>
+                                  <p className="font-mono text-sm font-bold text-slate-900">
+                                    {inscriptionYear._count?.enrollments ?? 0}
+                                  </p>
+                                </div>
+                                <div className="rounded-xl bg-white/90 px-3 py-2 ring-1 ring-indigo-100">
+                                  <p className="text-[10px] text-slate-500">Malla</p>
+                                  <p className="font-mono text-sm font-bold text-slate-900">
+                                    {inscriptionYear._count?.curriculumPlans ?? 0}
+                                  </p>
+                                </div>
+                                <div className="rounded-xl bg-white/90 px-3 py-2 ring-1 ring-indigo-100">
+                                  <p className="text-[10px] text-slate-500">Periodos</p>
+                                  <p className="font-mono text-sm font-bold text-slate-900">
+                                    {inscriptionYear._count?.periods ?? 0}
+                                  </p>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-indigo-200/70 pt-3">
+                              <div className="flex flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetCurrentYear(inscriptionYear)}
+                                  title="Establecer este año como VIGENTE"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                                >
+                                  <Star className="h-3.5 w-3.5" />
+                                  Pasar a Vigente
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditYear(inscriptionYear, 'ACTIVE')}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                  Editar
+                                </button>
+                                {!hasDeps && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteYear(inscriptionYear)}
+                                    title="Eliminar año lectivo vacío"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    Eliminar
+                                  </button>
+                                )}
+                              </div>
+                              {!isInspected && (
+                                <button
+                                  type="button"
+                                  onClick={() => setReadinessYearId(inscriptionYear.id)}
+                                  className="text-[11px] font-semibold text-indigo-700 underline-offset-2 hover:underline"
+                                >
+                                  Ver alistamiento ↓
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()
+                    ) : (
+                      <div className="flex flex-col justify-between rounded-2xl border border-dashed border-indigo-300 bg-indigo-50/30 p-5">
+                        <div className="space-y-1.5">
+                          <div className="flex items-center gap-2 text-indigo-900">
+                            <Calendar className="h-5 w-5 text-indigo-600" />
+                            <h3 className="text-sm font-bold">Sin Año Lectivo en Inscripción</h3>
+                          </div>
+                          <p className="text-xs leading-relaxed text-indigo-950/80">
+                            Apertura el año <strong>{nextSuggestedYearCode}</strong> en estado{' '}
+                            <strong>En Inscripción</strong> para preparar grupos, malla curricular,
+                            periodos, promoción e inscripciones sin interrumpir el año vigente.
+                          </p>
+                        </div>
+                        <div className="mt-4 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={openNewYear}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
+                          >
+                            <Plus className="h-4 w-4" />
+                            Aperturar Año {nextSuggestedYearCode}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Tarjeta 2: Año Lectivo Vigente */}
+                    {currentYear ? (
+                      (() => {
+                        const isHighestYear =
+                          maxYearCode !== null && currentYear.yearCode === maxYearCode;
+                        const hasEarlierYear = years.some(
+                          (other) => other.yearCode < currentYear.yearCode,
+                        );
+                        const canMarkInscription = isHighestYear && hasEarlierYear;
+                        const isInspected = effectiveReadinessYearId === currentYear.id;
+                        return (
+                          <div
+                            className={`flex flex-col justify-between rounded-2xl border p-5 transition ${
+                              isInspected
+                                ? 'border-emerald-300 bg-emerald-50/60 shadow-sm ring-1 ring-emerald-200'
+                                : 'border-emerald-200 bg-emerald-50/35'
+                            }`}
+                          >
+                            <div className="space-y-3">
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div className="flex items-center gap-2.5">
+                                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs">
+                                    <Star className="h-5 w-5 fill-white" />
+                                  </div>
+                                  <div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="font-mono text-base font-bold text-emerald-950">
+                                        {currentYear.yearCode}
+                                      </span>
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
+                                        <CheckCircle2 className="h-3 w-3" />
+                                        Vigente · En Curso
+                                      </span>
+                                    </div>
+                                    <p className="text-xs font-semibold text-emerald-900">
+                                      {currentYear.name}
+                                    </p>
+                                  </div>
+                                </div>
+                                <span className="rounded-lg bg-white/90 px-2.5 py-1 font-mono text-[11px] font-medium text-emerald-900 ring-1 ring-emerald-200/80">
+                                  {toDateInput(currentYear.startsAt)} →{' '}
+                                  {toDateInput(currentYear.endsAt)}
+                                </span>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                                <div className="rounded-xl bg-white/90 px-3 py-2 ring-1 ring-emerald-100">
+                                  <p className="text-[10px] text-slate-500">Grupos</p>
+                                  <p className="font-mono text-sm font-bold text-slate-900">
+                                    {currentYear._count?.groups ?? 0}
+                                  </p>
+                                </div>
+                                <div className="rounded-xl bg-white/90 px-3 py-2 ring-1 ring-emerald-100">
+                                  <p className="text-[10px] text-slate-500">Matrículas</p>
+                                  <p className="font-mono text-sm font-bold text-slate-900">
+                                    {currentYear._count?.enrollments ?? 0}
+                                  </p>
+                                </div>
+                                <div className="rounded-xl bg-white/90 px-3 py-2 ring-1 ring-emerald-100">
+                                  <p className="text-[10px] text-slate-500">Malla</p>
+                                  <p className="font-mono text-sm font-bold text-slate-900">
+                                    {currentYear._count?.curriculumPlans ?? 0}
+                                  </p>
+                                </div>
+                                <div className="rounded-xl bg-white/90 px-3 py-2 ring-1 ring-emerald-100">
+                                  <p className="text-[10px] text-slate-500">Periodos</p>
+                                  <p className="font-mono text-sm font-bold text-slate-900">
+                                    {currentYear._count?.periods ?? 0}
+                                  </p>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200/70 pt-3">
+                              <div className="flex flex-wrap gap-1.5">
+                                {canMarkInscription && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetInscriptionYear(currentYear)}
+                                    title="Devolver el mayor año a EN INSCRIPCIÓN y restaurar el año anterior como VIGENTE"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100"
+                                  >
+                                    <Calendar className="h-3.5 w-3.5" />
+                                    Inscripción
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setFinalizeModalYear(currentYear)}
+                                  title="Finalizar año vigente actual (promueve el año EN INSCRIPCIÓN a VIGENTE)"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                                >
+                                  <Lock className="h-3.5 w-3.5" />
+                                  Finalizar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditYear(currentYear, 'ACTIVE')}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                  Editar
+                                </button>
+                              </div>
+                              {!isInspected && (
+                                <button
+                                  type="button"
+                                  onClick={() => setReadinessYearId(currentYear.id)}
+                                  className="text-[11px] font-semibold text-emerald-700 underline-offset-2 hover:underline"
+                                >
+                                  Ver alistamiento ↓
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()
+                    ) : (
+                      <div className="flex flex-col justify-between rounded-2xl border border-dashed border-amber-300 bg-amber-50/40 p-5">
+                        <div className="space-y-1.5">
+                          <div className="flex items-center gap-2 text-amber-900">
+                            <AlertTriangle className="h-5 w-5 text-amber-600" />
+                            <h3 className="text-sm font-bold">Sin Año Lectivo Vigente</h3>
+                          </div>
+                          <p className="text-xs leading-relaxed text-amber-950/80">
+                            No hay un año en estado <strong>Vigente</strong>. Registra el año actual
+                            o promueve uno desde Inscripción o el Histórico.
+                          </p>
+                        </div>
+                        <div className="mt-4 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={openNewYear}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700"
+                          >
+                            <Plus className="h-4 w-4" />
+                            Registrar Año Vigente
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Dashboard de Alistamiento de Variables Requeridas para Iniciar un Nuevo Año */}
+                  <AcademicYearReadinessDashboard
+                    token={token}
+                    selectedYearId={effectiveReadinessYearId || undefined}
+                    onSelectYearId={(id) => setReadinessYearId(id)}
+                    refreshKey={readinessRefreshKey}
+                    onNavigate={onNavigate}
+                    onOpenNewYear={openNewYear}
+                    onEditYearById={(id) => {
+                      const target = years.find((y) => y.id === id);
+                      if (target) openEditYear(target, 'ACTIVE');
+                    }}
+                  />
+                </div>
+              )}
+
+              {yearView === 'HISTORY' && (
                 <DataTable
-                  title="Años Lectivos"
-                  exportFilename="anios_lectivos"
+                  title="Histórico de Años Lectivos Finalizados"
+                  exportFilename="historico_anios_lectivos"
                   schoolName={schoolName}
-                  data={years}
+                  data={finalizedYears}
                   getRowKey={(y) => y.id}
-                  searchPlaceholder="Buscar por año o nombre..."
-                  emptyMessage="Aún no hay años lectivos creados. Crea el año vigente para iniciar."
+                  searchPlaceholder="Buscar año histórico por código o nombre..."
+                  emptyMessage="Aún no hay años lectivos finalizados en el histórico."
                   columns={[
                     {
                       key: 'year',
                       header: 'Año Lectivo',
-                      render: (y) => {
-                        const st = resolveAcademicYearStatus(y);
-                        return (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono font-bold text-slate-900">{y.yearCode}</span>
-                            <span className="font-medium text-slate-800">{y.name}</span>
-                            {st === 'VIGENTE' && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
-                                <Star className="h-3 w-3 fill-emerald-500" />
-                                Vigente
-                              </span>
-                            )}
-                            {st === 'INSCRIPCION' && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold uppercase text-indigo-800">
-                                <Calendar className="h-3 w-3" />
-                                En Inscripción
-                              </span>
-                            )}
-                          </div>
-                        );
-                      },
-                      exportValue: (y) =>
-                        `${y.yearCode} - ${y.name} [${getAcademicYearStatusLabel(resolveAcademicYearStatus(y))}]`,
+                      render: (y) => (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-bold text-slate-900">{y.yearCode}</span>
+                          <span className="font-medium text-slate-800">{y.name}</span>
+                        </div>
+                      ),
+                      exportValue: (y) => `${y.yearCode} - ${y.name} [Finalizado]`,
                     },
                     {
                       key: 'dates',
@@ -1544,107 +1875,73 @@ export function AcademicStructureManager({
                     },
                     {
                       key: 'counts',
-                      header: 'Grupos / Matrículas',
+                      header: 'Grupos / Matrículas / Malla',
                       render: (y) => (
                         <span className="text-slate-700">
                           <strong>{y._count?.groups ?? 0}</strong> grupos ·{' '}
-                          <strong>{y._count?.enrollments ?? 0}</strong> matrículas
+                          <strong>{y._count?.enrollments ?? 0}</strong> matrículas ·{' '}
+                          <strong>{y._count?.curriculumPlans ?? 0}</strong> malla
+                          {y._count?.periods !== undefined ? (
+                            <>
+                              {' '}
+                              · <strong>{y._count.periods}</strong> periodos
+                            </>
+                          ) : null}
                         </span>
                       ),
                       exportValue: (y) =>
-                        `${y._count?.groups ?? 0} grupos / ${y._count?.enrollments ?? 0} matrículas`,
+                        `${y._count?.groups ?? 0} grupos / ${y._count?.enrollments ?? 0} matrículas / ${y._count?.curriculumPlans ?? 0} malla`,
                     },
                     {
                       key: 'status',
                       header: 'Estado',
-                      render: (y) => {
-                        const st = resolveAcademicYearStatus(y);
-                        return (
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                              st === 'VIGENTE'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : st === 'INSCRIPCION'
-                                  ? 'bg-indigo-100 text-indigo-800'
-                                  : 'bg-slate-200 text-slate-700'
-                            }`}
-                          >
-                            {st === 'FINALIZADO' ? (
-                              <Lock className="h-3 w-3" />
-                            ) : (
-                              <CheckCircle2 className="h-3 w-3" />
-                            )}
-                            {getAcademicYearStatusLabel(st)}
-                          </span>
-                        );
-                      },
-                      exportValue: (y) => getAcademicYearStatusLabel(resolveAcademicYearStatus(y)),
+                      render: () => (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                          <Lock className="h-3 w-3" />
+                          Finalizado
+                        </span>
+                      ),
+                      exportValue: () => 'Finalizado',
                     },
                     {
                       key: 'actions',
                       header: 'Acciones',
                       excludeFromExport: true,
                       render: (y) => {
-                        const st = resolveAcademicYearStatus(y);
                         const hasDependencies =
                           (y._count?.groups ?? 0) > 0 || (y._count?.enrollments ?? 0) > 0;
                         const isHighestYear = maxYearCode !== null && y.yearCode === maxYearCode;
-                        const hasEarlierYear = years.some((other) => other.yearCode < y.yearCode);
-                        // Inscripción solo se permite sobre el mayor año (y si ese mayor está Vigente, requiere un año anterior que retome como Vigente)
-                        const canMarkInscription =
-                          isHighestYear &&
-                          st !== 'INSCRIPCION' &&
-                          (st !== 'VIGENTE' || hasEarlierYear);
-                        // Pasar a Vigente se permite en cualquier año no vigente (para poder reactivar un año anterior si se requiere)
-                        const canPromoteToCurrent = st !== 'VIGENTE';
                         return (
                           <div className="flex flex-wrap gap-1.5">
-                            {canMarkInscription && (
+                            {isHighestYear && (
                               <button
                                 type="button"
                                 onClick={() => handleSetInscriptionYear(y)}
-                                title={
-                                  st === 'VIGENTE'
-                                    ? 'Devolver el mayor año a EN INSCRIPCIÓN y restaurar el año anterior como VIGENTE'
-                                    : 'Habilitar el mayor año lectivo en estado EN INSCRIPCIÓN'
-                                }
+                                title="Habilitar el mayor año lectivo en estado EN INSCRIPCIÓN"
                                 className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100"
                               >
                                 <Calendar className="h-3 w-3" />
                                 Inscripción
                               </button>
                             )}
-                            {canPromoteToCurrent && (
-                              <button
-                                type="button"
-                                onClick={() => handleSetCurrentYear(y)}
-                                title="Establecer este año como VIGENTE"
-                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
-                              >
-                                <Star className="h-3 w-3" />
-                                Pasar a Vigente
-                              </button>
-                            )}
-                            {st === 'VIGENTE' && (
-                              <button
-                                type="button"
-                                onClick={() => setFinalizeModalYear(y)}
-                                title="Finalizar año vigente actual (promueve el año EN INSCRIPCIÓN a VIGENTE)"
-                                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
-                              >
-                                <Lock className="h-3 w-3" />
-                                Finalizar
-                              </button>
-                            )}
                             <button
                               type="button"
-                              onClick={() => openEditYear(y)}
+                              onClick={() => handleSetCurrentYear(y)}
+                              title="Reactivar este año histórico como VIGENTE"
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                            >
+                              <Star className="h-3 w-3" />
+                              Pasar a Vigente
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditYear(y, 'HISTORY')}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
                             >
                               <Pencil className="h-3 w-3" />
                               Editar
                             </button>
-                            {st !== 'VIGENTE' && !hasDependencies && (
+                            {!hasDependencies && (
                               <button
                                 type="button"
                                 onClick={() => handleDeleteYear(y)}
@@ -1867,7 +2164,8 @@ export function AcademicStructureManager({
                       type="button"
                       onClick={() => {
                         setEditingYearId(null);
-                        setYearView('LIST');
+                        setEditingYearOriginalStatus(null);
+                        setYearView(yearReturnTab);
                       }}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >

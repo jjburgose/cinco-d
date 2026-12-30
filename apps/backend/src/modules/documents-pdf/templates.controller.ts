@@ -21,6 +21,7 @@ import {
   documentBaseConfigUpdateSchema,
   documentTemplateConfigUpsertSchema,
   documentTemplatePreviewSchema,
+  formatsMatrixUpdateSchema,
   templateSelectionUpdateSchema,
 } from '@cincod/shared-validation';
 import { parseWithZod } from '../../core/pipes/zod-validation.pipe';
@@ -120,6 +121,24 @@ export class TemplatesController {
   ) {
     const assetKind = kindQuery === 'SECONDARY_LOGO' ? 'SECONDARY_LOGO' : 'HEADER_BANNER';
     return this.templateStudioService.uploadBaseAsset(assetKind, file, actor, {
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+    });
+  }
+
+  @Put('formats-matrix')
+  @RequirePermissions('templates:select')
+  @ApiOperation({
+    summary:
+      'Guarda de forma atómica la asignación rápida de Formatos (boletines por nivel, informe final, certificado unificado, ficha, planillas y opciones visuales)',
+  })
+  updateFormatsMatrix(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(formatsMatrixUpdateSchema, body);
+    return this.templateStudioService.updateFormatsMatrix(dto, actor, {
       ipAddress: req.ip,
       requestId: typeof req.id === 'string' ? req.id : undefined,
     });

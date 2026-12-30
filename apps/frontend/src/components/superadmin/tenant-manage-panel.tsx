@@ -80,7 +80,9 @@ export function TenantManagePanel({
   onToggleStatus,
 }: TenantManagePanelProps) {
   const toast = useToast();
-  const [tab, setTab] = useState<'SUBSCRIPTION' | 'MODULES' | 'GRADING' | 'TEMPLATES' | 'HEALTH'>('MODULES');
+  const [tab, setTab] = useState<
+    'SUBSCRIPTION' | 'MODULES' | 'GRADING' | 'ENROLLMENT' | 'TEMPLATES' | 'HEALTH'
+  >('MODULES');
 
   // --- Estado Pestaña 1: Suscripción y Límites ---
   const [subForm, setSubForm] = useState({
@@ -139,6 +141,77 @@ export function TenantManagePanel({
 
   const [templateDraft, setTemplateDraft] = useState<Record<string, boolean>>(buildInitialTemplateDraft);
   const [savingTemplates, setSavingTemplates] = useState(false);
+
+  interface SuperAdminFormatFamilyItem {
+    code: 'BOLETIN_PERIODO' | 'BOLETIN_ANUAL' | 'CERTIFICADOS' | 'FICHA_MATRICULA' | 'PLANILLAS';
+    name: string;
+    description: string;
+    defaultEditable: boolean;
+    isEditable: boolean;
+    allowedLayoutCodes: string[];
+    availableLayouts: Array<{
+      code: string;
+      name: string;
+      description: string;
+      isCustom: boolean;
+      isExclusive: boolean;
+    }>;
+  }
+  interface TenantTemplatePolicyResponse {
+    tenantId: string;
+    policy: {
+      editableFamilies: SuperAdminFormatFamilyItem['code'][];
+      allowedLayoutCodesByFamily: Record<string, string[]>;
+    };
+    families: SuperAdminFormatFamilyItem[];
+  }
+  const [templatePolicyData, setTemplatePolicyData] =
+    useState<TenantTemplatePolicyResponse | null>(null);
+  const [loadingTemplatePolicy, setLoadingTemplatePolicy] = useState(false);
+  const [savingTemplatePolicy, setSavingTemplatePolicy] = useState(false);
+  const [policyEditableDraft, setPolicyEditableDraft] = useState<Record<string, boolean>>({});
+  const [policyLayoutsDraft, setPolicyLayoutsDraft] = useState<Record<string, string[]>>({});
+
+  // --- Estado Pestaña: Perfil de Matrícula Interna (BASIC / COMPLETE) ---
+  interface TenantEnrollmentConfigResponse {
+    tenantId: string;
+    subscriptionPlan: SubscriptionPlanCode;
+    planIncludesComplete: boolean;
+    enrollmentProfile: 'BASIC' | 'COMPLETE';
+    policy: {
+      enabledSections: string[];
+      applyToPublicPortal: false;
+      notes?: string | null;
+    };
+    publicPortalPolicy: 'BASIC_ALWAYS_AGILE';
+    catalogs: {
+      profiles: Array<{
+        code: 'BASIC' | 'COMPLETE';
+        name: string;
+        shortName: string;
+        minPlan: string;
+        isDefault: boolean;
+        adminFormReady: boolean;
+        description: string;
+        highlights: string[];
+      }>;
+      sections: Array<{
+        code: string;
+        name: string;
+        description: string;
+        defaultEnabled: boolean;
+      }>;
+    };
+  }
+  const [enrollmentConfig, setEnrollmentConfig] =
+    useState<TenantEnrollmentConfigResponse | null>(null);
+  const [loadingEnrollmentCfg, setLoadingEnrollmentCfg] = useState(false);
+  const [savingEnrollmentCfg, setSavingEnrollmentCfg] = useState(false);
+  const [enrollmentProfileDraft, setEnrollmentProfileDraft] = useState<'BASIC' | 'COMPLETE'>(
+    'BASIC',
+  );
+  const [enrollmentSectionsDraft, setEnrollmentSectionsDraft] = useState<string[]>([]);
+  const [enrollmentNotesDraft, setEnrollmentNotesDraft] = useState('');
 
   // --- Estado Pestaña 4: Salud Técnica ---
   const [health, setHealth] = useState<TenantHealthInfo | null>(null);
@@ -295,15 +368,143 @@ export function TenantManagePanel({
     }
   }
 
+  const loadTemplatePolicy = useCallback(async () => {
+    setLoadingTemplatePolicy(true);
+    try {
+      const res = await apiFetch<TenantTemplatePolicyResponse>(
+        `/api/superadmin/tenants/${tenant.id}/template-policy`,
+        { token },
+      );
+      setTemplatePolicyData(res);
+      const editableMap: Record<string, boolean> = {};
+      const layoutsMap: Record<string, string[]> = {};
+      for (const fam of res.families) {
+        editableMap[fam.code] = fam.isEditable;
+        layoutsMap[fam.code] = [...fam.allowedLayoutCodes];
+      }
+      setPolicyEditableDraft(editableMap);
+      setPolicyLayoutsDraft(layoutsMap);
+    } catch (err) {
+      toast.error(
+        'No se pudo consultar la política de formatos PDF',
+        err instanceof Error ? err.message : '',
+      );
+    } finally {
+      setLoadingTemplatePolicy(false);
+    }
+  }, [tenant.id, token, toast]);
+
+  async function handleSaveTemplatePolicy() {
+    if (!canOperate || !templatePolicyData) return;
+    setSavingTemplatePolicy(true);
+    try {
+      const editableFamilies = templatePolicyData.families
+        .filter((f) => Boolean(policyEditableDraft[f.code]))
+        .map((f) => f.code);
+      const allowedLayoutCodesByFamily: Record<string, string[]> = {};
+      for (const fam of templatePolicyData.families) {
+        const selected = policyLayoutsDraft[fam.code] ?? [];
+        if (selected.length > 0 && selected.length < fam.availableLayouts.length) {
+          allowedLayoutCodesByFamily[fam.code] = selected;
+        }
+      }
+      const updated = await apiFetch<TenantTemplatePolicyResponse>(
+        `/api/superadmin/tenants/${tenant.id}/template-policy`,
+        {
+          method: 'PATCH',
+          token,
+          body: { editableFamilies, allowedLayoutCodesByFamily },
+        },
+      );
+      setTemplatePolicyData(updated);
+      toast.success(
+        'Política de formatos actualizada',
+        'El panel de Formatos del colegio aplicará de inmediato estos permisos y plantillas.',
+      );
+    } catch (err) {
+      toast.error('Error guardando política de formatos', err instanceof Error ? err.message : '');
+    } finally {
+      setSavingTemplatePolicy(false);
+    }
+  }
+
+  const loadEnrollmentConfig = useCallback(async () => {
+    setLoadingEnrollmentCfg(true);
+    try {
+      const res = await apiFetch<TenantEnrollmentConfigResponse>(
+        `/api/superadmin/tenants/${tenant.id}/enrollment-config`,
+        { token },
+      );
+      setEnrollmentConfig(res);
+      setEnrollmentProfileDraft(res.enrollmentProfile);
+      setEnrollmentSectionsDraft([...res.policy.enabledSections]);
+      setEnrollmentNotesDraft(res.policy.notes ?? '');
+    } catch (err) {
+      toast.error(
+        'No se pudo consultar el perfil de Matrícula',
+        err instanceof Error ? err.message : '',
+      );
+    } finally {
+      setLoadingEnrollmentCfg(false);
+    }
+  }, [tenant.id, token, toast]);
+
+  async function handleSaveEnrollmentConfig() {
+    if (!canOperate) return;
+    setSavingEnrollmentCfg(true);
+    try {
+      const updated = await apiFetch<TenantEnrollmentConfigResponse>(
+        `/api/superadmin/tenants/${tenant.id}/enrollment-config`,
+        {
+          method: 'PATCH',
+          token,
+          body: {
+            enrollmentProfile: enrollmentProfileDraft,
+            enabledSections: enrollmentSectionsDraft,
+            notes: enrollmentNotesDraft.trim() || null,
+          },
+        },
+      );
+      setEnrollmentConfig(updated);
+      setEnrollmentProfileDraft(updated.enrollmentProfile);
+      setEnrollmentSectionsDraft([...updated.policy.enabledSections]);
+      setEnrollmentNotesDraft(updated.policy.notes ?? '');
+      toast.success(
+        'Perfil de Matrícula actualizado',
+        updated.enrollmentProfile === 'COMPLETE'
+          ? `${tenant.name} quedó configurado con Matrícula Completa interna (${updated.policy.enabledSections.length} bloques).`
+          : `${tenant.name} quedó configurado con Matrícula Básica predeterminada.`,
+      );
+    } catch (err) {
+      toast.error(
+        'Error guardando perfil de Matrícula',
+        err instanceof Error ? err.message : '',
+      );
+    } finally {
+      setSavingEnrollmentCfg(false);
+    }
+  }
+
   useEffect(() => {
     if (tab === 'MODULES') {
       void loadModulesLiveState();
     } else if (tab === 'GRADING') {
       void loadGradingConfig();
+    } else if (tab === 'ENROLLMENT') {
+      void loadEnrollmentConfig();
+    } else if (tab === 'TEMPLATES') {
+      void loadTemplatePolicy();
     } else if (tab === 'HEALTH') {
       void loadHealth();
     }
-  }, [tab, loadHealth, loadModulesLiveState, loadGradingConfig]);
+  }, [
+    tab,
+    loadHealth,
+    loadModulesLiveState,
+    loadGradingConfig,
+    loadEnrollmentConfig,
+    loadTemplatePolicy,
+  ]);
 
   const liveModulesByCode = useMemo(() => {
     const map = new Map<string, TenantModuleLiveStateItem>();
@@ -590,6 +791,11 @@ export function TenantManagePanel({
               id: 'GRADING',
               label: 'Evaluación 5D',
               icon: Award,
+            },
+            {
+              id: 'ENROLLMENT',
+              label: 'Perfil de Matrícula',
+              icon: Users,
             },
             {
               id: 'SUBSCRIPTION',
@@ -1116,6 +1322,206 @@ export function TenantManagePanel({
           </form>
         )}
 
+        {/* PESTAÑA: PERFIL DE MATRÍCULA INTERNA (BASIC / COMPLETE) */}
+        {tab === 'ENROLLMENT' && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-900/60 bg-cyan-950/30 p-4">
+              <div className="space-y-1 text-xs text-cyan-100">
+                <p className="font-semibold">
+                  Perfil de Inscripción y Matrícula Interna (Secretaría / Admin)
+                </p>
+                <p className="text-cyan-200/80">
+                  La <strong>Matrícula Básica</strong> viene activa por defecto para todos los
+                  colegios. La <strong>Matrícula Completa (Ficha Integral)</strong> está pensada
+                  para planes superiores (<code>PREMIUM</code> / <code>ENTERPRISE</code>) y se
+                  diligencia únicamente de forma interna al matricular — el portal público{' '}
+                  <code>/inscripciones</code> permanece siempre ágil para el acudiente.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={loadingEnrollmentCfg}
+                  onClick={() => void loadEnrollmentConfig()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${loadingEnrollmentCfg ? 'animate-spin' : ''}`}
+                  />
+                  Recargar
+                </button>
+                {canOperate && (
+                  <button
+                    type="button"
+                    disabled={savingEnrollmentCfg || !enrollmentConfig}
+                    onClick={() => void handleSaveEnrollmentConfig()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    {savingEnrollmentCfg ? 'Guardando...' : 'Guardar Perfil de Matrícula'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {loadingEnrollmentCfg && !enrollmentConfig ? (
+              <p className="py-6 text-center text-xs text-slate-400">
+                Cargando configuración de matrícula del colegio...
+              </p>
+            ) : (
+              <>
+                {/* Tarjetas de Perfil: BASIC vs COMPLETE */}
+                <div className="grid gap-4 md:grid-cols-2">
+                  {(enrollmentConfig?.catalogs.profiles ?? []).map((prof) => {
+                    const selected = enrollmentProfileDraft === prof.code;
+                    const planMismatch =
+                      prof.code === 'COMPLETE' && !enrollmentConfig?.planIncludesComplete;
+                    return (
+                      <button
+                        key={prof.code}
+                        type="button"
+                        disabled={!canOperate}
+                        onClick={() => setEnrollmentProfileDraft(prof.code)}
+                        className={`flex flex-col justify-between rounded-xl border p-4 text-left transition disabled:opacity-60 ${
+                          selected
+                            ? prof.code === 'COMPLETE'
+                              ? 'border-cyan-500 bg-cyan-950/40 ring-1 ring-cyan-500/40'
+                              : 'border-emerald-500 bg-emerald-950/35 ring-1 ring-emerald-500/40'
+                            : 'border-slate-800 bg-slate-950/50 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] font-bold text-cyan-400">
+                              {prof.code}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-300">
+                                Plan mín: {prof.minPlan}
+                              </span>
+                              {prof.isDefault && (
+                                <span className="rounded-full bg-emerald-900/70 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                                  PREDETERMINADA
+                                </span>
+                              )}
+                              {!prof.adminFormReady && (
+                                <span className="rounded-full bg-amber-900/70 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                                  FORMULARIO /admin PENDIENTE (FASE 7B)
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <h3 className="text-sm font-bold text-white">{prof.name}</h3>
+                          <p className="text-xs leading-relaxed text-slate-300">
+                            {prof.description}
+                          </p>
+
+                          <ul className="space-y-1 pt-1 text-[11px] text-slate-400">
+                            {prof.highlights.map((h, i) => (
+                              <li key={i} className="flex items-start gap-1.5">
+                                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                                <span>{h}</span>
+                              </li>
+                            ))}
+                          </ul>
+
+                          {selected && planMismatch && (
+                            <div className="mt-2 flex items-start gap-2 rounded-lg border border-amber-800/70 bg-amber-950/50 p-2.5 text-[11px] text-amber-200">
+                              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                              <span>
+                                Este colegio tiene plan{' '}
+                                <strong>{enrollmentConfig?.subscriptionPlan}</strong>. Como
+                                SuperAdmin puedes habilitarle Matrícula Completa manualmente como
+                                excepción o beneficio adicional.
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Bloques internos habilitados para Matrícula Completa */}
+                {enrollmentProfileDraft === 'COMPLETE' && (
+                  <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-bold text-white">
+                          Bloques de Datos Habilitados en Matrícula Completa (Uso Interno /admin)
+                        </h4>
+                        <p className="mt-0.5 text-[11px] text-slate-400">
+                          Estos bloques quedarán activos automáticamente cuando se despliegue el
+                          asistente completo en Secretaría (Fase 7B). El portal público{' '}
+                          <code>/inscripciones</code> siempre seguirá en modo ágil.
+                        </p>
+                      </div>
+                      <span className="rounded-full bg-cyan-900/60 px-2.5 py-0.5 text-[10px] font-bold text-cyan-200">
+                        {enrollmentSectionsDraft.length} /{' '}
+                        {enrollmentConfig?.catalogs.sections.length ?? 0} bloques
+                      </span>
+                    </div>
+
+                    <div className="grid gap-2.5 md:grid-cols-2">
+                      {(enrollmentConfig?.catalogs.sections ?? []).map((sec) => {
+                        const checked = enrollmentSectionsDraft.includes(sec.code);
+                        return (
+                          <label
+                            key={sec.code}
+                            className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-xs transition ${
+                              checked
+                                ? 'border-cyan-800/70 bg-cyan-950/30 text-slate-100'
+                                : 'border-slate-800 bg-slate-900/40 text-slate-400'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={!canOperate}
+                              checked={checked}
+                              onChange={(e) => {
+                                const on = e.target.checked;
+                                setEnrollmentSectionsDraft((prev) =>
+                                  on
+                                    ? Array.from(new Set([...prev, sec.code]))
+                                    : prev.filter((c) => c !== sec.code),
+                                );
+                              }}
+                              className="mt-0.5 h-4 w-4 rounded accent-cyan-500"
+                            />
+                            <div>
+                              <p className="font-semibold text-white">{sec.name}</p>
+                              <p className="mt-0.5 text-[11px] text-slate-400">{sec.description}</p>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Nota interna de política */}
+                <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-4">
+                  <FormField
+                    dark
+                    label="Observaciones internas de habilitación (opcional)"
+                    hint="Visible únicamente en SuperAdmin (ej. motivo de habilitación especial por convenio o plan)."
+                  >
+                    <input
+                      type="text"
+                      disabled={!canOperate}
+                      value={enrollmentNotesDraft}
+                      onChange={(e) => setEnrollmentNotesDraft(e.target.value)}
+                      placeholder="Ej. Habilitada Matrícula Completa incluida en Plan Premium 2027"
+                      className={fieldInputClass(false, true)}
+                    />
+                  </FormField>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         {/* PESTAÑA 3: PLANTILLAS PDF PERMITIDAS */}
         {tab === 'TEMPLATES' && (
           <div className="space-y-4">
@@ -1182,6 +1588,189 @@ export function TenantManagePanel({
                   </div>
                 );
               })}
+            </div>
+
+            {/* Gobierno de Formatos Editables y Plantillas Autorizadas por Familia */}
+            <div className="mt-6 space-y-4 rounded-xl border border-slate-800 bg-slate-950/60 p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-white">
+                    Gobierno de Formatos Editables y Catálogo por Familia
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Controla en qué formatos el administrador del colegio puede cambiar de plantilla
+                    (y opcionalmente limita la lista exacta de plantillas visibles por formato).
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={loadingTemplatePolicy}
+                    onClick={() => void loadTemplatePolicy()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${loadingTemplatePolicy ? 'animate-spin' : ''}`}
+                    />
+                    Recargar
+                  </button>
+                  {canOperate && (
+                    <button
+                      type="button"
+                      disabled={savingTemplatePolicy || !templatePolicyData}
+                      onClick={() => void handleSaveTemplatePolicy()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      {savingTemplatePolicy ? 'Guardando...' : 'Guardar Política de Formatos'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {loadingTemplatePolicy && !templatePolicyData ? (
+                <p className="py-4 text-center text-xs text-slate-400">
+                  Cargando política de formatos...
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {(templatePolicyData?.families ?? []).map((fam) => {
+                    const isEditable = Boolean(policyEditableDraft[fam.code]);
+                    const selectedCodes = policyLayoutsDraft[fam.code] ?? [];
+                    const allAllowed = selectedCodes.length === 0;
+
+                    return (
+                      <div
+                        key={fam.code}
+                        className={`rounded-xl border p-4 transition ${
+                          isEditable
+                            ? 'border-emerald-800/60 bg-slate-900/80'
+                            : 'border-slate-800 bg-slate-900/40'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h4 className="text-xs font-bold text-white">{fam.name}</h4>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  isEditable
+                                    ? 'bg-emerald-900/70 text-emerald-200'
+                                    : 'bg-slate-800 text-slate-400'
+                                }`}
+                              >
+                                {isEditable ? 'EDITABLE POR COLEGIO' : 'FIJO POR PLATAFORMA'}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-slate-400">{fam.description}</p>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={!canOperate}
+                            onClick={() =>
+                              setPolicyEditableDraft((prev) => ({
+                                ...prev,
+                                [fam.code]: !isEditable,
+                              }))
+                            }
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 ${
+                              isEditable
+                                ? 'border-emerald-700 bg-emerald-950/80 text-emerald-200 hover:bg-emerald-900/70'
+                                : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                            }`}
+                          >
+                            {isEditable ? (
+                              <>
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                Cambio Habilitado
+                              </>
+                            ) : (
+                              <>
+                                <Lock className="h-3.5 w-3.5" />
+                                Cambio Bloqueado
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        {isEditable && fam.availableLayouts.length > 0 && (
+                          <div className="mt-3 border-t border-slate-800 pt-3">
+                            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <span className="font-semibold text-slate-300">
+                                Plantillas habilitadas en el selector ({allAllowed ? `Todas (${fam.availableLayouts.length})` : `${selectedCodes.length} de ${fam.availableLayouts.length}`}):
+                              </span>
+                              {!allAllowed && canOperate && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPolicyLayoutsDraft((prev) => ({ ...prev, [fam.code]: [] }))
+                                  }
+                                  className="text-cyan-400 hover:underline"
+                                >
+                                  Habilitar todas
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              {fam.availableLayouts.map((lay) => {
+                                const checked = allAllowed || selectedCodes.includes(lay.code);
+                                return (
+                                  <label
+                                    key={lay.code}
+                                    className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-[11px] transition ${
+                                      checked
+                                        ? 'border-blue-800/70 bg-blue-950/30 text-slate-100'
+                                        : 'border-slate-800 bg-slate-950/50 text-slate-500'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      disabled={!canOperate}
+                                      checked={checked}
+                                      onChange={(e) => {
+                                        const isOn = e.target.checked;
+                                        setPolicyLayoutsDraft((prev) => {
+                                          const baseList =
+                                            (prev[fam.code] ?? []).length === 0
+                                              ? fam.availableLayouts.map((l) => l.code)
+                                              : [...(prev[fam.code] ?? [])];
+                                          let next: string[];
+                                          if (isOn) {
+                                            next = Array.from(new Set([...baseList, lay.code]));
+                                          } else {
+                                            next = baseList.filter((c) => c !== lay.code);
+                                            // Garantizar al menos 1 plantilla habilitada
+                                            if (next.length === 0) return prev;
+                                          }
+                                          if (next.length >= fam.availableLayouts.length) {
+                                            return { ...prev, [fam.code]: [] };
+                                          }
+                                          return { ...prev, [fam.code]: next };
+                                        });
+                                      }}
+                                      className="mt-0.5 h-3.5 w-3.5 rounded accent-blue-500"
+                                    />
+                                    <span className="min-w-0">
+                                      <strong className="block truncate">{lay.name}</strong>
+                                      {lay.isCustom && (
+                                        <span className="text-[10px] text-amber-300">
+                                          {lay.isExclusive ? 'Exclusiva del colegio' : 'A medida'}
+                                        </span>
+                                      )}
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}

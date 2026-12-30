@@ -2,16 +2,23 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Prisma as TenantPrisma } from '@prisma/client-tenant';
 import {
   BUILTIN_DOCUMENT_LAYOUTS,
+  CERTIFICATE_DOCUMENT_KINDS,
   DOCUMENT_KINDS,
   ErrorCode,
   FOOTER_PRESET_CATALOG,
+  FORMAT_FAMILY_CATALOG,
   HEADER_PRESET_CATALOG,
   SIGNATURE_SOURCE_CATALOG,
   TEMPLATE_EDUCATION_LEVELS,
   TEMPLATE_EDUCATION_LEVEL_LABELS,
+  UNIFIED_CERTIFICATE_LAYOUTS,
   getDefaultLayoutCodeForKind,
+  isCertificateDocumentKind,
+  mapDocumentKindToFormatFamily,
+  normalizeCertificateLayoutCode,
   type DocumentKindCode,
   type FooterPresetCode,
+  type FormatFamilyCode,
   type HeaderPresetCode,
   type PdfOrientationCode,
   type PdfPageFormatCode,
@@ -26,12 +33,15 @@ import {
   resolveDocumentFooterConfig,
   resolveDocumentHeaderConfig,
   resolveTemplateOverrides,
+  resolveTenantTemplatePolicy,
   type ApplyTemplatePackagePresetInput,
   type DocumentBaseConfigUpdateInput,
   type DocumentSignatureBlockItem,
   type DocumentSignaturesConfig,
   type DocumentTemplateConfigUpsertInput,
   type DocumentTemplatePreviewInput,
+  type FormatsMatrixUpdateInput,
+  type TenantTemplatePolicy,
 } from '@cincod/shared-validation';
 import { AuditService } from '../../core/audit/audit.service';
 import { DomainException } from '../../core/exceptions/domain.exception';
@@ -41,6 +51,7 @@ import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage'
 import { AbacService } from '../rbac/abac.service';
 import type { TenantAccessJwtPayload } from '../rbac/auth.types';
 import {
+  buildModularPageFooterText,
   buildSamplePreviewHtml,
   type ModularDocumentSpec,
   type ResolvedSignatureSlot,
@@ -249,9 +260,94 @@ export class TemplateStudioService {
           },
         });
       }
+
+      // Predeterminado Preescolar cualitativo (Decreto 2247) para colegios nuevos
+      await prisma.documentTemplateConfig.upsert({
+        where: {
+          documentKind_educationLevel: {
+            documentKind: 'BOLETIN_PERIODO',
+            educationLevel: 'PREESCOLAR',
+          },
+        },
+        update: {},
+        create: {
+          documentKind: 'BOLETIN_PERIODO',
+          educationLevel: 'PREESCOLAR',
+          displayName: 'Boletín Preescolar / Transición (Cualitativo)',
+          layoutCode: 'boletin_preescolar_cualitativo',
+          themeStyleCode: 'INHERIT',
+          headerMode: 'INHERIT_DEFAULT',
+          headerPresetCode: null,
+          footerMode: 'INHERIT_DEFAULT',
+          footerPresetCode: null,
+          pageFormat: 'INHERIT',
+          orientation: 'PORTRAIT',
+          signaturesJson: defaultSignaturesForKind('BOLETIN_PERIODO') as unknown as TenantPrisma.InputJsonValue,
+          contentOptionsJson: {
+            ...DEFAULT_DOCUMENT_CONTENT_OPTIONS,
+            showAreaSummary: false,
+            showStudentRanking: false,
+            showScaleLegend: false,
+            showNumericScore: false,
+          } as unknown as TenantPrisma.InputJsonValue,
+          isActive: true,
+        },
+      });
     }
 
     return { tenant, prisma, selection };
+  }
+
+  async loadTenantTemplatePolicy(tenantId: string): Promise<TenantTemplatePolicy> {
+    try {
+      const rows = await this.masterPrisma.$queryRaw<Array<{ template_policy_json: unknown }>>`
+        SELECT template_policy_json FROM ten_colegios WHERE id = ${tenantId} LIMIT 1
+      `;
+      const raw = rows[0]?.template_policy_json;
+      const parsed =
+        typeof raw === 'string'
+          ? (() => {
+              try {
+                return JSON.parse(raw);
+              } catch {
+                return null;
+              }
+            })()
+          : raw;
+      return resolveTenantTemplatePolicy(parsed);
+    } catch {
+      return resolveTenantTemplatePolicy(null);
+    }
+  }
+
+  private assertLayoutAllowedByPolicy(
+    policy: TenantTemplatePolicy,
+    family: FormatFamilyCode,
+    layoutCode: string,
+    requireEditable: boolean,
+  ) {
+    if (requireEditable && !policy.editableFamilies.includes(family)) {
+      throw new DomainException(
+        ErrorCode.TEMPLATE_PACKAGE_NOT_ALLOWED,
+        'La plataforma no tiene habilitado el cambio de plantilla para este formato en tu institución.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    const allowedCodes = policy.allowedLayoutCodesByFamily[family];
+    if (allowedCodes && allowedCodes.length > 0) {
+      const normalized =
+        family === 'CERTIFICADOS' ? normalizeCertificateLayoutCode(layoutCode) : layoutCode;
+      const allowedSet = new Set(
+        allowedCodes.map((c) => (family === 'CERTIFICADOS' ? normalizeCertificateLayoutCode(c) : c)),
+      );
+      if (!allowedSet.has(normalized)) {
+        throw new DomainException(
+          ErrorCode.TEMPLATE_PACKAGE_NOT_ALLOWED,
+          `La plantilla "${layoutCode}" no está habilitada para tu institución por el administrador de plataforma.`,
+          HttpStatus.FORBIDDEN,
+        );
+      }
+    }
   }
 
   private async loadAllowedMasterCatalog(tenantId: string) {
@@ -818,10 +914,14 @@ export class TemplateStudioService {
         ? params.docConfigOverride.customTemplateItemId
         : activeRow?.customTemplateItemId ?? null;
 
+    const matchesKindOrUnifiedCert = (customKind: DocumentKindCode) =>
+      customKind === params.documentKind ||
+      (isCertificateDocumentKind(params.documentKind) && isCertificateDocumentKind(customKind));
+
     const matchedCustom = customItemId
-      ? customDesigns.find((c) => c.id === customItemId && c.documentKind === params.documentKind)
+      ? customDesigns.find((c) => c.id === customItemId && matchesKindOrUnifiedCert(c.documentKind))
       : customDesigns.find(
-          (c) => c.layoutCode === layoutCode && c.documentKind === params.documentKind,
+          (c) => c.layoutCode === layoutCode && matchesKindOrUnifiedCert(c.documentKind),
         );
 
     const pageFormatRaw =
@@ -889,7 +989,7 @@ export class TemplateStudioService {
 
   async getTemplateStudio() {
     const { tenant, prisma, selection } = await this.ensureBaseAndDefaults();
-    const [{ enrichedPackages, customDesigns }, docConfigs, customSignatories, schoolCfg] =
+    const [{ enrichedPackages, customDesigns }, docConfigs, customSignatories, schoolCfg, templatePolicy, activeGrades] =
       await Promise.all([
         this.loadAllowedMasterCatalog(tenant.id),
         prisma.documentTemplateConfig.findMany({
@@ -910,6 +1010,7 @@ export class TemplateStudioService {
         prisma.schoolConfig.findFirst({
           select: {
             officialName: true,
+            cityName: true,
             brandPrimaryHex: true,
             brandSecondaryHex: true,
             brandAccentHex: true,
@@ -919,7 +1020,84 @@ export class TemplateStudioService {
             secretarySignatureId: true,
           },
         }),
+        this.loadTenantTemplatePolicy(tenant.id),
+        prisma.gradeLevel.findMany({
+          where: { deletedAt: null, isActive: true },
+          select: { educationLevel: true },
+        }),
       ]);
+
+    const levelOrder: TemplateEducationLevelCode[] = [
+      'PREESCOLAR',
+      'BASICA_PRIMARIA',
+      'BASICA_SECUNDARIA',
+      'MEDIA',
+      'CLEI',
+      'OTRO',
+    ];
+    const activeLevelSet = new Set<TemplateEducationLevelCode>(
+      activeGrades.map((g) => normalizeEducationLevel(g.educationLevel)).filter((l) => l !== 'ALL'),
+    );
+    const activeEducationLevels: TemplateEducationLevelCode[] =
+      activeLevelSet.size > 0
+        ? levelOrder.filter((l) => activeLevelSet.has(l))
+        : ['PREESCOLAR', 'BASICA_PRIMARIA', 'BASICA_SECUNDARIA', 'MEDIA'];
+
+    const findDocCfg = (kind: DocumentKindCode, level: TemplateEducationLevelCode) =>
+      docConfigs.find(
+        (r) => r.documentKind === kind && normalizeEducationLevel(r.educationLevel) === level,
+      ) ?? null;
+
+    const boletinAllRow = findDocCfg('BOLETIN_PERIODO', 'ALL');
+    const boletinByLevel = activeEducationLevels.map((lvl) => {
+      const exactRow = findDocCfg('BOLETIN_PERIODO', lvl);
+      const effectiveRow = exactRow ?? boletinAllRow;
+      const defaultLayout =
+        lvl === 'PREESCOLAR' && !exactRow
+          ? 'boletin_preescolar_cualitativo'
+          : effectiveRow?.layoutCode ?? getDefaultLayoutCodeForKind('BOLETIN_PERIODO');
+      const opts = resolveDocumentContentOptions(effectiveRow?.contentOptionsJson);
+      return {
+        educationLevel: lvl,
+        educationLevelLabel: TEMPLATE_EDUCATION_LEVEL_LABELS[lvl],
+        layoutCode: defaultLayout,
+        customTemplateItemId: exactRow?.customTemplateItemId ?? effectiveRow?.customTemplateItemId ?? null,
+        showStudentRanking:
+          lvl === 'PREESCOLAR' && !exactRow ? false : opts.showStudentRanking !== false,
+      };
+    });
+
+    const anualRow = findDocCfg('BOLETIN_ANUAL', 'ALL');
+    const certEstudioRow = findDocCfg('CERTIFICADO_ESTUDIO', 'ALL');
+    const certOpts = resolveDocumentContentOptions(certEstudioRow?.contentOptionsJson);
+    const fichaRow = findDocCfg('FICHA_MATRICULA', 'ALL');
+    const planillaNotasRow = findDocCfg('PLANILLA_NOTAS', 'ALL');
+    const planillaAsistRow = findDocCfg('PLANILLA_ASISTENCIA', 'ALL');
+    const listaRow = findDocCfg('LISTA_ESTUDIANTES', 'ALL');
+
+    const baseOverrides = resolveTemplateOverrides(selection?.overridesJson);
+    const baseHeaderCfg = resolveDocumentHeaderConfig(selection?.headerConfigJson);
+    const preescolarEntry = boletinByLevel.find((b) => b.educationLevel === 'PREESCOLAR');
+    const generalBoletinEntry =
+      boletinByLevel.find((b) => b.educationLevel !== 'PREESCOLAR') ?? boletinByLevel[0];
+
+    const customCertDesigns = customDesigns.filter((c) => isCertificateDocumentKind(c.documentKind));
+    const unifiedCertificateLayouts = [
+      ...UNIFIED_CERTIFICATE_LAYOUTS.map((l) => ({
+        code: l.code,
+        name: l.name,
+        description: l.description,
+        isCustom: false,
+        customTemplateItemId: null as string | null,
+      })),
+      ...customCertDesigns.map((c) => ({
+        code: c.layoutCode,
+        name: `${c.name}${c.isExclusive ? ' (Exclusiva)' : ' (A medida)'}`,
+        description: c.description ?? '',
+        isCustom: true,
+        customTemplateItemId: c.id,
+      })),
+    ];
 
     return {
       baseConfig: {
@@ -935,9 +1113,46 @@ export class TemplateStudioService {
         headerBannerUrl: selection?.headerBannerFileId
           ? `/api/public/assets/${selection.headerBannerFileId}`
           : null,
-        headerConfig: resolveDocumentHeaderConfig(selection?.headerConfigJson),
+        headerConfig: baseHeaderCfg,
         footerConfig: resolveDocumentFooterConfig(selection?.footerConfigJson),
-        overrides: resolveTemplateOverrides(selection?.overridesJson),
+        overrides: baseOverrides,
+      },
+      templatePolicy,
+      activeEducationLevels: activeEducationLevels.map((l) => ({
+        code: l,
+        label: TEMPLATE_EDUCATION_LEVEL_LABELS[l],
+      })),
+      formatsMatrix: {
+        boletinByLevel,
+        boletinAnual: {
+          layoutCode: anualRow?.layoutCode ?? getDefaultLayoutCodeForKind('BOLETIN_ANUAL'),
+          customTemplateItemId: anualRow?.customTemplateItemId ?? null,
+        },
+        certificadoUnificado: {
+          layoutCode: normalizeCertificateLayoutCode(certEstudioRow?.layoutCode),
+          customTemplateItemId: certEstudioRow?.customTemplateItemId ?? null,
+          showCityOnCertificates: certOpts.showCityOnCertificates !== false,
+          cityExpedition: certOpts.cityExpedition ?? baseOverrides.cityExpedition ?? schoolCfg?.cityName ?? null,
+        },
+        fichaMatricula: {
+          layoutCode: fichaRow?.layoutCode ?? getDefaultLayoutCodeForKind('FICHA_MATRICULA'),
+          customTemplateItemId: fichaRow?.customTemplateItemId ?? null,
+        },
+        planillas: {
+          planillaNotasLayoutCode:
+            planillaNotasRow?.layoutCode ?? getDefaultLayoutCodeForKind('PLANILLA_NOTAS'),
+          planillaAsistenciaLayoutCode:
+            planillaAsistRow?.layoutCode ?? getDefaultLayoutCodeForKind('PLANILLA_ASISTENCIA'),
+          listaEstudiantesLayoutCode:
+            listaRow?.layoutCode ?? getDefaultLayoutCodeForKind('LISTA_ESTUDIANTES'),
+        },
+        quickOptions: {
+          reportAccentBgHex: baseOverrides.reportAccentBgHex ?? null,
+          showSecondaryLogo: Boolean(baseOverrides.showSecondaryLogo || baseHeaderCfg.showSecondaryLogo),
+          allowInscriptionCertificate: baseOverrides.allowInscriptionCertificate !== false,
+          showRankingPreescolar: preescolarEntry ? preescolarEntry.showStudentRanking : false,
+          showRankingGeneral: generalBoletinEntry ? generalBoletinEntry.showStudentRanking : true,
+        },
       },
       packages: enrichedPackages.map((p) => ({
         id: p.id,
@@ -958,10 +1173,12 @@ export class TemplateStudioService {
           code: l,
           label: TEMPLATE_EDUCATION_LEVEL_LABELS[l],
         })),
+        formatFamilies: FORMAT_FAMILY_CATALOG,
         headerPresets: HEADER_PRESET_CATALOG,
         footerPresets: FOOTER_PRESET_CATALOG,
         signatureSources: SIGNATURE_SOURCE_CATALOG,
         builtinLayouts: BUILTIN_DOCUMENT_LAYOUTS,
+        unifiedCertificateLayouts,
         customDesigns: customDesigns.map((c) => ({
           id: c.id,
           packageCode: c.packageCode,
@@ -983,7 +1200,9 @@ export class TemplateStudioService {
         educationLevelLabel:
           TEMPLATE_EDUCATION_LEVEL_LABELS[normalizeEducationLevel(row.educationLevel)],
         displayName: row.displayName,
-        layoutCode: row.layoutCode,
+        layoutCode: isCertificateDocumentKind(row.documentKind)
+          ? normalizeCertificateLayoutCode(row.layoutCode)
+          : row.layoutCode,
         customTemplateItemId: row.customTemplateItemId,
         themeStyleCode: row.themeStyleCode,
         headerMode: row.headerMode as 'INHERIT_DEFAULT' | 'CUSTOM_PRESET' | 'NONE',
@@ -1016,11 +1235,371 @@ export class TemplateStudioService {
       })),
       brandingReadiness: {
         hasLogo: Boolean(schoolCfg?.logoFileId),
+        hasSecondaryLogo: Boolean(selection?.secondaryLogoFileId),
         hasRectorSignature: Boolean(schoolCfg?.rectorSignatureId),
         hasSecretarySignature: Boolean(schoolCfg?.secretarySignatureId),
         brandPrimaryHex: schoolCfg?.brandPrimaryHex ?? '#1E3A8A',
       },
     };
+  }
+
+  async updateFormatsMatrix(
+    dto: FormatsMatrixUpdateInput,
+    actor: TenantAccessJwtPayload,
+    meta: TemplateAuditMeta,
+  ) {
+    const { tenant, prisma, selection } = await this.ensureBaseAndDefaults();
+    const [policy, { customDesigns }, existingDocs] = await Promise.all([
+      this.loadTenantTemplatePolicy(tenant.id),
+      this.loadAllowedMasterCatalog(tenant.id),
+      prisma.documentTemplateConfig.findMany(),
+    ]);
+
+    const findExisting = (kind: DocumentKindCode, level: TemplateEducationLevelCode) =>
+      existingDocs.find(
+        (r) => r.documentKind === kind && normalizeEducationLevel(r.educationLevel) === level,
+      ) ?? null;
+
+    const resolveCustomId = (
+      kind: DocumentKindCode,
+      layoutCode: string,
+      explicitId?: string | null,
+    ): string | null => {
+      if (explicitId) {
+        const match = customDesigns.find(
+          (c) =>
+            c.id === explicitId &&
+            (c.documentKind === kind ||
+              (isCertificateDocumentKind(kind) && isCertificateDocumentKind(c.documentKind))),
+        );
+        if (!match) {
+          throw new DomainException(
+            ErrorCode.TEMPLATE_PACKAGE_NOT_ALLOWED,
+            'El diseño personalizado seleccionado no está habilitado para esta institución.',
+            HttpStatus.FORBIDDEN,
+          );
+        }
+        return match.id;
+      }
+      const byCode = customDesigns.find(
+        (c) =>
+          c.layoutCode === layoutCode &&
+          (c.documentKind === kind ||
+            (isCertificateDocumentKind(kind) && isCertificateDocumentKind(c.documentKind))),
+      );
+      return byCode?.id ?? null;
+    };
+
+    const upsertSimpleLayout = async (params: {
+      kind: DocumentKindCode;
+      level: TemplateEducationLevelCode;
+      layoutCode: string;
+      customTemplateItemId?: string | null;
+      contentPatch?: Partial<ReturnType<typeof resolveDocumentContentOptions>>;
+      displayName?: string | null;
+    }) => {
+      const existing = findExisting(params.kind, params.level);
+      const fallbackAll = findExisting(params.kind, 'ALL');
+      const baseContent = resolveDocumentContentOptions(
+        existing?.contentOptionsJson ?? fallbackAll?.contentOptionsJson,
+      );
+      const mergedContent = resolveDocumentContentOptions({
+        ...baseContent,
+        ...(params.contentPatch ?? {}),
+      });
+      const isRoster =
+        params.kind === 'PLANILLA_NOTAS' || params.kind === 'PLANILLA_ASISTENCIA';
+      const sigs = existing?.signaturesJson ?? fallbackAll?.signaturesJson ?? defaultSignaturesForKind(params.kind);
+
+      await prisma.documentTemplateConfig.upsert({
+        where: {
+          documentKind_educationLevel: {
+            documentKind: params.kind,
+            educationLevel: params.level,
+          },
+        },
+        update: {
+          layoutCode: params.layoutCode,
+          customTemplateItemId: params.customTemplateItemId ?? null,
+          contentOptionsJson: mergedContent as unknown as TenantPrisma.InputJsonValue,
+          ...(params.displayName !== undefined ? { displayName: params.displayName } : {}),
+        },
+        create: {
+          documentKind: params.kind,
+          educationLevel: params.level,
+          displayName: params.displayName ?? null,
+          layoutCode: params.layoutCode,
+          customTemplateItemId: params.customTemplateItemId ?? null,
+          themeStyleCode: fallbackAll?.themeStyleCode ?? 'INHERIT',
+          headerMode: fallbackAll?.headerMode ?? (isRoster ? 'CUSTOM_PRESET' : 'INHERIT_DEFAULT'),
+          headerPresetCode: fallbackAll?.headerPresetCode ?? (isRoster ? 'COMPACT_ONE_LINE' : null),
+          footerMode: fallbackAll?.footerMode ?? (isRoster ? 'CUSTOM_PRESET' : 'INHERIT_DEFAULT'),
+          footerPresetCode: fallbackAll?.footerPresetCode ?? (isRoster ? 'LEGAL_ONLY' : null),
+          pageFormat: fallbackAll?.pageFormat ?? 'INHERIT',
+          orientation: fallbackAll?.orientation ?? (isRoster ? 'LANDSCAPE' : 'PORTRAIT'),
+          signaturesJson: sigs as unknown as TenantPrisma.InputJsonValue,
+          contentOptionsJson: mergedContent as unknown as TenantPrisma.InputJsonValue,
+          isActive: true,
+        },
+      });
+    };
+
+    // 1. Boletines por nivel educativo
+    if (dto.boletinByLevel && dto.boletinByLevel.length > 0) {
+      const canEditBoletin = policy.editableFamilies.includes('BOLETIN_PERIODO');
+      const allBoletin = findExisting('BOLETIN_PERIODO', 'ALL');
+
+      for (const entry of dto.boletinByLevel) {
+        const currentRow = findExisting('BOLETIN_PERIODO', entry.educationLevel) ?? allBoletin;
+        const currentLayout =
+          currentRow?.layoutCode ??
+          (entry.educationLevel === 'PREESCOLAR'
+            ? 'boletin_preescolar_cualitativo'
+            : getDefaultLayoutCodeForKind('BOLETIN_PERIODO'));
+        const layoutChanged = entry.layoutCode !== currentLayout;
+
+        if (layoutChanged) {
+          this.assertLayoutAllowedByPolicy(policy, 'BOLETIN_PERIODO', entry.layoutCode, true);
+        } else if (canEditBoletin) {
+          this.assertLayoutAllowedByPolicy(policy, 'BOLETIN_PERIODO', entry.layoutCode, false);
+        }
+
+        const customId = resolveCustomId(
+          'BOLETIN_PERIODO',
+          entry.layoutCode,
+          entry.customTemplateItemId,
+        );
+        const showRank =
+          entry.showStudentRanking !== undefined
+            ? entry.showStudentRanking
+            : entry.educationLevel === 'PREESCOLAR'
+              ? dto.quickOptions?.showRankingPreescolar
+              : dto.quickOptions?.showRankingGeneral;
+
+        await upsertSimpleLayout({
+          kind: 'BOLETIN_PERIODO',
+          level: entry.educationLevel,
+          layoutCode: canEditBoletin ? entry.layoutCode : currentLayout,
+          customTemplateItemId: canEditBoletin ? customId : currentRow?.customTemplateItemId ?? null,
+          displayName:
+            entry.educationLevel === 'ALL'
+              ? null
+              : `Boletín ${TEMPLATE_EDUCATION_LEVEL_LABELS[entry.educationLevel]}`,
+          contentPatch: {
+            ...(showRank !== undefined ? { showStudentRanking: showRank } : {}),
+            ...(entry.layoutCode === 'boletin_preescolar_cualitativo'
+              ? { showNumericScore: false, showAreaSummary: false }
+              : {}),
+          },
+        });
+      }
+
+      // Mantener sincronizada la fila base ALL con el primer nivel general (Primaria/Secundaria/etc.)
+      const generalEntry =
+        dto.boletinByLevel.find((e) => e.educationLevel !== 'PREESCOLAR') ?? dto.boletinByLevel[0];
+      if (generalEntry && canEditBoletin) {
+        const customId = resolveCustomId(
+          'BOLETIN_PERIODO',
+          generalEntry.layoutCode,
+          generalEntry.customTemplateItemId,
+        );
+        await upsertSimpleLayout({
+          kind: 'BOLETIN_PERIODO',
+          level: 'ALL',
+          layoutCode: generalEntry.layoutCode,
+          customTemplateItemId: customId,
+          contentPatch:
+            dto.quickOptions?.showRankingGeneral !== undefined
+              ? { showStudentRanking: dto.quickOptions.showRankingGeneral }
+              : undefined,
+        });
+      }
+    }
+
+    // 2. Informe Final Anual
+    if (dto.boletinAnual) {
+      const canEditAnual = policy.editableFamilies.includes('BOLETIN_ANUAL');
+      const currentAnual = findExisting('BOLETIN_ANUAL', 'ALL');
+      const currentLayout = currentAnual?.layoutCode ?? getDefaultLayoutCodeForKind('BOLETIN_ANUAL');
+      const layoutChanged = dto.boletinAnual.layoutCode !== currentLayout;
+
+      if (layoutChanged) {
+        this.assertLayoutAllowedByPolicy(policy, 'BOLETIN_ANUAL', dto.boletinAnual.layoutCode, true);
+      } else if (canEditAnual) {
+        this.assertLayoutAllowedByPolicy(policy, 'BOLETIN_ANUAL', dto.boletinAnual.layoutCode, false);
+      }
+
+      if (canEditAnual) {
+        const customId = resolveCustomId(
+          'BOLETIN_ANUAL',
+          dto.boletinAnual.layoutCode,
+          dto.boletinAnual.customTemplateItemId,
+        );
+        await upsertSimpleLayout({
+          kind: 'BOLETIN_ANUAL',
+          level: 'ALL',
+          layoutCode: dto.boletinAnual.layoutCode,
+          customTemplateItemId: customId,
+        });
+      }
+    }
+
+    // 3. Certificados y Constancias (MODELO UNIFICADO -> sincroniza Estudio, Notas y Matrícula)
+    if (dto.certificadoUnificado) {
+      const canEditCerts = policy.editableFamilies.includes('CERTIFICADOS');
+      const currentCert = findExisting('CERTIFICADO_ESTUDIO', 'ALL');
+      const currentNormalized = normalizeCertificateLayoutCode(currentCert?.layoutCode);
+      const nextNormalized = normalizeCertificateLayoutCode(dto.certificadoUnificado.layoutCode);
+      const layoutChanged = nextNormalized !== currentNormalized;
+
+      if (layoutChanged) {
+        this.assertLayoutAllowedByPolicy(policy, 'CERTIFICADOS', nextNormalized, true);
+      } else if (canEditCerts) {
+        this.assertLayoutAllowedByPolicy(policy, 'CERTIFICADOS', nextNormalized, false);
+      }
+
+      const finalLayoutCode = canEditCerts ? nextNormalized : currentNormalized;
+      const customId = canEditCerts
+        ? resolveCustomId(
+            'CERTIFICADO_ESTUDIO',
+            finalLayoutCode,
+            dto.certificadoUnificado.customTemplateItemId,
+          )
+        : currentCert?.customTemplateItemId ?? null;
+
+      const certPatch: Partial<ReturnType<typeof resolveDocumentContentOptions>> = {};
+      if (dto.certificadoUnificado.showCityOnCertificates !== undefined) {
+        certPatch.showCityOnCertificates = dto.certificadoUnificado.showCityOnCertificates;
+      }
+      if (dto.certificadoUnificado.cityExpedition !== undefined) {
+        certPatch.cityExpedition = dto.certificadoUnificado.cityExpedition || null;
+      }
+
+      for (const certKind of CERTIFICATE_DOCUMENT_KINDS) {
+        await upsertSimpleLayout({
+          kind: certKind,
+          level: 'ALL',
+          layoutCode: finalLayoutCode,
+          customTemplateItemId: customId,
+          contentPatch: certPatch,
+        });
+      }
+    }
+
+    // 4. Ficha de Matrícula
+    if (dto.fichaMatricula) {
+      const canEditFicha = policy.editableFamilies.includes('FICHA_MATRICULA');
+      const currentFicha = findExisting('FICHA_MATRICULA', 'ALL');
+      const currentLayout = currentFicha?.layoutCode ?? getDefaultLayoutCodeForKind('FICHA_MATRICULA');
+      const layoutChanged = dto.fichaMatricula.layoutCode !== currentLayout;
+
+      if (layoutChanged) {
+        this.assertLayoutAllowedByPolicy(policy, 'FICHA_MATRICULA', dto.fichaMatricula.layoutCode, true);
+      } else if (canEditFicha) {
+        this.assertLayoutAllowedByPolicy(policy, 'FICHA_MATRICULA', dto.fichaMatricula.layoutCode, false);
+      }
+
+      if (canEditFicha) {
+        const customId = resolveCustomId(
+          'FICHA_MATRICULA',
+          dto.fichaMatricula.layoutCode,
+          dto.fichaMatricula.customTemplateItemId,
+        );
+        await upsertSimpleLayout({
+          kind: 'FICHA_MATRICULA',
+          level: 'ALL',
+          layoutCode: dto.fichaMatricula.layoutCode,
+          customTemplateItemId: customId,
+        });
+      }
+    }
+
+    // 5. Planillas y Listas (solo editable si SuperAdmin lo habilitó)
+    if (dto.planillas) {
+      const canEditPlanillas = policy.editableFamilies.includes('PLANILLAS');
+      const planillaItems: Array<{ kind: DocumentKindCode; nextCode?: string }> = [
+        { kind: 'PLANILLA_NOTAS', nextCode: dto.planillas.planillaNotasLayoutCode },
+        { kind: 'PLANILLA_ASISTENCIA', nextCode: dto.planillas.planillaAsistenciaLayoutCode },
+        { kind: 'LISTA_ESTUDIANTES', nextCode: dto.planillas.listaEstudiantesLayoutCode },
+      ];
+      for (const item of planillaItems) {
+        if (!item.nextCode) continue;
+        const cur = findExisting(item.kind, 'ALL');
+        const curCode = cur?.layoutCode ?? getDefaultLayoutCodeForKind(item.kind);
+        if (item.nextCode !== curCode) {
+          this.assertLayoutAllowedByPolicy(policy, 'PLANILLAS', item.nextCode, true);
+        } else if (canEditPlanillas) {
+          this.assertLayoutAllowedByPolicy(policy, 'PLANILLAS', item.nextCode, false);
+        }
+        if (canEditPlanillas) {
+          await upsertSimpleLayout({
+            kind: item.kind,
+            level: 'ALL',
+            layoutCode: item.nextCode,
+            customTemplateItemId: null,
+          });
+        }
+      }
+    }
+
+    // 6. Opciones rápidas globales (color de informes, segundo escudo, cert. inscripción, ciudad)
+    if (selection && (dto.quickOptions || dto.certificadoUnificado)) {
+      const curOverrides = resolveTemplateOverrides(selection.overridesJson);
+      const curHeader = resolveDocumentHeaderConfig(selection.headerConfigJson);
+
+      const nextOverrides = resolveTemplateOverrides({
+        ...curOverrides,
+        ...(dto.quickOptions?.reportAccentBgHex !== undefined
+          ? { reportAccentBgHex: dto.quickOptions.reportAccentBgHex || null }
+          : {}),
+        ...(dto.quickOptions?.showSecondaryLogo !== undefined
+          ? { showSecondaryLogo: dto.quickOptions.showSecondaryLogo }
+          : {}),
+        ...(dto.quickOptions?.allowInscriptionCertificate !== undefined
+          ? { allowInscriptionCertificate: dto.quickOptions.allowInscriptionCertificate }
+          : {}),
+        ...(dto.quickOptions?.showRankingGeneral !== undefined
+          ? { showStudentRanking: dto.quickOptions.showRankingGeneral }
+          : {}),
+        ...(dto.certificadoUnificado?.cityExpedition !== undefined
+          ? { cityExpedition: dto.certificadoUnificado.cityExpedition || null }
+          : {}),
+      });
+
+      const nextHeader = resolveDocumentHeaderConfig({
+        ...curHeader,
+        ...(dto.quickOptions?.showSecondaryLogo !== undefined
+          ? { showSecondaryLogo: dto.quickOptions.showSecondaryLogo }
+          : {}),
+      });
+
+      await prisma.tenantTemplateSelection.update({
+        where: { id: selection.id },
+        data: {
+          overridesJson: nextOverrides as unknown as TenantPrisma.InputJsonValue,
+          headerConfigJson: nextHeader as unknown as TenantPrisma.InputJsonValue,
+        },
+      });
+    }
+
+    await this.auditService.logTenant({
+      actorId: actor.sub,
+      actorEmail: actor.email,
+      action: 'TEMPLATE_FORMATS_MATRIX_UPDATED',
+      entityType: 'TENANT_TEMPLATE_SELECTION',
+      entityId: selection?.id ?? tenant.id,
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+      after: {
+        boletinLevels: dto.boletinByLevel?.map((b) => `${b.educationLevel}:${b.layoutCode}`),
+        boletinAnual: dto.boletinAnual?.layoutCode,
+        certificadoUnificado: dto.certificadoUnificado?.layoutCode,
+        fichaMatricula: dto.fichaMatricula?.layoutCode,
+        reportAccentBgHex: dto.quickOptions?.reportAccentBgHex,
+      },
+    });
+
+    return this.getTemplateStudio();
   }
 
   async updateBaseConfig(
@@ -1172,12 +1751,39 @@ export class TemplateStudioService {
     meta: TemplateAuditMeta,
   ) {
     const { tenant, prisma } = await this.ensureBaseAndDefaults();
+    const policy = await this.loadTenantTemplatePolicy(tenant.id);
+    const family = mapDocumentKindToFormatFamily(dto.documentKind);
+    const existingRow = await prisma.documentTemplateConfig.findUnique({
+      where: {
+        documentKind_educationLevel: {
+          documentKind: dto.documentKind,
+          educationLevel: dto.educationLevel,
+        },
+      },
+      select: { layoutCode: true },
+    });
+    const normalizedLayoutCode = isCertificateDocumentKind(dto.documentKind)
+      ? normalizeCertificateLayoutCode(dto.layoutCode)
+      : dto.layoutCode;
+    const currentNormalized = existingRow
+      ? isCertificateDocumentKind(dto.documentKind)
+        ? normalizeCertificateLayoutCode(existingRow.layoutCode)
+        : existingRow.layoutCode
+      : null;
+
+    if (!currentNormalized || normalizedLayoutCode !== currentNormalized) {
+      this.assertLayoutAllowedByPolicy(policy, family, normalizedLayoutCode, true);
+    }
 
     // Si referencia un diseño personalizado de db_cincod.tpl_plantillas, validar acceso del tenant
     if (dto.customTemplateItemId) {
       const { customDesigns } = await this.loadAllowedMasterCatalog(tenant.id);
       const allowed = customDesigns.find(
-        (c) => c.id === dto.customTemplateItemId && c.documentKind === dto.documentKind,
+        (c) =>
+          c.id === dto.customTemplateItemId &&
+          (c.documentKind === dto.documentKind ||
+            (isCertificateDocumentKind(dto.documentKind) &&
+              isCertificateDocumentKind(c.documentKind))),
       );
       if (!allowed) {
         throw new DomainException(
@@ -1200,7 +1806,7 @@ export class TemplateStudioService {
       },
       update: {
         displayName: dto.displayName ?? null,
-        layoutCode: dto.layoutCode,
+        layoutCode: normalizedLayoutCode,
         customTemplateItemId: dto.customTemplateItemId ?? null,
         themeStyleCode: dto.themeStyleCode,
         headerMode: dto.headerMode,
@@ -1225,7 +1831,7 @@ export class TemplateStudioService {
         documentKind: dto.documentKind,
         educationLevel: dto.educationLevel,
         displayName: dto.displayName ?? null,
-        layoutCode: dto.layoutCode,
+        layoutCode: normalizedLayoutCode,
         customTemplateItemId: dto.customTemplateItemId ?? null,
         themeStyleCode: dto.themeStyleCode,
         headerMode: dto.headerMode,
@@ -1346,27 +1952,17 @@ export class TemplateStudioService {
     }
 
     if (dto.resetDocumentOverrides) {
-      const certStyle = pkg.code === 'modern_minimal' ? 'moderno' : 'solemne';
+      const unifiedCertCode = pkg.code === 'modern_minimal' ? 'cert_formato_02' : 'cert_formato_01';
       await prisma.documentTemplateConfig.updateMany({
         where: { educationLevel: 'ALL' },
         data: { themeStyleCode: 'INHERIT' },
       });
       await prisma.documentTemplateConfig.updateMany({
-        where: { documentKind: 'CERTIFICADO_ESTUDIO', educationLevel: 'ALL' },
-        data: { layoutCode: certStyle === 'moderno' ? 'cert_moderno_ficha' : 'cert_solemne' },
-      });
-      await prisma.documentTemplateConfig.updateMany({
-        where: { documentKind: 'CERTIFICADO_NOTAS', educationLevel: 'ALL' },
-        data: {
-          layoutCode: certStyle === 'moderno' ? 'cert_notas_moderno' : 'cert_notas_solemne',
+        where: {
+          documentKind: { in: [...CERTIFICATE_DOCUMENT_KINDS] },
+          educationLevel: 'ALL',
         },
-      });
-      await prisma.documentTemplateConfig.updateMany({
-        where: { documentKind: 'CERTIFICADO_MATRICULA', educationLevel: 'ALL' },
-        data: {
-          layoutCode:
-            certStyle === 'moderno' ? 'cert_matricula_moderno' : 'cert_matricula_solemne',
-        },
+        data: { layoutCode: unifiedCertCode },
       });
     }
 
@@ -1454,7 +2050,10 @@ export class TemplateStudioService {
       secretarySignatureDataUri,
       packageCode: selection?.masterPackageCode || 'classic_institutional',
       packageName: 'Vista Previa',
-      overrides: resolveTemplateOverrides(selection?.overridesJson),
+      overrides: resolveTemplateOverrides({
+        ...resolveTemplateOverrides(selection?.overridesJson),
+        ...(dto.baseConfigOverride?.overridesJson ?? {}),
+      }),
     };
 
     const html = buildSamplePreviewHtml(branding, spec, {
@@ -1465,13 +2064,15 @@ export class TemplateStudioService {
     });
 
     const landscape = spec.orientation === 'LANDSCAPE';
+    const footerText = buildModularPageFooterText(branding, spec);
     const buffer = await this.pdfRenderer.renderHtmlToPdf(html, {
       format: spec.pageFormat,
       landscape,
       showPageNumbers: spec.footerConfig.showPageNumbers,
+      footerText,
       margin: landscape
-        ? { top: '10mm', right: '10mm', bottom: '14mm', left: '10mm' }
-        : { top: '12mm', right: '12mm', bottom: '15mm', left: '12mm' },
+        ? { top: '10mm', right: '10mm', left: '10mm' }
+        : { top: '11mm', right: '12mm', left: '12mm' },
     });
 
     return {

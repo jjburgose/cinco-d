@@ -94,6 +94,19 @@ export class AcademicController {
     return this.academicService.listAcademicYears(scope);
   }
 
+  @Get('years/readiness')
+  @RequirePermissions('academic:read')
+  @ApiOperation({
+    summary:
+      'Evalúa el estado de alistamiento de todas las variables requeridas para iniciar un año lectivo (por defecto el año En Inscripción o el Vigente)',
+  })
+  getYearReadiness(
+    @Query('academicYearId') academicYearId: string | undefined,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+  ) {
+    return this.academicService.getAcademicYearReadiness(academicYearId, actor);
+  }
+
   @Post('years')
   @RequirePermissions('academic:manage')
   @ApiOperation({

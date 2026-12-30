@@ -26,6 +26,7 @@ import {
   Globe,
   GraduationCap,
   History,
+  Home,
   Image as ImageIcon,
   KeyRound,
   Landmark,
@@ -135,6 +136,7 @@ import {
   AccordionSidebarShell,
   type SidebarAccordionGroup,
 } from '@/components/layout/accordion-sidebar-shell';
+import type { WorkspaceTabItem } from '@/components/layout/workspace-tab-bar';
 import { RoleSwitcherMenu } from '@/components/layout/role-switcher-menu';
 import { UserProfileChip } from '@/components/profile/user-profile-menu';
 import { UserProfilePanel, type ProfileTabKey } from '@/components/profile/user-profile-panel';
@@ -191,6 +193,8 @@ interface SchoolConfigModel {
   publicEmail: string | null;
   logoFileId: string | null;
   logoUrl?: string | null;
+  secondaryLogoFileId?: string | null;
+  secondaryLogoUrl?: string | null;
   loginBackgroundFileId?: string | null;
   loginBackgroundUrl?: string | null;
   customCssTokensJson?: Record<string, unknown> | null;
@@ -347,13 +351,19 @@ type AdminSection =
   | 'ACCESS'
   | 'USERS';
 
+const MAX_ADMIN_WORKSPACE_TABS = 10;
+
 export default function SchoolAdminDashboardPage() {
   const router = useRouter();
   const toast = useToast();
   const { bootstrap, refreshBootstrap } = useBrand();
-  const { tenantToken, tenantUser, setTenantSession, clearTenantSession } = useAuthStore();
+  const { tenantToken, tenantUser, rolePreview, setTenantSession, clearTenantSession } =
+    useAuthStore();
 
   const [section, setSection] = useState<AdminSection>('DASHBOARD');
+  const [openTabIds, setOpenTabIds] = useState<string[]>([]);
+  const hydratedTabKeyRef = useRef<string | null>(null);
+  const skipNextTabPersistRef = useRef(false);
   const [profileInitialTab, setProfileInitialTab] = useState<ProfileTabKey>('PROFILE');
   const [profileTabVersion, setProfileTabVersion] = useState(0);
   const [documentsTab, setDocumentsTab] = useState<DocumentsTabKey>('REPORT_CARDS');
@@ -824,7 +834,12 @@ export default function SchoolAdminDashboardPage() {
 
   async function handleBrandAssetUpload(
     e: ChangeEvent<HTMLInputElement>,
-    field: 'logoFileId' | 'loginBackgroundFileId' | 'rectorSignatureId' | 'secretarySignatureId',
+    field:
+      | 'logoFileId'
+      | 'secondaryLogoFileId'
+      | 'loginBackgroundFileId'
+      | 'rectorSignatureId'
+      | 'secretarySignatureId',
     label: string,
   ) {
     const file = e.target.files?.[0];
@@ -850,6 +865,24 @@ export default function SchoolAdminDashboardPage() {
     } finally {
       if (field === 'loginBackgroundFileId') setUploadingLoginBg(false);
       e.target.value = '';
+    }
+  }
+
+  async function handleRemoveSecondaryLogo() {
+    if (!tenantToken || !schoolConfig) return;
+    try {
+      const updated = await apiFetch<SchoolConfigModel>('/api/admin/school-config', {
+        method: 'PATCH',
+        token: tenantToken,
+        body: { secondaryLogoFileId: null },
+      });
+      setSchoolConfig(updated);
+      toast.info(
+        'Segundo escudo removido',
+        'El cambio se sincronizó automáticamente con Plantillas PDF.',
+      );
+    } catch (err) {
+      toast.error('No se pudo quitar el segundo escudo', err instanceof Error ? err.message : '');
     }
   }
 
@@ -1300,7 +1333,152 @@ export default function SchoolAdminDashboardPage() {
     }
   }
 
+  const effectiveActiveTabId =
+    section === 'REPORT_DETAIL' && selectedReportCode
+      ? `REPORT:${selectedReportCode}`
+      : section === 'MY_SIGNATURE'
+        ? 'MY_PROFILE'
+        : section;
+
+  const tenantRolesKey = tenantUser ? [...tenantUser.roles].sort().join(',') : '';
+  const tabStorageKey = tenantUser
+    ? `cincod_admin_tabs:${bootstrap?.tenant?.slug ?? 'tenant'}:${tenantUser.id}:${rolePreview?.roleCode ?? 'SELF'}:${tenantRolesKey}`
+    : null;
+
+  useEffect(() => {
+    if (!tabStorageKey) {
+      hydratedTabKeyRef.current = null;
+      setOpenTabIds([]);
+      return;
+    }
+    const isContextSwitch =
+      hydratedTabKeyRef.current !== null && hydratedTabKeyRef.current !== tabStorageKey;
+    hydratedTabKeyRef.current = tabStorageKey;
+    skipNextTabPersistRef.current = true;
+
+    let restored: string[] = [];
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = window.sessionStorage.getItem(tabStorageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            const seen = new Set<string>();
+            for (const item of parsed) {
+              if (typeof item === 'string' && item && item !== 'DASHBOARD' && !seen.has(item)) {
+                seen.add(item);
+                restored.push(item);
+              }
+            }
+            restored = restored.slice(-MAX_ADMIN_WORKSPACE_TABS);
+          }
+        }
+      } catch {
+        restored = [];
+      }
+    }
+
+    if (isContextSwitch) {
+      setSection('DASHBOARD');
+      setSelectedReportCode(null);
+    }
+    setOpenTabIds(restored);
+  }, [tabStorageKey]);
+
+  useEffect(() => {
+    if (!tabStorageKey || hydratedTabKeyRef.current !== tabStorageKey) return;
+    if (!effectiveActiveTabId || effectiveActiveTabId === 'DASHBOARD') return;
+    setOpenTabIds((prev) => {
+      if (prev.includes(effectiveActiveTabId)) return prev;
+      const next = [...prev, effectiveActiveTabId];
+      return next.length > MAX_ADMIN_WORKSPACE_TABS
+        ? next.slice(next.length - MAX_ADMIN_WORKSPACE_TABS)
+        : next;
+    });
+  }, [effectiveActiveTabId, tabStorageKey]);
+
+  useEffect(() => {
+    if (!tabStorageKey || hydratedTabKeyRef.current !== tabStorageKey) return;
+    if (skipNextTabPersistRef.current) {
+      skipNextTabPersistRef.current = false;
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem(tabStorageKey, JSON.stringify(openTabIds));
+    } catch {
+      // Ignorar errores de cuota de sessionStorage
+    }
+  }, [openTabIds, tabStorageKey]);
+
+  useEffect(() => {
+    if (section !== 'INSTITUTION' || !tenantToken) return;
+    void apiFetch<SchoolConfigModel>('/api/admin/school-config', { token: tenantToken })
+      .then((fresh) => setSchoolConfig(fresh))
+      .catch(() => {});
+  }, [section, tenantToken]);
+
+  function activateWorkspaceTab(tabId: string, options?: { fromSidebar?: boolean }) {
+    if (tabId === 'DASHBOARD') {
+      setSection('DASHBOARD');
+    } else if (tabId.startsWith('REPORT:')) {
+      setSelectedReportCode(tabId.slice(7));
+      setSection('REPORT_DETAIL');
+    } else {
+      if (tabId === 'MY_PROFILE' && options?.fromSidebar) {
+        setProfileInitialTab('PROFILE');
+        setProfileTabVersion((v) => v + 1);
+      }
+      setSection(tabId as AdminSection);
+      if (tabId === 'ENROLLMENT_INSCRIPTIONS' && options?.fromSidebar) {
+        setInscriptionsTab('WIZARD');
+      }
+      if (options?.fromSidebar) {
+        setPostsView('LIST');
+        setMemoriesView('LIST');
+        setDocsView('LIST');
+      }
+    }
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  function handleCloseWorkspaceTab(tabId: string) {
+    if (tabId === 'DASHBOARD') return;
+    const idx = openTabIds.indexOf(tabId);
+    const next = openTabIds.filter((id) => id !== tabId);
+    setOpenTabIds(next);
+    if (tabId === effectiveActiveTabId) {
+      const fallbackId = next[idx] ?? next[idx - 1] ?? 'DASHBOARD';
+      activateWorkspaceTab(fallbackId);
+    }
+  }
+
+  function handleCloseOtherTabs(keepTabId: string) {
+    if (keepTabId === 'DASHBOARD') {
+      setOpenTabIds([]);
+      activateWorkspaceTab('DASHBOARD');
+      return;
+    }
+    setOpenTabIds([keepTabId]);
+    activateWorkspaceTab(keepTabId);
+  }
+
+  function handleCloseAllTabs() {
+    setOpenTabIds([]);
+    activateWorkspaceTab('DASHBOARD');
+  }
+
   async function handleLogout() {
+    if (tabStorageKey && typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.removeItem(tabStorageKey);
+      } catch {
+        // Ignorar
+      }
+    }
+    setOpenTabIds([]);
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     clearTenantSession();
     toast.info('Sesión cerrada', 'Hasta pronto.');
@@ -1682,6 +1860,78 @@ export default function SchoolAdminDashboardPage() {
     (g) => Boolean(g.directItemId) || g.items.length > 0 || Boolean(g.subItems?.length),
   );
 
+  const sidebarItemLookup = new Map<
+    string,
+    { label: string; icon: typeof Home; badgeCount?: number }
+  >();
+  for (const g of sidebarGroups) {
+    if (g.directItemId) {
+      sidebarItemLookup.set(g.directItemId, {
+        label: g.label,
+        icon: g.icon,
+        badgeCount: g.badgeCountOverride,
+      });
+    }
+    for (const item of g.items) {
+      sidebarItemLookup.set(item.id, {
+        label: item.label,
+        icon: item.icon,
+        badgeCount: item.badgeCount,
+      });
+    }
+    if (g.subItems) {
+      for (const sub of g.subItems) {
+        sidebarItemLookup.set(sub.id, {
+          label: sub.label,
+          icon: sub.icon,
+          badgeCount: sub.badgeCount,
+        });
+      }
+    }
+  }
+
+  const dashboardRoleLabel = getDashboardSidebarLabel(tenantUser?.roles ?? []);
+  const workspaceTabItems: WorkspaceTabItem[] = [
+    {
+      id: 'DASHBOARD',
+      label: 'Inicio',
+      tooltip: dashboardRoleLabel,
+      icon: Home,
+      pinned: true,
+    },
+  ];
+  for (const tabId of openTabIds) {
+    if (tabId === 'DASHBOARD') continue;
+    const navMeta = sidebarItemLookup.get(tabId);
+    if (navMeta) {
+      workspaceTabItems.push({
+        id: tabId,
+        label: navMeta.label,
+        icon: navMeta.icon,
+        badgeCount: navMeta.badgeCount,
+      });
+      continue;
+    }
+    if (tabId.startsWith('REPORT:')) {
+      const rep = tenantReports.find((r) => `REPORT:${r.code}` === tabId && r.isEnabled);
+      if (rep) {
+        workspaceTabItems.push({
+          id: tabId,
+          label: rep.name,
+          icon: rep.isImplemented ? FileText : Clock,
+        });
+      }
+      continue;
+    }
+    if (tabId === 'DOCUMENTS_PDF') {
+      workspaceTabItems.push({
+        id: 'DOCUMENTS_PDF',
+        label: 'Documentos PDF',
+        icon: FileSpreadsheet,
+      });
+    }
+  }
+
   const activeStructureTab: StructureTabKey | null =
     section === 'ACADEMIC_YEARS'
       ? 'YEARS'
@@ -1758,23 +2008,14 @@ export default function SchoolAdminDashboardPage() {
             ? 'MY_PROFILE'
             : section
       }
-      onSelectItem={(id) => {
-        if (id.startsWith('REPORT:')) {
-          setSelectedReportCode(id.slice(7));
-          setSection('REPORT_DETAIL');
-          return;
-        }
-        if (id === 'MY_PROFILE') {
-          setProfileInitialTab('PROFILE');
-          setProfileTabVersion((v) => v + 1);
-        }
-        setSection(id as AdminSection);
-        if (id === 'ENROLLMENT_INSCRIPTIONS') {
-          setInscriptionsTab('WIZARD');
-        }
-        setPostsView('LIST');
-        setMemoriesView('LIST');
-        setDocsView('LIST');
+      onSelectItem={(id) => activateWorkspaceTab(id, { fromSidebar: true })}
+      workspaceTabs={{
+        tabs: workspaceTabItems,
+        activeTabId: effectiveActiveTabId,
+        onSelectTab: (tabId) => activateWorkspaceTab(tabId),
+        onCloseTab: handleCloseWorkspaceTab,
+        onCloseOtherTabs: handleCloseOtherTabs,
+        onCloseAllTabs: handleCloseAllTabs,
       }}
       onNotificationNavigate={navigateFromTargetUrl}
       headerActions={
@@ -1861,7 +2102,7 @@ export default function SchoolAdminDashboardPage() {
               },
               {
                 id: 'LOGO',
-                label: 'Escudo Institucional',
+                label: 'Escudos Institucionales',
                 icon: Upload,
               },
             ]}
@@ -2152,38 +2393,104 @@ export default function SchoolAdminDashboardPage() {
           )}
 
           {institutionTab === 'LOGO' && (
-            <div className="flex flex-col items-start gap-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 sm:flex-row sm:items-center">
-              {schoolConfig.logoUrl || bootstrap?.schoolConfig?.logoUrl ? (
-                <img
-                  src={schoolConfig.logoUrl ?? bootstrap?.schoolConfig?.logoUrl ?? ''}
-                  alt={schoolConfig.officialName}
-                  className="h-24 w-24 rounded-xl border border-slate-200 bg-white object-contain p-2 shadow-sm"
-                />
-              ) : (
-                <div
-                  className="flex h-24 w-24 items-center justify-center rounded-xl text-2xl font-extrabold text-white"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  5D
-                </div>
-              )}
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">Escudo / Logo Oficial del Colegio</h3>
-                <p className="mt-1 text-xs text-slate-600">
-                  Se almacena fuera del webroot con validación de magic bytes y se muestra automáticamente en el menú de la plataforma, en el portal web y en los encabezados de boletines y certificados PDF.
-                </p>
-                <label className="mt-3 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-semibold text-slate-800 shadow-sm ring-1 ring-slate-200 hover:bg-slate-100">
-                  <Upload className="h-4 w-4 text-blue-600" />
-                  Subir Escudo / Logo (PNG, JPEG, WEBP)
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={(e) =>
-                      handleBrandAssetUpload(e, 'logoFileId', 'Escudo institucional')
-                    }
-                    className="hidden"
+            <div className="space-y-4">
+              {/* Escudo 1: Escudo / Logo Oficial del Colegio */}
+              <div className="flex flex-col items-start gap-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 sm:flex-row sm:items-center">
+                {schoolConfig.logoUrl || bootstrap?.schoolConfig?.logoUrl ? (
+                  <img
+                    src={schoolConfig.logoUrl ?? bootstrap?.schoolConfig?.logoUrl ?? ''}
+                    alt={schoolConfig.officialName}
+                    className="h-24 w-24 rounded-xl border border-slate-200 bg-white object-contain p-2 shadow-sm"
                   />
-                </label>
+                ) : (
+                  <div
+                    className="flex h-24 w-24 items-center justify-center rounded-xl text-2xl font-extrabold text-white"
+                    style={{ backgroundColor: 'var(--brand-primary)' }}
+                  >
+                    5D
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-sm font-bold text-slate-900">Escudo / Logo Oficial del Colegio</h3>
+                  <p className="mt-1 text-xs text-slate-600">
+                    Se almacena fuera del webroot con validación de magic bytes y se muestra
+                    automáticamente en el menú de la plataforma, en el portal web y en los encabezados
+                    de boletines y certificados PDF.
+                  </p>
+                  <label className="mt-3 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-semibold text-slate-800 shadow-sm ring-1 ring-slate-200 hover:bg-slate-100">
+                    <Upload className="h-4 w-4 text-blue-600" />
+                    Subir Escudo / Logo (PNG, JPEG, WEBP)
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) =>
+                        handleBrandAssetUpload(e, 'logoFileId', 'Escudo institucional')
+                      }
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Escudo 2: Segundo Escudo / Escudo Nacional (sincronizado con Plantillas PDF) */}
+              <div className="flex flex-col items-start gap-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 sm:flex-row sm:items-center">
+                {schoolConfig.secondaryLogoUrl ? (
+                  <img
+                    src={schoolConfig.secondaryLogoUrl}
+                    alt="Segundo escudo institucional"
+                    className="h-24 w-24 rounded-xl border border-slate-200 bg-white object-contain p-2 shadow-sm"
+                  />
+                ) : (
+                  <div className="flex h-24 w-24 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white text-slate-400">
+                    <Shield className="h-7 w-7" />
+                    <span className="mt-1 text-[10px] font-semibold">Opcional</span>
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Segundo Escudo / Escudo Nacional (Informes PDF)
+                    </h3>
+                    <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+                      Sincronizado con Plantillas PDF
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-600">
+                    Opcional (ej. Escudo de Colombia, Gobernación, Secretaría de Educación o
+                    Municipio). Al cargarlo o retirarlo aquí se refleja automáticamente en{' '}
+                    <strong>Informes → Plantillas PDF</strong> (Formatos y Encabezado Doble Escudo).
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-semibold text-slate-800 shadow-sm ring-1 ring-slate-200 hover:bg-slate-100">
+                      <Upload className="h-4 w-4 text-blue-600" />
+                      {schoolConfig.secondaryLogoUrl
+                        ? 'Cambiar Segundo Escudo (PNG, JPEG, WEBP)'
+                        : 'Subir Segundo Escudo (PNG, JPEG, WEBP)'}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) =>
+                          handleBrandAssetUpload(
+                            e,
+                            'secondaryLogoFileId',
+                            'Segundo escudo institucional',
+                          )
+                        }
+                        className="hidden"
+                      />
+                    </label>
+                    {schoolConfig.secondaryLogoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoveSecondaryLogo()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Quitar
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
           )}
@@ -4647,6 +4954,7 @@ export default function SchoolAdminDashboardPage() {
           initialTab={activeStructureTab}
           singleView
           defaultGroupCapacity={schoolConfig?.institutionalSettings?.defaultGroupCapacity}
+          onNavigate={navigateToSection}
         />
       )}
 
@@ -4839,7 +5147,7 @@ export default function SchoolAdminDashboardPage() {
           report={selectedReport}
           onNavigateToInstitution={() => {
             setSection('INSTITUTION');
-            setInstitutionTab('GOVERNANCE');
+            setInstitutionTab('LOGO');
           }}
           onNavigateToReportsConfig={() => setSection('CONFIG_REPORTS')}
         />
@@ -4854,7 +5162,7 @@ export default function SchoolAdminDashboardPage() {
           initialTab="HISTORY"
           onNavigateToInstitution={() => {
             setSection('INSTITUTION');
-            setInstitutionTab('GOVERNANCE');
+            setInstitutionTab('LOGO');
           }}
         />
       )}
@@ -4868,7 +5176,7 @@ export default function SchoolAdminDashboardPage() {
           initialTab="TEMPLATES"
           onNavigateToInstitution={() => {
             setSection('INSTITUTION');
-            setInstitutionTab('GOVERNANCE');
+            setInstitutionTab('LOGO');
           }}
           onNavigateToSignatures={() => setSection('CONFIG_SIGNATURES')}
         />
@@ -4883,7 +5191,7 @@ export default function SchoolAdminDashboardPage() {
           initialTab={documentsTab}
           onNavigateToInstitution={() => {
             setSection('INSTITUTION');
-            setInstitutionTab('GOVERNANCE');
+            setInstitutionTab('LOGO');
           }}
           onNavigateToSignatures={() => setSection('CONFIG_SIGNATURES')}
         />

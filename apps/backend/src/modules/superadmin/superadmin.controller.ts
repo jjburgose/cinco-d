@@ -12,6 +12,8 @@ import {
   smtpTestConnectionSchema,
   superAdminTemplateDesignCreateSchema,
   superAdminTemplateDesignUpdateSchema,
+  superAdminTenantEnrollmentConfigUpdateSchema,
+  superAdminTenantTemplatePolicyUpdateSchema,
   tenantEntitlementsUpdateSchema,
   tenantGradingConfigUpdateSchema,
   tenantSubscriptionUpdateSchema,
@@ -142,6 +144,54 @@ export class SuperAdminController {
   ) {
     const dto = parseWithZod(tenantTemplatesUpdateSchema, body);
     return this.service.updateTenantTemplates(id, dto.templates, this.actor(admin, req));
+  }
+
+  @Get('tenants/:id/template-policy')
+  @ApiOperation({
+    summary:
+      'Consulta la política de formatos editables y plantillas PDF permitidas por familia para un colegio',
+  })
+  getTenantTemplatePolicy(@Param('id') id: string) {
+    return this.service.getTenantTemplatePolicy(id);
+  }
+
+  @Patch('tenants/:id/template-policy')
+  @ApiOperation({
+    summary:
+      'Define qué formatos (Boletines, Informe Final, Certificados, Ficha, Planillas) puede cambiar el colegio y qué plantillas tiene habilitadas',
+  })
+  updateTenantTemplatePolicy(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(superAdminTenantTemplatePolicyUpdateSchema, body);
+    return this.service.updateTenantTemplatePolicy(id, dto, this.actor(admin, req));
+  }
+
+  @Get('tenants/:id/enrollment-config')
+  @ApiOperation({
+    summary:
+      'Consulta el perfil de Inscripción y Matrícula interna (BASIC / COMPLETE) y bloques habilitados del colegio',
+  })
+  getTenantEnrollmentConfig(@Param('id') id: string) {
+    return this.service.getTenantEnrollmentConfig(id);
+  }
+
+  @Patch('tenants/:id/enrollment-config')
+  @ApiOperation({
+    summary:
+      'Configura el perfil de Matrícula interna (BASIC por defecto / COMPLETE para planes superiores) sin afectar el portal público ágil',
+  })
+  updateTenantEnrollmentConfig(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentSuperAdmin() admin: SuperAdminAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(superAdminTenantEnrollmentConfigUpdateSchema, body);
+    return this.service.updateTenantEnrollmentConfig(id, dto, this.actor(admin, req));
   }
 
   @Get('tenants/:id/grading-config')

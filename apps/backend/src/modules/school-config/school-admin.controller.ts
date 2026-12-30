@@ -115,7 +115,7 @@ export class SchoolAdminController {
     );
   }
 
-  private enrichSchoolConfig<
+  private async enrichSchoolConfig<
     T extends {
       logoFileId: string | null;
       bannerFileId: string | null;
@@ -131,6 +131,13 @@ export class SchoolAdminController {
     },
   >(cfg: T | null) {
     if (!cfg) return null;
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const tplSel = await prisma.tenantTemplateSelection.findFirst({
+      where: { isActive: true },
+      orderBy: { updatedAt: 'desc' },
+      select: { secondaryLogoFileId: true },
+    });
+    const secondaryLogoFileId = tplSel?.secondaryLogoFileId ?? null;
     return {
       ...cfg,
       institutionalSettings: resolveInstitutionalSettings(
@@ -144,6 +151,10 @@ export class SchoolAdminController {
         ? `${cfg.secretaryUser.firstName} ${cfg.secretaryUser.lastName}`.trim()
         : cfg.secretaryName,
       logoUrl: cfg.logoFileId ? `/api/public/assets/${cfg.logoFileId}` : null,
+      secondaryLogoFileId,
+      secondaryLogoUrl: secondaryLogoFileId
+        ? `/api/public/assets/${secondaryLogoFileId}`
+        : null,
       bannerUrl: cfg.bannerFileId ? `/api/public/assets/${cfg.bannerFileId}` : null,
       loginBackgroundUrl: cfg.loginBackgroundFileId
         ? `/api/public/assets/${cfg.loginBackgroundFileId}`
@@ -184,6 +195,7 @@ export class SchoolAdminController {
     const extraFileIds = z
       .object({
         logoFileId: z.string().uuid().nullable().optional(),
+        secondaryLogoFileId: z.string().uuid().nullable().optional(),
         bannerFileId: z.string().uuid().nullable().optional(),
         loginBackgroundFileId: z.string().uuid().nullable().optional(),
         rectorSignatureId: z.string().uuid().nullable().optional(),
@@ -268,7 +280,13 @@ export class SchoolAdminController {
       }
     }
 
-    const { normativeRulesJson, socialLinksJson, customCssTokensJson, ...scalarFields } = dto;
+    const {
+      normativeRulesJson,
+      socialLinksJson,
+      customCssTokensJson,
+      secondaryLogoFileId,
+      ...scalarFields
+    } = dto;
     const updated = await prisma.schoolConfig.update({
       where: { id: current.id },
       data: {
@@ -327,6 +345,61 @@ export class SchoolAdminController {
           signatureUpdatedAt: new Date(),
         },
       });
+    }
+
+    // Sincronizar Segundo Escudo con cfg_plantillas.secondary_logo_file_id (reflejado en Plantillas PDF)
+    if (secondaryLogoFileId !== undefined) {
+      const existingSel = await prisma.tenantTemplateSelection.findFirst({
+        where: { isActive: true },
+        orderBy: { updatedAt: 'desc' },
+      });
+      if (existingSel) {
+        const curHeader =
+          existingSel.headerConfigJson && typeof existingSel.headerConfigJson === 'object'
+            ? (existingSel.headerConfigJson as Record<string, unknown>)
+            : {};
+        const curOverrides =
+          existingSel.overridesJson && typeof existingSel.overridesJson === 'object'
+            ? (existingSel.overridesJson as Record<string, unknown>)
+            : {};
+        const hasSecond = Boolean(secondaryLogoFileId);
+        await prisma.tenantTemplateSelection.update({
+          where: { id: existingSel.id },
+          data: {
+            secondaryLogoFileId,
+            headerConfigJson: {
+              ...curHeader,
+              showSecondaryLogo: hasSecond,
+            },
+            overridesJson: {
+              ...curOverrides,
+              showSecondaryLogo: hasSecond,
+            },
+          },
+        });
+      } else if (secondaryLogoFileId) {
+        const defaultPkg = await this.masterPrisma.templatePackage.findFirst({
+          where: { isActive: true, deletedAt: null },
+          orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+        });
+        if (defaultPkg) {
+          await prisma.tenantTemplateSelection.create({
+            data: {
+              masterPackageId: defaultPkg.id,
+              masterPackageCode: defaultPkg.code,
+              reportCardTemplateKey: `${defaultPkg.code}_report_card`,
+              certificateTemplateKey: `${defaultPkg.code}_certificate`,
+              rosterTemplateKey: `${defaultPkg.code}_roster`,
+              defaultHeaderPreset: 'CLASSIC_CENTERED',
+              defaultFooterPreset: 'OFFICIAL_QR',
+              secondaryLogoFileId,
+              headerConfigJson: { showLogo: true, showSecondaryLogo: true },
+              overridesJson: { showLogo: true, showSecondaryLogo: true },
+              isActive: true,
+            },
+          });
+        }
+      }
     }
 
     await this.auditService.logTenant({

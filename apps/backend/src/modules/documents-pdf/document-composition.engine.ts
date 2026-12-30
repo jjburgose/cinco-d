@@ -1,12 +1,13 @@
-import type {
-  DocumentKindCode,
-  FooterPresetCode,
-  HeaderPresetCode,
-  PdfOrientationCode,
-  PdfPageFormatCode,
-  SignatureLayoutMode,
-  SignatureRenderMode,
-  TemplateEducationLevelCode,
+import {
+  normalizeCertificateLayoutCode,
+  type DocumentKindCode,
+  type FooterPresetCode,
+  type HeaderPresetCode,
+  type PdfOrientationCode,
+  type PdfPageFormatCode,
+  type SignatureLayoutMode,
+  type SignatureRenderMode,
+  type TemplateEducationLevelCode,
 } from '@cincod/shared-types';
 import {
   formatAcademicGroupShortLabel,
@@ -319,6 +320,16 @@ function formatScore(score: number | null | undefined, decimals: number): string
   return score.toFixed(Math.max(0, Math.min(2, decimals)));
 }
 
+function isHexLightColor(hex: string): boolean {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return true;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.62;
+}
+
 function wrapModularHtmlDocument(
   branding: DocumentBrandingContext,
   spec: ModularDocumentSpec,
@@ -332,6 +343,31 @@ function wrapModularHtmlDocument(
   const safePkg = pkgCode.replace(/[^a-z0-9_-]/gi, '');
   const themeCss = resolvePackageThemeCss(pkgCode, branding.dbCssTemplate);
   const customCss = spec.customCssTemplate ? sanitizeCustomCssTemplate(spec.customCssTemplate) : '';
+
+  const reportAccentHex =
+    branding.overrides.reportAccentBgHex && /^#[0-9A-Fa-f]{6}$/.test(branding.overrides.reportAccentBgHex)
+      ? branding.overrides.reportAccentBgHex
+      : null;
+  const reportAccentCss = reportAccentHex
+    ? (() => {
+        const fg = isHexLightColor(reportAccentHex) ? '#0f172a' : '#ffffff';
+        return `
+.doc-table thead th,
+.doc-table tr.area-row td,
+.info-grid .info-cell,
+.summary-strip,
+.certificate-banner,
+.preschool-card-head {
+  background-color: ${reportAccentHex} !important;
+  color: ${fg} !important;
+}
+.info-grid .info-cell .info-label,
+.certificate-banner .certificate-kicker,
+.certificate-banner .certificate-title {
+  color: ${fg} !important;
+}`;
+      })()
+    : '';
 
   const brandVars = `
 :root {
@@ -352,6 +388,7 @@ ${brandVars}
 ${BASE_DOCUMENT_CSS}
 ${themeCss}
 ${MODULAR_EXTRA_CSS}
+${reportAccentCss}
 ${customCss}
   </style>
 </head>
@@ -415,7 +452,13 @@ export function renderModularHeaderHtml(
     </header>`;
   }
 
-  if (spec.headerPreset === 'DOUBLE_CREST') {
+  const effectiveDoubleCrest =
+    spec.headerPreset === 'DOUBLE_CREST' ||
+    (spec.headerPreset === 'CLASSIC_CENTERED' &&
+      (hc.showSecondaryLogo || Boolean(branding.overrides.showSecondaryLogo)) &&
+      Boolean(spec.secondaryLogoDataUri));
+
+  if (effectiveDoubleCrest) {
     return `
     <header class="doc-header hdr-double-crest">
       <div>${logoHtml}</div>
@@ -517,31 +560,51 @@ export function renderModularSignaturesHtml(spec: ModularDocumentSpec): string {
   return `<div class="signatures-grid cols-${cols}">${blocks.join('')}</div>`;
 }
 
+export function buildModularPageFooterText(
+  branding: DocumentBrandingContext,
+  spec: ModularDocumentSpec,
+): { line1: string | null; line2: string | null } | null {
+  if (spec.footerPreset === 'NONE' || spec.footerPreset === 'MINIMAL_NONE') {
+    return null;
+  }
+  const fc = spec.footerConfig;
+  const footerNote = (fc.footerNote ?? branding.overrides.footerNote ?? '').trim() || null;
+  const contactLine = fc.showContactLine
+    ? [
+        branding.address,
+        branding.cityName,
+        branding.phone ? `Tel: ${branding.phone}` : '',
+        branding.websiteUrl || branding.publicEmail,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+        .trim() || null
+    : null;
+
+  if (!contactLine && !footerNote) return null;
+  return {
+    line1: contactLine ?? footerNote,
+    line2: contactLine && footerNote ? footerNote : null,
+  };
+}
+
 export function renderModularFooterHtml(
   branding: DocumentBrandingContext,
   spec: ModularDocumentSpec,
   stamp: VerificationStampContext,
   qrLabel = 'Verificación Oficial de Autenticidad Documental (QR)',
 ): string {
-  if (spec.footerPreset === 'NONE' || spec.footerPreset === 'MINIMAL_NONE') {
+  if (
+    spec.footerPreset === 'NONE' ||
+    spec.footerPreset === 'MINIMAL_NONE' ||
+    spec.footerPreset === 'LEGAL_ONLY'
+  ) {
     return '';
   }
 
   const fc = spec.footerConfig;
-  const footerNote = fc.footerNote ?? branding.overrides.footerNote ?? null;
-  const contactLine = fc.showContactLine
-    ? [branding.address, branding.cityName, branding.phone ? `Tel: ${branding.phone}` : '', branding.websiteUrl || branding.publicEmail]
-        .filter(Boolean)
-        .join(' · ')
-    : '';
-
-  if (spec.footerPreset === 'LEGAL_ONLY' || !fc.showQrCode) {
-    if (!footerNote && !contactLine) return '';
-    return `
-    <footer class="footer-legal-strip">
-      ${contactLine ? `<div>${escapeHtml(contactLine)}</div>` : ''}
-      ${footerNote ? `<div style="margin-top:2px;">${escapeHtml(footerNote)}</div>` : ''}
-    </footer>`;
+  if (!fc.showQrCode) {
+    return '';
   }
 
   const isCompact = spec.footerPreset === 'COMPACT_QR';
@@ -558,12 +621,7 @@ export function renderModularFooterHtml(
           : ''
       }
     </div>
-  </section>
-  ${
-    contactLine || footerNote
-      ? `<div class="doc-footer-note">${[contactLine ? escapeHtml(contactLine) : '', footerNote ? escapeHtml(footerNote) : ''].filter(Boolean).join(' · ')}</div>`
-      : ''
-  }`;
+  </section>`;
 }
 
 // =============================================================================
@@ -1195,15 +1253,19 @@ export function buildModularEnrollmentSheetHtml(
 // 4. CERTIFICADOS OFICIALES (ESTUDIO / NOTAS / MATRÍCULA — REDACCIÓN EDITABLE)
 // =============================================================================
 
-function defaultCertificateTemplateText(kind: CertificateTemplateData['kind']): string {
+function defaultCertificateTemplateText(
+  kind: CertificateTemplateData['kind'],
+  showCity = true,
+): string {
+  const placeClause = showCity ? 'en {{ciudad}}, el {{fecha}}.' : 'el {{fecha}}.';
   switch (kind) {
     case 'CERTIFICADO_MATRICULA':
-      return 'Que el(la) estudiante {{estudiante}}, identificado(a) con {{documento}}, se encuentra oficialmente {{estado_certificado}} en esta institución educativa para el año lectivo {{anio}}, en el grado {{grado}} (grupo {{grupo}}), sede {{sede}}, jornada {{jornada}}, bajo el registro de matrícula número {{codigo_matricula}}.\n\nLa presente constancia se expide a solicitud de la parte interesada {{proposito}} en {{ciudad}}, el {{fecha}}.';
+      return `Que el(la) estudiante {{estudiante}}, identificado(a) con {{documento}}, se encuentra oficialmente {{estado_certificado}} en esta institución educativa para el año lectivo {{anio}}, en el grado {{grado}} (grupo {{grupo}}), sede {{sede}}, jornada {{jornada}}, bajo el registro de matrícula número {{codigo_matricula}}.\n\nLa presente constancia se expide a solicitud de la parte interesada {{proposito}} ${placeClause}`;
     case 'CERTIFICADO_NOTAS':
-      return 'Que el(la) estudiante {{estudiante}}, identificado(a) con {{documento}}, cursó el grado {{grado}} (grupo {{grupo}}) durante el año lectivo {{anio}} en la sede {{sede}}, jornada {{jornada}} (estado: {{estado_certificado}}), obteniendo las calificaciones definitivas relacionadas a continuación conforme al Sistema Institucional de Evaluación de Estudiantes (SIEE).\n\nEl presente certificado se expide {{proposito}} en {{ciudad}}, el {{fecha}}.';
+      return `Que el(la) estudiante {{estudiante}}, identificado(a) con {{documento}}, cursó el grado {{grado}} (grupo {{grupo}}) durante el año lectivo {{anio}} en la sede {{sede}}, jornada {{jornada}} (estado: {{estado_certificado}}), obteniendo las calificaciones definitivas relacionadas a continuación conforme al Sistema Institucional de Evaluación de Estudiantes (SIEE).\n\nEl presente certificado se expide {{proposito}} ${placeClause}`;
     case 'CERTIFICADO_ESTUDIO':
     default:
-      return 'Que el(la) estudiante {{estudiante}}, identificado(a) con {{documento}}, se encuentra {{estado_certificado}} en {{colegio}} para el año lectivo {{anio}}, en el grado {{grado}} (grupo {{grupo}}), sede {{sede}}, jornada {{jornada}}, con intensidad horaria acorde al plan de estudios institucional aprobado.\n\nEl presente certificado se expide a solicitud de la parte interesada {{proposito}} en {{ciudad}}, el {{fecha}}.';
+      return `Que el(la) estudiante {{estudiante}}, identificado(a) con {{documento}}, se encuentra {{estado_certificado}} en {{colegio}} para el año lectivo {{anio}}, en el grado {{grado}} (grupo {{grupo}}), sede {{sede}}, jornada {{jornada}}, con intensidad horaria acorde al plan de estudios institucional aprobado.\n\nEl presente certificado se expide a solicitud de la parte interesada {{proposito}} ${placeClause}`;
   }
 }
 
@@ -1266,10 +1328,12 @@ export function buildModularCertificateHtml(
     return wrapModularHtmlDocument(branding, spec, `${titleLabel} — ${data.student.fullName}`, body);
   }
 
-  const isModern = spec.layoutCode.includes('moderno');
+  const normalizedCertCode = normalizeCertificateLayoutCode(spec.layoutCode);
+  const isModern = normalizedCertCode === 'cert_formato_02' || spec.layoutCode.includes('moderno');
+  const showCity = spec.contentOptions.showCityOnCertificates !== false;
   const rawBodyText =
     spec.contentOptions.certificateBodyTemplate?.trim() ||
-    defaultCertificateTemplateText(data.kind);
+    defaultCertificateTemplateText(data.kind, showCity);
   const bodyParagraphs = renderSafeEditableParagraphs(rawBodyText, vars);
 
   const gradesTableHtml =

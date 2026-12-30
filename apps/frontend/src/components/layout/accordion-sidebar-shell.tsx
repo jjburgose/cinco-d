@@ -14,6 +14,10 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { NotificationBell } from '@/components/notifications/notification-bell';
+import {
+  WorkspaceTabBar,
+  type WorkspaceTabsConfig,
+} from '@/components/layout/workspace-tab-bar';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore, type TenantSessionUser } from '@/stores/auth.store';
@@ -53,6 +57,7 @@ interface AccordionSidebarShellProps {
   onSelectItem: (itemId: string) => void;
   headerActions?: ReactNode;
   onNotificationNavigate?: (targetUrl: string) => void;
+  workspaceTabs?: WorkspaceTabsConfig;
   theme?: 'brand' | 'dark';
   children: ReactNode;
 }
@@ -67,6 +72,7 @@ export function AccordionSidebarShell({
   onSelectItem,
   headerActions,
   onNotificationNavigate,
+  workspaceTabs,
   theme = 'brand',
   children,
 }: AccordionSidebarShellProps) {
@@ -510,11 +516,12 @@ export function AccordionSidebarShell({
 
       {/* Área principal */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header
-          className={`sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b px-4 sm:px-6 ${
-            isDark ? 'border-slate-800 bg-slate-900/95' : 'border-slate-200 bg-white/95'
-          } backdrop-blur`}
-        >
+        <div className="sticky top-0 z-20">
+          <header
+            className={`flex h-16 items-center justify-between gap-4 border-b px-4 sm:px-6 ${
+              isDark ? 'border-slate-800 bg-slate-900/95' : 'border-slate-200 bg-white/95'
+            } backdrop-blur`}
+          >
           <div className="flex min-w-0 items-center gap-3">
             {/* Botón móvil */}
             <button
@@ -608,33 +615,38 @@ export function AccordionSidebarShell({
           </div>
         </header>
 
-        {!isDark && rolePreview && (
-          <div className="border-b border-amber-200 bg-amber-50/95 px-4 py-2 sm:px-6">
-            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-200/80 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-amber-950">
-                  <Eye className="h-3 w-3" />
-                  Vista Previa de Rol
-                </span>
-                <span className="truncate font-semibold">
-                  {rolePreview.roleName}
-                  {rolePreview.targetUserName
-                    ? ` · ${rolePreview.targetUserName}`
-                    : ' · Perfil simulado con permisos del rol'}
-                </span>
+          {!isDark && rolePreview && (
+            <div className="border-b border-amber-200 bg-amber-50/95 px-4 py-2 sm:px-6">
+              <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-200/80 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-amber-950">
+                    <Eye className="h-3 w-3" />
+                    Vista Previa de Rol
+                  </span>
+                  <span className="truncate font-semibold">
+                    {rolePreview.roleName}
+                    {rolePreview.targetUserName
+                      ? ` · ${rolePreview.targetUserName}`
+                      : ' · Perfil simulado con permisos del rol'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={exitingPreview}
+                  onClick={() => void handleExitRolePreview()}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-950 px-3 py-1 text-[11px] font-bold text-white transition hover:bg-amber-900 disabled:opacity-50"
+                >
+                  <ArrowLeft className="h-3 w-3" />
+                  {exitingPreview ? 'Volviendo...' : 'Volver a Administrador'}
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={exitingPreview}
-                onClick={() => void handleExitRolePreview()}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-950 px-3 py-1 text-[11px] font-bold text-white transition hover:bg-amber-900 disabled:opacity-50"
-              >
-                <ArrowLeft className="h-3 w-3" />
-                {exitingPreview ? 'Volviendo...' : 'Volver a Administrador'}
-              </button>
             </div>
-          </div>
-        )}
+          )}
+
+          {!isDark && workspaceTabs && workspaceTabs.tabs.length > 0 && (
+            <WorkspaceTabBar {...workspaceTabs} />
+          )}
+        </div>
 
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">{children}</main>
       </div>

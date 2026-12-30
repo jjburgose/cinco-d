@@ -40,6 +40,7 @@ import {
   buildModularCertificateHtml,
   buildModularEnrollmentSheetHtml,
   buildModularGradesRosterHtml,
+  buildModularPageFooterText,
   buildModularPeriodReportCardHtml,
   buildModularStudentListHtml,
   type ModularDocumentSpec,
@@ -988,6 +989,7 @@ export class DocumentsPdfService {
     let landscape = false;
     let effectivePageFormat = defaultPageFormat;
     let showPageNumbers = true;
+    let footerText: { line1: string | null; line2: string | null } | null = null;
     let effectiveLayoutCode = '';
     let effectiveEducationLevel = 'ALL';
     let filename = 'documento.pdf';
@@ -1001,6 +1003,7 @@ export class DocumentsPdfService {
       effectivePageFormat = spec.pageFormat;
       landscape = spec.orientation === 'LANDSCAPE';
       showPageNumbers = Boolean(spec.footerConfig.showPageNumbers);
+      footerText = buildModularPageFooterText(branding, spec);
       effectiveLayoutCode = spec.layoutCode;
       effectiveEducationLevel = spec.educationLevel;
     };
@@ -1069,9 +1072,10 @@ export class DocumentsPdfService {
       format: effectivePageFormat,
       landscape,
       showPageNumbers,
+      footerText,
       margin: landscape
-        ? { top: '10mm', right: '10mm', bottom: showPageNumbers ? '14mm' : '12mm', left: '10mm' }
-        : { top: '12mm', right: '12mm', bottom: showPageNumbers ? '16mm' : '13mm', left: '12mm' },
+        ? { top: '10mm', right: '10mm', left: '10mm' }
+        : { top: '11mm', right: '12mm', left: '12mm' },
     });
 
     const storedFile = await this.storageService.saveTenantFile({

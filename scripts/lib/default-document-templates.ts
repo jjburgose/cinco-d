@@ -290,11 +290,59 @@ export async function syncTenantDefaultDocumentTemplates(
           showNumericScore: true,
           showTeacherComments: true,
           showHomeroomObservationBox: true,
+          showCityOnCertificates: true,
           cityExpedition: typeof legacy.cityExpedition === 'string' ? legacy.cityExpedition : null,
           certificatePurposeDefault:
             typeof legacy.certificatePurposeDefault === 'string'
               ? legacy.certificatePurposeDefault
               : null,
+        },
+        isActive: true,
+      },
+    });
+  }
+
+  // Semilla predeterminada de Boletín Cualitativo para Preescolar (Decreto 2247) en colegios nuevos
+  const existingPreescolarBoletin = await tenantPrisma.documentTemplateConfig.findUnique({
+    where: {
+      documentKind_educationLevel: {
+        documentKind: 'BOLETIN_PERIODO',
+        educationLevel: 'PREESCOLAR',
+      },
+    },
+    select: { id: true },
+  });
+
+  if (!existingPreescolarBoletin) {
+    await tenantPrisma.documentTemplateConfig.create({
+      data: {
+        documentKind: 'BOLETIN_PERIODO',
+        educationLevel: 'PREESCOLAR',
+        displayName: 'Boletín Preescolar / Transición (Cualitativo)',
+        layoutCode: 'boletin_preescolar_cualitativo',
+        themeStyleCode: 'INHERIT',
+        headerMode: 'INHERIT_DEFAULT',
+        headerPresetCode: null,
+        footerMode: 'INHERIT_DEFAULT',
+        footerPresetCode: null,
+        pageFormat: 'INHERIT',
+        orientation: 'PORTRAIT',
+        signaturesJson: buildDefaultSignaturesForDocumentKind('BOLETIN_PERIODO', {
+          showRectorSignature: legacy.showRectorSignature !== false,
+          showSecretarySignature: legacy.showSecretarySignature !== false,
+        }),
+        contentOptionsJson: {
+          showIndicators: true,
+          showAbsences: legacy.showAbsences !== false,
+          showAreaSummary: false,
+          showStudentRanking: false,
+          showScaleLegend: false,
+          showNumericScore: false,
+          showTeacherComments: true,
+          showHomeroomObservationBox: true,
+          showCityOnCertificates: true,
+          cityExpedition: null,
+          certificatePurposeDefault: null,
         },
         isActive: true,
       },

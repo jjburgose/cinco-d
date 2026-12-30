@@ -26,10 +26,14 @@ import {
   PDF_ORIENTATIONS,
   PDF_PAGE_FORMATS,
   SIGNATURE_LAYOUT_MODES,
+  isCertificateDocumentKind,
+  mapDocumentKindToFormatFamily,
+  normalizeCertificateLayoutCode,
   type DocumentKindCode,
   type DocumentLayoutMeta,
   type FooterPresetCode,
   type FooterPresetMeta,
+  type FormatFamilyCode,
   type HeaderPresetCode,
   type HeaderPresetMeta,
   type PdfOrientationCode,
@@ -46,6 +50,7 @@ import type {
   DocumentHeaderConfig,
   DocumentSignatureBlockItem,
   DocumentSignaturesConfig,
+  TenantTemplatePolicy,
 } from '@cincod/shared-validation';
 import { DataTable } from '@/components/ui/data-table';
 import { FormField, fieldInputClass } from '@/components/ui/form-field';
@@ -65,8 +70,66 @@ interface StudioBaseConfig {
   headerBannerUrl: string | null;
   headerConfig: DocumentHeaderConfig;
   footerConfig: DocumentFooterConfig;
-  overrides: { pageFormat: string };
+  overrides: {
+    pageFormat: string;
+    reportAccentBgHex?: string | null;
+    showSecondaryLogo?: boolean;
+    allowInscriptionCertificate?: boolean;
+  };
 }
+
+interface StudioFormatsMatrix {
+  boletinByLevel: Array<{
+    educationLevel: TemplateEducationLevelCode;
+    educationLevelLabel: string;
+    layoutCode: string;
+    customTemplateItemId: string | null;
+    showStudentRanking: boolean;
+  }>;
+  boletinAnual: {
+    layoutCode: string;
+    customTemplateItemId: string | null;
+  };
+  certificadoUnificado: {
+    layoutCode: string;
+    customTemplateItemId: string | null;
+    showCityOnCertificates: boolean;
+    cityExpedition: string | null;
+  };
+  fichaMatricula: {
+    layoutCode: string;
+    customTemplateItemId: string | null;
+  };
+  planillas: {
+    planillaNotasLayoutCode: string;
+    planillaAsistenciaLayoutCode: string;
+    listaEstudiantesLayoutCode: string;
+  };
+  quickOptions: {
+    reportAccentBgHex: string | null;
+    showSecondaryLogo: boolean;
+    allowInscriptionCertificate: boolean;
+    showRankingPreescolar: boolean;
+    showRankingGeneral: boolean;
+  };
+}
+
+interface StudioUnifiedCertLayout {
+  code: string;
+  name: string;
+  description: string;
+  isCustom: boolean;
+  customTemplateItemId: string | null;
+}
+
+const REPORT_ACCENT_SWATCHES = [
+  { hex: '#F9EBEA', label: 'Rosa Suave' },
+  { hex: '#EFF6FF', label: 'Azul Claro' },
+  { hex: '#ECFDF5', label: 'Verde Menta' },
+  { hex: '#FEF3C7', label: 'Ámbar Suave' },
+  { hex: '#F3E8FF', label: 'Lila Claro' },
+  { hex: '#F1F5F9', label: 'Gris Neutro' },
+];
 
 interface StudioCustomDesign {
   id: string;
@@ -106,6 +169,9 @@ interface StudioDocumentConfigItem {
 
 interface TemplateStudioResponse {
   baseConfig: StudioBaseConfig;
+  templatePolicy: TenantTemplatePolicy;
+  activeEducationLevels: Array<{ code: TemplateEducationLevelCode; label: string }>;
+  formatsMatrix: StudioFormatsMatrix;
   packages: Array<{
     id: string;
     code: string;
@@ -123,6 +189,7 @@ interface TemplateStudioResponse {
     footerPresets: FooterPresetMeta[];
     signatureSources: SignatureSourceMeta[];
     builtinLayouts: DocumentLayoutMeta[];
+    unifiedCertificateLayouts: StudioUnifiedCertLayout[];
     customDesigns: StudioCustomDesign[];
   };
   documentConfigs: StudioDocumentConfigItem[];
@@ -134,6 +201,13 @@ interface TemplateStudioResponse {
     roleTitle: string;
     hasSignature: boolean;
   }>;
+  brandingReadiness?: {
+    hasLogo: boolean;
+    hasSecondaryLogo: boolean;
+    hasRectorSignature: boolean;
+    hasSecretarySignature: boolean;
+    brandPrimaryHex: string;
+  };
 }
 
 interface DocumentTemplateStudioProps {
@@ -166,9 +240,13 @@ export function DocumentTemplateStudio({
   onNavigateToInstitution,
 }: DocumentTemplateStudioProps) {
   const toast = useToast();
-  const [studioTab, setStudioTab] = useState<'DOCUMENTS' | 'BASE' | 'PACKAGES'>('DOCUMENTS');
+  const [studioTab, setStudioTab] = useState<'FORMATS' | 'DOCUMENTS' | 'BASE' | 'PACKAGES'>('FORMATS');
   const [loading, setLoading] = useState(true);
   const [studio, setStudio] = useState<TemplateStudioResponse | null>(null);
+
+  // Estado Tab FORMATS (asignación rápida de formatos y opciones visuales — sin firmas)
+  const [formatsDraft, setFormatsDraft] = useState<StudioFormatsMatrix | null>(null);
+  const [savingFormats, setSavingFormats] = useState(false);
 
   // Estado Tab BASE (encabezado y pie compartidos)
   const [baseDraft, setBaseDraft] = useState<StudioBaseConfig | null>(null);
@@ -203,6 +281,7 @@ export function DocumentTemplateStudio({
       const res = await apiFetch<TemplateStudioResponse>('/api/templates/studio', { token });
       setStudio(res);
       setBaseDraft(res.baseConfig);
+      setFormatsDraft(structuredClone(res.formatsMatrix));
     } catch (err) {
       toast.error(
         'No se pudo cargar el Centro de Diseño Documental',
@@ -228,6 +307,15 @@ export function DocumentTemplateStudio({
     title: string;
     useBaseDraft?: boolean;
     useDocDraft?: StudioDocumentConfigItem | null;
+    quickOverride?: {
+      layoutCode: string;
+      customTemplateItemId?: string | null;
+      showStudentRanking?: boolean;
+      showCityOnCertificates?: boolean;
+      cityExpedition?: string | null;
+      reportAccentBgHex?: string | null;
+      showSecondaryLogo?: boolean;
+    };
   }) {
     setPreviewLoading(true);
     try {
@@ -251,7 +339,23 @@ export function DocumentTemplateStudio({
                   overridesJson: { pageFormat: baseDraft.overrides.pageFormat },
                 },
               }
-            : {}),
+            : params.quickOverride
+              ? {
+                  baseConfigOverride: {
+                    ...(params.quickOverride.showSecondaryLogo !== undefined
+                      ? {
+                          headerConfigJson: {
+                            showSecondaryLogo: params.quickOverride.showSecondaryLogo,
+                          },
+                        }
+                      : {}),
+                    overridesJson: {
+                      reportAccentBgHex: params.quickOverride.reportAccentBgHex ?? null,
+                      showSecondaryLogo: Boolean(params.quickOverride.showSecondaryLogo),
+                    },
+                  },
+                }
+              : {}),
           ...(params.useDocDraft
             ? {
                 documentConfigOverride: {
@@ -270,7 +374,27 @@ export function DocumentTemplateStudio({
                   contentOptionsJson: params.useDocDraft.contentOptions,
                 },
               }
-            : {}),
+            : params.quickOverride
+              ? {
+                  documentConfigOverride: {
+                    documentKind: params.documentKind,
+                    educationLevel: params.educationLevel,
+                    layoutCode: params.quickOverride.layoutCode,
+                    customTemplateItemId: params.quickOverride.customTemplateItemId ?? null,
+                    contentOptionsJson: {
+                      ...(params.quickOverride.showStudentRanking !== undefined
+                        ? { showStudentRanking: params.quickOverride.showStudentRanking }
+                        : {}),
+                      ...(params.quickOverride.showCityOnCertificates !== undefined
+                        ? { showCityOnCertificates: params.quickOverride.showCityOnCertificates }
+                        : {}),
+                      ...(params.quickOverride.cityExpedition !== undefined
+                        ? { cityExpedition: params.quickOverride.cityExpedition }
+                        : {}),
+                    },
+                  },
+                }
+              : {}),
         }),
       });
       if (!res.ok) {
@@ -291,6 +415,69 @@ export function DocumentTemplateStudio({
       toast.error('No se pudo generar la vista previa PDF', err instanceof Error ? err.message : '');
     } finally {
       setPreviewLoading(false);
+    }
+  }
+
+  async function handleSaveFormatsMatrix() {
+    if (!formatsDraft || !studio) return;
+    setSavingFormats(true);
+    try {
+      const updated = await apiFetch<TemplateStudioResponse>('/api/templates/formats-matrix', {
+        method: 'PUT',
+        token,
+        body: {
+          boletinByLevel: formatsDraft.boletinByLevel.map((b) => ({
+            educationLevel: b.educationLevel,
+            layoutCode: b.layoutCode,
+            customTemplateItemId: b.customTemplateItemId,
+            showStudentRanking:
+              b.educationLevel === 'PREESCOLAR'
+                ? formatsDraft.quickOptions.showRankingPreescolar
+                : formatsDraft.quickOptions.showRankingGeneral,
+          })),
+          boletinAnual: {
+            layoutCode: formatsDraft.boletinAnual.layoutCode,
+            customTemplateItemId: formatsDraft.boletinAnual.customTemplateItemId,
+          },
+          certificadoUnificado: {
+            layoutCode: formatsDraft.certificadoUnificado.layoutCode,
+            customTemplateItemId: formatsDraft.certificadoUnificado.customTemplateItemId,
+            showCityOnCertificates: formatsDraft.certificadoUnificado.showCityOnCertificates,
+            cityExpedition: formatsDraft.certificadoUnificado.cityExpedition || null,
+          },
+          fichaMatricula: {
+            layoutCode: formatsDraft.fichaMatricula.layoutCode,
+            customTemplateItemId: formatsDraft.fichaMatricula.customTemplateItemId,
+          },
+          ...(studio.templatePolicy.editableFamilies.includes('PLANILLAS')
+            ? {
+                planillas: {
+                  planillaNotasLayoutCode: formatsDraft.planillas.planillaNotasLayoutCode,
+                  planillaAsistenciaLayoutCode: formatsDraft.planillas.planillaAsistenciaLayoutCode,
+                  listaEstudiantesLayoutCode: formatsDraft.planillas.listaEstudiantesLayoutCode,
+                },
+              }
+            : {}),
+          quickOptions: {
+            reportAccentBgHex: formatsDraft.quickOptions.reportAccentBgHex || null,
+            showSecondaryLogo: formatsDraft.quickOptions.showSecondaryLogo,
+            allowInscriptionCertificate: formatsDraft.quickOptions.allowInscriptionCertificate,
+            showRankingPreescolar: formatsDraft.quickOptions.showRankingPreescolar,
+            showRankingGeneral: formatsDraft.quickOptions.showRankingGeneral,
+          },
+        },
+      });
+      setStudio(updated);
+      setBaseDraft(updated.baseConfig);
+      setFormatsDraft(structuredClone(updated.formatsMatrix));
+      toast.success(
+        'Formatos de informes guardados',
+        'Los nuevos formatos y opciones visuales se aplicarán inmediatamente en todos los PDF.',
+      );
+    } catch (err) {
+      toast.error('No se pudieron guardar los formatos', err instanceof Error ? err.message : '');
+    } finally {
+      setSavingFormats(false);
     }
   }
 
@@ -319,6 +506,7 @@ export function DocumentTemplateStudio({
       });
       setStudio(updated);
       setBaseDraft(updated.baseConfig);
+      setFormatsDraft(structuredClone(updated.formatsMatrix));
       toast.success(
         'Identidad documental compartida guardada',
         'Todos los informes que heredan encabezado y pie ya aplican estos cambios.',
@@ -437,6 +625,7 @@ export function DocumentTemplateStudio({
         },
       });
       setStudio(updated);
+      setFormatsDraft(structuredClone(updated.formatsMatrix));
       setDocView('LIST');
       setEditingDoc(null);
       toast.success(
@@ -468,6 +657,7 @@ export function DocumentTemplateStudio({
         { method: 'DELETE', token },
       );
       setStudio(updated);
+      setFormatsDraft(structuredClone(updated.formatsMatrix));
       toast.success('Variante eliminada', `${item.documentLabel} (${item.educationLevelLabel})`);
     } catch (err) {
       toast.error('No se pudo eliminar la variante', err instanceof Error ? err.message : '');
@@ -487,6 +677,7 @@ export function DocumentTemplateStudio({
       });
       setStudio(updated);
       setBaseDraft(updated.baseConfig);
+      setFormatsDraft(structuredClone(updated.formatsMatrix));
       toast.success(
         'Paquete aplicado como estilo base',
         resetDocsOnPkg
@@ -553,12 +744,31 @@ export function DocumentTemplateStudio({
 
   const availableLayoutsForEditing = useMemo(() => {
     if (!studio || !editingDoc) return { builtin: [] as DocumentLayoutMeta[], custom: [] as StudioCustomDesign[] };
+    const family = mapDocumentKindToFormatFamily(editingDoc.documentKind);
+    const allowedList = studio.templatePolicy?.allowedLayoutCodesByFamily?.[family] ?? [];
+    const allowedSet =
+      allowedList.length > 0
+        ? new Set(
+            allowedList.map((c) =>
+              family === 'CERTIFICADOS' ? normalizeCertificateLayoutCode(c) : c,
+            ),
+          )
+        : null;
+    const isAllowedCode = (code: string) => {
+      if (!allowedSet) return true;
+      const norm = family === 'CERTIFICADOS' ? normalizeCertificateLayoutCode(code) : code;
+      return allowedSet.has(norm) || norm === editingDoc.layoutCode;
+    };
     return {
       builtin: studio.catalogs.builtinLayouts.filter(
-        (l) => l.documentKind === editingDoc.documentKind,
+        (l) => l.documentKind === editingDoc.documentKind && isAllowedCode(l.code),
       ),
       custom: studio.catalogs.customDesigns.filter(
-        (c) => c.documentKind === editingDoc.documentKind,
+        (c) =>
+          (c.documentKind === editingDoc.documentKind ||
+            (isCertificateDocumentKind(editingDoc.documentKind) &&
+              isCertificateDocumentKind(c.documentKind))) &&
+          isAllowedCode(c.layoutCode),
       ),
     };
   }, [studio, editingDoc]);
@@ -571,7 +781,70 @@ export function DocumentTemplateStudio({
     );
   }
 
-  if (!studio || !baseDraft) return null;
+  if (!studio || !baseDraft || !formatsDraft) return null;
+
+  const isFamilyEditable = (family: FormatFamilyCode) =>
+    studio.templatePolicy?.editableFamilies?.includes(family) ?? true;
+
+  const getOptionsForKind = (
+    kind: DocumentKindCode,
+    currentCode: string,
+  ): Array<{ code: string; name: string; customTemplateItemId: string | null }> => {
+    const family = mapDocumentKindToFormatFamily(kind);
+    const allowedList = studio.templatePolicy?.allowedLayoutCodesByFamily?.[family] ?? [];
+    const allowedSet =
+      allowedList.length > 0
+        ? new Set(
+            allowedList.map((c) =>
+              family === 'CERTIFICADOS' ? normalizeCertificateLayoutCode(c) : c,
+            ),
+          )
+        : null;
+
+    if (family === 'CERTIFICADOS') {
+      const normalizedCurrent = normalizeCertificateLayoutCode(currentCode);
+      const list = (studio.catalogs.unifiedCertificateLayouts ?? []).filter(
+        (item) =>
+          !allowedSet ||
+          allowedSet.has(normalizeCertificateLayoutCode(item.code)) ||
+          normalizeCertificateLayoutCode(item.code) === normalizedCurrent,
+      );
+      return list.map((item) => ({
+        code: item.code,
+        name: item.name,
+        customTemplateItemId: item.customTemplateItemId,
+      }));
+    }
+
+    const builtins = studio.catalogs.builtinLayouts
+      .filter(
+        (l) => l.documentKind === kind && (!allowedSet || allowedSet.has(l.code) || l.code === currentCode),
+      )
+      .map((l) => ({ code: l.code, name: l.name, customTemplateItemId: null as string | null }));
+
+    const customs = studio.catalogs.customDesigns
+      .filter(
+        (c) =>
+          c.documentKind === kind &&
+          (!allowedSet || allowedSet.has(c.layoutCode) || c.layoutCode === currentCode),
+      )
+      .map((c) => ({
+        code: c.layoutCode,
+        name: `${c.name}${c.isExclusive ? ' (Exclusiva)' : ' (A medida)'}`,
+        customTemplateItemId: c.id,
+      }));
+
+    return [...builtins, ...customs];
+  };
+
+  const canEditBoletin = isFamilyEditable('BOLETIN_PERIODO');
+  const canEditAnual = isFamilyEditable('BOLETIN_ANUAL');
+  const canEditCertificados = isFamilyEditable('CERTIFICADOS');
+  const canEditFicha = isFamilyEditable('FICHA_MATRICULA');
+  const canEditPlanillas = isFamilyEditable('PLANILLAS');
+  const hasPreescolarLevel = formatsDraft.boletinByLevel.some(
+    (b) => b.educationLevel === 'PREESCOLAR',
+  );
 
   const isEditingCertificate =
     editingDoc?.documentKind === 'CERTIFICADO_ESTUDIO' ||
@@ -614,7 +887,8 @@ export function DocumentTemplateStudio({
                 onClick={onNavigateToInstitution}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
-                Escudo y Colores
+                <ImageIcon className="h-3.5 w-3.5" />
+                Escudo Institucional
               </button>
             )}
             <button
@@ -632,8 +906,13 @@ export function DocumentTemplateStudio({
           <FormTabs
             tabs={[
               {
+                id: 'FORMATS',
+                label: 'Formatos',
+                icon: Sparkles,
+              },
+              {
                 id: 'DOCUMENTS',
-                label: 'Diseño y Firmas por Informe',
+                label: 'Diseño Avanzado por Informe',
                 icon: FileText,
                 badgeCount: studio.documentConfigs.length,
               },
@@ -651,12 +930,756 @@ export function DocumentTemplateStudio({
             ]}
             activeTab={studioTab}
             onChange={(id) => {
-              setStudioTab(id as 'DOCUMENTS' | 'BASE' | 'PACKAGES');
+              setStudioTab(id as 'FORMATS' | 'DOCUMENTS' | 'BASE' | 'PACKAGES');
               setDocView('LIST');
             }}
           />
         </div>
       </div>
+
+      {/* =================================================================== */}
+      {/* TAB 0: ASIGNACIÓN RÁPIDA DE FORMATOS (BOLETINES, CERTIFICADO ÚNICO) */}
+      {/* =================================================================== */}
+      {studioTab === 'FORMATS' && (
+        <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Asignación Rápida de Formatos de Informes
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Elige la plantilla para cada formato habilitado en tu institución y valida al
+                instante con el botón de <strong>Vista Previa PDF</strong>. Los certificados
+                institucionales heredan todos del mismo modelo base.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setFormatsDraft(structuredClone(studio.formatsMatrix))}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Descartar
+              </button>
+              <button
+                type="button"
+                disabled={savingFormats}
+                onClick={() => void handleSaveFormatsMatrix()}
+                className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold text-white shadow-sm hover:opacity-90 disabled:opacity-50"
+                style={{ backgroundColor: 'var(--brand-primary)' }}
+              >
+                <Save className="h-3.5 w-3.5" />
+                {savingFormats ? 'Guardando...' : 'Guardar Formatos'}
+              </button>
+            </div>
+          </div>
+
+          {/* Bloque 1: Boletines por Nivel Educativo */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                Boletines por Nivel Educativo
+              </h4>
+              {!canEditBoletin && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                  <Lock className="h-3 w-3" />
+                  Asignado por plataforma
+                </span>
+              )}
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {formatsDraft.boletinByLevel.map((entry, idx) => {
+                const options = getOptionsForKind('BOLETIN_PERIODO', entry.layoutCode);
+                const levelLabel =
+                  entry.educationLevel === 'PREESCOLAR'
+                    ? 'Boletín Preescolar / Transición'
+                    : `Boletín de ${entry.educationLevelLabel}`;
+
+                return (
+                  <FormField key={entry.educationLevel} label={levelLabel} required>
+                    <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <SearchableSelect
+                          disabled={!canEditBoletin}
+                          value={entry.layoutCode}
+                          onChange={(e) => {
+                            const nextCode = e.target.value;
+                            const matched = options.find((o) => o.code === nextCode);
+                            setFormatsDraft((prev) => {
+                              if (!prev) return prev;
+                              const nextLevels = [...prev.boletinByLevel];
+                              nextLevels[idx] = {
+                                ...nextLevels[idx],
+                                layoutCode: nextCode,
+                                customTemplateItemId: matched?.customTemplateItemId ?? null,
+                              };
+                              return { ...prev, boletinByLevel: nextLevels };
+                            });
+                          }}
+                          className={fieldInputClass(false)}
+                        >
+                          {options.map((opt) => (
+                            <option key={opt.code} value={opt.code}>
+                              {opt.name}
+                            </option>
+                          ))}
+                        </SearchableSelect>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={previewLoading}
+                        onClick={() =>
+                          void runPreview({
+                            documentKind: 'BOLETIN_PERIODO',
+                            educationLevel: entry.educationLevel,
+                            title: levelLabel,
+                            quickOverride: {
+                              layoutCode: entry.layoutCode,
+                              customTemplateItemId: entry.customTemplateItemId,
+                              showStudentRanking:
+                                entry.educationLevel === 'PREESCOLAR'
+                                  ? formatsDraft.quickOptions.showRankingPreescolar
+                                  : formatsDraft.quickOptions.showRankingGeneral,
+                              reportAccentBgHex: formatsDraft.quickOptions.reportAccentBgHex,
+                              showSecondaryLogo: formatsDraft.quickOptions.showSecondaryLogo,
+                            },
+                          })
+                        }
+                        title={`Vista previa PDF — ${levelLabel}`}
+                        aria-label={`Vista previa PDF — ${levelLabel}`}
+                        className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <Eye className="h-4 w-4 text-blue-600" />
+                      </button>
+                    </div>
+                  </FormField>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Bloque 2: Informe Final, Certificados (Modelo Único) y Ficha de Matrícula */}
+          <div className="space-y-3 border-t border-slate-100 pt-5">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+              Informe Final, Certificados y Matrícula
+            </h4>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {/* Informe Final Anual */}
+              {(() => {
+                const anualOptions = getOptionsForKind(
+                  'BOLETIN_ANUAL',
+                  formatsDraft.boletinAnual.layoutCode,
+                );
+                return (
+                  <FormField
+                    label="Informe Final Anual"
+                    required
+                    hint={!canEditAnual ? 'Formato fijado por el administrador de plataforma.' : undefined}
+                  >
+                    <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <SearchableSelect
+                          disabled={!canEditAnual}
+                          value={formatsDraft.boletinAnual.layoutCode}
+                          onChange={(e) => {
+                            const nextCode = e.target.value;
+                            const matched = anualOptions.find((o) => o.code === nextCode);
+                            setFormatsDraft((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    boletinAnual: {
+                                      layoutCode: nextCode,
+                                      customTemplateItemId: matched?.customTemplateItemId ?? null,
+                                    },
+                                  }
+                                : prev,
+                            );
+                          }}
+                          className={fieldInputClass(false)}
+                        >
+                          {anualOptions.map((opt) => (
+                            <option key={opt.code} value={opt.code}>
+                              {opt.name}
+                            </option>
+                          ))}
+                        </SearchableSelect>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={previewLoading}
+                        onClick={() =>
+                          void runPreview({
+                            documentKind: 'BOLETIN_ANUAL',
+                            educationLevel: 'ALL',
+                            title: 'Informe Final Anual',
+                            quickOverride: {
+                              layoutCode: formatsDraft.boletinAnual.layoutCode,
+                              customTemplateItemId: formatsDraft.boletinAnual.customTemplateItemId,
+                              reportAccentBgHex: formatsDraft.quickOptions.reportAccentBgHex,
+                              showSecondaryLogo: formatsDraft.quickOptions.showSecondaryLogo,
+                            },
+                          })
+                        }
+                        title="Vista previa PDF — Informe Final Anual"
+                        aria-label="Vista previa PDF — Informe Final Anual"
+                        className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <Eye className="h-4 w-4 text-blue-600" />
+                      </button>
+                    </div>
+                  </FormField>
+                );
+              })()}
+
+              {/* Certificados y Constancias (Modelo Unificado) */}
+              {(() => {
+                const certOptions = getOptionsForKind(
+                  'CERTIFICADO_ESTUDIO',
+                  formatsDraft.certificadoUnificado.layoutCode,
+                );
+                return (
+                  <FormField
+                    label="Certificado / Constancia (Modelo Único)"
+                    required
+                    hint={
+                      !canEditCertificados
+                        ? 'Formato fijado por el administrador de plataforma.'
+                        : 'Aplica de forma unificada a todos los certificados institucionales (estudio, notas, matrícula y constancias).'
+                    }
+                  >
+                    <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <SearchableSelect
+                          disabled={!canEditCertificados}
+                          value={formatsDraft.certificadoUnificado.layoutCode}
+                          onChange={(e) => {
+                            const nextCode = e.target.value;
+                            const matched = certOptions.find((o) => o.code === nextCode);
+                            setFormatsDraft((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    certificadoUnificado: {
+                                      ...prev.certificadoUnificado,
+                                      layoutCode: nextCode,
+                                      customTemplateItemId: matched?.customTemplateItemId ?? null,
+                                    },
+                                  }
+                                : prev,
+                            );
+                          }}
+                          className={fieldInputClass(false)}
+                        >
+                          {certOptions.map((opt) => (
+                            <option key={opt.code} value={opt.code}>
+                              {opt.name}
+                            </option>
+                          ))}
+                        </SearchableSelect>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={previewLoading}
+                        onClick={() =>
+                          void runPreview({
+                            documentKind: 'CERTIFICADO_ESTUDIO',
+                            educationLevel: 'ALL',
+                            title: 'Certificado Institucional (Modelo Único)',
+                            quickOverride: {
+                              layoutCode: formatsDraft.certificadoUnificado.layoutCode,
+                              customTemplateItemId:
+                                formatsDraft.certificadoUnificado.customTemplateItemId,
+                              showCityOnCertificates:
+                                formatsDraft.certificadoUnificado.showCityOnCertificates,
+                              cityExpedition: formatsDraft.certificadoUnificado.cityExpedition,
+                              reportAccentBgHex: formatsDraft.quickOptions.reportAccentBgHex,
+                              showSecondaryLogo: formatsDraft.quickOptions.showSecondaryLogo,
+                            },
+                          })
+                        }
+                        title="Vista previa PDF — Certificado Institucional"
+                        aria-label="Vista previa PDF — Certificado Institucional"
+                        className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <Eye className="h-4 w-4 text-blue-600" />
+                      </button>
+                    </div>
+                  </FormField>
+                );
+              })()}
+
+              {/* Ficha de Matrícula */}
+              {(() => {
+                const fichaOptions = getOptionsForKind(
+                  'FICHA_MATRICULA',
+                  formatsDraft.fichaMatricula.layoutCode,
+                );
+                return (
+                  <FormField
+                    label="Ficha de Matrícula"
+                    required
+                    hint={!canEditFicha ? 'Formato fijado por el administrador de plataforma.' : undefined}
+                  >
+                    <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <SearchableSelect
+                          disabled={!canEditFicha}
+                          value={formatsDraft.fichaMatricula.layoutCode}
+                          onChange={(e) => {
+                            const nextCode = e.target.value;
+                            const matched = fichaOptions.find((o) => o.code === nextCode);
+                            setFormatsDraft((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    fichaMatricula: {
+                                      layoutCode: nextCode,
+                                      customTemplateItemId: matched?.customTemplateItemId ?? null,
+                                    },
+                                  }
+                                : prev,
+                            );
+                          }}
+                          className={fieldInputClass(false)}
+                        >
+                          {fichaOptions.map((opt) => (
+                            <option key={opt.code} value={opt.code}>
+                              {opt.name}
+                            </option>
+                          ))}
+                        </SearchableSelect>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={previewLoading}
+                        onClick={() =>
+                          void runPreview({
+                            documentKind: 'FICHA_MATRICULA',
+                            educationLevel: 'ALL',
+                            title: 'Ficha de Matrícula',
+                            quickOverride: {
+                              layoutCode: formatsDraft.fichaMatricula.layoutCode,
+                              customTemplateItemId: formatsDraft.fichaMatricula.customTemplateItemId,
+                              reportAccentBgHex: formatsDraft.quickOptions.reportAccentBgHex,
+                              showSecondaryLogo: formatsDraft.quickOptions.showSecondaryLogo,
+                            },
+                          })
+                        }
+                        title="Vista previa PDF — Ficha de Matrícula"
+                        aria-label="Vista previa PDF — Ficha de Matrícula"
+                        className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <Eye className="h-4 w-4 text-blue-600" />
+                      </button>
+                    </div>
+                  </FormField>
+                );
+              })()}
+            </div>
+          </div>
+
+          {/* Bloque 3: Opciones Visuales y Generales (SIN firmas) */}
+          <div className="space-y-4 border-t border-slate-100 pt-5">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+              Opciones de Presentación de los Informes
+            </h4>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {/* Color de los Informes */}
+              <FormField
+                label="Color de los Informes (Encabezados de Tabla y Acentos)"
+                hint="Opcional: elige un tono suave (ej. #F9EBEA) o déjalo vacío para heredar el color principal de la institución."
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={formatsDraft.quickOptions.reportAccentBgHex || '#F9EBEA'}
+                      onChange={(e) =>
+                        setFormatsDraft((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                quickOptions: {
+                                  ...prev.quickOptions,
+                                  reportAccentBgHex: e.target.value.toUpperCase(),
+                                },
+                              }
+                            : prev,
+                        )
+                      }
+                      className="h-10 w-12 cursor-pointer rounded-xl border border-slate-200 bg-white p-1"
+                    />
+                    <input
+                      type="text"
+                      value={formatsDraft.quickOptions.reportAccentBgHex ?? ''}
+                      onChange={(e) =>
+                        setFormatsDraft((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                quickOptions: {
+                                  ...prev.quickOptions,
+                                  reportAccentBgHex: e.target.value.trim() || null,
+                                },
+                              }
+                            : prev,
+                        )
+                      }
+                      placeholder="Heredar color institucional"
+                      className={`${fieldInputClass(false)} font-mono uppercase`}
+                    />
+                    {formatsDraft.quickOptions.reportAccentBgHex && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormatsDraft((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  quickOptions: { ...prev.quickOptions, reportAccentBgHex: null },
+                                }
+                              : prev,
+                          )
+                        }
+                        title="Restablecer al color institucional"
+                        className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {REPORT_ACCENT_SWATCHES.map((sw) => (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        onClick={() =>
+                          setFormatsDraft((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  quickOptions: { ...prev.quickOptions, reportAccentBgHex: sw.hex },
+                                }
+                              : prev,
+                          )
+                        }
+                        title={`${sw.label} (${sw.hex})`}
+                        className={`h-5 w-7 rounded-md border transition ${
+                          formatsDraft.quickOptions.reportAccentBgHex?.toUpperCase() === sw.hex
+                            ? 'border-slate-900 ring-2 ring-blue-500/40'
+                            : 'border-slate-300 hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: sw.hex }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </FormField>
+
+              {/* Mostrar municipio en certificados */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <FormField label="¿Mostrar municipio en certificados?">
+                  <SearchableSelect
+                    value={formatsDraft.certificadoUnificado.showCityOnCertificates ? 'SI' : 'NO'}
+                    onChange={(e) =>
+                      setFormatsDraft((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              certificadoUnificado: {
+                                ...prev.certificadoUnificado,
+                                showCityOnCertificates: e.target.value === 'SI',
+                              },
+                            }
+                          : prev,
+                      )
+                    }
+                    className={fieldInputClass(false)}
+                  >
+                    <option value="SI">SÍ</option>
+                    <option value="NO">NO</option>
+                  </SearchableSelect>
+                </FormField>
+
+                {formatsDraft.certificadoUnificado.showCityOnCertificates && (
+                  <FormField label="Municipio de expedición">
+                    <input
+                      type="text"
+                      value={formatsDraft.certificadoUnificado.cityExpedition ?? ''}
+                      onChange={(e) =>
+                        setFormatsDraft((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                certificadoUnificado: {
+                                  ...prev.certificadoUnificado,
+                                  cityExpedition: e.target.value,
+                                },
+                              }
+                            : prev,
+                        )
+                      }
+                      placeholder="Ej. Mocoa, Putumayo"
+                      className={fieldInputClass(false)}
+                    />
+                  </FormField>
+                )}
+              </div>
+
+              {/* Expedir Certificado de Inscripción */}
+              <FormField
+                label="¿Expedir Certificado / Constancia de Inscripción?"
+                hint="Controla si el colegio habilita la emisión de constancias para estudiantes en estado Inscrito."
+              >
+                <SearchableSelect
+                  value={formatsDraft.quickOptions.allowInscriptionCertificate ? 'SI' : 'NO'}
+                  onChange={(e) =>
+                    setFormatsDraft((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            quickOptions: {
+                              ...prev.quickOptions,
+                              allowInscriptionCertificate: e.target.value === 'SI',
+                            },
+                          }
+                        : prev,
+                    )
+                  }
+                  className={fieldInputClass(false)}
+                >
+                  <option value="SI">SÍ</option>
+                  <option value="NO">NO</option>
+                </SearchableSelect>
+              </FormField>
+
+              {/* Mostrar Segundo Escudo / Escudo Nacional */}
+              <FormField
+                label="¿Mostrar Segundo Escudo / Escudo Nacional en Informes?"
+                hint={
+                  studio.brandingReadiness?.hasSecondaryLogo
+                    ? 'Imagen de segundo escudo cargada correctamente.'
+                    : 'Sube el Escudo Nacional o segundo escudo en la pestaña "Encabezado y Pie Compartidos".'
+                }
+              >
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <SearchableSelect
+                      value={formatsDraft.quickOptions.showSecondaryLogo ? 'SI' : 'NO'}
+                      onChange={(e) =>
+                        setFormatsDraft((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                quickOptions: {
+                                  ...prev.quickOptions,
+                                  showSecondaryLogo: e.target.value === 'SI',
+                                },
+                              }
+                            : prev,
+                        )
+                      }
+                      className={fieldInputClass(false)}
+                    >
+                      <option value="NO">NO</option>
+                      <option value="SI">SÍ</option>
+                    </SearchableSelect>
+                  </div>
+                  {!studio.brandingReadiness?.hasSecondaryLogo && (
+                    <button
+                      type="button"
+                      onClick={() => setStudioTab('BASE')}
+                      className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Subir
+                    </button>
+                  )}
+                </div>
+              </FormField>
+
+              {/* Mostrar Puestos en Boletín Preescolar */}
+              {hasPreescolarLevel && (
+                <FormField
+                  label="¿Mostrar puestos en Boletín Preescolar / Transición?"
+                  hint="Recomendado NO según enfoque cualitativo Decreto 2247."
+                >
+                  <SearchableSelect
+                    value={formatsDraft.quickOptions.showRankingPreescolar ? 'SI' : 'NO'}
+                    onChange={(e) =>
+                      setFormatsDraft((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              quickOptions: {
+                                ...prev.quickOptions,
+                                showRankingPreescolar: e.target.value === 'SI',
+                              },
+                            }
+                          : prev,
+                      )
+                    }
+                    className={fieldInputClass(false)}
+                  >
+                    <option value="NO">NO</option>
+                    <option value="SI">SÍ</option>
+                  </SearchableSelect>
+                </FormField>
+              )}
+
+              {/* Mostrar Puestos en Boletines Primaria / Secundaria / Media */}
+              <FormField label="¿Mostrar puestos en Boletines Primaria / Bachillerato?">
+                <SearchableSelect
+                  value={formatsDraft.quickOptions.showRankingGeneral ? 'SI' : 'NO'}
+                  onChange={(e) =>
+                    setFormatsDraft((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            quickOptions: {
+                              ...prev.quickOptions,
+                              showRankingGeneral: e.target.value === 'SI',
+                            },
+                          }
+                        : prev,
+                    )
+                  }
+                  className={fieldInputClass(false)}
+                >
+                  <option value="SI">SÍ</option>
+                  <option value="NO">NO</option>
+                </SearchableSelect>
+              </FormField>
+            </div>
+          </div>
+
+          {/* Bloque 4: Planillas y Listas Docentes (fijas por defecto salvo habilitación SuperAdmin) */}
+          <div className="space-y-3 border-t border-slate-100 pt-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                Planillas y Listas Docentes
+              </h4>
+              {!canEditPlanillas && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                  <Lock className="h-3 w-3" />
+                  Modelo estándar asignado por plataforma
+                </span>
+              )}
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-3">
+              {(
+                [
+                  {
+                    kind: 'PLANILLA_NOTAS' as const,
+                    label: 'Planilla de Notas',
+                    value: formatsDraft.planillas.planillaNotasLayoutCode,
+                    field: 'planillaNotasLayoutCode' as const,
+                  },
+                  {
+                    kind: 'PLANILLA_ASISTENCIA' as const,
+                    label: 'Planilla de Asistencia',
+                    value: formatsDraft.planillas.planillaAsistenciaLayoutCode,
+                    field: 'planillaAsistenciaLayoutCode' as const,
+                  },
+                  {
+                    kind: 'LISTA_ESTUDIANTES' as const,
+                    label: 'Lista de Estudiantes',
+                    value: formatsDraft.planillas.listaEstudiantesLayoutCode,
+                    field: 'listaEstudiantesLayoutCode' as const,
+                  },
+                ] as const
+              ).map((item) => {
+                const opts = getOptionsForKind(item.kind, item.value);
+                return (
+                  <FormField key={item.kind} label={item.label}>
+                    <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <SearchableSelect
+                          disabled={!canEditPlanillas}
+                          value={item.value}
+                          onChange={(e) => {
+                            const nextCode = e.target.value;
+                            setFormatsDraft((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    planillas: {
+                                      ...prev.planillas,
+                                      [item.field]: nextCode,
+                                    },
+                                  }
+                                : prev,
+                            );
+                          }}
+                          className={fieldInputClass(false)}
+                        >
+                          {opts.map((opt) => (
+                            <option key={opt.code} value={opt.code}>
+                              {opt.name}
+                            </option>
+                          ))}
+                        </SearchableSelect>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={previewLoading}
+                        onClick={() =>
+                          void runPreview({
+                            documentKind: item.kind,
+                            educationLevel: 'ALL',
+                            title: item.label,
+                            quickOverride: {
+                              layoutCode: item.value,
+                              reportAccentBgHex: formatsDraft.quickOptions.reportAccentBgHex,
+                              showSecondaryLogo: formatsDraft.quickOptions.showSecondaryLogo,
+                            },
+                          })
+                        }
+                        title={`Vista previa PDF — ${item.label}`}
+                        aria-label={`Vista previa PDF — ${item.label}`}
+                        className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <Eye className="h-4 w-4 text-blue-600" />
+                      </button>
+                    </div>
+                  </FormField>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+            <p className="text-[11px] text-slate-500">
+              ¿Necesitas editar párrafos de certificados, cláusulas de compromiso o reglas detalladas?
+              Usa la pestaña{' '}
+              <button
+                type="button"
+                onClick={() => setStudioTab('DOCUMENTS')}
+                className="font-semibold text-blue-700 hover:underline"
+              >
+                Diseño Avanzado por Informe
+              </button>
+              .
+            </p>
+            <button
+              type="button"
+              disabled={savingFormats}
+              onClick={() => void handleSaveFormatsMatrix()}
+              className="inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:opacity-90 disabled:opacity-50"
+              style={{ backgroundColor: 'var(--brand-primary)' }}
+            >
+              <Save className="h-4 w-4" />
+              {savingFormats ? 'Guardando...' : 'Guardar Formatos'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* =================================================================== */}
       {/* TAB 1: DISEÑO Y FIRMAS INDEPENDIENTES POR INFORME Y NIVEL EDUCATIVO */}

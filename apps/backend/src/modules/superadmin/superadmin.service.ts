@@ -3,28 +3,41 @@ import { execFile } from 'child_process';
 import * as path from 'path';
 import { promisify } from 'util';
 import {
+  BUILTIN_DOCUMENT_LAYOUTS,
   DEFAULT_GLOBAL_REPORTS,
+  ENROLLMENT_COMPLETE_SECTION_CATALOG,
+  ENROLLMENT_PROFILE_CATALOG,
   ErrorCode,
+  FORMAT_FAMILY_CATALOG,
   GRADING_PROFILE_CATALOG,
+  UNIFIED_CERTIFICATE_LAYOUTS,
   getReportCategoryLabel,
+  isCertificateDocumentKind,
+  normalizeCertificateLayoutCode,
+  type EnrollmentProfileCode,
+  type FormatFamilyCode,
   type ResolvedTenantContext,
 } from '@cincod/shared-types';
-import type {
-  CreateSuperAdminInput,
-  GlobalModuleUpdateInput,
-  GlobalReportCreateInput,
-  GlobalReportUpdateInput,
-  GoogleSmtpOauthStartInput,
-  ProvisionTenantInput,
-  SmtpConfigUpsertInput,
-  SmtpTestConnectionInput,
-  SuperAdminTemplateDesignCreateInput,
-  SuperAdminTemplateDesignUpdateInput,
-  TenantEntitlementsUpdateInput,
-  TenantGradingConfigUpdateInput,
-  TenantSubscriptionUpdateInput,
-  TenantTemplatesUpdateInput,
-  UpdateSuperAdminInput,
+import {
+  resolveTenantEnrollmentPolicy,
+  resolveTenantTemplatePolicy,
+  type CreateSuperAdminInput,
+  type GlobalModuleUpdateInput,
+  type GlobalReportCreateInput,
+  type GlobalReportUpdateInput,
+  type GoogleSmtpOauthStartInput,
+  type ProvisionTenantInput,
+  type SmtpConfigUpsertInput,
+  type SmtpTestConnectionInput,
+  type SuperAdminTemplateDesignCreateInput,
+  type SuperAdminTemplateDesignUpdateInput,
+  type SuperAdminTenantEnrollmentConfigUpdateInput,
+  type SuperAdminTenantTemplatePolicyUpdateInput,
+  type TenantEntitlementsUpdateInput,
+  type TenantGradingConfigUpdateInput,
+  type TenantSubscriptionUpdateInput,
+  type TenantTemplatesUpdateInput,
+  type UpdateSuperAdminInput,
 } from '@cincod/shared-validation';
 import {
   sanitizeCustomCssTemplate,
@@ -903,6 +916,267 @@ export class SuperAdminService {
         package: { select: { id: true, code: true, name: true, minPlan: true, isDefault: true } },
       },
     });
+  }
+
+  async getTenantTemplatePolicy(tenantId: string) {
+    const tenant = await this.masterPrisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant || tenant.deletedAt) {
+      throw new DomainException(ErrorCode.TENANT_NOT_FOUND, 'Colegio no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    let rawPolicy: unknown = null;
+    try {
+      const rows = await this.masterPrisma.$queryRaw<Array<{ template_policy_json: unknown }>>`
+        SELECT template_policy_json FROM ten_colegios WHERE id = ${tenantId} LIMIT 1
+      `;
+      const raw = rows[0]?.template_policy_json;
+      rawPolicy =
+        typeof raw === 'string'
+          ? (() => {
+              try {
+                return JSON.parse(raw);
+              } catch {
+                return null;
+              }
+            })()
+          : raw;
+    } catch {
+      rawPolicy = null;
+    }
+    const policy = resolveTenantTemplatePolicy(rawPolicy);
+
+    const customItems = await this.masterPrisma.templatePackageItem.findMany({
+      where: {
+        isActive: true,
+        renderEngine: 'CUSTOM_MUSTACHE_SAFE',
+        documentKind: { not: null },
+        OR: [{ exclusiveTenantId: null }, { exclusiveTenantId: tenantId }],
+      },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+    });
+
+    const families = FORMAT_FAMILY_CATALOG.map((fam) => {
+      const familyLayouts: Array<{
+        code: string;
+        name: string;
+        description: string;
+        isCustom: boolean;
+        isExclusive: boolean;
+      }> = [];
+
+      if (fam.code === 'CERTIFICADOS') {
+        for (const u of UNIFIED_CERTIFICATE_LAYOUTS) {
+          familyLayouts.push({
+            code: u.code,
+            name: u.name,
+            description: u.description,
+            isCustom: false,
+            isExclusive: false,
+          });
+        }
+        for (const c of customItems) {
+          if (c.documentKind && isCertificateDocumentKind(c.documentKind)) {
+            familyLayouts.push({
+              code: c.layoutCode || c.templateKey,
+              name: c.name,
+              description: c.description ?? '',
+              isCustom: true,
+              isExclusive: Boolean(c.exclusiveTenantId),
+            });
+          }
+        }
+      } else {
+        for (const kind of fam.documentKinds) {
+          for (const b of BUILTIN_DOCUMENT_LAYOUTS.filter((l) => l.documentKind === kind)) {
+            familyLayouts.push({
+              code: b.code,
+              name: b.name,
+              description: b.description,
+              isCustom: false,
+              isExclusive: false,
+            });
+          }
+          for (const c of customItems.filter((it) => it.documentKind === kind)) {
+            familyLayouts.push({
+              code: c.layoutCode || c.templateKey,
+              name: c.name,
+              description: c.description ?? '',
+              isCustom: true,
+              isExclusive: Boolean(c.exclusiveTenantId),
+            });
+          }
+        }
+      }
+
+      const allowedCodes = policy.allowedLayoutCodesByFamily[fam.code as FormatFamilyCode] ?? [];
+      return {
+        ...fam,
+        isEditable: policy.editableFamilies.includes(fam.code as FormatFamilyCode),
+        allowedLayoutCodes: allowedCodes,
+        availableLayouts: familyLayouts,
+      };
+    });
+
+    return {
+      tenantId,
+      policy,
+      families,
+    };
+  }
+
+  async updateTenantTemplatePolicy(
+    tenantId: string,
+    dto: SuperAdminTenantTemplatePolicyUpdateInput,
+    actor: SuperAdminActor,
+  ) {
+    this.assertCanOperate(actor);
+
+    const tenant = await this.masterPrisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant || tenant.deletedAt) {
+      throw new DomainException(ErrorCode.TENANT_NOT_FOUND, 'Colegio no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const cleanedAllowed: Record<string, string[]> = {};
+    for (const [family, codes] of Object.entries(dto.allowedLayoutCodesByFamily ?? {})) {
+      if (!Array.isArray(codes) || codes.length === 0) continue;
+      const normalized = Array.from(
+        new Set(
+          codes
+            .map((c) => (family === 'CERTIFICADOS' ? normalizeCertificateLayoutCode(c) : c.trim()))
+            .filter(Boolean),
+        ),
+      );
+      if (normalized.length > 0) {
+        cleanedAllowed[family] = normalized;
+      }
+    }
+
+    const normalizedPolicy = resolveTenantTemplatePolicy({
+      editableFamilies: Array.from(new Set(dto.editableFamilies)),
+      allowedLayoutCodesByFamily: cleanedAllowed,
+    });
+
+    await this.masterPrisma.$executeRaw`
+      UPDATE ten_colegios
+      SET template_policy_json = ${JSON.stringify(normalizedPolicy)}, updated_at = NOW(3)
+      WHERE id = ${tenantId}
+    `;
+
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'SUPERADMIN_UPDATE_TEMPLATE_POLICY',
+      entityType: 'TENANT',
+      entityId: tenantId,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      after: normalizedPolicy,
+    });
+
+    return this.getTenantTemplatePolicy(tenantId);
+  }
+
+  // ---------------------------------------------------------------------------
+  // PERFIL DE INSCRIPCIÓN Y MATRÍCULA INTERNA (/admin) GOBERNADO POR SUPERADMIN
+  // ---------------------------------------------------------------------------
+
+  async getTenantEnrollmentConfig(tenantId: string) {
+    const tenant = await this.masterPrisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant || tenant.deletedAt) {
+      throw new DomainException(ErrorCode.TENANT_NOT_FOUND, 'Colegio no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    let enrollmentProfile: EnrollmentProfileCode = 'BASIC';
+    let rawPolicy: unknown = null;
+    try {
+      const rows = await this.masterPrisma.$queryRaw<
+        Array<{ enrollment_profile: string | null; enrollment_policy_json: unknown }>
+      >`
+        SELECT enrollment_profile, enrollment_policy_json
+        FROM ten_colegios
+        WHERE id = ${tenantId}
+        LIMIT 1
+      `;
+      const rawProfile = (rows[0]?.enrollment_profile ?? 'BASIC').trim().toUpperCase();
+      enrollmentProfile = rawProfile === 'COMPLETE' ? 'COMPLETE' : 'BASIC';
+      const rawJson = rows[0]?.enrollment_policy_json;
+      rawPolicy =
+        typeof rawJson === 'string'
+          ? (() => {
+              try {
+                return JSON.parse(rawJson);
+              } catch {
+                return null;
+              }
+            })()
+          : rawJson;
+    } catch {
+      enrollmentProfile = 'BASIC';
+      rawPolicy = null;
+    }
+
+    const policy = resolveTenantEnrollmentPolicy(rawPolicy);
+    const planIncludesComplete =
+      tenant.subscriptionPlan === 'PREMIUM' || tenant.subscriptionPlan === 'ENTERPRISE';
+
+    return {
+      tenantId,
+      subscriptionPlan: tenant.subscriptionPlan,
+      planIncludesComplete,
+      enrollmentProfile,
+      policy,
+      publicPortalPolicy: 'BASIC_ALWAYS_AGILE' as const,
+      catalogs: {
+        profiles: ENROLLMENT_PROFILE_CATALOG,
+        sections: ENROLLMENT_COMPLETE_SECTION_CATALOG,
+      },
+    };
+  }
+
+  async updateTenantEnrollmentConfig(
+    tenantId: string,
+    dto: SuperAdminTenantEnrollmentConfigUpdateInput,
+    actor: SuperAdminActor,
+  ) {
+    this.assertCanOperate(actor);
+
+    const tenant = await this.masterPrisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant || tenant.deletedAt) {
+      throw new DomainException(ErrorCode.TENANT_NOT_FOUND, 'Colegio no encontrado.', HttpStatus.NOT_FOUND);
+    }
+
+    const normalizedPolicy = resolveTenantEnrollmentPolicy({
+      enabledSections: Array.from(new Set(dto.enabledSections ?? [])),
+      applyToPublicPortal: false,
+      notes: dto.notes?.trim() || null,
+    });
+
+    await this.masterPrisma.$executeRaw`
+      UPDATE ten_colegios
+      SET
+        enrollment_profile = ${dto.enrollmentProfile},
+        enrollment_policy_json = ${JSON.stringify(normalizedPolicy)},
+        updated_at = NOW(3)
+      WHERE id = ${tenantId}
+    `;
+
+    this.tenantCache.invalidateTenant(tenant.subdomain, tenant.customDomain);
+
+    await this.auditService.logMaster({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: 'SUPERADMIN_UPDATE_ENROLLMENT_CONFIG',
+      entityType: 'TENANT',
+      entityId: tenantId,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      after: {
+        enrollmentProfile: dto.enrollmentProfile,
+        policy: normalizedPolicy,
+      },
+    });
+
+    return this.getTenantEnrollmentConfig(tenantId);
   }
 
   async getTenantTechnicalHealth(tenantId: string) {
