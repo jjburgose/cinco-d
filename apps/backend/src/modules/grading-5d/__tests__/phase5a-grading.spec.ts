@@ -390,4 +390,47 @@ describe('Fase 5A — Validaciones ABAC de ventanas regulares, nivelaciones y ci
     });
     assert.equal(override.isClosedOverride, true);
   });
+
+  it('desbloquea periodos CLOSED únicamente para SCHOOL_ADMIN cuando allowClosedPeriodEdit=true (docentes y otros roles siguen respetando cierre)', () => {
+    const closedPeriod = { ...basePeriod, status: 'CLOSED' as const };
+    const coordActor: TenantAccessJwtPayload = {
+      sub: 'coord-1',
+      email: 'coord@demo.edu.co',
+      scope: 'TENANT',
+      tenantId: 'tenant-1',
+      tenantSlug: 'demo',
+      roles: ['ACADEMIC_COORDINATOR'],
+      permissions: ['grades:read', 'grades:write', 'grades:modify_closed'],
+    };
+
+    // SCHOOL_ADMIN sí queda desbloqueado sin exigir justificación
+    const adminGradeOk = abac.assertGradeWriteWindowAndLock(adminActor, closedPeriod, {
+      allowClosedPeriodEdit: true,
+    });
+    assert.equal(adminGradeOk.isClosedOverride, false);
+
+    const adminRecoveryOk = abac.assertRecoveryWriteWindowAndLock(adminActor, closedPeriod, {
+      allowClosedPeriodEdit: true,
+    });
+    assert.equal(adminRecoveryOk.isClosedOverride, false);
+
+    // TEACHER sigue bloqueado en periodo CLOSED incluso si la bandera está activa
+    assert.throws(
+      () =>
+        abac.assertGradeWriteWindowAndLock(teacherActor, closedPeriod, {
+          allowClosedPeriodEdit: true,
+        }),
+      (err: unknown) => err instanceof DomainException && err.code === ErrorCode.GRADE_PERIOD_CLOSED,
+    );
+
+    // ACADEMIC_COORDINATOR sigue requiriendo justificación obligatoria ABAC-03
+    assert.throws(
+      () =>
+        abac.assertGradeWriteWindowAndLock(coordActor, closedPeriod, {
+          allowClosedPeriodEdit: true,
+          closedModifyReason: 'corto',
+        }),
+      (err: unknown) => err instanceof DomainException && err.code === ErrorCode.GRADE_PERIOD_CLOSED,
+    );
+  });
 });

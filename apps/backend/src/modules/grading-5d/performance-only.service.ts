@@ -27,6 +27,11 @@ import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage'
 import { AbacService } from '../rbac/abac.service';
 import type { TenantAccessJwtPayload } from '../rbac/auth.types';
 import {
+  getExcludedEnrollmentIdsForPeriod,
+  getTransferProtectedGradeKeys,
+  isEnrollmentActiveInPeriod,
+} from '../enrollments/enrollment-period-scope.helper';
+import {
   clampScore,
   resolvePerformanceLevel,
   roundScore,
@@ -77,10 +82,22 @@ export class PerformanceOnlyService {
     };
   }
 
-  private async getClosedJustificationMinLength(): Promise<number> {
+  private async getClosedPeriodPolicy(): Promise<{
+    minReasonLength: number;
+    allowClosedPeriodEdit: boolean;
+  }> {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
-    const cfg = await prisma.schoolConfig.findFirst({ select: { normativeRulesJson: true } });
-    return resolveInstitutionalSettings(cfg?.normativeRulesJson).closedPeriodJustificationMinLength;
+    const cfg = await prisma.schoolConfig.findFirst({
+      select: { normativePresetCode: true, normativeRulesJson: true },
+    });
+    const settings = resolveInstitutionalSettings(
+      cfg?.normativeRulesJson,
+      cfg?.normativePresetCode,
+    );
+    return {
+      minReasonLength: settings.closedPeriodJustificationMinLength,
+      allowClosedPeriodEdit: settings.allowEditClosedPeriodGrades,
+    };
   }
 
   private async getActiveScaleFull(prisma: PrismaLike) {
@@ -745,11 +762,11 @@ export class PerformanceOnlyService {
       }
     }
 
-    const [period, subject, activeScale, minReasonLength] = await Promise.all([
+    const [period, subject, activeScale, closedPolicy] = await Promise.all([
       prisma.academicPeriod.findUnique({ where: { id: dto.academicPeriodId } }),
       prisma.subject.findFirst({ where: { id: resolvedSubjectId, deletedAt: null } }),
       this.getActiveScaleFull(prisma),
-      this.getClosedJustificationMinLength(),
+      this.getClosedPeriodPolicy(),
     ]);
 
     if (!period) {
@@ -769,7 +786,7 @@ export class PerformanceOnlyService {
 
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(actor, period, {
       closedModifyReason: dto.closedModifyReason,
-      minReasonLength,
+      ...closedPolicy,
     });
 
     const levelConfig = educationLevelForWeights
@@ -910,15 +927,15 @@ export class PerformanceOnlyService {
       );
     }
 
-    const [activeScale, minReasonLength] = await Promise.all([
+    const [activeScale, closedPolicy] = await Promise.all([
       this.getActiveScaleFull(prisma),
-      this.getClosedJustificationMinLength(),
+      this.getClosedPeriodPolicy(),
     ]);
 
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(
       actor,
       existing.academicPeriod,
-      { closedModifyReason: dto.closedModifyReason, minReasonLength },
+      { closedModifyReason: dto.closedModifyReason, ...closedPolicy },
     );
 
     const eduLevel =
@@ -1055,11 +1072,11 @@ export class PerformanceOnlyService {
       );
     }
 
-    const minReasonLength = await this.getClosedJustificationMinLength();
+    const closedPolicy = await this.getClosedPeriodPolicy();
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(
       actor,
       existing.academicPeriod,
-      { closedModifyReason, minReasonLength },
+      { closedModifyReason, ...closedPolicy },
     );
 
     const affectedScores = await prisma.learningPerformanceScore.findMany({
@@ -1132,9 +1149,9 @@ export class PerformanceOnlyService {
       await this.abacService.assertTeacherSubjectAccess(actor, dto.subjectId, undefined, 'write');
     }
 
-    const [targetPeriod, minReasonLength] = await Promise.all([
+    const [targetPeriod, closedPolicy] = await Promise.all([
       prisma.academicPeriod.findUnique({ where: { id: dto.targetAcademicPeriodId } }),
-      this.getClosedJustificationMinLength(),
+      this.getClosedPeriodPolicy(),
     ]);
     if (!targetPeriod) {
       throw new DomainException(
@@ -1144,7 +1161,7 @@ export class PerformanceOnlyService {
       );
     }
 
-    this.abacService.assertGradeWriteWindowAndLock(actor, targetPeriod, { minReasonLength });
+    this.abacService.assertGradeWriteWindowAndLock(actor, targetPeriod, closedPolicy);
 
     const [sources, existingTarget] = await Promise.all([
       prisma.learningPerformance.findMany({
@@ -1243,10 +1260,10 @@ export class PerformanceOnlyService {
       );
     }
 
-    const [period, activeScale, minReasonLength] = await Promise.all([
+    const [period, activeScale, closedPolicy] = await Promise.all([
       prisma.academicPeriod.findUnique({ where: { id: dto.academicPeriodId } }),
       this.getActiveScaleFull(prisma),
-      this.getClosedJustificationMinLength(),
+      this.getClosedPeriodPolicy(),
     ]);
     if (!period) {
       throw new DomainException(
@@ -1314,10 +1331,23 @@ export class PerformanceOnlyService {
       );
     }
 
+    const excludedEnrollmentIds = await getExcludedEnrollmentIdsForPeriod(
+      prisma,
+      dto.academicPeriodId,
+      { academicYearId: assignment.academicGroup.academicYearId, periodNumber: period.periodNumber },
+    );
+    if (enrollmentIds.some((id) => excludedEnrollmentIds.has(id))) {
+      throw new DomainException(
+        ErrorCode.ENROLLMENT_NOT_ACTIVE_IN_PERIOD,
+        'Uno o más estudiantes no están habilitados (chequeados) en este periodo académico.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(actor, period, {
       hasLockedGrade: lockedGradesCount > 0,
       closedModifyReason: dto.closedModifyReason,
-      minReasonLength,
+      ...closedPolicy,
     });
 
     const isQualitative = levelConfig.evaluationMode === 'QUALITATIVE';
@@ -1601,7 +1631,7 @@ export class PerformanceOnlyService {
       );
     }
 
-    const [enrollment, period, activeScale, minReasonLength] = await Promise.all([
+    const [enrollment, period, activeScale, closedPolicy] = await Promise.all([
       prisma.enrollment.findFirst({
         where: { id: dto.enrollmentId, deletedAt: null },
         include: {
@@ -1611,7 +1641,7 @@ export class PerformanceOnlyService {
       }),
       prisma.academicPeriod.findUnique({ where: { id: dto.academicPeriodId } }),
       this.getActiveScaleFull(prisma),
-      this.getClosedJustificationMinLength(),
+      this.getClosedPeriodPolicy(),
     ]);
 
     if (!enrollment) {
@@ -1632,6 +1662,19 @@ export class PerformanceOnlyService {
       );
     }
 
+    const isActiveInPeriod = await isEnrollmentActiveInPeriod(
+      prisma,
+      enrollment.id,
+      dto.academicPeriodId,
+    );
+    if (!isActiveInPeriod) {
+      throw new DomainException(
+        ErrorCode.ENROLLMENT_NOT_ACTIVE_IN_PERIOD,
+        'El estudiante no está habilitado (chequeado) en el periodo académico seleccionado.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
     const access = await this.abacService.assertTeacherLoadAccess(
       actor,
       enrollment.academicGroupId,
@@ -1641,7 +1684,7 @@ export class PerformanceOnlyService {
 
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(actor, period, {
       closedModifyReason: dto.closedModifyReason,
-      minReasonLength,
+      ...closedPolicy,
     });
 
     if (
@@ -1764,11 +1807,11 @@ export class PerformanceOnlyService {
       existing.subjectId,
       'write',
     );
-    const minReasonLength = await this.getClosedJustificationMinLength();
+    const closedPolicy = await this.getClosedPeriodPolicy();
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(
       actor,
       existing.academicPeriod,
-      { closedModifyReason, minReasonLength },
+      { closedModifyReason, ...closedPolicy },
     );
 
     await prisma.studentPiarSubjectAdjustment.delete({ where: { id } });
@@ -1997,6 +2040,12 @@ export class PerformanceOnlyService {
       capabilities.allowQualitativeLevels,
     );
 
+    const transferProtectedKeys = await getTransferProtectedGradeKeys(
+      tx,
+      params.academicPeriodId,
+      params.subjectId,
+    );
+
     const [performances, scores, existingGrades, piarAdjustments, absenceGroups, sessionGroups] =
       await Promise.all([
         tx.learningPerformance.findMany({
@@ -2126,6 +2175,10 @@ export class PerformanceOnlyService {
         absencesCount: prevGrade?.absencesCount ?? absMap.get(enr.id) ?? 0,
         totalAttendanceSessions: sesMap.get(enr.id) ?? 0,
       });
+
+      if (transferProtectedKeys.has(`${enr.id}::${params.subjectId}`)) {
+        continue;
+      }
 
       if (calc.computedScore === null || calc.finalScore === null) {
         if (prevGrade) {

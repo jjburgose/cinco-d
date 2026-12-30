@@ -37,6 +37,10 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { AbacService } from '../rbac/abac.service';
 import type { TenantAccessJwtPayload } from '../rbac/auth.types';
 import {
+  getExcludedEnrollmentIdsForPeriod,
+  getTransferProtectedGradeKeys,
+} from '../enrollments/enrollment-period-scope.helper';
+import {
   computeActivitiesPeriodScore,
   computeAnnualSubjectScore,
   computeFinalPeriodScore,
@@ -100,9 +104,15 @@ export class Grading5dService {
     return resolveInstitutionalSettings(cfg?.normativeRulesJson, cfg?.normativePresetCode);
   }
 
-  private async getClosedJustificationMinLength(): Promise<number> {
+  private async getClosedPeriodPolicy(): Promise<{
+    minReasonLength: number;
+    allowClosedPeriodEdit: boolean;
+  }> {
     const settings = await this.getInstitutionalGradingSettings();
-    return settings.closedPeriodJustificationMinLength;
+    return {
+      minReasonLength: settings.closedPeriodJustificationMinLength,
+      allowClosedPeriodEdit: settings.allowEditClosedPeriodGrades,
+    };
   }
 
   // ===========================================================================
@@ -2265,10 +2275,10 @@ export class Grading5dService {
       );
     }
 
-    const minReasonLength = await this.getClosedJustificationMinLength();
+    const closedPolicy = await this.getClosedPeriodPolicy();
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(actor, period, {
       closedModifyReason: dto.closedModifyReason,
-      minReasonLength,
+      ...closedPolicy,
     });
 
     let resolvedIsPeriodExam = Boolean(dto.isPeriodExam);
@@ -2381,11 +2391,11 @@ export class Grading5dService {
     }
 
     await this.abacService.assertTeacherAssignmentAccess(actor, existing.teacherAssignmentId, 'write');
-    const minReasonLength = await this.getClosedJustificationMinLength();
+    const closedPolicy = await this.getClosedPeriodPolicy();
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(
       actor,
       existing.academicPeriod,
-      { closedModifyReason: dto.closedModifyReason, minReasonLength },
+      { closedModifyReason: dto.closedModifyReason, ...closedPolicy },
     );
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -2491,11 +2501,11 @@ export class Grading5dService {
     }
 
     await this.abacService.assertTeacherAssignmentAccess(actor, existing.teacherAssignmentId, 'write');
-    const minReasonLength = await this.getClosedJustificationMinLength();
+    const closedPolicy = await this.getClosedPeriodPolicy();
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(
       actor,
       existing.academicPeriod,
-      { closedModifyReason, minReasonLength },
+      { closedModifyReason, ...closedPolicy },
     );
 
     await prisma.gradeActivity.update({
@@ -2595,13 +2605,22 @@ export class Grading5dService {
       );
     }
 
-    // Matrículas activas del grupo
+    // Matrículas activas del grupo (excluyendo estudiantes no chequeados en el periodo)
+    const excludedEnrollmentIds = await getExcludedEnrollmentIdsForPeriod(
+      prisma,
+      query.academicPeriodId,
+      { academicYearId: access.group.academicYearId, periodNumber: period.periodNumber },
+    );
+
     const enrollments = await prisma.enrollment.findMany({
       where: {
         academicGroupId: query.academicGroupId,
         academicYearId: access.group.academicYearId,
         status: { in: ['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO'] },
         deletedAt: null,
+        ...(excludedEnrollmentIds.size > 0
+          ? { id: { notIn: Array.from(excludedEnrollmentIds) } }
+          : {}),
       },
       include: {
         student: {
@@ -2714,6 +2733,9 @@ export class Grading5dService {
       ]);
 
     const serializedPeriod = this.serializePeriod(period);
+    const closedPolicy = await this.getClosedPeriodPolicy();
+    const isSchoolAdmin = this.abacService.isSchoolAdmin(actor);
+    const allowEditClosedPeriodGrades = closedPolicy.allowClosedPeriodEdit && isSchoolAdmin;
     const anyLocked = periodGrades.some((g) => g.isLocked);
     const isYearClosed = groupYear.status === 'FINALIZADO' || groupYear.isClosed;
     const isClosedOrLocked = period.status === 'CLOSED' || anyLocked || isYearClosed;
@@ -2724,14 +2746,14 @@ export class Grading5dService {
     const canEditNow =
       canWrite &&
       (isClosedOrLocked
-        ? canModifyClosed
+        ? allowEditClosedPeriodGrades || canModifyClosed
         : isManager || serializedPeriod.isTeacherWindowOpen);
 
     const canEditRecoveryNow =
       canWrite &&
       activeScale.enablePeriodRecovery &&
       (isClosedOrLocked
-        ? canModifyClosed
+        ? allowEditClosedPeriodGrades || canModifyClosed
         : isManager || serializedPeriod.isRecoveryWindowOpen);
 
     // En modo PARTIAL_SIMPLE, si no existe ningún parcial cargado y la planilla es editable
@@ -3099,7 +3121,9 @@ export class Grading5dService {
       permissions: {
         canEditNow,
         canEditRecoveryNow,
-        requiresClosedOverride: isClosedOrLocked && canModifyClosed,
+        requiresClosedOverride:
+          isClosedOrLocked && !allowEditClosedPeriodGrades && canModifyClosed,
+        allowEditClosedPeriodGrades,
         isClosedOrLocked,
         abacReason: !canEditNow
           ? isClosedOrLocked
@@ -3169,14 +3193,14 @@ export class Grading5dService {
     });
     const hasLockedGrade = existingGrades.some((g) => g.isLocked);
 
-    const minReasonLength = await this.getClosedJustificationMinLength();
+    const closedPolicy = await this.getClosedPeriodPolicy();
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(
       actor,
       activity.academicPeriod,
       {
         hasLockedGrade,
         closedModifyReason: dto.closedModifyReason,
-        minReasonLength,
+        ...closedPolicy,
       },
     );
 
@@ -3190,21 +3214,34 @@ export class Grading5dService {
       );
     }
 
-    // Verificar que las matrículas pertenecen al grupo
-    const validEnrollments = await prisma.enrollment.findMany({
-      where: {
-        id: { in: enrollmentIds },
-        academicGroupId: activity.teacherAssignment.academicGroupId,
-        deletedAt: null,
-      },
-      select: { id: true },
-    });
+    // Verificar que las matrículas pertenecen al grupo y están chequeadas en el periodo
+    const [validEnrollments, excludedEnrollmentIds] = await Promise.all([
+      prisma.enrollment.findMany({
+        where: {
+          id: { in: enrollmentIds },
+          academicGroupId: activity.teacherAssignment.academicGroupId,
+          deletedAt: null,
+        },
+        select: { id: true },
+      }),
+      getExcludedEnrollmentIdsForPeriod(prisma, activity.academicPeriodId, {
+        academicYearId: activity.academicPeriod.academicYearId,
+        periodNumber: activity.academicPeriod.periodNumber,
+      }),
+    ]);
     const validSet = new Set(validEnrollments.map((e) => e.id));
     for (const s of dto.scores) {
       if (!validSet.has(s.enrollmentId)) {
         throw new DomainException(
           ErrorCode.VALIDATION_ERROR,
           `La matrícula ${s.enrollmentId} no pertenece al grupo de esta actividad.`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      if (excludedEnrollmentIds.has(s.enrollmentId)) {
+        throw new DomainException(
+          ErrorCode.ENROLLMENT_NOT_ACTIVE_IN_PERIOD,
+          'Uno o más estudiantes no están habilitados (chequeados) en este periodo académico.',
           HttpStatus.BAD_REQUEST,
         );
       }
@@ -3329,22 +3366,28 @@ export class Grading5dService {
     const hasLockedGrade = existingGrades.some((g) => g.isLocked);
 
     // Evaluar ABAC-03 y ABAC-02
-    const minReasonLength = await this.getClosedJustificationMinLength();
+    const closedPolicy = await this.getClosedPeriodPolicy();
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(actor, period, {
       hasLockedGrade,
       closedModifyReason: dto.closedModifyReason,
-      minReasonLength,
+      ...closedPolicy,
     });
 
-    // Validar matrículas del grupo
-    const validEnrollments = await prisma.enrollment.findMany({
-      where: {
-        id: { in: enrollmentIds },
-        academicGroupId: dto.academicGroupId,
-        deletedAt: null,
-      },
-      select: { id: true },
-    });
+    // Validar matrículas del grupo y vigencia en el periodo
+    const [validEnrollments, excludedEnrollmentIds] = await Promise.all([
+      prisma.enrollment.findMany({
+        where: {
+          id: { in: enrollmentIds },
+          academicGroupId: dto.academicGroupId,
+          deletedAt: null,
+        },
+        select: { id: true },
+      }),
+      getExcludedEnrollmentIdsForPeriod(prisma, dto.academicPeriodId, {
+        academicYearId: access.group.academicYearId,
+        periodNumber: period.periodNumber,
+      }),
+    ]);
     const validSet = new Set(validEnrollments.map((e) => e.id));
 
     for (let i = 0; i < dto.entries.length; i += 1) {
@@ -3353,6 +3396,13 @@ export class Grading5dService {
         throw new DomainException(
           ErrorCode.VALIDATION_ERROR,
           `La matrícula ${entry.enrollmentId} no corresponde al grupo seleccionado.`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      if (excludedEnrollmentIds.has(entry.enrollmentId)) {
+        throw new DomainException(
+          ErrorCode.ENROLLMENT_NOT_ACTIVE_IN_PERIOD,
+          'Uno o más estudiantes no están habilitados (chequeados) en este periodo académico.',
           HttpStatus.BAD_REQUEST,
         );
       }
@@ -3716,8 +3766,16 @@ export class Grading5dService {
       weightPct: a.weightPct !== null && a.weightPct !== undefined ? toNum(a.weightPct) : null,
     }));
     const activityIds = activities.map((a) => a.id);
+    const transferProtectedKeys = await getTransferProtectedGradeKeys(
+      tx,
+      params.academicPeriodId,
+      params.subjectId,
+    );
 
     for (const enrollmentId of params.enrollmentIds) {
+      if (transferProtectedKeys.has(`${enrollmentId}::${params.subjectId}`)) {
+        continue;
+      }
       const [scores, existing, absCount, totalSessions] = await Promise.all([
         tx.activityScore.findMany({
           where: { enrollmentId, activityId: { in: activityIds } },
@@ -4930,10 +4988,10 @@ export class Grading5dService {
       dto.teacherAssignmentId,
       'write',
     );
-    const [period, activeScale, minReasonLength] = await Promise.all([
+    const [period, activeScale, closedPolicy] = await Promise.all([
       prisma.academicPeriod.findUnique({ where: { id: dto.academicPeriodId } }),
       this.getActiveScaleFull(prisma),
-      this.getClosedJustificationMinLength(),
+      this.getClosedPeriodPolicy(),
     ]);
     if (!period) {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Periodo académico no encontrado.', HttpStatus.NOT_FOUND);
@@ -4948,7 +5006,7 @@ export class Grading5dService {
 
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(actor, period, {
       closedModifyReason: dto.closedModifyReason,
-      minReasonLength,
+      ...closedPolicy,
     });
 
     const existingCount = await prisma.gradeActivity.count({
@@ -5042,9 +5100,9 @@ export class Grading5dService {
     }
 
     await this.abacService.assertTeacherAssignmentAccess(actor, existing.teacherAssignmentId, 'write');
-    const [activeScale, minReasonLength] = await Promise.all([
+    const [activeScale, closedPolicy] = await Promise.all([
       this.getActiveScaleFull(prisma),
-      this.getClosedJustificationMinLength(),
+      this.getClosedPeriodPolicy(),
     ]);
 
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(
@@ -5052,7 +5110,7 @@ export class Grading5dService {
       existing.academicPeriod,
       {
         closedModifyReason: dto.closedModifyReason,
-        minReasonLength,
+        ...closedPolicy,
       },
     );
 
@@ -5173,9 +5231,9 @@ export class Grading5dService {
     }
 
     await this.abacService.assertTeacherAssignmentAccess(actor, existing.teacherAssignmentId, 'write');
-    const [activeScale, minReasonLength] = await Promise.all([
+    const [activeScale, closedPolicy] = await Promise.all([
       this.getActiveScaleFull(prisma),
-      this.getClosedJustificationMinLength(),
+      this.getClosedPeriodPolicy(),
     ]);
 
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(
@@ -5183,7 +5241,7 @@ export class Grading5dService {
       existing.academicPeriod,
       {
         closedModifyReason,
-        minReasonLength,
+        ...closedPolicy,
       },
     );
 
@@ -5244,10 +5302,10 @@ export class Grading5dService {
       dto.teacherAssignmentId,
       'write',
     );
-    const [period, activeScale, minReasonLength] = await Promise.all([
+    const [period, activeScale, closedPolicy] = await Promise.all([
       prisma.academicPeriod.findUnique({ where: { id: dto.academicPeriodId } }),
       this.getActiveScaleFull(prisma),
-      this.getClosedJustificationMinLength(),
+      this.getClosedPeriodPolicy(),
     ]);
     if (!period) {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Periodo académico no encontrado.', HttpStatus.NOT_FOUND);
@@ -5301,10 +5359,23 @@ export class Grading5dService {
       );
     }
 
+    const excludedEnrollmentIds = await getExcludedEnrollmentIdsForPeriod(
+      prisma,
+      dto.academicPeriodId,
+      { academicYearId: assignment.academicGroup.academicYearId, periodNumber: period.periodNumber },
+    );
+    if (enrollmentIds.some((id) => excludedEnrollmentIds.has(id))) {
+      throw new DomainException(
+        ErrorCode.ENROLLMENT_NOT_ACTIVE_IN_PERIOD,
+        'Uno o más estudiantes no están habilitados (chequeados) en este periodo académico.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(actor, period, {
       hasLockedGrade: lockedGradesCount > 0,
       closedModifyReason: dto.closedModifyReason,
-      minReasonLength,
+      ...closedPolicy,
     });
 
     for (let i = 0; i < dto.grades.length; i += 1) {
@@ -5430,10 +5501,10 @@ export class Grading5dService {
       );
     }
 
-    const [period, activeScale, minReasonLength, existingGrade] = await Promise.all([
+    const [period, activeScale, closedPolicy, existingGrade] = await Promise.all([
       prisma.academicPeriod.findUnique({ where: { id: dto.academicPeriodId } }),
       this.getActiveScaleFull(prisma),
-      this.getClosedJustificationMinLength(),
+      this.getClosedPeriodPolicy(),
       prisma.periodSubjectGrade.findUnique({
         where: {
           enrollmentId_subjectId_academicPeriodId: {
@@ -5460,7 +5531,7 @@ export class Grading5dService {
     const windowCheck = this.abacService.assertRecoveryWriteWindowAndLock(actor, period, {
       hasLockedGrade: existingGrade.isLocked,
       closedModifyReason: dto.closedModifyReason,
-      minReasonLength,
+      ...closedPolicy,
     });
 
     const scaleMath = this.toScaleMath(activeScale);
@@ -5633,12 +5704,21 @@ export class Grading5dService {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Periodo académico no encontrado.', HttpStatus.NOT_FOUND);
     }
 
+    const excludedEnrollmentIds = await getExcludedEnrollmentIdsForPeriod(
+      prisma,
+      query.academicPeriodId,
+      { academicYearId: access.group.academicYearId, periodNumber: period.periodNumber },
+    );
+
     const enrollments = await prisma.enrollment.findMany({
       where: {
         academicGroupId: query.academicGroupId,
         academicYearId: access.group.academicYearId,
         status: { in: ['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO'] },
         deletedAt: null,
+        ...(excludedEnrollmentIds.size > 0
+          ? { id: { notIn: Array.from(excludedEnrollmentIds) } }
+          : {}),
       },
       include: {
         student: {
@@ -5717,10 +5797,10 @@ export class Grading5dService {
   ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const capabilities = this.getCurrentTenantGradingCapabilities();
-    const [activeScale, period, minReasonLength] = await Promise.all([
+    const [activeScale, period, closedPolicy] = await Promise.all([
       this.getActiveScaleFull(prisma),
       prisma.academicPeriod.findUnique({ where: { id: dto.academicPeriodId } }),
-      this.getClosedJustificationMinLength(),
+      this.getClosedPeriodPolicy(),
     ]);
 
     if (!capabilities.allowBehaviorModule || !activeScale.enableBehaviorGrading) {
@@ -5742,7 +5822,7 @@ export class Grading5dService {
     );
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(actor, period, {
       closedModifyReason: dto.closedModifyReason,
-      minReasonLength,
+      ...closedPolicy,
     });
 
     const scaleMath = this.toScaleMath(activeScale);
@@ -5761,6 +5841,19 @@ export class Grading5dService {
       throw new DomainException(
         ErrorCode.VALIDATION_ERROR,
         'Una o más matrículas no pertenecen al grupo seleccionado.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const excludedEnrollmentIds = await getExcludedEnrollmentIdsForPeriod(
+      prisma,
+      dto.academicPeriodId,
+      { academicYearId: access.group.academicYearId, periodNumber: period.periodNumber },
+    );
+    if (enrollmentIds.some((id) => excludedEnrollmentIds.has(id))) {
+      throw new DomainException(
+        ErrorCode.ENROLLMENT_NOT_ACTIVE_IN_PERIOD,
+        'Uno o más estudiantes no están habilitados (chequeados) en este periodo académico.',
         HttpStatus.BAD_REQUEST,
       );
     }

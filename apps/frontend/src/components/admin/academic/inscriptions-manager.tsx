@@ -174,6 +174,8 @@ export function InscriptionsManager({
     gradeLevelId: '',
     academicGroupId: '',
     previousInstitution: '',
+    isTransferStudent: false,
+    entryPeriodNumber: 2,
     status: 'INSCRITO' as 'INSCRITO' | 'MATRICULADO',
   });
   const [studentLookupLoading, setStudentLookupLoading] = useState(false);
@@ -242,6 +244,8 @@ export function InscriptionsManager({
         gradeLevelId: validGradeId,
         academicGroupId: '',
         previousInstitution: '',
+        isTransferStudent: false,
+        entryPeriodNumber: 2,
         status: 'INSCRITO' as 'INSCRITO' | 'MATRICULADO',
       };
     },
@@ -795,6 +799,8 @@ export function InscriptionsManager({
         gradeLevelId: offerForm.gradeLevelId,
         academicGroupId: offerForm.academicGroupId || null,
         previousInstitution: offerForm.previousInstitution.trim() || null,
+        isTransferStudent: offerForm.isTransferStudent,
+        entryPeriodNumber: offerForm.isTransferStudent ? offerForm.entryPeriodNumber : null,
         status: offerForm.status,
         ...(matchedStudent
           ? { existingStudentId: matchedStudent.id }
@@ -2059,6 +2065,69 @@ export function InscriptionsManager({
                     <option value="MATRICULADO">2. MATRICULADO</option>
                   </SearchableSelect>
                 </FormField>
+
+                {/* Traslado de otra institución (opcional — no pide notas aquí) */}
+                <div className="sm:col-span-2 rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <label className="flex cursor-pointer items-start gap-2.5 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={offerForm.isTransferStudent}
+                        onChange={(e) =>
+                          setOfferForm({
+                            ...offerForm,
+                            isTransferStudent: e.target.checked,
+                            entryPeriodNumber: e.target.checked
+                              ? offerForm.entryPeriodNumber || 2
+                              : 2,
+                          })
+                        }
+                        className="mt-0.5 h-4 w-4 rounded border-indigo-400"
+                      />
+                      <span>
+                        <strong className="block text-slate-900">
+                          Viene trasladado de otra institución educativa
+                        </strong>
+                        <span className="text-slate-600">
+                          No se solicitan notas ahora. Los periodos previos quedarán desmarcados en
+                          asistencia y planillas docentes para cargar luego sus notas en{' '}
+                          <strong>Traslados y Notas por Periodo</strong>.
+                        </span>
+                      </span>
+                    </label>
+
+                    {offerForm.isTransferStudent && (
+                      <div className="w-full sm:w-56">
+                        <FormField label="Periodo al que ingresa" required>
+                          <SearchableSelect
+                            value={String(offerForm.entryPeriodNumber)}
+                            onChange={(e) =>
+                              setOfferForm({
+                                ...offerForm,
+                                entryPeriodNumber: Number(e.target.value) || 2,
+                              })
+                            }
+                            className={fieldInputClass(false)}
+                          >
+                            {Array.from(
+                              {
+                                length: Math.max(
+                                  2,
+                                  Math.min(8, institutionalSettings?.academicPeriodsPerYear ?? 4),
+                                ),
+                              },
+                              (_, i) => i + 1,
+                            ).map((num) => (
+                              <option key={num} value={String(num)}>
+                                Periodo {num} {num === 1 ? '(Inicio de año)' : `(Omite P1${num > 2 ? `–P${num - 1}` : ''})`}
+                              </option>
+                            ))}
+                          </SearchableSelect>
+                        </FormField>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
 
               {/* Advertencia no bloqueante si el grupo seleccionado tiene cupo lleno */}

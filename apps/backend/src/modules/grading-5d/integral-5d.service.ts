@@ -15,6 +15,10 @@ import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage'
 import { NotificationsService } from '../notifications/notifications.service';
 import { AbacService } from '../rbac/abac.service';
 import type { TenantAccessJwtPayload } from '../rbac/auth.types';
+import {
+  getExcludedEnrollmentIdsForPeriod,
+  getTransferProtectedGradeKeys,
+} from '../enrollments/enrollment-period-scope.helper';
 import { ComponentCascadeService } from './component-cascade.service';
 import {
   clampScore,
@@ -47,12 +51,21 @@ export class Integral5dService {
     private readonly strategyFactory: GradingStrategyFactory,
   ) {}
 
-  private async getClosedReasonMinLen(prisma: PrismaLike): Promise<number> {
+  private async getClosedPeriodPolicy(prisma: PrismaLike): Promise<{
+    minReasonLength: number;
+    allowEditClosedPeriodGrades: boolean;
+  }> {
     const cfg = await prisma.schoolConfig.findFirst({
       select: { normativePresetCode: true, normativeRulesJson: true },
     });
-    return resolveInstitutionalSettings(cfg?.normativeRulesJson, cfg?.normativePresetCode)
-      .closedPeriodJustificationMinLength;
+    const settings = resolveInstitutionalSettings(
+      cfg?.normativeRulesJson,
+      cfg?.normativePresetCode,
+    );
+    return {
+      minReasonLength: settings.closedPeriodJustificationMinLength,
+      allowEditClosedPeriodGrades: settings.allowEditClosedPeriodGrades,
+    };
   }
 
   private async getActiveScaleFull(prisma: PrismaLike) {
@@ -253,7 +266,16 @@ export class Integral5dService {
       }
     }
 
+    const transferProtectedKeys = await getTransferProtectedGradeKeys(
+      tx,
+      params.academicPeriodId,
+      params.subjectId,
+    );
+
     for (const enrollmentId of params.enrollmentIds) {
+      if (transferProtectedKeys.has(`${enrollmentId}::${params.subjectId}`)) {
+        continue;
+      }
       const existing = existingByEnr.get(enrollmentId) ?? null;
       const piar = piarByEnr.get(enrollmentId) ?? null;
       const studentScores = scoresByEnr.get(enrollmentId) ?? new Map<string, number>();
@@ -592,10 +614,11 @@ export class Integral5dService {
       );
     }
 
-    const minReasonLen = await this.getClosedReasonMinLen(prisma);
+    const closedPolicy = await this.getClosedPeriodPolicy(prisma);
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(actor, period, {
       closedModifyReason: dto.closedModifyReason,
-      minReasonLength: minReasonLen,
+      minReasonLength: closedPolicy.minReasonLength,
+      allowClosedPeriodEdit: closedPolicy.allowEditClosedPeriodGrades,
     });
 
     const scale = await this.getActiveScaleFull(prisma);
@@ -1018,11 +1041,19 @@ export class Integral5dService {
 
     await this.abacService.assertTeacherAssignmentAccess(actor, activity.teacherAssignmentId, 'read');
 
+    const excludedEnrollmentIds = await getExcludedEnrollmentIdsForPeriod(
+      prisma,
+      activity.academicPeriodId,
+    );
+
     const enrollments = await prisma.enrollment.findMany({
       where: {
         academicGroupId: activity.teacherAssignment.academicGroupId,
         status: { in: ['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO'] },
         deletedAt: null,
+        ...(excludedEnrollmentIds.size > 0
+          ? { id: { notIn: Array.from(excludedEnrollmentIds) } }
+          : {}),
       },
       include: {
         student: {
@@ -1115,11 +1146,15 @@ export class Integral5dService {
       submission.activity.teacherAssignmentId,
       'write',
     );
-    const minReasonLen = await this.getClosedReasonMinLen(prisma);
+    const closedPolicy = await this.getClosedPeriodPolicy(prisma);
     const windowCheck = this.abacService.assertGradeWriteWindowAndLock(
       actor,
       submission.activity.academicPeriod,
-      { closedModifyReason: dto.closedModifyReason, minReasonLength: minReasonLen },
+      {
+        closedModifyReason: dto.closedModifyReason,
+        minReasonLength: closedPolicy.minReasonLength,
+        allowClosedPeriodEdit: closedPolicy.allowEditClosedPeriodGrades,
+      },
     );
 
     const scale = await this.getActiveScaleFull(prisma);

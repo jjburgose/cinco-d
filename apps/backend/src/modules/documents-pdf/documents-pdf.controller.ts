@@ -50,11 +50,12 @@ export class DocumentsPdfController {
   listStudentsForPicker(
     @Query('academicYearId') academicYearId: string | undefined,
     @Query('academicGroupId') academicGroupId: string | undefined,
+    @Query('academicPeriodId') academicPeriodId: string | undefined,
     @Query('search') search: string | undefined,
     @CurrentUser() actor: TenantAccessJwtPayload,
   ) {
     return this.documentsPdfService.listEnrollmentsForDocumentPicker(
-      { academicYearId, academicGroupId, search },
+      { academicYearId, academicGroupId, academicPeriodId, search },
       actor,
     );
   }

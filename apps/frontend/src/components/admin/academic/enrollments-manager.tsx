@@ -307,6 +307,8 @@ export function EnrollmentsManager({
     receivesPae: false,
     usesSchoolTransport: false,
     previousInstitution: '',
+    isTransferStudent: false,
+    entryPeriodNumber: 2,
     housingType: '',
     hasInternet: '' as '' | 'true' | 'false',
     hasComputerOrTablet: '' as '' | 'true' | 'false',
@@ -529,6 +531,8 @@ export function EnrollmentsManager({
       receivesPae: false,
       usesSchoolTransport: false,
       previousInstitution: '',
+      isTransferStudent: false,
+      entryPeriodNumber: 2,
       housingType: '',
       hasInternet: '',
       hasComputerOrTablet: '',
@@ -567,6 +571,8 @@ export function EnrollmentsManager({
         receivesPae: ins.receivesPae,
         usesSchoolTransport: ins.usesSchoolTransport,
         previousInstitution: ins.previousInstitution ?? '',
+        isTransferStudent: Boolean(ins.isTransferStudent),
+        entryPeriodNumber: ins.entryPeriodNumber ?? 2,
         housingType: ins.simpadeProfile?.housingType ?? '',
         hasInternet:
           ins.simpadeProfile?.hasInternet === true
@@ -620,6 +626,8 @@ export function EnrollmentsManager({
       receivesPae: e.receivesPae,
       usesSchoolTransport: e.usesSchoolTransport,
       previousInstitution: e.previousInstitution ?? '',
+      isTransferStudent: Boolean(e.isTransferStudent),
+      entryPeriodNumber: e.entryPeriodNumber ?? 2,
       housingType: e.simpadeProfile?.housingType ?? '',
       hasInternet:
         e.simpadeProfile?.hasInternet === true
@@ -727,6 +735,10 @@ export function EnrollmentsManager({
             receivesPae: enrollForm.receivesPae,
             usesSchoolTransport: enrollForm.usesSchoolTransport,
             previousInstitution: enrollForm.previousInstitution.trim() || null,
+            isTransferStudent: enrollForm.isTransferStudent,
+            entryPeriodNumber: enrollForm.isTransferStudent
+              ? enrollForm.entryPeriodNumber
+              : null,
             simpadeProfile: simpadePayload,
             guardian: guardianPayload,
           },
@@ -807,6 +819,8 @@ export function EnrollmentsManager({
       receivesPae: enrollForm.receivesPae,
       usesSchoolTransport: enrollForm.usesSchoolTransport,
       previousInstitution: enrollForm.previousInstitution.trim() || null,
+      isTransferStudent: enrollForm.isTransferStudent,
+      entryPeriodNumber: enrollForm.isTransferStudent ? enrollForm.entryPeriodNumber : null,
       simpadeProfile: simpadePayload,
     };
 
@@ -3634,6 +3648,75 @@ export function EnrollmentsManager({
                           />
                           <span>Transporte Escolar</span>
                         </label>
+                      </div>
+
+                      {/* Traslado de otra institución */}
+                      <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <label className="flex cursor-pointer items-start gap-2.5 text-xs">
+                            <input
+                              type="checkbox"
+                              checked={enrollForm.isTransferStudent}
+                              onChange={(e) =>
+                                setEnrollForm({
+                                  ...enrollForm,
+                                  isTransferStudent: e.target.checked,
+                                  entryPeriodNumber: e.target.checked
+                                    ? enrollForm.entryPeriodNumber || 2
+                                    : 2,
+                                })
+                              }
+                              className="mt-0.5 h-4 w-4 rounded border-indigo-400"
+                            />
+                            <span>
+                              <strong className="block text-slate-900">
+                                Viene trasladado de otra institución educativa
+                              </strong>
+                              <span className="text-slate-600">
+                                Oculta automáticamente los periodos previos en asistencia y
+                                planillas docentes para homologar las notas después en{' '}
+                                <strong>Traslados y Notas por Periodo</strong>.
+                              </span>
+                            </span>
+                          </label>
+
+                          {enrollForm.isTransferStudent && (
+                            <div className="w-full sm:w-56">
+                              <FormField label="Periodo al que ingresa" required>
+                                <SearchableSelect
+                                  value={String(enrollForm.entryPeriodNumber)}
+                                  onChange={(e) =>
+                                    setEnrollForm({
+                                      ...enrollForm,
+                                      entryPeriodNumber: Number(e.target.value) || 2,
+                                    })
+                                  }
+                                  className={fieldInputClass(false)}
+                                >
+                                  {Array.from(
+                                    {
+                                      length: Math.max(
+                                        2,
+                                        Math.min(
+                                          8,
+                                          institutionalSettings?.academicPeriodsPerYear ?? 4,
+                                        ),
+                                      ),
+                                    },
+                                    (_, i) => i + 1,
+                                  ).map((num) => (
+                                    <option key={num} value={String(num)}>
+                                      Periodo {num}{' '}
+                                      {num === 1
+                                        ? '(Inicio de año)'
+                                        : `(Omite P1${num > 2 ? `–P${num - 1}` : ''})`}
+                                    </option>
+                                  ))}
+                                </SearchableSelect>
+                              </FormField>
+                            </div>
+                          )}
+                        </div>
                       </div>
 
                       {/* Factores SIMPADE opcionales colapsables */}

@@ -281,6 +281,34 @@ export const ENROLLMENT_ORIGIN_TYPES = [
 ] as const;
 export type EnrollmentOriginTypeCode = (typeof ENROLLMENT_ORIGIN_TYPES)[number];
 
+export const TRANSFER_GRADES_STATUSES = [
+  'NOT_APPLICABLE',
+  'PENDING',
+  'PARTIAL',
+  'COMPLETED',
+] as const;
+export type TransferGradesStatusCode = (typeof TRANSFER_GRADES_STATUSES)[number];
+
+export const TRANSFER_GRADES_STATUS_LABELS: Record<TransferGradesStatusCode, string> = {
+  NOT_APPLICABLE: 'No aplica',
+  PENDING: 'Pendiente de notas',
+  PARTIAL: 'Homologación parcial',
+  COMPLETED: 'Notas completas',
+};
+
+export const PERIOD_GRADE_SOURCES = [
+  'TEACHER',
+  'TRANSFER',
+  'HISTORICAL_IMPORT',
+] as const;
+export type PeriodGradeSourceCode = (typeof PERIOD_GRADE_SOURCES)[number];
+
+export const PERIOD_GRADE_SOURCE_LABELS: Record<PeriodGradeSourceCode, string> = {
+  TEACHER: 'Docente',
+  TRANSFER: 'Homologada (Traslado)',
+  HISTORICAL_IMPORT: 'Histórico migrado',
+};
+
 export const STUDENT_CONDITIONS = ['NUEVO', 'ANTIGUO'] as const;
 export type StudentConditionCode = (typeof STUDENT_CONDITIONS)[number];
 
@@ -2163,6 +2191,7 @@ export enum ErrorCode {
   PUBLIC_REGISTRATION_DISABLED = 'PUBLIC_REGISTRATION_DISABLED',
   PUBLIC_ENROLLMENT_LOOKUP_DISABLED = 'PUBLIC_ENROLLMENT_LOOKUP_DISABLED',
   GROUP_CAPACITY_EXCEEDED = 'GROUP_CAPACITY_EXCEEDED',
+  ENROLLMENT_NOT_ACTIVE_IN_PERIOD = 'ENROLLMENT_NOT_ACTIVE_IN_PERIOD',
   TEMPLATE_PACKAGE_NOT_ALLOWED = 'TEMPLATE_PACKAGE_NOT_ALLOWED',
   DOCUMENT_REVOKED = 'DOCUMENT_REVOKED',
   INTERNAL_SERVER_ERROR = 'INTERNAL_SERVER_ERROR',

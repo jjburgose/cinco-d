@@ -34,6 +34,7 @@ import {
 } from '../grading-5d/grading-5d.math';
 import { AbacService } from '../rbac/abac.service';
 import type { TenantAccessJwtPayload } from '../rbac/auth.types';
+import { getExcludedEnrollmentIdsForPeriod } from '../enrollments/enrollment-period-scope.helper';
 import {
   buildModularAnnualReportCardHtml,
   buildModularAttendanceRosterHtml,
@@ -687,7 +688,12 @@ export class DocumentsPdfService {
   }
 
   async listEnrollmentsForDocumentPicker(
-    query: { academicYearId?: string; academicGroupId?: string; search?: string },
+    query: {
+      academicYearId?: string;
+      academicGroupId?: string;
+      academicPeriodId?: string;
+      search?: string;
+    },
     actor: TenantAccessJwtPayload,
   ) {
     if (!this.isGlobalIssuer(actor)) {
@@ -718,10 +724,16 @@ export class DocumentsPdfService {
       return [];
     }
     const search = query.search?.trim();
+    const excludedEnrollmentIds = query.academicPeriodId
+      ? await getExcludedEnrollmentIdsForPeriod(prisma, query.academicPeriodId)
+      : new Set<string>();
 
     const enrollments = await prisma.enrollment.findMany({
       where: {
         deletedAt: null,
+        ...(excludedEnrollmentIds.size > 0
+          ? { id: { notIn: Array.from(excludedEnrollmentIds) } }
+          : {}),
         ...(query.academicYearId ? { academicYearId: query.academicYearId } : {}),
         ...(query.academicGroupId
           ? { academicGroupId: query.academicGroupId }
@@ -1444,7 +1456,12 @@ export class DocumentsPdfService {
     await this.abacService.assertCampusAccess(actor.sub, group.campusId);
     await this.abacService.assertCoordinatorGroupAccess(actor, group.id, group.academicYearId, 'ANY');
 
-    const [{ scale, math, levels, displayLevels }, allGroupEnrollments, curriculumPlans, assignments, indicators] =
+    const excludedEnrollmentIds = await getExcludedEnrollmentIdsForPeriod(prisma, period.id, {
+      academicYearId: group.academicYearId,
+      periodNumber: period.periodNumber,
+    });
+
+    const [{ scale, math, levels, displayLevels }, rawGroupEnrollments, curriculumPlans, assignments, indicators] =
       await Promise.all([
         this.getActiveScale(),
         prisma.enrollment.findMany({
@@ -1483,6 +1500,9 @@ export class DocumentsPdfService {
           orderBy: { code: 'asc' },
         }),
       ]);
+
+    // En listados y boletines por periodo se excluyen estudiantes no chequeados en el periodo
+    const allGroupEnrollments = rawGroupEnrollments.filter((e) => !excludedEnrollmentIds.has(e.id));
 
     const enrollmentIds = allGroupEnrollments.map((e) => e.id);
     if (enrollmentIds.length === 0) {
@@ -2665,6 +2685,10 @@ export class DocumentsPdfService {
       'read',
     );
 
+    const excludedEnrollmentIds = dto.academicPeriodId
+      ? await getExcludedEnrollmentIdsForPeriod(prisma, dto.academicPeriodId)
+      : new Set<string>();
+
     const [period, subject, { math }, enrollments] = await Promise.all([
       prisma.academicPeriod.findUnique({ where: { id: dto.academicPeriodId } }),
       prisma.subject.findFirst({
@@ -2678,6 +2702,9 @@ export class DocumentsPdfService {
           academicYearId: group.academicYearId,
           status: { in: ['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO'] },
           deletedAt: null,
+          ...(excludedEnrollmentIds.size > 0
+            ? { id: { notIn: Array.from(excludedEnrollmentIds) } }
+            : {}),
         },
         include: {
           student: {
@@ -2855,6 +2882,10 @@ export class DocumentsPdfService {
       'read',
     );
 
+    const excludedEnrollmentIds = dto.academicPeriodId
+      ? await getExcludedEnrollmentIdsForPeriod(prisma, dto.academicPeriodId)
+      : new Set<string>();
+
     const [period, subject, fullGroup, enrollments] = await Promise.all([
       prisma.academicPeriod.findUnique({ where: { id: dto.academicPeriodId } }),
       dto.subjectId
@@ -2872,6 +2903,9 @@ export class DocumentsPdfService {
           academicYearId: group.academicYearId,
           status: { in: ['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO'] },
           deletedAt: null,
+          ...(excludedEnrollmentIds.size > 0
+            ? { id: { notIn: Array.from(excludedEnrollmentIds) } }
+            : {}),
         },
         include: {
           student: {
@@ -3054,12 +3088,19 @@ export class DocumentsPdfService {
       }
     }
 
+    const excludedEnrollmentIds = dto.academicPeriodId
+      ? await getExcludedEnrollmentIdsForPeriod(prisma, dto.academicPeriodId)
+      : new Set<string>();
+
     const enrollments = await prisma.enrollment.findMany({
       where: {
         academicGroupId: group.id,
         academicYearId: group.academicYearId,
         status: { in: ['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO'] },
         deletedAt: null,
+        ...(excludedEnrollmentIds.size > 0
+          ? { id: { notIn: Array.from(excludedEnrollmentIds) } }
+          : {}),
       },
       include: {
         student: {

@@ -5,6 +5,7 @@ import type {
   PublicAdmissionsWindowStatus,
   PublicOfferQuotaStatus,
   StudentConditionCode,
+  TransferGradesStatusCode,
 } from '@cincod/shared-types';
 import type { PublicAdmissionsConfig } from '@cincod/shared-validation';
 
@@ -512,6 +513,9 @@ export interface EnrollmentItem {
   previousInstitution: string | null;
   observations?: string | null;
   requirementsCategory?: string | null;
+  isTransferStudent?: boolean;
+  entryPeriodNumber?: number | null;
+  transferGradesStatus?: TransferGradesStatusCode;
   pendingRequirementsCount?: number;
   hasPendingRequirements?: boolean;
   pendingRequirements?: Array<{ id: string; description: string; educationLevel: string }>;

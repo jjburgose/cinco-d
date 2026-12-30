@@ -65,6 +65,10 @@ import { roundScore, toNum, type RoundingModeValue } from '../grading-5d/grading
 import { NotificationsService } from '../notifications/notifications.service';
 import { AbacService } from '../rbac/abac.service';
 import type { TenantAccessJwtPayload } from '../rbac/auth.types';
+import {
+  getEnrollmentsTransferMetaMap,
+  syncInitialTransferEnrollmentConfig,
+} from './enrollment-period-scope.helper';
 import type { RequestAuditMeta } from '../academic/academic.service';
 
 interface LockedGroupRow {
@@ -2383,8 +2387,13 @@ export class EnrollmentsService {
     ]);
 
     const inactiveCatalogSet = new Set(inactiveCatalogRows.map((c) => c.code.trim().toUpperCase()));
+    const transferMetaMap = await getEnrollmentsTransferMetaMap(
+      prisma,
+      rows.map((r) => r.id),
+    );
 
     return rows.map((row) => {
+      const transferMeta = transferMetaMap.get(row.id);
       const guardianSummary = summarizeGuardians(row.student.guardians);
       const grp = row.academicGroup;
       const groupIsEffectivelyActive = Boolean(
@@ -2429,6 +2438,9 @@ export class EnrollmentsService {
         ...guardianSummary,
         observations: row.observations ?? null,
         requirementsCategory: row.requirementsCategory ?? null,
+        isTransferStudent: transferMeta?.isTransferStudent ?? false,
+        entryPeriodNumber: transferMeta?.entryPeriodNumber ?? null,
+        transferGradesStatus: transferMeta?.transferGradesStatus ?? 'NOT_APPLICABLE',
         pendingRequirementsCount,
         hasPendingRequirements: pendingRequirementsCount > 0,
         pendingRequirements,
@@ -2744,6 +2756,17 @@ export class EnrollmentsService {
       }
 
       // 7. Incrementar atómicamente enrolled_count en aca_grupos (solo si MATRICULADO)
+      if (dto.isTransferStudent) {
+        await syncInitialTransferEnrollmentConfig(tx, {
+          enrollmentId: createdEnrollment.id,
+          academicYearId: dto.academicYearId,
+          isTransferStudent: true,
+          entryPeriodNumber: dto.entryPeriodNumber ?? 2,
+          previousInstitution: dto.previousInstitution ?? null,
+          updatedById: actor.sub,
+        });
+      }
+
       const nextEnrolledCount = occupiesSeat ? currentEnrolled + 1 : currentEnrolled;
       if (occupiesSeat) {
         await tx.$executeRaw`
@@ -3108,6 +3131,17 @@ export class EnrollmentsService {
             },
           });
 
+      if (dto.isTransferStudent || existing) {
+        await syncInitialTransferEnrollmentConfig(tx, {
+          enrollmentId: inscription.id,
+          academicYearId: dto.academicYearId,
+          isTransferStudent: Boolean(dto.isTransferStudent),
+          entryPeriodNumber: dto.isTransferStudent ? (dto.entryPeriodNumber ?? 2) : null,
+          previousInstitution: dto.previousInstitution ?? null,
+          updatedById: actor.sub,
+        });
+      }
+
       if (isDirectEnrollment) {
         await tx.$executeRaw`UPDATE aca_grupos SET enrolled_count = enrolled_count + 1, updated_at = NOW(3) WHERE id = ${group.id}`;
         const risk = computeSimpadeRisk({
@@ -3330,6 +3364,20 @@ export class EnrollmentsService {
             : {}),
         },
       });
+
+      if (dto.isTransferStudent !== undefined) {
+        await syncInitialTransferEnrollmentConfig(tx, {
+          enrollmentId: updated.id,
+          academicYearId: current.academicYearId,
+          isTransferStudent: Boolean(dto.isTransferStudent),
+          entryPeriodNumber: dto.isTransferStudent ? (dto.entryPeriodNumber ?? 2) : null,
+          previousInstitution:
+            dto.previousInstitution !== undefined
+              ? dto.previousInstitution || null
+              : current.previousInstitution,
+          updatedById: actor.sub,
+        });
+      }
 
       const sp = dto.simpadeProfile;
       const risk = computeSimpadeRisk({

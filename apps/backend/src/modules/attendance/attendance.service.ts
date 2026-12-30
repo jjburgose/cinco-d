@@ -14,6 +14,7 @@ import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage'
 import { NotificationsService } from '../notifications/notifications.service';
 import { AbacService } from '../rbac/abac.service';
 import type { TenantAccessJwtPayload } from '../rbac/auth.types';
+import { getExcludedEnrollmentIdsForPeriod } from '../enrollments/enrollment-period-scope.helper';
 
 export interface RequestAuditMeta {
   ipAddress?: string;
@@ -319,6 +320,11 @@ export class AttendanceService {
     }
 
     const normalizedDate = normalizeDateOnlyUtc(query.attendanceDate);
+    const excludedEnrollmentIds = await getExcludedEnrollmentIdsForPeriod(
+      prisma,
+      query.academicPeriodId,
+      { academicYearId: access.group.academicYearId, periodNumber: period.periodNumber },
+    );
 
     const [subject, enrollments] = await Promise.all([
       subjectId
@@ -333,6 +339,9 @@ export class AttendanceService {
           academicYearId: access.group.academicYearId,
           status: { in: ['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO'] },
           deletedAt: null,
+          ...(excludedEnrollmentIds.size > 0
+            ? { id: { notIn: Array.from(excludedEnrollmentIds) } }
+            : {}),
         },
         include: {
           student: {
@@ -510,6 +519,11 @@ export class AttendanceService {
 
     const normalizedDate = normalizeDateOnlyUtc(dto.attendanceDate);
     const enrollmentIds = dto.records.map((r) => r.enrollmentId);
+    const excludedEnrollmentIds = await getExcludedEnrollmentIdsForPeriod(
+      prisma,
+      dto.academicPeriodId,
+      { academicYearId: access.group.academicYearId, periodNumber: period.periodNumber },
+    );
 
     const validEnrollments = await prisma.enrollment.findMany({
       where: {
@@ -527,6 +541,13 @@ export class AttendanceService {
         throw new DomainException(
           ErrorCode.VALIDATION_ERROR,
           `La matrícula ${r.enrollmentId} no pertenece al grupo seleccionado.`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      if (excludedEnrollmentIds.has(r.enrollmentId)) {
+        throw new DomainException(
+          ErrorCode.ENROLLMENT_NOT_ACTIVE_IN_PERIOD,
+          'Uno o más estudiantes no están habilitados (chequeados) en este periodo académico.',
           HttpStatus.BAD_REQUEST,
         );
       }
@@ -788,6 +809,10 @@ export class AttendanceService {
       if (allowedGroupIds.length === 0) return [];
     }
 
+    const excludedEnrollmentIds = filters.academicPeriodId
+      ? await getExcludedEnrollmentIdsForPeriod(prisma, filters.academicPeriodId)
+      : new Set<string>();
+
     const records = await prisma.attendanceRecord.findMany({
       where: {
         ...(filters.academicGroupId
@@ -799,6 +824,9 @@ export class AttendanceService {
           ? { academicGroup: { campusId: { in: allowedCampuses } } }
           : {}),
         ...(filters.academicPeriodId ? { academicPeriodId: filters.academicPeriodId } : {}),
+        ...(excludedEnrollmentIds.size > 0
+          ? { enrollmentId: { notIn: Array.from(excludedEnrollmentIds) } }
+          : {}),
         ...(filters.subjectId === 'DAILY'
           ? { subjectId: null }
           : filters.subjectId
@@ -966,6 +994,10 @@ export class AttendanceService {
       'read',
     );
 
+    const excludedEnrollmentIds = query.academicPeriodId
+      ? await getExcludedEnrollmentIdsForPeriod(prisma, query.academicPeriodId)
+      : new Set<string>();
+
     const [enrollments, grouped] = await Promise.all([
       prisma.enrollment.findMany({
         where: {
@@ -973,6 +1005,9 @@ export class AttendanceService {
           academicYearId: access.group.academicYearId,
           status: { in: ['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO'] },
           deletedAt: null,
+          ...(excludedEnrollmentIds.size > 0
+            ? { id: { notIn: Array.from(excludedEnrollmentIds) } }
+            : {}),
         },
         include: {
           student: {

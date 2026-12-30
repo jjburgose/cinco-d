@@ -55,6 +55,7 @@ import {
 } from '../rbac/guards';
 import { EnrollmentsService } from '../enrollments/enrollments.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { SchoolConfigSummaryService } from './school-config-summary.service';
 import { SchoolDashboardService } from './school-dashboard.service';
 
 const createUserSchema = z.object({
@@ -96,8 +97,19 @@ export class SchoolAdminController {
     private readonly mailService: MailService,
     private readonly notificationsService: NotificationsService,
     private readonly schoolDashboardService: SchoolDashboardService,
+    private readonly schoolConfigSummaryService: SchoolConfigSummaryService,
     private readonly enrollmentsService: EnrollmentsService,
   ) {}
+
+  @Get('configuration-summary')
+  @RequirePermissions('school_config:read')
+  @ApiOperation({
+    summary:
+      'Resumen consolidado de toda la configuración institucional ordenado de lo más crítico a lo complementario',
+  })
+  getConfigurationSummary() {
+    return this.schoolConfigSummaryService.getConfigurationSummary();
+  }
 
   @Get('dashboard')
   @RequirePermissions('academic:read')

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AlertTriangle,
+  ArrowRightLeft,
   Award,
   BookMarked,
   BookOpen,
@@ -75,6 +76,7 @@ import {
   RoleDashboardDispatcher,
   getDashboardSidebarLabel,
 } from '@/components/dashboards/role-dashboard-dispatcher';
+import { SchoolConfigurationSummary } from '@/components/admin/school-configuration-summary';
 import { SignaturesManager } from '@/components/admin/signatures-manager';
 import {
   TenantReportsConfigManager,
@@ -104,6 +106,7 @@ import {
 } from '@/components/admin/academic/inscriptions-manager';
 import { PromotionManager } from '@/components/admin/academic/promotion-manager';
 import { PublicAdmissionsConfigPanel } from '@/components/admin/academic/public-admissions-config-panel';
+import { TransferGradesManager } from '@/components/admin/academic/transfer-grades-manager';
 import type {
   EnrollmentItem,
   RegistrationReconciliationData,
@@ -304,6 +307,7 @@ interface InstitutionalDocItem {
 
 type AdminSection =
   | 'DASHBOARD'
+  | 'CONFIG_SUMMARY'
   | 'INSTITUTION'
   | 'GLOBAL_SETTINGS'
   | 'CONFIG_SMTP'
@@ -323,6 +327,7 @@ type AdminSection =
   | 'ENROLLMENT_STUDENTS'
   | 'ENROLLMENT_GUARDIANS'
   | 'ENROLLMENT_MATRICULAS'
+  | 'ENROLLMENT_TRANSFERS'
   | 'ENROLLMENT_PROMOTION'
   | 'ENROLLMENT_CAUSES'
   | 'ACADEMIC_AREAS'
@@ -362,6 +367,7 @@ export default function SchoolAdminDashboardPage() {
 
   const [section, setSection] = useState<AdminSection>('DASHBOARD');
   const [openTabIds, setOpenTabIds] = useState<string[]>([]);
+  const [mountedTabIds, setMountedTabIds] = useState<string[]>(['DASHBOARD']);
   const hydratedTabKeyRef = useRef<string | null>(null);
   const skipNextTabPersistRef = useRef(false);
   const [profileInitialTab, setProfileInitialTab] = useState<ProfileTabKey>('PROFILE');
@@ -578,6 +584,7 @@ export default function SchoolAdminDashboardPage() {
           rawSec &&
           [
             'DASHBOARD',
+            'CONFIG_SUMMARY',
             'INSTITUTION',
             'GLOBAL_SETTINGS',
             'CONFIG_SMTP',
@@ -597,6 +604,7 @@ export default function SchoolAdminDashboardPage() {
             'ENROLLMENT_STUDENTS',
             'ENROLLMENT_GUARDIANS',
             'ENROLLMENT_MATRICULAS',
+            'ENROLLMENT_TRANSFERS',
             'ENROLLMENT_PROMOTION',
             'ENROLLMENT_CAUSES',
             'ACADEMIC_AREAS',
@@ -1349,6 +1357,7 @@ export default function SchoolAdminDashboardPage() {
     if (!tabStorageKey) {
       hydratedTabKeyRef.current = null;
       setOpenTabIds([]);
+      setMountedTabIds(['DASHBOARD']);
       return;
     }
     const isContextSwitch =
@@ -1381,13 +1390,18 @@ export default function SchoolAdminDashboardPage() {
     if (isContextSwitch) {
       setSection('DASHBOARD');
       setSelectedReportCode(null);
+      setMountedTabIds(['DASHBOARD']);
     }
     setOpenTabIds(restored);
   }, [tabStorageKey]);
 
   useEffect(() => {
     if (!tabStorageKey || hydratedTabKeyRef.current !== tabStorageKey) return;
-    if (!effectiveActiveTabId || effectiveActiveTabId === 'DASHBOARD') return;
+    if (!effectiveActiveTabId) return;
+    setMountedTabIds((prev) =>
+      prev.includes(effectiveActiveTabId) ? prev : [...prev, effectiveActiveTabId],
+    );
+    if (effectiveActiveTabId === 'DASHBOARD') return;
     setOpenTabIds((prev) => {
       if (prev.includes(effectiveActiveTabId)) return prev;
       const next = [...prev, effectiveActiveTabId];
@@ -1396,6 +1410,16 @@ export default function SchoolAdminDashboardPage() {
         : next;
     });
   }, [effectiveActiveTabId, tabStorageKey]);
+
+  // Desmontar limpiamente cualquier pestaña que ya no esté abierta en la barra
+  useEffect(() => {
+    const allowed = new Set<string>(['DASHBOARD', ...openTabIds]);
+    if (effectiveActiveTabId) allowed.add(effectiveActiveTabId);
+    setMountedTabIds((prev) => {
+      const filtered = prev.filter((id) => allowed.has(id));
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [openTabIds, effectiveActiveTabId]);
 
   useEffect(() => {
     if (!tabStorageKey || hydratedTabKeyRef.current !== tabStorageKey) return;
@@ -1411,29 +1435,23 @@ export default function SchoolAdminDashboardPage() {
     }
   }, [openTabIds, tabStorageKey]);
 
-  useEffect(() => {
-    if (section !== 'INSTITUTION' || !tenantToken) return;
-    void apiFetch<SchoolConfigModel>('/api/admin/school-config', { token: tenantToken })
-      .then((fresh) => setSchoolConfig(fresh))
-      .catch(() => {});
-  }, [section, tenantToken]);
-
   function activateWorkspaceTab(tabId: string, options?: { fromSidebar?: boolean }) {
+    const isAlreadyOpen = tabId === 'DASHBOARD' || openTabIds.includes(tabId);
     if (tabId === 'DASHBOARD') {
       setSection('DASHBOARD');
     } else if (tabId.startsWith('REPORT:')) {
       setSelectedReportCode(tabId.slice(7));
       setSection('REPORT_DETAIL');
     } else {
-      if (tabId === 'MY_PROFILE' && options?.fromSidebar) {
+      if (tabId === 'MY_PROFILE' && options?.fromSidebar && !isAlreadyOpen) {
         setProfileInitialTab('PROFILE');
         setProfileTabVersion((v) => v + 1);
       }
       setSection(tabId as AdminSection);
-      if (tabId === 'ENROLLMENT_INSCRIPTIONS' && options?.fromSidebar) {
+      if (tabId === 'ENROLLMENT_INSCRIPTIONS' && options?.fromSidebar && !isAlreadyOpen) {
         setInscriptionsTab('WIZARD');
       }
-      if (options?.fromSidebar) {
+      if (options?.fromSidebar && !isAlreadyOpen) {
         setPostsView('LIST');
         setMemoriesView('LIST');
         setDocsView('LIST');
@@ -1449,6 +1467,7 @@ export default function SchoolAdminDashboardPage() {
     const idx = openTabIds.indexOf(tabId);
     const next = openTabIds.filter((id) => id !== tabId);
     setOpenTabIds(next);
+    setMountedTabIds((prev) => prev.filter((id) => id !== tabId));
     if (tabId === effectiveActiveTabId) {
       const fallbackId = next[idx] ?? next[idx - 1] ?? 'DASHBOARD';
       activateWorkspaceTab(fallbackId);
@@ -1458,15 +1477,18 @@ export default function SchoolAdminDashboardPage() {
   function handleCloseOtherTabs(keepTabId: string) {
     if (keepTabId === 'DASHBOARD') {
       setOpenTabIds([]);
+      setMountedTabIds(['DASHBOARD']);
       activateWorkspaceTab('DASHBOARD');
       return;
     }
     setOpenTabIds([keepTabId]);
+    setMountedTabIds(['DASHBOARD', keepTabId]);
     activateWorkspaceTab(keepTabId);
   }
 
   function handleCloseAllTabs() {
     setOpenTabIds([]);
+    setMountedTabIds(['DASHBOARD']);
     activateWorkspaceTab('DASHBOARD');
   }
 
@@ -1479,6 +1501,7 @@ export default function SchoolAdminDashboardPage() {
       }
     }
     setOpenTabIds([]);
+    setMountedTabIds(['DASHBOARD']);
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     clearTenantSession();
     toast.info('Sesión cerrada', 'Hasta pronto.');
@@ -1570,6 +1593,9 @@ export default function SchoolAdminDashboardPage() {
       defaultOpen: false,
       items: [
         ...(hasPerm('school_config:read')
+          ? [{ id: 'CONFIG_SUMMARY', label: 'Resumen de Configuración', icon: ClipboardList }]
+          : []),
+        ...(hasPerm('school_config:read')
           ? [{ id: 'INSTITUTION', label: 'Datos de la Institución', icon: Landmark }]
           : []),
         ...(hasPerm('signatures:manage')
@@ -1659,6 +1685,15 @@ export default function SchoolAdminDashboardPage() {
           : []),
         ...(hasPerm('enrollments:read', 'enrollments:manage')
           ? [{ id: 'ENROLLMENT_MATRICULAS', label: 'Matrículas y Novedades', icon: FileCheck2 }]
+          : []),
+        ...(hasPerm('enrollments:read', 'enrollments:manage')
+          ? [
+              {
+                id: 'ENROLLMENT_TRANSFERS',
+                label: 'Traslados y Notas por Periodo',
+                icon: ArrowRightLeft,
+              },
+            ]
           : []),
         ...(hasPerm('enrollments:manage', 'grades:publish')
           ? [{ id: 'ENROLLMENT_PROMOTION', label: 'Promoción y Reprobación', icon: GraduationCap }]
@@ -1932,42 +1967,48 @@ export default function SchoolAdminDashboardPage() {
     }
   }
 
-  const activeStructureTab: StructureTabKey | null =
-    section === 'ACADEMIC_YEARS'
-      ? 'YEARS'
-      : section === 'ACADEMIC_SHIFTS'
-        ? 'SHIFTS'
-        : section === 'ACADEMIC_GRADES'
-          ? 'GRADES'
-          : section === 'ACADEMIC_GROUP_CATALOG'
-            ? 'GROUP_CATALOG'
-            : section === 'ACADEMIC_GROUPS'
-              ? 'GROUPS'
-              : null;
+  const isTabMounted = (tabId: string) =>
+    effectiveActiveTabId === tabId || mountedTabIds.includes(tabId);
+  const isTabVisible = (tabId: string) => effectiveActiveTabId === tabId;
 
-  const activeCurriculumTab: CurriculumTabKey | null =
-    section === 'ACADEMIC_AREAS'
-      ? 'AREAS'
-      : section === 'ACADEMIC_SUBJECTS'
-        ? 'SUBJECTS'
-        : section === 'ACADEMIC_CURRICULUM'
-          ? 'CURRICULUM'
-          : section === 'ACADEMIC_TEACHERS'
-            ? 'TEACHERS'
-            : section === 'ACADEMIC_ASSIGNMENTS'
-              ? 'ASSIGNMENTS'
-              : null;
+  const mountedReportTabs = mountedTabIds
+    .filter((id) => id.startsWith('REPORT:'))
+    .map((tabId) => {
+      const code = tabId.slice(7);
+      const rep = tenantReports.find((r) => r.code === code && r.isEnabled);
+      return rep ? { tabId, report: rep } : null;
+    })
+    .filter((item): item is { tabId: string; report: TenantReportItem } => item !== null);
+  if (
+    section === 'REPORT_DETAIL' &&
+    selectedReport &&
+    !mountedReportTabs.some((t) => t.tabId === `REPORT:${selectedReport.code}`)
+  ) {
+    mountedReportTabs.push({ tabId: `REPORT:${selectedReport.code}`, report: selectedReport });
+  }
 
-  const activeEnrollmentTab: EnrollmentsTabKey | null =
-    section === 'ENROLLMENT_STUDENTS'
-      ? 'STUDENTS'
-      : section === 'ENROLLMENT_GUARDIANS'
-        ? 'GUARDIANS'
-        : section === 'ENROLLMENT_MATRICULAS'
-          ? 'ENROLLMENTS'
-          : section === 'ENROLLMENT_CAUSES'
-            ? 'CAUSES'
-            : null;
+  const STRUCTURE_TAB_SLOTS: ReadonlyArray<{ tabId: AdminSection; tab: StructureTabKey }> = [
+    { tabId: 'ACADEMIC_YEARS', tab: 'YEARS' },
+    { tabId: 'ACADEMIC_SHIFTS', tab: 'SHIFTS' },
+    { tabId: 'ACADEMIC_GRADES', tab: 'GRADES' },
+    { tabId: 'ACADEMIC_GROUP_CATALOG', tab: 'GROUP_CATALOG' },
+    { tabId: 'ACADEMIC_GROUPS', tab: 'GROUPS' },
+  ];
+
+  const CURRICULUM_TAB_SLOTS: ReadonlyArray<{ tabId: AdminSection; tab: CurriculumTabKey }> = [
+    { tabId: 'ACADEMIC_AREAS', tab: 'AREAS' },
+    { tabId: 'ACADEMIC_SUBJECTS', tab: 'SUBJECTS' },
+    { tabId: 'ACADEMIC_CURRICULUM', tab: 'CURRICULUM' },
+    { tabId: 'ACADEMIC_TEACHERS', tab: 'TEACHERS' },
+    { tabId: 'ACADEMIC_ASSIGNMENTS', tab: 'ASSIGNMENTS' },
+  ];
+
+  const ENROLLMENT_TAB_SLOTS: ReadonlyArray<{ tabId: AdminSection; tab: EnrollmentsTabKey }> = [
+    { tabId: 'ENROLLMENT_MATRICULAS', tab: 'ENROLLMENTS' },
+    { tabId: 'ENROLLMENT_STUDENTS', tab: 'STUDENTS' },
+    { tabId: 'ENROLLMENT_GUARDIANS', tab: 'GUARDIANS' },
+    { tabId: 'ENROLLMENT_CAUSES', tab: 'CAUSES' },
+  ];
 
   const landingContentMeta: Record<
     'LANDING_POSTS' | 'LANDING_MEMORIES' | 'LANDING_DOCS' | 'LANDING_PQRS',
@@ -2047,18 +2088,20 @@ export default function SchoolAdminDashboardPage() {
         </>
       }
     >
-      {/* SECCIÓN 0: DASHBOARD INICIAL POR ROL (DISPATCHER) */}
-      {section === 'DASHBOARD' && tenantToken && (
-        <RoleDashboardDispatcher
-          key={`${tenantToken}:${tenantUser?.roles.join(',') ?? ''}`}
-          token={tenantToken}
-          roles={tenantUser?.roles ?? []}
-          userFullName={
-            tenantUser ? `${tenantUser.firstName} ${tenantUser.lastName}`.trim() : undefined
-          }
-          schoolName={schoolConfig?.officialName ?? bootstrap?.schoolConfig?.officialName}
-          onNavigate={navigateToSection}
-        />
+      {/* SECCIÓN 0: DASHBOARD INICIAL POR ROL (DISPATCHER — KEEP-ALIVE) */}
+      {isTabMounted('DASHBOARD') && tenantToken && (
+        <div className={isTabVisible('DASHBOARD') ? '' : 'hidden'}>
+          <RoleDashboardDispatcher
+            key={`${tenantToken}:${tenantUser?.roles.join(',') ?? ''}`}
+            token={tenantToken}
+            roles={tenantUser?.roles ?? []}
+            userFullName={
+              tenantUser ? `${tenantUser.firstName} ${tenantUser.lastName}`.trim() : undefined
+            }
+            schoolName={schoolConfig?.officialName ?? bootstrap?.schoolConfig?.officialName}
+            onNavigate={navigateToSection}
+          />
+        </div>
       )}
 
       {/* SECCIÓN 1A: DATOS DE LA INSTITUCIÓN (GOBIERNO, NORMATIVA Y ESCUDO) */}
@@ -2497,18 +2540,20 @@ export default function SchoolAdminDashboardPage() {
         </form>
       )}
 
-      {/* SECCIÓN 1B: SEDES EDUCATIVAS (aca_sedes) */}
-      {section === 'CAMPUSES' && tenantToken && (
-        <CampusesManager
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName}
-          campuses={campuses}
-          users={users}
-          onRefresh={async () => {
-            await loadAll(tenantToken);
-            await refreshBootstrap();
-          }}
-        />
+      {/* SECCIÓN 1B: SEDES EDUCATIVAS (aca_sedes — KEEP-ALIVE) */}
+      {isTabMounted('CAMPUSES') && tenantToken && (
+        <div className={isTabVisible('CAMPUSES') ? '' : 'hidden'}>
+          <CampusesManager
+            token={tenantToken}
+            schoolName={schoolConfig?.officialName}
+            campuses={campuses}
+            users={users}
+            onRefresh={async () => {
+              await loadAll(tenantToken);
+              await refreshBootstrap();
+            }}
+          />
+        </div>
       )}
 
       {/* SECCIÓN 2A: DISEÑO WEB WHITE-LABEL Y PIE DE PÁGINA (PORTAL PÚBLICO) */}
@@ -4923,278 +4968,362 @@ export default function SchoolAdminDashboardPage() {
       )}
 
       {/* CONFIGURACIÓN GLOBAL OPERATIVA DE LA INSTITUCIÓN */}
-      {section === 'GLOBAL_SETTINGS' && tenantToken && (
-        <InstitutionalSettingsManager
-          token={tenantToken}
-          initialSettings={schoolConfig?.institutionalSettings}
-          initialTab={globalSettingsTab}
-          onUpdated={(next) => {
-            setSchoolConfig((prev) => (prev ? { ...prev, institutionalSettings: next } : prev));
-            void refreshBootstrap();
-          }}
-        />
+      {/* RESUMEN CONSOLIDADO DE CONFIGURACIÓN DEL COLEGIO (KEEP-ALIVE) */}
+      {isTabMounted('CONFIG_SUMMARY') && tenantToken && (
+        <div className={isTabVisible('CONFIG_SUMMARY') ? '' : 'hidden'}>
+          <SchoolConfigurationSummary
+            token={tenantToken}
+            onNavigate={(targetSection, subTab) => {
+              if (targetSection === 'INSTITUTION' && subTab) {
+                setInstitutionTab(subTab as 'GENERAL' | 'GOVERNANCE' | 'LOGO');
+              } else if (targetSection === 'GLOBAL_SETTINGS' && subTab) {
+                setGlobalSettingsTab(subTab as InstitutionalSettingsTab);
+              }
+              setSection(targetSection as AdminSection);
+            }}
+          />
+        </div>
+      )}
+
+      {isTabMounted('GLOBAL_SETTINGS') && tenantToken && (
+        <div className={isTabVisible('GLOBAL_SETTINGS') ? '' : 'hidden'}>
+          <InstitutionalSettingsManager
+            token={tenantToken}
+            initialSettings={schoolConfig?.institutionalSettings}
+            initialTab={globalSettingsTab}
+            onUpdated={(next) => {
+              setSchoolConfig((prev) => (prev ? { ...prev, institutionalSettings: next } : prev));
+              void refreshBootstrap();
+            }}
+          />
+        </div>
       )}
 
       {/* CONFIGURACIÓN SMTP DEL COLEGIO (CON RESPALDO GLOBAL DE PLATAFORMA) */}
-      {section === 'CONFIG_SMTP' && tenantToken && (
-        <SmtpConfigManager
-          mode="TENANT"
-          token={tenantToken}
-          defaultTestEmail={tenantUser?.email}
-          schoolName={schoolConfig?.officialName}
-        />
+      {isTabMounted('CONFIG_SMTP') && tenantToken && (
+        <div className={isTabVisible('CONFIG_SMTP') ? '' : 'hidden'}>
+          <SmtpConfigManager
+            mode="TENANT"
+            token={tenantToken}
+            defaultTestEmail={tenantUser?.email}
+            schoolName={schoolConfig?.officialName}
+          />
+        </div>
       )}
 
-      {/* CONFIGURACIÓN BASE: AÑOS LECTIVOS, JORNADAS, GRADOS/CLEI Y GRUPOS (VISTA DIRECTA SIN DOBLE PESTAÑA) */}
-      {activeStructureTab && tenantToken && (
-        <AcademicStructureManager
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName}
-          campuses={campuses}
-          initialTab={activeStructureTab}
-          singleView
-          defaultGroupCapacity={schoolConfig?.institutionalSettings?.defaultGroupCapacity}
-          onNavigate={navigateToSection}
-        />
+      {/* CONFIGURACIÓN BASE: AÑOS LECTIVOS, JORNADAS, GRADOS/CLEI Y GRUPOS (KEEP-ALIVE INDEPENDIENTE POR PESTAÑA) */}
+      {tenantToken &&
+        STRUCTURE_TAB_SLOTS.map(({ tabId, tab }) =>
+          isTabMounted(tabId) ? (
+            <div key={tabId} className={isTabVisible(tabId) ? '' : 'hidden'}>
+              <AcademicStructureManager
+                token={tenantToken}
+                schoolName={schoolConfig?.officialName}
+                campuses={campuses}
+                initialTab={tab}
+                singleView
+                defaultGroupCapacity={schoolConfig?.institutionalSettings?.defaultGroupCapacity}
+                onNavigate={navigateToSection}
+              />
+            </div>
+          ) : null,
+        )}
+
+      {/* GESTIÓN ACADÉMICA 5D: ÁREAS, ASIGNATURAS, MALLA, DOCENTES Y CARGA (KEEP-ALIVE INDEPENDIENTE POR PESTAÑA) */}
+      {tenantToken &&
+        CURRICULUM_TAB_SLOTS.map(({ tabId, tab }) =>
+          isTabMounted(tabId) ? (
+            <div key={tabId} className={isTabVisible(tabId) ? '' : 'hidden'}>
+              <AcademicCurriculumManager
+                token={tenantToken}
+                schoolName={schoolConfig?.officialName}
+                initialTab={tab}
+                singleView
+              />
+            </div>
+          ) : null,
+        )}
+
+      {isTabMounted('ENROLLMENT_REQUIREMENTS') && tenantToken && (
+        <div className={isTabVisible('ENROLLMENT_REQUIREMENTS') ? '' : 'hidden'}>
+          <EnrollmentRequirementsManager
+            token={tenantToken}
+            schoolName={schoolConfig?.officialName}
+          />
+        </div>
       )}
 
-      {/* GESTIÓN ACADÉMICA 5D: ÁREAS, ASIGNATURAS, MALLA, DOCENTES Y CARGA (VISTA DIRECTA) */}
-      {activeCurriculumTab && tenantToken && (
-        <AcademicCurriculumManager
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName}
-          initialTab={activeCurriculumTab}
-          singleView
-        />
+      {isTabMounted('CONFIG_SIGNATURES') && tenantToken && (
+        <div className={isTabVisible('CONFIG_SIGNATURES') ? '' : 'hidden'}>
+          <SignaturesManager
+            token={tenantToken}
+            schoolName={schoolConfig?.officialName}
+            onNavigateToGlobalSettings={() => {
+              setGlobalSettingsTab('REPORTS_CODES');
+              setSection('GLOBAL_SETTINGS');
+            }}
+            onNavigateToCoordinators={() => setSection('ACADEMIC_COORDINATORS')}
+          />
+        </div>
       )}
 
-      {section === 'ENROLLMENT_REQUIREMENTS' && tenantToken && (
-        <EnrollmentRequirementsManager
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName}
-        />
+      {isTabMounted('MY_PROFILE') && tenantToken && (
+        <div className={isTabVisible('MY_PROFILE') ? '' : 'hidden'}>
+          <UserProfilePanel
+            key={tenantToken}
+            initialTab={section === 'MY_SIGNATURE' ? 'SIGNATURE' : profileInitialTab}
+            tabVersion={profileTabVersion}
+          />
+        </div>
       )}
 
-      {section === 'CONFIG_SIGNATURES' && tenantToken && (
-        <SignaturesManager
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName}
-          onNavigateToGlobalSettings={() => {
-            setGlobalSettingsTab('REPORTS_CODES');
-            setSection('GLOBAL_SETTINGS');
-          }}
-          onNavigateToCoordinators={() => setSection('ACADEMIC_COORDINATORS')}
-        />
+      {isTabMounted('ACADEMIC_COORDINATORS') && tenantToken && (
+        <div className={isTabVisible('ACADEMIC_COORDINATORS') ? '' : 'hidden'}>
+          <CoordinatorsBoard
+            token={tenantToken}
+            schoolName={schoolConfig?.officialName}
+            onNavigateToSignatures={() => setSection('CONFIG_SIGNATURES')}
+          />
+        </div>
       )}
 
-      {(section === 'MY_PROFILE' || section === 'MY_SIGNATURE') && tenantToken && (
-        <UserProfilePanel
-          key={tenantToken}
-          initialTab={section === 'MY_SIGNATURE' ? 'SIGNATURE' : profileInitialTab}
-          tabVersion={profileTabVersion}
-        />
+      {isTabMounted('CONFIG_REPORTS') && tenantToken && (
+        <div className={isTabVisible('CONFIG_REPORTS') ? '' : 'hidden'}>
+          <TenantReportsConfigManager
+            token={tenantToken}
+            schoolName={schoolConfig?.officialName}
+            reports={tenantReports}
+            onUpdated={() => loadAll(tenantToken)}
+          />
+        </div>
       )}
 
-      {section === 'ACADEMIC_COORDINATORS' && tenantToken && (
-        <CoordinatorsBoard
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName}
-          onNavigateToSignatures={() => setSection('CONFIG_SIGNATURES')}
-        />
+      {isTabMounted('ACADEMIC_PUBLIC_ADMISSIONS') && admissionsEnabled && tenantToken && (
+        <div className={isTabVisible('ACADEMIC_PUBLIC_ADMISSIONS') ? '' : 'hidden'}>
+          <PublicAdmissionsConfigPanel
+            token={tenantToken}
+            onSaved={() => {
+              void refreshBootstrap();
+              void loadAll(tenantToken);
+            }}
+            onGoToAcademicYears={() => setSection('ACADEMIC_YEARS')}
+            onGoToModules={() => setSection('MODULES')}
+            onGoToInscriptions={() => {
+              setInscriptionsTab('LIST');
+              setSection('ENROLLMENT_INSCRIPTIONS');
+            }}
+          />
+        </div>
       )}
 
-      {section === 'CONFIG_REPORTS' && tenantToken && (
-        <TenantReportsConfigManager
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName}
-          reports={tenantReports}
-          onUpdated={() => loadAll(tenantToken)}
-        />
+      {/* INSCRIPCIÓN Y MATRÍCULA: INSCRIPCIONES (MÓDULO admissions), TRASLADOS, MATRÍCULAS, ESTUDIANTES, ACUDIENTES Y CAUSALES */}
+      {isTabMounted('ENROLLMENT_INSCRIPTIONS') && admissionsEnabled && tenantToken && (
+        <div className={isTabVisible('ENROLLMENT_INSCRIPTIONS') ? '' : 'hidden'}>
+          <InscriptionsManager
+            token={tenantToken}
+            schoolName={schoolConfig?.officialName}
+            campuses={activeCampuses}
+            institutionalSettings={schoolConfig?.institutionalSettings}
+            initialTab={inscriptionsTab}
+            onFormalizeInscription={(ins) => {
+              setPendingFormalizeEnrollment(ins);
+              setSection('ENROLLMENT_MATRICULAS');
+            }}
+            initialRecentlyFormalizedId={recentFormalizedInscriptionId}
+            onClearInitialRecentlyFormalized={() => setRecentFormalizedInscriptionId(null)}
+            onGoToGroupsConfig={() => setSection('ACADEMIC_GROUPS')}
+            onGoToPublicAdmissionsConfig={() => setSection('ACADEMIC_PUBLIC_ADMISSIONS')}
+          />
+        </div>
       )}
 
-      {section === 'ACADEMIC_PUBLIC_ADMISSIONS' && admissionsEnabled && tenantToken && (
-        <PublicAdmissionsConfigPanel
-          token={tenantToken}
-          onSaved={() => {
-            void refreshBootstrap();
-            void loadAll(tenantToken);
-          }}
-          onGoToAcademicYears={() => setSection('ACADEMIC_YEARS')}
-          onGoToModules={() => setSection('MODULES')}
-          onGoToInscriptions={() => {
-            setInscriptionsTab('LIST');
-            setSection('ENROLLMENT_INSCRIPTIONS');
-          }}
-        />
+      {isTabMounted('ENROLLMENT_TRANSFERS') && tenantToken && (
+        <div className={isTabVisible('ENROLLMENT_TRANSFERS') ? '' : 'hidden'}>
+          <TransferGradesManager
+            token={tenantToken}
+            canManage={hasPerm('enrollments:manage')}
+            isSchoolAdmin={Boolean(tenantUser?.roles.includes('SCHOOL_ADMIN'))}
+            institutionalSettings={schoolConfig?.institutionalSettings}
+          />
+        </div>
       )}
 
-      {/* INSCRIPCIÓN Y MATRÍCULA: INSCRIPCIONES (MÓDULO admissions), MATRÍCULAS, ESTUDIANTES, ACUDIENTES Y CAUSALES */}
-      {section === 'ENROLLMENT_INSCRIPTIONS' && admissionsEnabled && tenantToken && (
-        <InscriptionsManager
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName}
-          campuses={activeCampuses}
-          institutionalSettings={schoolConfig?.institutionalSettings}
-          initialTab={inscriptionsTab}
-          onFormalizeInscription={(ins) => {
-            setPendingFormalizeEnrollment(ins);
-            setSection('ENROLLMENT_MATRICULAS');
-          }}
-          initialRecentlyFormalizedId={recentFormalizedInscriptionId}
-          onClearInitialRecentlyFormalized={() => setRecentFormalizedInscriptionId(null)}
-          onGoToGroupsConfig={() => setSection('ACADEMIC_GROUPS')}
-          onGoToPublicAdmissionsConfig={() => setSection('ACADEMIC_PUBLIC_ADMISSIONS')}
-        />
-      )}
-
-      {section === 'ENROLLMENT_PROMOTION' && tenantToken && (
-        <PromotionManager
-          token={tenantToken}
-          admissionsEnabled={admissionsEnabled}
-          onGoToYears={() => setSection('ACADEMIC_YEARS')}
-          onGoToGroups={() => setSection('ACADEMIC_GROUPS')}
-          onGoToPromotionSettings={() => {
-            setGlobalSettingsTab('PROMOTION');
-            setSection('GLOBAL_SETTINGS');
-          }}
-          onGoToGradebook={() => setSection('GRADING_GRADEBOOK')}
-          onGoToInscriptions={
-            admissionsEnabled
-              ? () => {
-                  setInscriptionsTab('LIST');
-                  setSection('ENROLLMENT_INSCRIPTIONS');
-                }
-              : undefined
-          }
-        />
-      )}
-
-      {activeEnrollmentTab && tenantToken && (
-        <EnrollmentsManager
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName}
-          initialTab={activeEnrollmentTab}
-          singleView
-          institutionalSettings={schoolConfig?.institutionalSettings}
-          initialFormalizeEnrollment={
-            activeEnrollmentTab === 'ENROLLMENTS' ? pendingFormalizeEnrollment : null
-          }
-          onClearFormalizeEnrollment={() => setPendingFormalizeEnrollment(null)}
-          onReturnToInscriptions={
-            admissionsEnabled
-              ? (formalizedId?: string) => {
-                  if (formalizedId) {
-                    setRecentFormalizedInscriptionId(formalizedId);
+      {isTabMounted('ENROLLMENT_PROMOTION') && tenantToken && (
+        <div className={isTabVisible('ENROLLMENT_PROMOTION') ? '' : 'hidden'}>
+          <PromotionManager
+            token={tenantToken}
+            admissionsEnabled={admissionsEnabled}
+            onGoToYears={() => setSection('ACADEMIC_YEARS')}
+            onGoToGroups={() => setSection('ACADEMIC_GROUPS')}
+            onGoToPromotionSettings={() => {
+              setGlobalSettingsTab('PROMOTION');
+              setSection('GLOBAL_SETTINGS');
+            }}
+            onGoToGradebook={() => setSection('GRADING_GRADEBOOK')}
+            onGoToInscriptions={
+              admissionsEnabled
+                ? () => {
+                    setInscriptionsTab('LIST');
+                    setSection('ENROLLMENT_INSCRIPTIONS');
                   }
-                  setInscriptionsTab('LIST');
-                  setSection('ENROLLMENT_INSCRIPTIONS');
-                }
-              : undefined
-          }
-        />
+                : undefined
+            }
+          />
+        </div>
       )}
+
+      {tenantToken &&
+        ENROLLMENT_TAB_SLOTS.map(({ tabId, tab }) =>
+          isTabMounted(tabId) ? (
+            <div key={tabId} className={isTabVisible(tabId) ? '' : 'hidden'}>
+              <EnrollmentsManager
+                token={tenantToken}
+                schoolName={schoolConfig?.officialName}
+                initialTab={tab}
+                singleView
+                institutionalSettings={schoolConfig?.institutionalSettings}
+                initialFormalizeEnrollment={
+                  tab === 'ENROLLMENTS' ? pendingFormalizeEnrollment : null
+                }
+                onClearFormalizeEnrollment={() => setPendingFormalizeEnrollment(null)}
+                onReturnToInscriptions={
+                  admissionsEnabled
+                    ? (formalizedId?: string) => {
+                        if (formalizedId) {
+                          setRecentFormalizedInscriptionId(formalizedId);
+                        }
+                        setInscriptionsTab('LIST');
+                        setSection('ENROLLMENT_INSCRIPTIONS');
+                      }
+                    : undefined
+                }
+              />
+            </div>
+          ) : null,
+        )}
 
       {/* FASE 5: MOTOR PARAMETRIZABLE DE CALIFICACIONES 5D Y CONTROL DE ASISTENCIA */}
-      {section === 'GRADING_SCALE' && tenantToken && (
-        <GradingScaleManager
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName}
-          onOpenGlobalSettings={(targetTab) => {
-            setGlobalSettingsTab(targetTab);
-            setSection('GLOBAL_SETTINGS');
-          }}
-          onOpenPeriods={() => setSection('GRADING_PERIODS')}
-        />
+      {isTabMounted('GRADING_SCALE') && tenantToken && (
+        <div className={isTabVisible('GRADING_SCALE') ? '' : 'hidden'}>
+          <GradingScaleManager
+            token={tenantToken}
+            schoolName={schoolConfig?.officialName}
+            onOpenGlobalSettings={(targetTab) => {
+              setGlobalSettingsTab(targetTab);
+              setSection('GLOBAL_SETTINGS');
+            }}
+            onOpenPeriods={() => setSection('GRADING_PERIODS')}
+          />
+        </div>
       )}
-      {section === 'GRADING_PERIODS' && tenantToken && (
-        <GradingPeriodsManager
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName}
-          onOpenGlobalSettings={() => {
-            setGlobalSettingsTab('EVALUATION_5D');
-            setSection('GLOBAL_SETTINGS');
-          }}
-        />
+      {isTabMounted('GRADING_PERIODS') && tenantToken && (
+        <div className={isTabVisible('GRADING_PERIODS') ? '' : 'hidden'}>
+          <GradingPeriodsManager
+            token={tenantToken}
+            schoolName={schoolConfig?.officialName}
+            onOpenGlobalSettings={() => {
+              setGlobalSettingsTab('EVALUATION_5D');
+              setSection('GLOBAL_SETTINGS');
+            }}
+          />
+        </div>
       )}
-      {section === 'GRADING_GRADEBOOK' && tenantToken && (
-        <GradebookManager
-          key={tenantToken}
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName ?? bootstrap?.schoolConfig?.officialName}
-          roleMode="ADMIN"
-        />
+      {isTabMounted('GRADING_GRADEBOOK') && tenantToken && (
+        <div className={isTabVisible('GRADING_GRADEBOOK') ? '' : 'hidden'}>
+          <GradebookManager
+            key={tenantToken}
+            token={tenantToken}
+            schoolName={schoolConfig?.officialName ?? bootstrap?.schoolConfig?.officialName}
+            roleMode="ADMIN"
+          />
+        </div>
       )}
-      {section === 'LESSON_PLANS' && tenantToken && (
-        <LessonPlansManager key={tenantToken} token={tenantToken} roleMode="ADMIN" />
+      {isTabMounted('LESSON_PLANS') && tenantToken && (
+        <div className={isTabVisible('LESSON_PLANS') ? '' : 'hidden'}>
+          <LessonPlansManager key={tenantToken} token={tenantToken} roleMode="ADMIN" />
+        </div>
       )}
-      {section === 'QUESTION_BANK' && tenantToken && (
-        <QuestionBankManager key={tenantToken} token={tenantToken} roleMode="ADMIN" />
+      {isTabMounted('QUESTION_BANK') && tenantToken && (
+        <div className={isTabVisible('QUESTION_BANK') ? '' : 'hidden'}>
+          <QuestionBankManager key={tenantToken} token={tenantToken} roleMode="ADMIN" />
+        </div>
       )}
-      {section === 'ATTENDANCE_CONTROL' && tenantToken && (
-        <AttendanceManager
-          key={tenantToken}
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName ?? bootstrap?.schoolConfig?.officialName}
-          roleMode="ADMIN"
-        />
-      )}
-
-      {/* CATEGORÍA INFORMES: INFORME SELECCIONADO, HISTORIAL Y PLANTILLAS */}
-      {section === 'REPORT_DETAIL' && tenantToken && selectedReport && (
-        <ReportWorkspaceView
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName}
-          report={selectedReport}
-          onNavigateToInstitution={() => {
-            setSection('INSTITUTION');
-            setInstitutionTab('LOGO');
-          }}
-          onNavigateToReportsConfig={() => setSection('CONFIG_REPORTS')}
-        />
+      {isTabMounted('ATTENDANCE_CONTROL') && tenantToken && (
+        <div className={isTabVisible('ATTENDANCE_CONTROL') ? '' : 'hidden'}>
+          <AttendanceManager
+            key={tenantToken}
+            token={tenantToken}
+            schoolName={schoolConfig?.officialName ?? bootstrap?.schoolConfig?.officialName}
+            roleMode="ADMIN"
+          />
+        </div>
       )}
 
-      {section === 'REPORTS_HISTORY' && tenantToken && (
-        <DocumentsPdfManager
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName}
-          roleMode="ADMIN"
-          singleView
-          initialTab="HISTORY"
-          onNavigateToInstitution={() => {
-            setSection('INSTITUTION');
-            setInstitutionTab('LOGO');
-          }}
-        />
+      {/* CATEGORÍA INFORMES: INFORME(S) SELECCIONADO(S), HISTORIAL Y PLANTILLAS */}
+      {tenantToken &&
+        mountedReportTabs.map(({ tabId, report }) => (
+          <div key={tabId} className={isTabVisible(tabId) ? '' : 'hidden'}>
+            <ReportWorkspaceView
+              token={tenantToken}
+              schoolName={schoolConfig?.officialName}
+              report={report}
+              onNavigateToInstitution={() => {
+                setSection('INSTITUTION');
+                setInstitutionTab('LOGO');
+              }}
+              onNavigateToReportsConfig={() => setSection('CONFIG_REPORTS')}
+            />
+          </div>
+        ))}
+
+      {isTabMounted('REPORTS_HISTORY') && tenantToken && (
+        <div className={isTabVisible('REPORTS_HISTORY') ? '' : 'hidden'}>
+          <DocumentsPdfManager
+            token={tenantToken}
+            schoolName={schoolConfig?.officialName}
+            roleMode="ADMIN"
+            singleView
+            initialTab="HISTORY"
+            onNavigateToInstitution={() => {
+              setSection('INSTITUTION');
+              setInstitutionTab('LOGO');
+            }}
+          />
+        </div>
       )}
 
-      {section === 'REPORTS_TEMPLATES' && tenantToken && (
-        <DocumentsPdfManager
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName}
-          roleMode="ADMIN"
-          singleView
-          initialTab="TEMPLATES"
-          onNavigateToInstitution={() => {
-            setSection('INSTITUTION');
-            setInstitutionTab('LOGO');
-          }}
-          onNavigateToSignatures={() => setSection('CONFIG_SIGNATURES')}
-        />
+      {isTabMounted('REPORTS_TEMPLATES') && tenantToken && (
+        <div className={isTabVisible('REPORTS_TEMPLATES') ? '' : 'hidden'}>
+          <DocumentsPdfManager
+            token={tenantToken}
+            schoolName={schoolConfig?.officialName}
+            roleMode="ADMIN"
+            singleView
+            initialTab="TEMPLATES"
+            onNavigateToInstitution={() => {
+              setSection('INSTITUTION');
+              setInstitutionTab('LOGO');
+            }}
+            onNavigateToSignatures={() => setSection('CONFIG_SIGNATURES')}
+          />
+        </div>
       )}
 
       {/* Compatibilidad histórica para enlaces profundos a DOCUMENTS_PDF */}
-      {section === 'DOCUMENTS_PDF' && tenantToken && (
-        <DocumentsPdfManager
-          token={tenantToken}
-          schoolName={schoolConfig?.officialName}
-          roleMode="ADMIN"
-          initialTab={documentsTab}
-          onNavigateToInstitution={() => {
-            setSection('INSTITUTION');
-            setInstitutionTab('LOGO');
-          }}
-          onNavigateToSignatures={() => setSection('CONFIG_SIGNATURES')}
-        />
+      {isTabMounted('DOCUMENTS_PDF') && tenantToken && (
+        <div className={isTabVisible('DOCUMENTS_PDF') ? '' : 'hidden'}>
+          <DocumentsPdfManager
+            token={tenantToken}
+            schoolName={schoolConfig?.officialName}
+            roleMode="ADMIN"
+            initialTab={documentsTab}
+            onNavigateToInstitution={() => {
+              setSection('INSTITUTION');
+              setInstitutionTab('LOGO');
+            }}
+            onNavigateToSignatures={() => setSection('CONFIG_SIGNATURES')}
+          />
+        </div>
       )}
     </AccordionSidebarShell>
   );

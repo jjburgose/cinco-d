@@ -791,6 +791,60 @@ export function InstitutionalSettingsManager({
                 />
               </FormField>
             </div>
+
+            {/* Banderas de permiso de edición en periodos cerrados y en Traslados y Notas por Periodo (exclusivo Administrador) */}
+            <div className="grid gap-3 border-t border-slate-200/80 pt-3 md:grid-cols-2">
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={settings.allowEditClosedPeriodGrades ?? false}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      allowEditClosedPeriodGrades: e.target.checked,
+                    })
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                />
+                <span>
+                  <strong className="block text-slate-900">
+                    Permitir editar notas en periodos cerrados (Planillas 5D — solo Administrador)
+                  </strong>
+                  <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-600">
+                    Desactivado por defecto (ABAC-03 estricto). Al activarlo, permite únicamente al{' '}
+                    <strong>Administrador del Colegio</strong> modificar notas en periodos{' '}
+                    <code>CLOSED</code> desde Planillas 5D sin justificación obligatoria. Docentes y
+                    demás roles siempre respetan las fechas y cierres de los periodos.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={settings.allowDirectGradeEditInTransferMatrix ?? false}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      allowDirectGradeEditInTransferMatrix: e.target.checked,
+                    })
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+                />
+                <span>
+                  <strong className="block text-slate-900">
+                    Permitir editar notas en periodos activos desde Traslados (solo Administrador)
+                  </strong>
+                  <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-600">
+                    Desactivado por defecto (solo lectura con candado en periodos marcados «En
+                    colegio»). Al activarlo, permite únicamente al{' '}
+                    <strong>Administrador del Colegio</strong> editar notas directamente en
+                    cualquier periodo desde <strong>Traslados y Notas por Periodo</strong> sin
+                    desmarcar el periodo.
+                  </span>
+                </span>
+              </label>
+            </div>
           </div>
 
           {/* Bloque 2: Nivelaciones / Recuperaciones (capa transversal 5A/5B/5C) */}

@@ -25,6 +25,8 @@ import { EnrollmentsController } from './modules/enrollments/enrollments.control
 import { EnrollmentsService } from './modules/enrollments/enrollments.service';
 import { GuardiansController } from './modules/enrollments/guardians.controller';
 import { StudentsController } from './modules/enrollments/students.controller';
+import { TransferGradesController } from './modules/enrollments/transfer-grades.controller';
+import { TransferGradesService } from './modules/enrollments/transfer-grades.service';
 import { AdminSieeController } from './modules/grading-5d/admin-siee.controller';
 import { ComponentCascadeService } from './modules/grading-5d/component-cascade.service';
 import { Grading5dController } from './modules/grading-5d/grading-5d.controller';
@@ -53,6 +55,7 @@ import { PublicRegistrationController } from './modules/public-registration/publ
 import { PublicRegistrationService } from './modules/public-registration/public-registration.service';
 import { AbacService } from './modules/rbac/abac.service';
 import { SchoolAdminController } from './modules/school-config/school-admin.controller';
+import { SchoolConfigSummaryService } from './modules/school-config/school-config-summary.service';
 import { SchoolDashboardService } from './modules/school-config/school-dashboard.service';
 import { SignaturesController } from './modules/signatures/signatures.controller';
 import { SignaturesService } from './modules/signatures/signatures.service';
@@ -118,6 +121,7 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
     AcademicController,
     StudentsController,
     GuardiansController,
+    TransferGradesController,
     EnrollmentsController,
     AdmissionsController,
     Grading5dController,
@@ -139,8 +143,10 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
     SuperAdminService,
     NotificationsService,
     SchoolDashboardService,
+    SchoolConfigSummaryService,
     AcademicService,
     EnrollmentsService,
+    TransferGradesService,
     PeriodRecoveryService,
     PartialSimpleStrategy,
     PerformanceOnlyStrategy,

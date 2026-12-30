@@ -17,6 +17,7 @@ import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage'
 import { NotificationsService } from '../notifications/notifications.service';
 import { AbacService } from '../rbac/abac.service';
 import type { TenantAccessJwtPayload } from '../rbac/auth.types';
+import { isEnrollmentActiveInPeriod } from '../enrollments/enrollment-period-scope.helper';
 import { resolvePerformanceLevel, toNum, type PerformanceLevelMath } from '../grading-5d/grading-5d.math';
 import {
   computeEffectiveTimeLimitMinutes,
@@ -94,9 +95,12 @@ export class StudentPortalService {
       .map((a) => a.id);
 
     const now = new Date();
+    const isActiveInSelectedPeriod = selectedPeriod
+      ? await isEnrollmentActiveInPeriod(prisma, enrollment.id, selectedPeriod.id)
+      : true;
 
     const activities =
-      selectedPeriod && assignmentIds.length > 0
+      selectedPeriod && isActiveInSelectedPeriod && assignmentIds.length > 0
         ? await prisma.gradeActivity.findMany({
             where: {
               teacherAssignmentId: { in: assignmentIds },

@@ -17,6 +17,10 @@ export class AbacService {
   // HELPERS DE ROLES ESCOLARES
   // ===========================================================================
 
+  isSchoolAdmin(actor: TenantAccessJwtPayload): boolean {
+    return actor.roles.includes('SCHOOL_ADMIN');
+  }
+
   isAcademicManager(actor: TenantAccessJwtPayload): boolean {
     return (
       actor.roles.includes('SCHOOL_ADMIN') || actor.roles.includes('ACADEMIC_COORDINATOR')
@@ -656,6 +660,7 @@ export class AbacService {
       hasLockedGrade?: boolean;
       closedModifyReason?: string | null;
       minReasonLength?: number;
+      allowClosedPeriodEdit?: boolean;
       now?: Date;
     },
   ): GradeWindowCheckResult {
@@ -663,6 +668,12 @@ export class AbacService {
 
     // ABAC-03: Inmutabilidad de periodos cerrados o notas bloqueadas
     if (isClosedOrLocked) {
+      if (options?.allowClosedPeriodEdit && this.isSchoolAdmin(actor)) {
+        return {
+          isClosedOverride: false,
+          closedModifyReason: (options?.closedModifyReason ?? '').trim() || null,
+        };
+      }
       const canModifyClosed = actor.permissions.includes('grades:modify_closed');
       if (!canModifyClosed) {
         throw new DomainException(
@@ -741,12 +752,19 @@ export class AbacService {
       hasLockedGrade?: boolean;
       closedModifyReason?: string | null;
       minReasonLength?: number;
+      allowClosedPeriodEdit?: boolean;
       now?: Date;
     },
   ): GradeWindowCheckResult {
     const isClosedOrLocked = period.status === 'CLOSED' || Boolean(options?.hasLockedGrade);
 
     if (isClosedOrLocked) {
+      if (options?.allowClosedPeriodEdit && this.isSchoolAdmin(actor)) {
+        return {
+          isClosedOverride: false,
+          closedModifyReason: (options?.closedModifyReason ?? '').trim() || null,
+        };
+      }
       const canModifyClosed = actor.permissions.includes('grades:modify_closed');
       if (!canModifyClosed) {
         throw new DomainException(

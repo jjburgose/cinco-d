@@ -19,6 +19,7 @@ import { TenantContextStorage } from '../../core/tenancy/tenant-context.storage'
 import { NotificationsService } from '../notifications/notifications.service';
 import { AbacService } from '../rbac/abac.service';
 import type { TenantAccessJwtPayload } from '../rbac/auth.types';
+import { getExcludedEnrollmentIdsForPeriod } from '../enrollments/enrollment-period-scope.helper';
 import { toNum, type RoundingModeValue } from '../grading-5d/grading-5d.math';
 import { Integral5dService } from '../grading-5d/integral-5d.service';
 import {
@@ -855,12 +856,20 @@ export class OnlineAssessmentsService {
     const assessment = await this.loadAssessmentAndAssertAccess(prisma, assessmentId, actor, 'read');
     const scale = await this.getActiveScaleConversion(prisma);
 
+    const excludedEnrollmentIds = await getExcludedEnrollmentIdsForPeriod(
+      prisma,
+      assessment.activity.academicPeriodId,
+    );
+
     const [enrollments, attempts, activityScores] = await Promise.all([
       prisma.enrollment.findMany({
         where: {
           academicGroupId: assessment.activity.teacherAssignment.academicGroupId,
           status: { in: ['MATRICULADO', 'PROMOVIDO', 'REPROBADO', 'GRADUADO'] },
           deletedAt: null,
+          ...(excludedEnrollmentIds.size > 0
+            ? { id: { notIn: Array.from(excludedEnrollmentIds) } }
+            : {}),
         },
         include: {
           student: {

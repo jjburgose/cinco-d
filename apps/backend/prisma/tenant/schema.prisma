@@ -154,6 +154,19 @@ enum EnrollmentOriginType {
   DIRECT_ENROLLMENT
 }
 
+enum TransferGradesStatus {
+  NOT_APPLICABLE
+  PENDING
+  PARTIAL
+  COMPLETED
+}
+
+enum PeriodGradeSource {
+  TEACHER
+  TRANSFER
+  HISTORICAL_IMPORT
+}
+
 enum DropoutRiskLevel {
   LOW
   MEDIUM
@@ -1295,13 +1308,16 @@ model Enrollment {
   simatExternalId      String?              @map("simat_external_id") @db.VarChar(64)
 
   // Variables SIMAT / SIMPADE por matrícula anual
-  isRepeating          Boolean @default(false) @map("is_repeating")
-  isOverAge            Boolean @default(false) @map("is_over_age")
-  receivesPae          Boolean @default(false) @map("receives_pae")
-  usesSchoolTransport  Boolean @default(false) @map("uses_school_transport")
-  previousInstitution  String? @map("previous_institution") @db.VarChar(180)
-  observations         String? @map("observations") @db.Text
-  requirementsCategory String? @map("requirements_category") @db.VarChar(48)
+  isRepeating          Boolean              @default(false) @map("is_repeating")
+  isOverAge            Boolean              @default(false) @map("is_over_age")
+  receivesPae          Boolean              @default(false) @map("receives_pae")
+  usesSchoolTransport  Boolean              @default(false) @map("uses_school_transport")
+  previousInstitution  String?              @map("previous_institution") @db.VarChar(180)
+  observations         String?              @map("observations") @db.Text
+  requirementsCategory String?              @map("requirements_category") @db.VarChar(48)
+  isTransferStudent    Boolean              @default(false) @map("is_transfer_student")
+  entryPeriodNumber    Int?                 @map("entry_period_number")
+  transferGradesStatus TransferGradesStatus @default(NOT_APPLICABLE) @map("transfer_grades_status")
 
   createdAt DateTime  @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
@@ -1315,6 +1331,7 @@ model Enrollment {
   nextEnrollments    Enrollment[]                 @relation("EnrollmentContinuity")
   simpadeProfile     SimpadeProfile?
   requirementChecks  EnrollmentRequirementCheck[]
+  periodParticipations   EnrollmentPeriodParticipation[]
   activityScores         ActivityScore[]
   activitySubmissions    StudentActivitySubmission[]
   assessmentAttempts     OnlineAssessmentAttempt[]
@@ -1329,9 +1346,32 @@ model Enrollment {
   @@index([academicGroupId, status])
   @@index([academicYearId, status])
   @@index([academicYearId, originType])
+  @@index([academicYearId, isTransferStudent, transferGradesStatus])
   @@index([previousEnrollmentId])
   @@index([withdrawalCauseId])
   @@map("est_matriculas")
+}
+
+model EnrollmentPeriodParticipation {
+  id                 String   @id @default(uuid()) @db.Char(36)
+  enrollmentId       String   @map("enrollment_id") @db.Char(36)
+  academicPeriodId   String   @map("academic_period_id") @db.Char(36)
+  isActiveInSchool   Boolean  @default(true) @map("is_active_in_school")
+  isExternalTransfer Boolean  @default(false) @map("is_external_transfer")
+  originInstitution  String?  @map("origin_institution") @db.VarChar(180)
+  notes              String?  @db.VarChar(255)
+  updatedById        String?  @map("updated_by_id") @db.Char(36)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  enrollment     Enrollment     @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  academicPeriod AcademicPeriod @relation(fields: [academicPeriodId], references: [id], onDelete: Cascade)
+
+  @@unique([enrollmentId, academicPeriodId])
+  @@index([academicPeriodId, isActiveInSchool])
+  @@index([enrollmentId, isActiveInSchool])
+  @@map("est_matricula_periodos")
 }
 
 model EnrollmentRequirement {
@@ -1559,9 +1599,10 @@ model AcademicPeriod {
   lessonPlans            LessonPlan[]
   piarSubjectAdjustments StudentPiarSubjectAdjustment[]
   activities             GradeActivity[]
-  periodGrades           PeriodSubjectGrade[]
-  attendance             AttendanceRecord[]
-  behaviorGrades         BehaviorPeriodGrade[]
+  periodGrades             PeriodSubjectGrade[]
+  attendance               AttendanceRecord[]
+  behaviorGrades           BehaviorPeriodGrade[]
+  enrollmentParticipations EnrollmentPeriodParticipation[]
 
   @@unique([academicYearId, periodNumber])
   @@index([status, gradeEntryOpensAt, gradeEntryClosesAt])
@@ -1809,9 +1850,11 @@ model PeriodSubjectGrade {
   absencesCount       Int       @default(0) @map("absences_count")
   absenceAlert        Boolean   @default(false) @map("absence_alert")
   teacherComments     String?   @map("teacher_comments") @db.Text
-  isLocked            Boolean   @default(false) @map("is_locked")
-  closedModifyReason  String?   @map("closed_modify_reason") @db.Text
-  closedModifiedById  String?   @map("closed_modified_by_id") @db.Char(36)
+  isLocked            Boolean           @default(false) @map("is_locked")
+  gradeSource         PeriodGradeSource @default(TEACHER) @map("grade_source")
+  transferOriginNote  String?           @map("transfer_origin_note") @db.VarChar(255)
+  closedModifyReason  String?           @map("closed_modify_reason") @db.Text
+  closedModifiedById  String?           @map("closed_modified_by_id") @db.Char(36)
 
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)

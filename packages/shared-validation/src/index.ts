@@ -1078,11 +1078,17 @@ export const inscriptionCreateSchema = z
     student: basicStudentInlineSchema.nullable().optional(),
     guardian: studentGuardianInlineUpsertSchema.nullable().optional(),
     previousInstitution: z.string().trim().max(180).nullable().optional(),
+    isTransferStudent: z.boolean().optional().default(false),
+    entryPeriodNumber: z.number().int().min(1).max(12).nullable().optional(),
     status: z.enum(['INSCRITO', 'MATRICULADO']).default('INSCRITO'),
   })
   .refine((d) => Boolean(d.existingStudentId) || Boolean(d.student), {
     message: 'Debe seleccionar un estudiante existente o ingresar los datos básicos del documento',
     path: ['student'],
+  })
+  .refine((d) => !d.isTransferStudent || (d.entryPeriodNumber !== null && d.entryPeriodNumber !== undefined), {
+    message: 'Indica el periodo al que ingresa el estudiante trasladado de otra institución',
+    path: ['entryPeriodNumber'],
   });
 export type InscriptionCreateInput = z.infer<typeof inscriptionCreateSchema>;
 
@@ -1094,6 +1100,8 @@ export const enrollmentFormalizeSchema = z.object({
   receivesPae: z.boolean().optional(),
   usesSchoolTransport: z.boolean().optional(),
   previousInstitution: z.string().trim().max(180).nullable().optional(),
+  isTransferStudent: z.boolean().optional(),
+  entryPeriodNumber: z.number().int().min(1).max(12).nullable().optional(),
   simpadeProfile: simpadeProfileUpsertSchema.optional(),
   guardian: studentGuardianInlineUpsertSchema.nullable().optional(),
 });
@@ -1235,11 +1243,17 @@ export const enrollmentCreateSchema = z
     receivesPae: z.boolean().optional().default(false),
     usesSchoolTransport: z.boolean().optional().default(false),
     previousInstitution: z.string().trim().max(180).nullable().optional(),
+    isTransferStudent: z.boolean().optional().default(false),
+    entryPeriodNumber: z.number().int().min(1).max(12).nullable().optional(),
     simpadeProfile: simpadeProfileUpsertSchema.optional(),
   })
   .refine((d) => Boolean(d.studentId) || Boolean(d.student), {
     message: 'Debe seleccionar un estudiante existente o ingresar los datos básicos de identidad',
     path: ['studentId'],
+  })
+  .refine((d) => !d.isTransferStudent || (d.entryPeriodNumber !== null && d.entryPeriodNumber !== undefined), {
+    message: 'Indica el periodo al que ingresa el estudiante trasladado de otra institución',
+    path: ['entryPeriodNumber'],
   });
 export type EnrollmentCreateInput = z.infer<typeof enrollmentCreateSchema>;
 
@@ -2064,6 +2078,8 @@ export const institutionalSettingsSchema = z.object({
   annualExamMode: z.enum(ANNUAL_EXAM_MODES).default('DISABLED'),
   annualExamWeightPct: z.coerce.number().min(0).max(50).default(0),
   enableBehaviorGrading: z.boolean().default(true),
+  allowEditClosedPeriodGrades: z.boolean().default(false),
+  allowDirectGradeEditInTransferMatrix: z.boolean().default(false),
   closedPeriodJustificationMinLength: z.coerce.number().int().min(5).max(100).default(15),
   autoSyncAttendanceToGradebook: z.boolean().default(true),
   enrollmentCodePrefix: z
@@ -3855,3 +3871,31 @@ export const smtpTestConnectionSchema = z.object({
     .optional(),
 });
 export type SmtpTestConnectionInput = z.infer<typeof smtpTestConnectionSchema>;
+
+// =============================================================================
+// TRASLADOS DE OTRA INSTITUCIÓN, VIGENCIA POR PERIODO Y HOMOLOGACIÓN DE NOTAS
+// =============================================================================
+
+export const transferPeriodParticipationItemSchema = z.object({
+  academicPeriodId: z.string().uuid('Periodo académico inválido'),
+  isActiveInSchool: z.boolean(),
+});
+
+export const transferGradeEntrySchema = z.object({
+  subjectId: z.string().uuid('Asignatura inválida'),
+  academicPeriodId: z.string().uuid('Periodo académico inválido'),
+  numericScore: z.number().min(0).max(100).nullable().optional(),
+  qualitativeCode: z.string().trim().max(40).nullable().optional(),
+  clearGrade: z.boolean().optional().default(false),
+});
+
+export const transferGradesSaveSchema = z.object({
+  isTransferStudent: z.boolean().optional(),
+  entryPeriodNumber: z.number().int().min(1).max(12).nullable().optional(),
+  previousInstitution: z.string().trim().max(180).nullable().optional(),
+  observations: z.string().trim().max(2000).nullable().optional(),
+  periodParticipations: z.array(transferPeriodParticipationItemSchema).optional(),
+  forceDeactivateWithTeacherData: z.boolean().optional().default(false),
+  grades: z.array(transferGradeEntrySchema).optional().default([]),
+});
+export type TransferGradesSaveInput = z.infer<typeof transferGradesSaveSchema>;
