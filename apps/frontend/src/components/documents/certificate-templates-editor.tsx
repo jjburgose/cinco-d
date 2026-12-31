@@ -31,22 +31,24 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import type {
-  CertificateGovernanceLimits,
-  CertificateNumericScoreMode,
-  CertificatePlanCode,
-  CertificatePreviousYearsFilter,
-  CertificateSnippetMeta,
-  CertificateVariableCategory,
-  CertificateVariableMeta,
-  FooterPresetCode,
-  HeaderPresetCode,
-  PdfOrientationCode,
-  PdfPageFormatCode,
-  SignatureLayoutMode,
-  SignatureRenderMode,
-  SignatureSourceType,
-  TemplateHeaderFooterMode,
+import {
+  DEFAULT_CERTIFICATE_PRINT_LAYOUT,
+  type CertificateGovernanceLimits,
+  type CertificateNumericScoreMode,
+  type CertificatePlanCode,
+  type CertificatePreviousYearsFilter,
+  type CertificatePrintLayoutSettings,
+  type CertificateSnippetMeta,
+  type CertificateVariableCategory,
+  type CertificateVariableMeta,
+  type FooterPresetCode,
+  type HeaderPresetCode,
+  type PdfOrientationCode,
+  type PdfPageFormatCode,
+  type SignatureLayoutMode,
+  type SignatureRenderMode,
+  type SignatureSourceType,
+  type TemplateHeaderFooterMode,
 } from '@cincod/shared-types';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { FormField, extractFieldErrors, fieldInputClass } from '@/components/ui/form-field';
@@ -58,6 +60,7 @@ import {
   CertificateCodeEditor,
   type CertificateCodeEditorHandle,
 } from './certificate-code-editor';
+import { CertificatePrintSettingsPanel } from './certificate-print-settings-panel';
 
 export interface CertificateSignatureItem {
   source: SignatureSourceType;
@@ -84,6 +87,7 @@ export interface CertificateTemplateOptionsDto {
   showCityOnCertificates: boolean;
   cityExpedition?: string | null;
   defaultPurpose?: string | null;
+  printLayout?: CertificatePrintLayoutSettings;
 }
 
 export interface CertificateTemplateItem {
@@ -276,6 +280,7 @@ export function CertificateTemplatesEditor({
     showCityOnCertificates: true,
     cityExpedition: null,
     defaultPurpose: null,
+    printLayout: { ...DEFAULT_CERTIFICATE_PRINT_LAYOUT },
   });
 
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
@@ -308,6 +313,13 @@ export function CertificateTemplatesEditor({
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [pdfFilename, setPdfFilename] = useState('vista_previa_certificado.pdf');
+  const [previewPrintPanelOpen, setPreviewPrintPanelOpen] = useState(false);
+  const [previewListPrintLayout, setPreviewListPrintLayout] =
+    useState<CertificatePrintLayoutSettings>({ ...DEFAULT_CERTIFICATE_PRINT_LAYOUT });
+  const [previewListPageFormat, setPreviewListPageFormat] = useState<
+    'INHERIT' | PdfPageFormatCode
+  >('LETTER');
+  const [savingPreviewPrintLayout, setSavingPreviewPrintLayout] = useState(false);
 
   // Modal breve de confirmación (restaurar / eliminar)
   const [confirmAction, setConfirmAction] = useState<{
@@ -418,7 +430,13 @@ export function CertificateTemplatesEditor({
     setSignaturesEnabled(tpl.signaturesJson?.enabled ?? true);
     setSignaturesLayout(tpl.signaturesJson?.layout ?? 'AUTO');
     setSignatureItems(tpl.signaturesJson?.items ? [...tpl.signaturesJson.items] : []);
-    setOptions({ ...tpl.optionsJson });
+    setOptions({
+      ...tpl.optionsJson,
+      printLayout: {
+        ...DEFAULT_CERTIFICATE_PRINT_LAYOUT,
+        ...(tpl.optionsJson.printLayout ?? {}),
+      },
+    });
     setPreviewScoreMode(tpl.optionsJson.showNumericScoreColumnMode ?? 'AUTO');
     setFormErrors({});
     setActiveFormTab('HTML');
@@ -448,7 +466,13 @@ export function CertificateTemplatesEditor({
       setSignaturesLayout(sig.layout);
       setSignatureItems([...sig.items]);
       const opt = cloneFrom?.optionsJson ?? workspace.starter.optionsJson;
-      setOptions({ ...opt });
+      setOptions({
+        ...opt,
+        printLayout: {
+          ...DEFAULT_CERTIFICATE_PRINT_LAYOUT,
+          ...(opt.printLayout ?? {}),
+        },
+      });
       setPreviewScoreMode(opt.showNumericScoreColumnMode ?? 'AUTO');
       setFormErrors({});
       setActiveFormTab('HTML');
@@ -468,12 +492,26 @@ export function CertificateTemplatesEditor({
     }
   }, [workspace, initialTemplateCode, populateFormFromTemplate]);
 
+  const activeEditorPrintLayout = useMemo<CertificatePrintLayoutSettings>(
+    () => ({
+      ...DEFAULT_CERTIFICATE_PRINT_LAYOUT,
+      ...(options.printLayout ?? {}),
+    }),
+    [options.printLayout],
+  );
+
   const buildPreviewRequestBody = useCallback(
-    (overrideTemplate?: CertificateTemplateItem | null) => {
+    (
+      overrideTemplate?: CertificateTemplateItem | null,
+      overrideLayout?: CertificatePrintLayoutSettings,
+      overridePageFormat?: 'INHERIT' | PdfPageFormatCode,
+    ) => {
       if (overrideTemplate) {
         return {
           certificateTemplateId: overrideTemplate.id,
           certificateCode: overrideTemplate.code,
+          pageFormat: overridePageFormat ?? previewListPageFormat,
+          printLayoutOverride: overrideLayout ?? previewListPrintLayout,
           enrollmentId:
             previewDataSource === 'REAL' && previewEnrollmentId ? previewEnrollmentId : null,
           universityName: previewUniversity || undefined,
@@ -481,6 +519,7 @@ export function CertificateTemplatesEditor({
           showNumericScoreMode: previewScoreMode,
         };
       }
+      const nextPrintLayout = overrideLayout ?? activeEditorPrintLayout;
       return {
         certificateTemplateId: editingId ?? undefined,
         certificateCode: code || 'CERTIFICADO_PERSONALIZADO',
@@ -491,14 +530,18 @@ export function CertificateTemplatesEditor({
         headerPresetCode: headerMode === 'CUSTOM_PRESET' && headerPresetCode ? headerPresetCode : null,
         footerMode,
         footerPresetCode: footerMode === 'CUSTOM_PRESET' && footerPresetCode ? footerPresetCode : null,
-        pageFormat,
+        pageFormat: overridePageFormat ?? pageFormat,
         orientation,
         signaturesJson: {
           enabled: signaturesEnabled,
           layout: signaturesLayout,
           items: signatureItems,
         },
-        optionsJson: options,
+        optionsJson: {
+          ...options,
+          printLayout: nextPrintLayout,
+        },
+        printLayoutOverride: nextPrintLayout,
         enrollmentId:
           previewDataSource === 'REAL' && previewEnrollmentId ? previewEnrollmentId : null,
         universityName: previewUniversity || undefined,
@@ -507,6 +550,7 @@ export function CertificateTemplatesEditor({
       };
     },
     [
+      activeEditorPrintLayout,
       code,
       cssTemplate,
       editingId,
@@ -521,6 +565,8 @@ export function CertificateTemplatesEditor({
       pageFormat,
       previewDataSource,
       previewEnrollmentId,
+      previewListPageFormat,
+      previewListPrintLayout,
       previewScoreMode,
       previewTuition,
       previewUniversity,
@@ -531,7 +577,11 @@ export function CertificateTemplatesEditor({
   );
 
   const fetchModalHtmlPreview = useCallback(
-    async (targetTemplate?: CertificateTemplateItem | null) => {
+    async (
+      targetTemplate?: CertificateTemplateItem | null,
+      overrideLayout?: CertificatePrintLayoutSettings,
+      overridePageFormat?: 'INHERIT' | PdfPageFormatCode,
+    ) => {
       const target = targetTemplate !== undefined ? targetTemplate : previewTargetTemplate;
       if (!target && !htmlTemplate.trim()) {
         toast.warning('Sin contenido HTML', 'Escribe contenido HTML antes de generar la vista previa.');
@@ -542,7 +592,7 @@ export function CertificateTemplatesEditor({
         const res = await apiFetch<PreviewHtmlResponse>('/api/templates/certificates/preview-html', {
           method: 'POST',
           token,
-          body: buildPreviewRequestBody(target),
+          body: buildPreviewRequestBody(target, overrideLayout, overridePageFormat),
         });
         setPreviewHtml(res.html);
         setPreviewWarnings(res.warnings ?? []);
@@ -559,7 +609,11 @@ export function CertificateTemplatesEditor({
   );
 
   const fetchModalPdfPreview = useCallback(
-    async (targetTemplate?: CertificateTemplateItem | null) => {
+    async (
+      targetTemplate?: CertificateTemplateItem | null,
+      overrideLayout?: CertificatePrintLayoutSettings,
+      overridePageFormat?: 'INHERIT' | PdfPageFormatCode,
+    ) => {
       const target = targetTemplate !== undefined ? targetTemplate : previewTargetTemplate;
       revokePdfUrl();
       setPdfLoading(true);
@@ -567,7 +621,7 @@ export function CertificateTemplatesEditor({
         const res = await apiDownloadBlob('/api/templates/certificates/preview-pdf', {
           method: 'POST',
           token,
-          body: buildPreviewRequestBody(target),
+          body: buildPreviewRequestBody(target, overrideLayout, overridePageFormat),
         });
         const url = URL.createObjectURL(res.blob);
         setPdfBlobUrl(url);
@@ -590,16 +644,106 @@ export function CertificateTemplatesEditor({
       setPreviewModalTab(initialMode);
       setPreviewHtml('');
       setPreviewWarnings([]);
+      setPreviewPrintPanelOpen(false);
+      const initialLayout: CertificatePrintLayoutSettings = targetTemplate
+        ? {
+            ...DEFAULT_CERTIFICATE_PRINT_LAYOUT,
+            ...(targetTemplate.optionsJson.printLayout ?? {}),
+          }
+        : activeEditorPrintLayout;
+      const initialFormat: 'INHERIT' | PdfPageFormatCode = targetTemplate
+        ? targetTemplate.pageFormat
+        : pageFormat;
+      if (targetTemplate) {
+        setPreviewListPrintLayout(initialLayout);
+        setPreviewListPageFormat(initialFormat);
+      }
       revokePdfUrl();
       setPreviewModalOpen(true);
       if (initialMode === 'PDF') {
-        void fetchModalPdfPreview(targetTemplate);
+        void fetchModalPdfPreview(targetTemplate, initialLayout, initialFormat);
       } else {
-        void fetchModalHtmlPreview(targetTemplate);
+        void fetchModalHtmlPreview(targetTemplate, initialLayout, initialFormat);
       }
     },
-    [fetchModalHtmlPreview, fetchModalPdfPreview, revokePdfUrl],
+    [
+      activeEditorPrintLayout,
+      fetchModalHtmlPreview,
+      fetchModalPdfPreview,
+      pageFormat,
+      revokePdfUrl,
+    ],
   );
+
+  const handleSavePrintLayoutFromPreview = useCallback(async () => {
+    const targetId = previewTargetTemplate?.id ?? editingId;
+    if (!targetId) {
+      toast.info(
+        'Plantilla aún no creada',
+        'Guarda primero el nuevo certificado con "Guardar cambios"; tus ajustes de impresión ya quedaron aplicados en el formulario.',
+      );
+      return;
+    }
+    const baseOpts = previewTargetTemplate ? previewTargetTemplate.optionsJson : options;
+    const nextLayout = previewTargetTemplate ? previewListPrintLayout : activeEditorPrintLayout;
+    const nextFormat = previewTargetTemplate ? previewListPageFormat : pageFormat;
+
+    setSavingPreviewPrintLayout(true);
+    try {
+      const res = await apiFetch<{ template: CertificateTemplateItem }>(
+        `/api/templates/certificates/${targetId}`,
+        {
+          method: 'PUT',
+          token,
+          body: {
+            pageFormat: nextFormat,
+            optionsJson: {
+              ...baseOpts,
+              printLayout: nextLayout,
+            },
+          },
+        },
+      );
+      if (previewTargetTemplate) {
+        setPreviewTargetTemplate(res.template);
+      }
+      if (editingId === res.template.id) {
+        setPageFormat(res.template.pageFormat);
+        setOptions((prev) => ({
+          ...prev,
+          printLayout: {
+            ...DEFAULT_CERTIFICATE_PRINT_LAYOUT,
+            ...(res.template.optionsJson.printLayout ?? {}),
+          },
+        }));
+      }
+      toast.success(
+        'Ajustes de impresión guardados en la plantilla',
+        `"${res.template.name}" usará estos márgenes y espacios por defecto en cada expedición.`,
+      );
+      await loadWorkspace();
+      onTemplatesChanged?.();
+    } catch (err) {
+      toast.error(
+        'No se pudieron guardar los ajustes',
+        err instanceof Error ? err.message : 'Intenta nuevamente.',
+      );
+    } finally {
+      setSavingPreviewPrintLayout(false);
+    }
+  }, [
+    activeEditorPrintLayout,
+    editingId,
+    loadWorkspace,
+    onTemplatesChanged,
+    options,
+    pageFormat,
+    previewListPageFormat,
+    previewListPrintLayout,
+    previewTargetTemplate,
+    toast,
+    token,
+  ]);
 
   const closePreviewModal = useCallback(() => {
     setPreviewModalOpen(false);
@@ -1737,6 +1881,26 @@ export function CertificateTemplatesEditor({
                 </div>
               </div>
 
+              {/* Ajustes de impresión, auto-ajuste a 1 hoja y espacios manuales (guardados en plantilla) */}
+              <CertificatePrintSettingsPanel
+                value={activeEditorPrintLayout}
+                onChange={(next) =>
+                  setOptions((prev) => ({
+                    ...prev,
+                    printLayout: next,
+                  }))
+                }
+                pageFormat={pageFormat}
+                onPageFormatChange={(next) => setPageFormat(next)}
+                onReset={() => {
+                  setPageFormat('LETTER');
+                  setOptions((prev) => ({
+                    ...prev,
+                    printLayout: { ...DEFAULT_CERTIFICATE_PRINT_LAYOUT },
+                  }));
+                }}
+              />
+
               {/* Reglas, marco y campos contextuales */}
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-700">
@@ -2352,6 +2516,19 @@ export function CertificateTemplatesEditor({
 
                 <button
                   type="button"
+                  onClick={() => setPreviewPrintPanelOpen((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                    previewPrintPanelOpen
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Ajustes de impresión y espacios
+                </button>
+
+                <button
+                  type="button"
                   disabled={loadingPreviewHtml || pdfLoading}
                   onClick={() => {
                     if (previewModalTab === 'PDF') {
@@ -2370,6 +2547,57 @@ export function CertificateTemplatesEditor({
                   Actualizar
                 </button>
               </div>
+
+              {previewPrintPanelOpen && (
+                <div className="mt-3">
+                  <CertificatePrintSettingsPanel
+                    compact
+                    value={
+                      previewTargetTemplate ? previewListPrintLayout : activeEditorPrintLayout
+                    }
+                    onChange={(next) => {
+                      if (previewTargetTemplate) {
+                        setPreviewListPrintLayout(next);
+                      } else {
+                        setOptions((prev) => ({ ...prev, printLayout: next }));
+                      }
+                    }}
+                    pageFormat={previewTargetTemplate ? previewListPageFormat : pageFormat}
+                    onPageFormatChange={(next) => {
+                      if (previewTargetTemplate) {
+                        setPreviewListPageFormat(next);
+                      } else {
+                        setPageFormat(next);
+                      }
+                    }}
+                    onReset={() => {
+                      const resetVal = { ...DEFAULT_CERTIFICATE_PRINT_LAYOUT };
+                      if (previewTargetTemplate) {
+                        setPreviewListPrintLayout(resetVal);
+                        setPreviewListPageFormat('LETTER');
+                      } else {
+                        setOptions((prev) => ({ ...prev, printLayout: resetVal }));
+                        setPageFormat('LETTER');
+                      }
+                    }}
+                    onApplyPreview={() => {
+                      if (previewModalTab === 'PDF') {
+                        void fetchModalPdfPreview();
+                      } else {
+                        void fetchModalHtmlPreview();
+                      }
+                    }}
+                    applyingPreview={loadingPreviewHtml || pdfLoading}
+                    onSaveToTemplate={
+                      previewTargetTemplate || editingId
+                        ? () => void handleSavePrintLayoutFromPreview()
+                        : undefined
+                    }
+                    savingToTemplate={savingPreviewPrintLayout}
+                    saveLabel="Guardar en plantilla"
+                  />
+                </div>
+              )}
 
               {previewWarnings.length > 0 && (
                 <div className="mt-2.5 space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs">

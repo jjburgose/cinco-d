@@ -20,6 +20,38 @@ export const CERTIFICATE_PREVIOUS_YEARS_FILTERS = [
 ] as const;
 export type CertificatePreviousYearsFilter = (typeof CERTIFICATE_PREVIOUS_YEARS_FILTERS)[number];
 
+export const CERTIFICATE_MARGIN_PRESETS = ['NARROW', 'NORMAL', 'WIDE'] as const;
+export type CertificateMarginPreset = (typeof CERTIFICATE_MARGIN_PRESETS)[number];
+
+export const CERTIFICATE_SIGNATURE_ANCHORS = ['BOTTOM', 'FLOW'] as const;
+export type CertificateSignatureAnchor = (typeof CERTIFICATE_SIGNATURE_ANCHORS)[number];
+
+export interface CertificatePrintLayoutSettings {
+  fitToOnePage: boolean;
+  marginPreset: CertificateMarginPreset;
+  scalePct: number;
+  fontSizePx: number;
+  lineHeight: number;
+  paragraphGapPx: number;
+  tableCellPaddingY: number;
+  signatureTopGapPx: number;
+  framePaddingPx: number;
+  signatureAnchor: CertificateSignatureAnchor;
+}
+
+export const DEFAULT_CERTIFICATE_PRINT_LAYOUT: CertificatePrintLayoutSettings = {
+  fitToOnePage: true,
+  marginPreset: 'NORMAL',
+  scalePct: 100,
+  fontSizePx: 11.5,
+  lineHeight: 1.45,
+  paragraphGapPx: 8,
+  tableCellPaddingY: 4,
+  signatureTopGapPx: 14,
+  framePaddingPx: 12,
+  signatureAnchor: 'BOTTOM',
+};
+
 export const SYSTEM_CERTIFICATE_CODES = [
   'CERTIFICADO_PROMOCION',
   'CONSTANCIA_MATRICULA',
@@ -361,109 +393,109 @@ export const CERTIFICATE_SNIPPET_CATALOG: readonly CertificateSnippetMeta[] = [
 
 export const DEFAULT_CERTIFICATE_BASE_CSS = `.cert-authority-intro {
   font-family: "Bookman Old Style", Georgia, serif;
-  font-size: 13px;
+  font-size: calc(var(--cert-font-size, 11.5px) + 1.2px);
   font-weight: 700;
   text-align: center;
   text-transform: uppercase;
   letter-spacing: 0.6px;
-  line-height: 1.45;
+  line-height: 1.35;
   color: #0f172a;
-  margin: 10px 0 6px;
+  margin: calc(var(--cert-paragraph-gap, 8px) * 0.8) 0 4px;
 }
 .cert-title-main {
   font-family: "Bookman Old Style", Georgia, serif;
-  font-size: 22px;
-  letter-spacing: 6px;
+  font-size: 20px;
+  letter-spacing: 5px;
   font-weight: 700;
   text-align: center;
   color: var(--brand-primary);
-  margin: 6px 0 4px;
+  margin: 4px 0 2px;
   text-transform: uppercase;
 }
 .cert-consecutive-line {
-  font-size: 13px;
+  font-size: 12px;
   text-align: right;
-  margin-bottom: 14px;
+  margin-bottom: var(--cert-paragraph-gap, 8px);
   color: #0f172a;
 }
 .cert-paragraph {
   font-family: "Bookman Old Style", Georgia, serif;
-  font-size: 12px;
-  line-height: 1.65;
+  font-size: var(--cert-font-size, 11.5px);
+  line-height: var(--cert-line-height, 1.45);
   text-align: justify;
   color: #0f172a;
-  margin-bottom: 12px;
+  margin-bottom: var(--cert-paragraph-gap, 8px);
 }
 .cert-meta-list {
   font-family: "Bookman Old Style", Georgia, serif;
-  font-size: 11.5px;
-  line-height: 1.7;
-  margin: 10px 0 14px;
+  font-size: calc(var(--cert-font-size, 11.5px) - 0.3px);
+  line-height: var(--cert-line-height, 1.45);
+  margin: var(--cert-paragraph-gap, 8px) 0 calc(var(--cert-paragraph-gap, 8px) + 2px);
   color: #0f172a;
 }
 .cert-amount-highlight {
-  font-size: 14px;
+  font-size: calc(var(--cert-font-size, 11.5px) + 2px);
   color: #0f172a;
 }
 .cert-table {
   width: 100%;
   border-collapse: collapse;
-  margin: 12px 0 14px;
+  margin: var(--cert-paragraph-gap, 8px) 0 calc(var(--cert-paragraph-gap, 8px) + 2px);
   font-family: Arial, sans-serif;
-  font-size: 10.2px;
+  font-size: calc(var(--cert-font-size, 11.5px) - 1.3px);
   color: #1e293b;
   border: 1px solid #cbd5e1;
 }
 .cert-table thead th {
   background-color: var(--brand-primary);
   color: #ffffff;
-  font-size: 9.8px;
+  font-size: calc(var(--cert-font-size, 11.5px) - 1.7px);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.4px;
-  padding: 6px 8px;
+  padding: calc(var(--cert-table-cell-py, 4px) + 1px) 7px;
   border: 1px solid var(--brand-primary);
 }
 .cert-table tbody tr:nth-child(even) {
   background-color: #f8fafc;
 }
 .cert-table tbody td {
-  padding: 5px 8px;
+  padding: var(--cert-table-cell-py, 4px) 7px;
   border: 1px solid #cbd5e1;
-  line-height: 1.35;
+  line-height: 1.28;
 }
 .cert-table .center { text-align: center; }
 .cert-table .left { text-align: left; }
 .cert-empty-row {
-  padding: 10px !important;
+  padding: 8px !important;
   color: #64748b;
   font-style: italic;
 }
 .cert-recovery-row {
   background-color: #f1f5f9 !important;
-  font-size: 9.8px;
-  line-height: 1.45;
-  padding: 7px 10px !important;
+  font-size: calc(var(--cert-font-size, 11.5px) - 1.7px);
+  line-height: 1.35;
+  padding: calc(var(--cert-table-cell-py, 4px) + 2px) 9px !important;
 }
 .cert-scale-strip {
-  margin: 8px 0 12px;
-  padding: 6px 10px;
+  margin: 6px 0 var(--cert-paragraph-gap, 8px);
+  padding: 5px 8px;
   border: 1px solid #cbd5e1;
   border-radius: 4px;
   background-color: #f8fafc;
   font-family: Arial, sans-serif;
-  font-size: 9px;
+  font-size: 8.8px;
   color: #334155;
   text-align: center;
 }
 .cert-obs-box {
-  margin: 10px 0 12px;
-  padding: 8px 10px;
+  margin: var(--cert-paragraph-gap, 8px) 0;
+  padding: 6px 9px;
   border: 1px solid #cbd5e1;
   border-left: 3px solid var(--brand-primary);
   border-radius: 4px;
   background-color: #f8fafc;
-  font-size: 10px;
+  font-size: 9.8px;
   color: #1e293b;
 }`;
 
@@ -483,6 +515,7 @@ export interface DefaultCertificateTemplateOptions {
   showCityOnCertificates: boolean;
   cityExpedition: string | null;
   defaultPurpose: string | null;
+  printLayout: CertificatePrintLayoutSettings;
 }
 
 export interface DefaultSystemCertificateSeed {
@@ -512,6 +545,7 @@ const BASE_OPTIONS: DefaultCertificateTemplateOptions = {
   showCityOnCertificates: true,
   cityExpedition: null,
   defaultPurpose: null,
+  printLayout: { ...DEFAULT_CERTIFICATE_PRINT_LAYOUT },
 };
 
 export const DEFAULT_SYSTEM_CERTIFICATE_TEMPLATES: readonly DefaultSystemCertificateSeed[] = [

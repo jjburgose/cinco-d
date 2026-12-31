@@ -2,10 +2,15 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CERTIFICATE_VARIABLE_CATALOG,
+  DEFAULT_CERTIFICATE_PRINT_LAYOUT,
   DEFAULT_SYSTEM_CERTIFICATE_TEMPLATES,
   evaluateCertificateEnrollmentEligibility,
 } from '@cincod/shared-types';
-import { resolveEffectiveCertificateGovernance } from '@cincod/shared-validation';
+import {
+  resolveCertificatePrintLayout,
+  resolveCertificateTemplateOptions,
+  resolveEffectiveCertificateGovernance,
+} from '@cincod/shared-validation';
 import {
   formatCalendarCertificateLabel,
   formatSpanishDateParts,
@@ -327,5 +332,53 @@ describe('certificate-enrollment eligibility rules', () => {
       academicYearCode: 2027,
     });
     assert.equal(fichaInscrito.eligible, true);
+  });
+});
+
+describe('certificate-print-layout (defaults, bounds and nested template options)', () => {
+  it('resolves canonical defaults and preserves valid custom printLayout values', () => {
+    const def = resolveCertificatePrintLayout(undefined);
+    assert.deepEqual(def, DEFAULT_CERTIFICATE_PRINT_LAYOUT);
+
+    const custom = resolveCertificatePrintLayout({
+      fitToOnePage: false,
+      marginPreset: 'NARROW',
+      scalePct: 88,
+      fontSizePx: 10.5,
+      lineHeight: 1.25,
+      paragraphGapPx: 4,
+      tableCellPaddingY: 2,
+      signatureTopGapPx: 8,
+      framePaddingPx: 8,
+      signatureAnchor: 'FLOW',
+    });
+    assert.equal(custom.fitToOnePage, false);
+    assert.equal(custom.marginPreset, 'NARROW');
+    assert.equal(custom.scalePct, 88);
+    assert.equal(custom.fontSizePx, 10.5);
+    assert.equal(custom.tableCellPaddingY, 2);
+    assert.equal(custom.signatureAnchor, 'FLOW');
+  });
+
+  it('falls back safely when out-of-range values are supplied and nests cleanly inside template options', () => {
+    const invalid = resolveCertificatePrintLayout({ scalePct: 20, fontSizePx: 99 });
+    assert.deepEqual(invalid, DEFAULT_CERTIFICATE_PRINT_LAYOUT);
+
+    const opts = resolveCertificateTemplateOptions({
+      showDoubleBorder: true,
+      printLayout: {
+        marginPreset: 'NARROW',
+        fontSizePx: 10,
+        paragraphGapPx: 5,
+        signatureAnchor: 'FLOW',
+      },
+    });
+    assert.equal(opts.showDoubleBorder, true);
+    assert.equal(opts.printLayout.marginPreset, 'NARROW');
+    assert.equal(opts.printLayout.fontSizePx, 10);
+    assert.equal(opts.printLayout.paragraphGapPx, 5);
+    assert.equal(opts.printLayout.signatureAnchor, 'FLOW');
+    assert.equal(opts.printLayout.fitToOnePage, true);
+    assert.equal(opts.printLayout.scalePct, 100);
   });
 });

@@ -27,15 +27,19 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
 import {
+  DEFAULT_CERTIFICATE_PRINT_LAYOUT,
   evaluateCertificateEnrollmentEligibility,
   type CertificateNumericScoreMode,
   type CertificatePreviousYearsFilter,
+  type CertificatePrintLayoutSettings,
   type DocumentKindCode,
+  type PdfPageFormatCode,
 } from '@cincod/shared-types';
 import {
   compareSimatGroups,
@@ -62,6 +66,7 @@ import {
   type LookedUpCertificateEnrollment,
   type StudentCertificateLookupResponse,
 } from './certificate-student-capture-modal';
+import { CertificatePrintSettingsPanel } from './certificate-print-settings-panel';
 import type {
   CertificateTemplateItem,
   CertificateWorkspaceGovernance,
@@ -199,6 +204,13 @@ export function DocumentsPdfManager({
   const [certApplyWithdrawnFallback, setCertApplyWithdrawnFallback] = useState(true);
   const [certPurpose, setCertPurpose] = useState('');
   const [certObservations, setCertObservations] = useState('');
+  const [certPrintLayout, setCertPrintLayout] = useState<CertificatePrintLayoutSettings>({
+    ...DEFAULT_CERTIFICATE_PRINT_LAYOUT,
+  });
+  const [certPageFormat, setCertPageFormat] = useState<'INHERIT' | PdfPageFormatCode>('LETTER');
+  const [certPrintPanelOpen, setCertPrintPanelOpen] = useState(false);
+  const [certPreviewPrintPanelOpen, setCertPreviewPrintPanelOpen] = useState(false);
+  const [savingCertPrintLayout, setSavingCertPrintLayout] = useState(false);
   const [certPreviewModal, setCertPreviewModal] = useState<{
     open: boolean;
     loading: boolean;
@@ -294,6 +306,11 @@ export function DocumentsPdfManager({
     setCertApplyWithdrawnFallback(
       selectedCertTemplate.optionsJson.fallbackToEnrollmentIfWithdrawn !== false,
     );
+    setCertPrintLayout({
+      ...DEFAULT_CERTIFICATE_PRINT_LAYOUT,
+      ...(selectedCertTemplate.optionsJson.printLayout ?? {}),
+    });
+    setCertPageFormat(selectedCertTemplate.pageFormat ?? 'LETTER');
   }, [selectedCertTemplate]);
 
   // Generación y visor PDF
@@ -687,13 +704,57 @@ export function DocumentsPdfManager({
     });
   }
 
-  async function handlePreviewCertificatePdf() {
+  async function handleSaveCertPrintLayoutToTemplate(
+    layoutToSave: CertificatePrintLayoutSettings = certPrintLayout,
+    formatToSave: 'INHERIT' | PdfPageFormatCode = certPageFormat,
+  ) {
+    if (!selectedCertTemplate) return;
+    setSavingCertPrintLayout(true);
+    try {
+      const res = await apiFetch<{ template: CertificateTemplateItem }>(
+        `/api/templates/certificates/${selectedCertTemplate.id}`,
+        {
+          method: 'PUT',
+          token,
+          body: {
+            pageFormat: formatToSave,
+            optionsJson: {
+              ...selectedCertTemplate.optionsJson,
+              printLayout: layoutToSave,
+            },
+          },
+        },
+      );
+      setCertTemplates((prev) =>
+        prev.map((t) => (t.id === res.template.id ? res.template : t)),
+      );
+      toast.success(
+        'Ajustes guardados en la plantilla',
+        `"${res.template.name}" conservará estos ajustes de impresión y espacios para futuras expediciones.`,
+      );
+      onCertificatesChanged?.();
+    } catch (err) {
+      toast.error(
+        'No se pudieron guardar los ajustes en la plantilla',
+        err instanceof Error ? err.message : 'Intenta nuevamente.',
+      );
+    } finally {
+      setSavingCertPrintLayout(false);
+    }
+  }
+
+  async function handlePreviewCertificatePdf(
+    overrideLayout?: CertificatePrintLayoutSettings,
+    overrideFormat?: 'INHERIT' | PdfPageFormatCode,
+  ) {
     if (!selectedCertTemplate) return;
     if (!certEnrollmentId) {
       setFormErrors({ enrollmentId: 'Selecciona un estudiante para previsualizar el certificado.' });
       toast.warning('Selecciona un estudiante', 'Elige el estudiante para generar la vista previa.');
       return;
     }
+    const effectiveLayout = overrideLayout ?? certPrintLayout;
+    const effectiveFormat = overrideFormat ?? certPageFormat;
     setCertPreviewModal((prev) => {
       if (prev.blobUrl) URL.revokeObjectURL(prev.blobUrl);
       return {
@@ -712,6 +773,8 @@ export function DocumentsPdfManager({
           certificateTemplateId: selectedCertTemplate.id,
           certificateCode: selectedCertTemplate.code,
           enrollmentId: certEnrollmentId,
+          pageFormat: effectiveFormat,
+          printLayoutOverride: effectiveLayout,
           ...(certUniversity.trim() ? { universityName: certUniversity.trim() } : {}),
           ...(selectedCertTemplate.optionsJson.enableUniversityFields
             ? { tuitionAmount: Number(certTuitionAmount) || 0 }
@@ -823,6 +886,8 @@ export function DocumentsPdfManager({
           ...(certPurpose.trim() ? { purpose: certPurpose.trim() } : {}),
           ...(certObservations.trim() ? { observations: certObservations.trim() } : {}),
           applyWithdrawnFallback: certApplyWithdrawnFallback,
+          pageFormatOverride: certPageFormat,
+          printLayoutOverride: certPrintLayout,
         },
       });
 
@@ -1859,6 +1924,59 @@ export function DocumentsPdfManager({
             />
           </FormField>
 
+          {/* Panel plegable de Ajustes de Impresión y Espacios (cargados desde la plantilla y guardables) */}
+          {selectedCertTemplate && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70">
+              <button
+                type="button"
+                onClick={() => setCertPrintPanelOpen((v) => !v)}
+                className="flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-semibold text-slate-700 transition hover:bg-slate-100/70"
+              >
+                <span className="flex items-center gap-2">
+                  <SlidersHorizontal className="h-4 w-4 text-blue-700" />
+                  <span>Ajustes de impresión, escala y espacios</span>
+                  <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10.5px] font-semibold text-slate-600 ring-1 ring-slate-200">
+                    {certPageFormat === 'LEGAL'
+                      ? 'Oficio'
+                      : certPageFormat === 'A4'
+                        ? 'A4'
+                        : certPageFormat === 'INHERIT'
+                          ? 'Heredado'
+                          : 'Carta'}{' '}
+                    · {certPrintLayout.fitToOnePage ? 'Auto 1 pág.' : 'Multipágina'} ·{' '}
+                    {certPrintLayout.fontSizePx.toFixed(1)}px · {certPrintLayout.scalePct}%
+                  </span>
+                </span>
+                <span className="text-[11px] font-semibold text-blue-700">
+                  {certPrintPanelOpen ? 'Ocultar ajustes' : 'Ajustar espacios / impresión'}
+                </span>
+              </button>
+              {certPrintPanelOpen && (
+                <div className="border-t border-slate-200 p-3.5">
+                  <CertificatePrintSettingsPanel
+                    compact
+                    showHeader
+                    value={certPrintLayout}
+                    onChange={setCertPrintLayout}
+                    pageFormat={certPageFormat}
+                    onPageFormatChange={setCertPageFormat}
+                    onReset={() => {
+                      setCertPrintLayout({ ...DEFAULT_CERTIFICATE_PRINT_LAYOUT });
+                      setCertPageFormat('LETTER');
+                    }}
+                    onSaveToTemplate={
+                      workspace?.capabilities.canSelectTemplates
+                        ? () => void handleSaveCertPrintLayoutToTemplate()
+                        : undefined
+                    }
+                    savingToTemplate={savingCertPrintLayout}
+                    saveLabel="Guardar en plantilla"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
             <p className="flex items-center gap-1.5 text-xs text-slate-500">
               <QrCode className="h-4 w-4 text-blue-700" />
@@ -2313,7 +2431,19 @@ export function DocumentsPdfManager({
                   Vista previa sin consumir consecutivo anual ni registrar en el historial oficial.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCertPreviewPrintPanelOpen((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                    certPreviewPrintPanelOpen
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Ajustar impresión y espacios
+                </button>
                 {certPreviewModal.blobUrl && (
                   <a
                     href={certPreviewModal.blobUrl}
@@ -2327,7 +2457,8 @@ export function DocumentsPdfManager({
                 )}
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    setCertPreviewPrintPanelOpen(false);
                     setCertPreviewModal((prev) => {
                       if (prev.blobUrl) URL.revokeObjectURL(prev.blobUrl);
                       return {
@@ -2337,8 +2468,8 @@ export function DocumentsPdfManager({
                         filename: 'vista_previa.pdf',
                         title: '',
                       };
-                    })
-                  }
+                    });
+                  }}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -2346,6 +2477,31 @@ export function DocumentsPdfManager({
                 </button>
               </div>
             </div>
+            {certPreviewPrintPanelOpen && selectedCertTemplate && (
+              <div className="border-b border-slate-200 bg-white px-5 py-3">
+                <CertificatePrintSettingsPanel
+                  compact
+                  value={certPrintLayout}
+                  onChange={setCertPrintLayout}
+                  pageFormat={certPageFormat}
+                  onPageFormatChange={setCertPageFormat}
+                  onReset={() => {
+                    const resetLayout = { ...DEFAULT_CERTIFICATE_PRINT_LAYOUT };
+                    setCertPrintLayout(resetLayout);
+                    setCertPageFormat('LETTER');
+                  }}
+                  onApplyPreview={() => void handlePreviewCertificatePdf()}
+                  applyingPreview={certPreviewModal.loading}
+                  onSaveToTemplate={
+                    workspace?.capabilities.canSelectTemplates
+                      ? () => void handleSaveCertPrintLayoutToTemplate()
+                      : undefined
+                  }
+                  savingToTemplate={savingCertPrintLayout}
+                  saveLabel="Guardar en plantilla"
+                />
+              </div>
+            )}
             <div className="flex-1 bg-slate-100">
               {certPreviewModal.loading ? (
                 <div className="flex h-full flex-col items-center justify-center gap-2 text-xs font-semibold text-slate-600">

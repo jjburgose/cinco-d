@@ -1,5 +1,7 @@
 import {
+  DEFAULT_CERTIFICATE_PRINT_LAYOUT,
   normalizeCertificateLayoutCode,
+  type CertificatePrintLayoutSettings,
   type DocumentKindCode,
   type FooterPresetCode,
   type HeaderPresetCode,
@@ -293,9 +295,14 @@ export const MODULAR_EXTRA_CSS = `
 
 /* === CERTIFICADOS EDITABLES POR INSTITUCIÓN (cfg_certificados_plantillas) === */
 .cert-editable-page {
-  display: flex;
-  flex-direction: column;
-  min-height: 244mm;
+  --cert-font-size: 11.5px;
+  --cert-line-height: 1.45;
+  --cert-paragraph-gap: 8px;
+  --cert-cell-pad-y: 4px;
+  --cert-sig-top-gap: 14px;
+  --cert-frame-pad-y: 12px;
+  --cert-frame-pad-x: 18px;
+  display: block;
   box-sizing: border-box;
   page-break-after: always;
   break-after: page;
@@ -304,44 +311,97 @@ export const MODULAR_EXTRA_CSS = `
   page-break-after: auto;
   break-after: auto;
 }
-.cert-double-frame {
+.cert-editable-page .cert-double-frame {
+  display: block;
+  border: 4px double var(--brand-primary);
+  border-radius: 4px;
+  padding: var(--cert-frame-pad-y) var(--cert-frame-pad-x);
+  box-sizing: border-box;
+}
+.cert-editable-page.cert-anchor-bottom {
+  display: flex;
+  flex-direction: column;
+}
+.cert-editable-page.cert-anchor-bottom .cert-double-frame {
   flex: 1;
   display: flex;
   flex-direction: column;
-  border: 4px double var(--brand-primary);
-  border-radius: 4px;
-  padding: 16px 22px;
-  box-sizing: border-box;
+}
+.cert-editable-page.cert-anchor-bottom .cert-body-wrap {
+  flex: 1 0 auto;
+}
+.cert-editable-page.cert-anchor-bottom .cert-bottom-sticky {
+  margin-top: auto;
+}
+.cert-editable-page .doc-header {
+  margin-bottom: 8px;
+  padding-bottom: 7px;
+}
+.cert-editable-page .doc-header-logo {
+  width: 58px;
+  height: 58px;
 }
 .cert-decree-bar {
   text-align: justify;
-  font-size: 9.2px;
+  font-size: 8.8px;
   color: #475569;
-  line-height: 1.4;
-  margin: 2px 0 10px;
+  line-height: 1.35;
+  margin: 0 0 8px;
 }
 .cert-body-wrap {
-  flex: 1;
+  font-size: var(--cert-font-size);
+  line-height: var(--cert-line-height);
+}
+.cert-editable-page .cert-body-wrap .cert-body,
+.cert-editable-page .cert-body-wrap .cert-p,
+.cert-editable-page .cert-body-wrap p {
+  font-size: var(--cert-font-size) !important;
+  line-height: var(--cert-line-height) !important;
+}
+.cert-editable-page .cert-body-wrap p,
+.cert-editable-page .cert-body-wrap .cert-p,
+.cert-editable-page .cert-body-wrap .cert-expedition,
+.cert-editable-page .cert-body-wrap .cert-authority-intro,
+.cert-editable-page .cert-body-wrap .cert-heading-main {
+  margin-bottom: var(--cert-paragraph-gap) !important;
+}
+.cert-editable-page .cert-body-wrap .cert-table {
+  font-size: calc(var(--cert-font-size) - 1.5px);
+}
+.cert-editable-page .cert-body-wrap .cert-table th,
+.cert-editable-page .cert-body-wrap .cert-table td,
+.cert-editable-page .cert-body-wrap table th,
+.cert-editable-page .cert-body-wrap table td {
+  padding-top: var(--cert-cell-pad-y) !important;
+  padding-bottom: var(--cert-cell-pad-y) !important;
 }
 .cert-bottom-sticky {
-  margin-top: auto;
-  padding-top: 12px;
+  padding-top: var(--cert-sig-top-gap);
   width: 100%;
   page-break-inside: avoid;
+  break-inside: avoid;
+}
+.cert-editable-page .cert-bottom-sticky .signatures-grid {
+  margin-top: 0;
+}
+.cert-editable-page .cert-bottom-sticky .signature-img-wrap {
+  height: 44px;
+}
+.cert-editable-page .cert-bottom-sticky .signature-img {
+  max-height: 42px;
+}
+.cert-editable-page .cert-bottom-sticky .qr-verify-bar {
+  margin-top: 8px;
+  padding: 6px 8px;
 }
 .cert-decree-2150-note {
   text-align: center;
-  font-size: 8.2px;
+  font-size: 8px;
   color: #475569;
   font-style: italic;
-  margin: 6px auto 4px;
+  margin: 4px auto 2px;
   max-width: 480px;
-  line-height: 1.3;
-}
-@media print {
-  .cert-editable-page {
-    min-height: 246mm;
-  }
+  line-height: 1.25;
 }
 `;
 
@@ -1487,12 +1547,31 @@ export interface EditableCertificateRenderItem {
   showApprovalDecreeBlock: boolean;
   showDecree2150Note: boolean;
   decree2150NoteText: string;
+  printLayout?: Partial<CertificatePrintLayoutSettings>;
 }
 
 export function renderEditableCertificatePageHtml(
   branding: DocumentBrandingContext,
   item: EditableCertificateRenderItem,
 ): string {
+  const pl: CertificatePrintLayoutSettings = {
+    ...DEFAULT_CERTIFICATE_PRINT_LAYOUT,
+    ...(item.printLayout ?? {}),
+  };
+  const framePadX = Math.round(pl.framePaddingPx + 6);
+  const inlineVars = [
+    `--cert-font-size:${pl.fontSizePx}px`,
+    `--cert-line-height:${pl.lineHeight}`,
+    `--cert-paragraph-gap:${pl.paragraphGapPx}px`,
+    `--cert-cell-pad-y:${pl.tableCellPaddingY}px`,
+    `--cert-sig-top-gap:${pl.signatureTopGapPx}px`,
+    `--cert-frame-pad-y:${pl.framePaddingPx}px`,
+    `--cert-frame-pad-x:${framePadX}px`,
+  ].join(';');
+
+  const anchorClass = pl.fitToOnePage && pl.signatureAnchor === 'BOTTOM' ? ' cert-anchor-bottom' : '';
+  const dataAttrs = `data-fit-one-page="${pl.fitToOnePage ? '1' : '0'}" data-manual-scale="${pl.scalePct}" data-signature-anchor="${pl.signatureAnchor}" style="${inlineVars}"`;
+
   const headerHtml = renderModularHeaderHtml(
     branding,
     item.spec,
@@ -1529,8 +1608,8 @@ export function renderEditableCertificatePageHtml(
   `;
 
   return item.showDoubleBorder
-    ? `<article class="doc-page cert-editable-page"><div class="cert-double-frame">${inner}</div></article>`
-    : `<article class="doc-page cert-editable-page">${inner}</article>`;
+    ? `<article class="doc-page cert-editable-page${anchorClass}" ${dataAttrs}><div class="cert-double-frame">${inner}</div></article>`
+    : `<article class="doc-page cert-editable-page${anchorClass}" ${dataAttrs}>${inner}</article>`;
 }
 
 export function composeEditableCertificatesDocumentHtml(

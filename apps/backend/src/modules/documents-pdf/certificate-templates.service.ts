@@ -16,8 +16,10 @@ import {
   SIGNATURE_SOURCE_CATALOG,
   SYSTEM_CERTIFICATE_CODES,
   evaluateCertificateEnrollmentEligibility,
+  type CertificateMarginPreset,
   type CertificateNumericScoreMode,
   type CertificatePreviousYearsFilter,
+  type CertificatePrintLayoutSettings,
   type DocumentKindCode,
   type EffectiveCertificateGovernance,
   type FooterPresetCode,
@@ -29,6 +31,7 @@ import {
 import {
   formatAcademicGroupLabel,
   formatAcademicGroupShortLabel,
+  resolveCertificatePrintLayout,
   resolveCertificateTemplateOptions,
   resolveInstitutionalSettings,
   type CertificateEmitInput,
@@ -173,6 +176,25 @@ function defaultRectorSignatureConfig() {
         showSubtitle: true,
       },
     ],
+  };
+}
+
+function resolveCertificatePageMargins(
+  marginPreset: CertificateMarginPreset,
+  footerText: { line1?: string | null; line2?: string | null } | null,
+  showPageNumbers: boolean,
+): { top: string; right: string; bottom: string; left: string } {
+  const baseMm = marginPreset === 'NARROW' ? 6 : marginPreset === 'WIDE' ? 14 : 10;
+  const line1 = footerText?.line1?.trim() || '';
+  const line2 = footerText?.line2?.trim() || '';
+  const showFooterBar = showPageNumbers || Boolean(line1 || line2);
+  const minBottomMm = showFooterBar ? (line1 && line2 ? 15 : 13) : baseMm;
+  const bottomMm = Math.max(baseMm, minBottomMm);
+  return {
+    top: `${baseMm}mm`,
+    right: `${baseMm}mm`,
+    bottom: `${bottomMm}mm`,
+    left: `${baseMm}mm`,
   };
 }
 
@@ -659,11 +681,19 @@ export class CertificateTemplatesService {
       );
     }
 
+    const existingOptions = resolveCertificateTemplateOptions(existing.optionsJson);
     const mergedOptions =
       dto.optionsJson !== undefined
         ? resolveCertificateTemplateOptions({
-            ...resolveCertificateTemplateOptions(existing.optionsJson),
+            ...existingOptions,
             ...dto.optionsJson,
+            printLayout:
+              dto.optionsJson.printLayout !== undefined
+                ? {
+                    ...existingOptions.printLayout,
+                    ...dto.optionsJson.printLayout,
+                  }
+                : existingOptions.printLayout,
           })
         : undefined;
 
@@ -1648,6 +1678,7 @@ export class CertificateTemplatesService {
     orientation: PdfOrientationCode;
     showPageNumbers: boolean;
     footerText: { line1: string | null; line2: string | null } | null;
+    printLayout: CertificatePrintLayoutSettings;
     filename: string;
   }> {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
@@ -1693,9 +1724,15 @@ export class CertificateTemplatesService {
       KNOWN_CERTIFICATE_VARIABLE_PATHS,
     );
 
+    const savedOptions = resolveCertificateTemplateOptions(savedTemplate?.optionsJson);
     const options = resolveCertificateTemplateOptions({
-      ...resolveCertificateTemplateOptions(savedTemplate?.optionsJson),
+      ...savedOptions,
       ...(dto.optionsJson ?? {}),
+      printLayout: resolveCertificatePrintLayout({
+        ...savedOptions.printLayout,
+        ...(dto.optionsJson?.printLayout ?? {}),
+        ...(dto.printLayoutOverride ?? {}),
+      }),
     });
 
     const headerMode = (dto.headerMode ??
@@ -1856,6 +1893,7 @@ export class CertificateTemplatesService {
           showApprovalDecreeBlock: options.showApprovalDecreeBlock,
           showDecree2150Note: options.showDecree2150Note,
           decree2150NoteText: options.decree2150NoteText,
+          printLayout: options.printLayout,
         },
       ],
     );
@@ -1874,6 +1912,7 @@ export class CertificateTemplatesService {
       orientation: spec.orientation,
       showPageNumbers: spec.footerConfig.showPageNumbers,
       footerText,
+      printLayout: options.printLayout,
       filename: `vista_previa_${sanitizeFilenameSlug(templateCode.toLowerCase())}.pdf`,
     };
   }
@@ -1893,14 +1932,21 @@ export class CertificateTemplatesService {
   async previewCertificatePdf(dto: CertificateTemplatePreviewInput, actor: TenantAccessJwtPayload) {
     const res = await this.resolvePreviewPayload(dto, actor);
     const landscape = res.orientation === 'LANDSCAPE';
+    const margin = resolveCertificatePageMargins(
+      res.printLayout.marginPreset,
+      res.footerText,
+      res.showPageNumbers,
+    );
     const buffer = await this.pdfRenderer.renderHtmlToPdf(res.html, {
       format: res.pageFormat,
       landscape,
       showPageNumbers: res.showPageNumbers,
       footerText: res.footerText,
-      margin: landscape
-        ? { top: '10mm', right: '10mm', left: '10mm' }
-        : { top: '10mm', right: '11mm', left: '11mm' },
+      margin,
+      certificateAutoFit: {
+        enabled: true,
+        manualScalePct: res.printLayout.scalePct,
+      },
     });
 
     return {
@@ -2459,6 +2505,7 @@ export class CertificateTemplatesService {
     const renderItems: EditableCertificateRenderItem[] = [];
     let primaryBranding: DocumentBrandingContext | null = null;
     let primarySpec: EditableCertificateRenderItem['spec'] | null = null;
+    let primaryPrintLayout: CertificatePrintLayoutSettings | null = null;
 
     const preparedRecords: Array<{
       enrollmentId: string;
@@ -2509,6 +2556,15 @@ export class CertificateTemplatesService {
       );
       const effectiveTpl = useWithdrawnFallback ? withdrawnFallbackTemplate! : baseTemplate;
       const effectiveOptions = resolveCertificateTemplateOptions(effectiveTpl.optionsJson);
+      const effectivePrintLayout = resolveCertificatePrintLayout({
+        ...effectiveOptions.printLayout,
+        ...(dto.printLayoutOverride ?? {}),
+      });
+      const effectivePageFormat = (
+        dto.pageFormatOverride && dto.pageFormatOverride !== 'INHERIT'
+          ? dto.pageFormatOverride
+          : effectiveTpl.pageFormat
+      ) as 'INHERIT' | PdfPageFormatCode;
       const effectiveKind = resolveDocumentKindForCertificateCode(effectiveTpl.code);
 
       const g = quickEnr.student.guardians[0]?.guardian ?? null;
@@ -2524,7 +2580,7 @@ export class CertificateTemplatesService {
           footerMode: effectiveTpl.footerMode as 'INHERIT_DEFAULT' | 'CUSTOM_PRESET' | 'NONE',
           footerPresetCode: effectiveTpl.footerPresetCode as FooterPresetCode | null,
           footerOverridesJson: effectiveTpl.footerOverridesJson,
-          pageFormat: effectiveTpl.pageFormat as 'INHERIT' | PdfPageFormatCode,
+          pageFormat: effectivePageFormat,
           orientation: effectiveTpl.orientation as PdfOrientationCode,
           signaturesJson: effectiveTpl.signaturesJson,
           actors: {
@@ -2571,6 +2627,7 @@ export class CertificateTemplatesService {
 
       if (!primaryBranding) primaryBranding = branding;
       if (!primarySpec) primarySpec = spec;
+      if (!primaryPrintLayout) primaryPrintLayout = effectivePrintLayout;
 
       renderItems.push({
         titleLabel: effectiveTpl.name,
@@ -2589,6 +2646,7 @@ export class CertificateTemplatesService {
         showApprovalDecreeBlock: effectiveOptions.showApprovalDecreeBlock,
         showDecree2150Note: effectiveOptions.showDecree2150Note,
         decree2150NoteText: effectiveOptions.decree2150NoteText,
+        printLayout: effectivePrintLayout,
       });
 
       preparedRecords.push({
@@ -2641,14 +2699,22 @@ export class CertificateTemplatesService {
     const footerText = buildModularPageFooterText(primaryBranding, primarySpec, {
       issuedByName: actorName,
     });
+    const effectiveMarginPreset = primaryPrintLayout?.marginPreset ?? 'NORMAL';
+    const margin = resolveCertificatePageMargins(
+      effectiveMarginPreset,
+      footerText,
+      primarySpec.footerConfig.showPageNumbers,
+    );
     const pdfBuffer = await this.pdfRenderer.renderHtmlToPdf(html, {
       format: primarySpec.pageFormat,
       landscape,
       showPageNumbers: primarySpec.footerConfig.showPageNumbers,
       footerText,
-      margin: landscape
-        ? { top: '10mm', right: '10mm', left: '10mm' }
-        : { top: '10mm', right: '11mm', left: '11mm' },
+      margin,
+      certificateAutoFit: {
+        enabled: true,
+        manualScalePct: primaryPrintLayout?.scalePct ?? 100,
+      },
     });
 
     const filename =

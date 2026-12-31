@@ -11,9 +11,12 @@ import {
   ASSESSMENT_STATUSES,
   ATTENDANCE_STATUSES,
   BIOLOGICAL_SEX_VALUES,
+  CERTIFICATE_MARGIN_PRESETS,
   CERTIFICATE_NUMERIC_SCORE_MODES,
   CERTIFICATE_PLAN_DEFAULTS,
   CERTIFICATE_PREVIOUS_YEARS_FILTERS,
+  CERTIFICATE_SIGNATURE_ANCHORS,
+  DEFAULT_CERTIFICATE_PRINT_LAYOUT,
   type CertificateGovernanceLimits,
   type CertificatePlanCode,
   type EffectiveCertificateGovernance,
@@ -3991,6 +3994,63 @@ export type TransferGradesSaveInput = z.infer<typeof transferGradesSaveSchema>;
 // PLANTILLAS EDITABLES DE CERTIFICADOS POR INSTITUCIÓN (cfg_certificados_plantillas)
 // =============================================================================
 
+export const certificatePrintLayoutSchema = z.object({
+  fitToOnePage: z.boolean().default(DEFAULT_CERTIFICATE_PRINT_LAYOUT.fitToOnePage),
+  marginPreset: z
+    .enum(CERTIFICATE_MARGIN_PRESETS)
+    .default(DEFAULT_CERTIFICATE_PRINT_LAYOUT.marginPreset),
+  scalePct: z.coerce
+    .number()
+    .int()
+    .min(70)
+    .max(100)
+    .default(DEFAULT_CERTIFICATE_PRINT_LAYOUT.scalePct),
+  fontSizePx: z.coerce
+    .number()
+    .min(9)
+    .max(14)
+    .default(DEFAULT_CERTIFICATE_PRINT_LAYOUT.fontSizePx),
+  lineHeight: z.coerce
+    .number()
+    .min(1.1)
+    .max(1.8)
+    .default(DEFAULT_CERTIFICATE_PRINT_LAYOUT.lineHeight),
+  paragraphGapPx: z.coerce
+    .number()
+    .int()
+    .min(2)
+    .max(18)
+    .default(DEFAULT_CERTIFICATE_PRINT_LAYOUT.paragraphGapPx),
+  tableCellPaddingY: z.coerce
+    .number()
+    .int()
+    .min(2)
+    .max(10)
+    .default(DEFAULT_CERTIFICATE_PRINT_LAYOUT.tableCellPaddingY),
+  signatureTopGapPx: z.coerce
+    .number()
+    .int()
+    .min(4)
+    .max(48)
+    .default(DEFAULT_CERTIFICATE_PRINT_LAYOUT.signatureTopGapPx),
+  framePaddingPx: z.coerce
+    .number()
+    .int()
+    .min(6)
+    .max(24)
+    .default(DEFAULT_CERTIFICATE_PRINT_LAYOUT.framePaddingPx),
+  signatureAnchor: z
+    .enum(CERTIFICATE_SIGNATURE_ANCHORS)
+    .default(DEFAULT_CERTIFICATE_PRINT_LAYOUT.signatureAnchor),
+});
+export type CertificatePrintLayoutInput = z.infer<typeof certificatePrintLayoutSchema>;
+
+export function resolveCertificatePrintLayout(raw: unknown): CertificatePrintLayoutInput {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const parsed = certificatePrintLayoutSchema.safeParse(obj);
+  return parsed.success ? parsed.data : { ...DEFAULT_CERTIFICATE_PRINT_LAYOUT };
+}
+
 export const certificateTemplateOptionsSchema = z.object({
   showDoubleBorder: z.boolean().default(true),
   showApprovalDecreeBlock: z.boolean().default(true),
@@ -4013,14 +4073,20 @@ export const certificateTemplateOptionsSchema = z.object({
   showCityOnCertificates: z.boolean().default(true),
   cityExpedition: z.string().trim().max(120).nullable().optional(),
   defaultPurpose: z.string().trim().max(250).nullable().optional(),
+  printLayout: certificatePrintLayoutSchema.default(DEFAULT_CERTIFICATE_PRINT_LAYOUT),
 });
 export type CertificateTemplateOptions = z.infer<typeof certificateTemplateOptionsSchema>;
 export const DEFAULT_CERTIFICATE_TEMPLATE_OPTIONS: CertificateTemplateOptions =
   certificateTemplateOptionsSchema.parse({});
 
 export function resolveCertificateTemplateOptions(raw: unknown): CertificateTemplateOptions {
-  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-  const parsed = certificateTemplateOptionsSchema.safeParse(obj);
+  const obj =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const normalized = {
+    ...obj,
+    printLayout: resolveCertificatePrintLayout(obj.printLayout),
+  };
+  const parsed = certificateTemplateOptionsSchema.safeParse(normalized);
   return parsed.success ? parsed.data : { ...DEFAULT_CERTIFICATE_TEMPLATE_OPTIONS };
 }
 
@@ -4096,6 +4162,7 @@ export const certificateTemplatePreviewSchema = z.object({
   purpose: z.string().trim().max(300).nullable().optional(),
   observations: z.string().trim().max(1000).nullable().optional(),
   applyWithdrawnFallback: z.boolean().optional().default(true),
+  printLayoutOverride: certificatePrintLayoutSchema.partial().optional(),
 });
 export type CertificateTemplatePreviewInput = z.infer<typeof certificateTemplatePreviewSchema>;
 
@@ -4115,6 +4182,8 @@ export const certificateEmitSchema = z
     purpose: z.string().trim().max(300).nullable().optional(),
     observations: z.string().trim().max(1000).nullable().optional(),
     applyWithdrawnFallback: z.boolean().optional().default(true),
+    pageFormatOverride: z.enum(['INHERIT', ...PDF_PAGE_FORMATS]).optional(),
+    printLayoutOverride: certificatePrintLayoutSchema.partial().optional(),
   })
   .superRefine((d, ctx) => {
     if (!d.certificateTemplateId && !d.certificateCode) {
