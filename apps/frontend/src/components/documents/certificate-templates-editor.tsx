@@ -9,7 +9,6 @@ import {
   Check,
   CheckCircle2,
   Code2,
-  Columns2,
   Copy,
   Download,
   Eye,
@@ -28,7 +27,6 @@ import {
   Search,
   Settings2,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   UserCheck,
   X,
@@ -227,10 +225,7 @@ export function CertificateTemplatesEditor({
   const [loading, setLoading] = useState(true);
   const [workspace, setWorkspace] = useState<CertificateWorkspaceResponse | null>(null);
   const [activeMainTab, setActiveMainTab] = useState<'LIST' | 'FORM'>('LIST');
-  const [activeFormTab, setActiveFormTab] = useState<'CODE_PREVIEW' | 'CSS' | 'SETTINGS'>(
-    'CODE_PREVIEW',
-  );
-  const [splitMode, setSplitMode] = useState<'SPLIT' | 'EDITOR' | 'PREVIEW'>('SPLIT');
+  const [activeFormTab, setActiveFormTab] = useState<'HTML' | 'CSS' | 'SETTINGS'>('HTML');
 
   // Formulario en edición (null id = creando nuevo certificado personalizado)
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -279,10 +274,14 @@ export function CertificateTemplatesEditor({
   const [varCategory, setVarCategory] = useState<string>('ALL');
   const [lastInsertedToken, setLastInsertedToken] = useState<string | null>(null);
 
-  // Vista previa HTML en vivo + fuente de datos (muestra o estudiante real)
+  // Ventana Modal de Vista Previa (HTML instantáneo + PDF Real Chromium)
+  const [previewModalOpen, setPreviewModalOpen] = useState(false);
+  const [previewModalTab, setPreviewModalTab] = useState<'HTML' | 'PDF'>('HTML');
+  const [previewTargetTemplate, setPreviewTargetTemplate] =
+    useState<CertificateTemplateItem | null>(null);
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewWarnings, setPreviewWarnings] = useState<ValidationIssue[]>([]);
-  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [loadingPreviewHtml, setLoadingPreviewHtml] = useState(false);
   const [previewDataSource, setPreviewDataSource] = useState<'SAMPLE' | 'REAL'>('SAMPLE');
   const [years, setYears] = useState<AcademicYearOption[]>([]);
   const [previewYearId, setPreviewYearId] = useState('');
@@ -293,12 +292,9 @@ export function CertificateTemplatesEditor({
   const [previewTuition, setPreviewTuition] = useState('0');
   const [previewScoreMode, setPreviewScoreMode] = useState<CertificateNumericScoreMode>('AUTO');
 
-  // Vista Previa PDF Real (Chromium)
-  const [pdfModalOpen, setPdfModalOpen] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [pdfFilename, setPdfFilename] = useState('vista_previa_certificado.pdf');
-  const [pdfTitle, setPdfTitle] = useState('Vista Previa PDF de Certificado');
 
   // Modal breve de confirmación (restaurar / eliminar)
   const [confirmAction, setConfirmAction] = useState<{
@@ -412,7 +408,7 @@ export function CertificateTemplatesEditor({
     setOptions({ ...tpl.optionsJson });
     setPreviewScoreMode(tpl.optionsJson.showNumericScoreColumnMode ?? 'AUTO');
     setFormErrors({});
-    setActiveFormTab('CODE_PREVIEW');
+    setActiveFormTab('HTML');
     setActiveMainTab('FORM');
   }, []);
 
@@ -442,7 +438,7 @@ export function CertificateTemplatesEditor({
       setOptions({ ...opt });
       setPreviewScoreMode(opt.showNumericScoreColumnMode ?? 'AUTO');
       setFormErrors({});
-      setActiveFormTab('CODE_PREVIEW');
+      setActiveFormTab('HTML');
       setActiveMainTab('FORM');
     },
     [workspace],
@@ -460,7 +456,7 @@ export function CertificateTemplatesEditor({
   }, [workspace, initialTemplateCode, populateFormFromTemplate]);
 
   const buildPreviewRequestBody = useCallback(
-    (overrideTemplate?: CertificateTemplateItem) => {
+    (overrideTemplate?: CertificateTemplateItem | null) => {
       if (overrideTemplate) {
         return {
           certificateTemplateId: overrideTemplate.id,
@@ -469,6 +465,7 @@ export function CertificateTemplatesEditor({
             previewDataSource === 'REAL' && previewEnrollmentId ? previewEnrollmentId : null,
           universityName: previewUniversity || undefined,
           tuitionAmount: Number(previewTuition) || 0,
+          showNumericScoreMode: previewScoreMode,
         };
       }
       return {
@@ -520,59 +517,49 @@ export function CertificateTemplatesEditor({
     ],
   );
 
-  const runLiveHtmlPreview = useCallback(async () => {
-    if (activeMainTab !== 'FORM') return;
-    if (!htmlTemplate.trim()) return;
-    setLoadingPreview(true);
-    try {
-      const res = await apiFetch<PreviewHtmlResponse>('/api/templates/certificates/preview-html', {
-        method: 'POST',
-        token,
-        body: buildPreviewRequestBody(),
-      });
-      setPreviewHtml(res.html);
-      setPreviewWarnings(res.warnings ?? []);
-    } catch (err) {
-      toast.error(
-        'Error al generar vista previa HTML',
-        err instanceof Error ? err.message : 'Verifica la sintaxis del certificado.',
-      );
-    } finally {
-      setLoadingPreview(false);
-    }
-  }, [activeMainTab, buildPreviewRequestBody, htmlTemplate, toast, token]);
+  const fetchModalHtmlPreview = useCallback(
+    async (targetTemplate?: CertificateTemplateItem | null) => {
+      const target = targetTemplate !== undefined ? targetTemplate : previewTargetTemplate;
+      if (!target && !htmlTemplate.trim()) {
+        toast.warning('Sin contenido HTML', 'Escribe contenido HTML antes de generar la vista previa.');
+        return;
+      }
+      setLoadingPreviewHtml(true);
+      try {
+        const res = await apiFetch<PreviewHtmlResponse>('/api/templates/certificates/preview-html', {
+          method: 'POST',
+          token,
+          body: buildPreviewRequestBody(target),
+        });
+        setPreviewHtml(res.html);
+        setPreviewWarnings(res.warnings ?? []);
+      } catch (err) {
+        toast.error(
+          'Error al generar vista previa HTML',
+          err instanceof Error ? err.message : 'Verifica la sintaxis del certificado.',
+        );
+      } finally {
+        setLoadingPreviewHtml(false);
+      }
+    },
+    [buildPreviewRequestBody, htmlTemplate, previewTargetTemplate, toast, token],
+  );
 
-  // Refresco debounced automático de la vista previa HTML al editar
-  useEffect(() => {
-    if (activeMainTab !== 'FORM') return;
-    if (splitMode === 'EDITOR' && activeFormTab === 'CODE_PREVIEW') return;
-    const timer = setTimeout(() => {
-      void runLiveHtmlPreview();
-    }, 450);
-    return () => clearTimeout(timer);
-  }, [activeMainTab, activeFormTab, splitMode, runLiveHtmlPreview]);
-
-  const handleOpenPdfPreview = useCallback(
-    async (targetTemplate?: CertificateTemplateItem) => {
+  const fetchModalPdfPreview = useCallback(
+    async (targetTemplate?: CertificateTemplateItem | null) => {
+      const target = targetTemplate !== undefined ? targetTemplate : previewTargetTemplate;
       revokePdfUrl();
-      setPdfTitle(
-        targetTemplate
-          ? `Vista Previa PDF — ${targetTemplate.name}`
-          : `Vista Previa PDF — ${name || 'Nuevo Certificado'}`,
-      );
-      setPdfModalOpen(true);
       setPdfLoading(true);
       try {
         const res = await apiDownloadBlob('/api/templates/certificates/preview-pdf', {
           method: 'POST',
           token,
-          body: buildPreviewRequestBody(targetTemplate),
+          body: buildPreviewRequestBody(target),
         });
         const url = URL.createObjectURL(res.blob);
         setPdfBlobUrl(url);
         setPdfFilename(res.filename || 'vista_previa_certificado.pdf');
       } catch (err) {
-        setPdfModalOpen(false);
         toast.error(
           'No se pudo generar el PDF de vista previa',
           err instanceof Error ? err.message : 'Intenta nuevamente.',
@@ -581,8 +568,41 @@ export function CertificateTemplatesEditor({
         setPdfLoading(false);
       }
     },
-    [buildPreviewRequestBody, name, revokePdfUrl, toast, token],
+    [buildPreviewRequestBody, previewTargetTemplate, revokePdfUrl, toast, token],
   );
+
+  const openPreviewModal = useCallback(
+    (initialMode: 'HTML' | 'PDF' = 'HTML', targetTemplate: CertificateTemplateItem | null = null) => {
+      setPreviewTargetTemplate(targetTemplate);
+      setPreviewModalTab(initialMode);
+      setPreviewHtml('');
+      setPreviewWarnings([]);
+      revokePdfUrl();
+      setPreviewModalOpen(true);
+      if (initialMode === 'PDF') {
+        void fetchModalPdfPreview(targetTemplate);
+      } else {
+        void fetchModalHtmlPreview(targetTemplate);
+      }
+    },
+    [fetchModalHtmlPreview, fetchModalPdfPreview, revokePdfUrl],
+  );
+
+  const closePreviewModal = useCallback(() => {
+    setPreviewModalOpen(false);
+    setPreviewTargetTemplate(null);
+    revokePdfUrl();
+  }, [revokePdfUrl]);
+
+  // Cerrar ventana modal de vista previa con Escape
+  useEffect(() => {
+    if (!previewModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closePreviewModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewModalOpen, closePreviewModal]);
 
   const handleSave = async () => {
     setFormErrors({});
@@ -729,8 +749,8 @@ export function CertificateTemplatesEditor({
   };
 
   const handleInsertIntoEditor = (snippet: string, label?: string) => {
-    if (activeFormTab !== 'CODE_PREVIEW') {
-      setActiveFormTab('CODE_PREVIEW');
+    if (activeFormTab !== 'HTML') {
+      setActiveFormTab('HTML');
     }
     htmlEditorRef.current?.insertAtCursor(snippet);
     setLastInsertedToken(label ?? snippet);
@@ -876,15 +896,15 @@ export function CertificateTemplatesEditor({
             className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-100"
           >
             <Code2 className="h-3.5 w-3.5" />
-            {canEdit ? 'Editar código' : 'Ver código'}
+            {canEdit ? 'Editar HTML' : 'Ver HTML'}
           </button>
           <button
             type="button"
-            onClick={() => void handleOpenPdfPreview(r)}
+            onClick={() => openPreviewModal('HTML', r)}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
           >
             <Eye className="h-3.5 w-3.5" />
-            PDF
+            Vista Previa
           </button>
           {canEdit && (
             <button
@@ -983,7 +1003,7 @@ export function CertificateTemplatesEditor({
             <p className="mt-0.5 text-xs text-slate-500">
               Personaliza el contenido HTML/CSS de los <strong>5 certificados oficiales</strong> o
               crea nuevos certificados propios con variables dinámicas, inserción en 1 clic y vista
-              previa en vivo.
+              previa en ventana modal.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1139,11 +1159,11 @@ export function CertificateTemplatesEditor({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void handleOpenPdfPreview()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                  onClick={() => openPreviewModal('HTML', null)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-blue-300 bg-blue-50 px-3.5 py-2 text-xs font-bold text-blue-800 shadow-2xs transition hover:bg-blue-100"
                 >
                   <Eye className="h-3.5 w-3.5" />
-                  Vista Previa PDF Real
+                  Vista Previa
                 </button>
                 {canEdit && editingId && editingIsSystem && editingHasRestore && (
                   <button
@@ -1193,8 +1213,8 @@ export function CertificateTemplatesEditor({
               <FormTabs
                 tabs={[
                   {
-                    id: 'CODE_PREVIEW',
-                    label: 'Editor HTML y Vista Previa',
+                    id: 'HTML',
+                    label: 'Editor HTML',
                     icon: Code2,
                     hasError: Boolean(formErrors.htmlTemplate),
                   },
@@ -1211,160 +1231,45 @@ export function CertificateTemplatesEditor({
                 ]}
                 activeTab={activeFormTab}
                 onChange={(id) =>
-                  setActiveFormTab(id as 'CODE_PREVIEW' | 'CSS' | 'SETTINGS')
+                  setActiveFormTab(id as 'HTML' | 'CSS' | 'SETTINGS')
                 }
               />
             </div>
           </div>
 
           {/* --------------------------------------------------------------- */}
-          {/* SUB-TAB 1: EDITOR HTML + PANEL VARIABLES + VISTA PREVIA EN VIVO */}
+          {/* SUB-TAB 1: EDITOR HTML A ANCHO COMPLETO + PANEL DE VARIABLES    */}
           {/* --------------------------------------------------------------- */}
-          {activeFormTab === 'CODE_PREVIEW' && (
-            <div className="space-y-4">
-              {/* Barra de herramientas del editor y fuente de vista previa */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1">
-                    {(
-                      [
-                        { id: 'SPLIT', label: 'Dividido', icon: Columns2 },
-                        { id: 'EDITOR', label: 'Solo Código', icon: Code2 },
-                        { id: 'PREVIEW', label: 'Solo Vista Previa', icon: Eye },
-                      ] as const
-                    ).map((m) => {
-                      const Icon = m.icon;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => setSplitMode(m.id)}
-                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                            splitMode === m.id
-                              ? 'bg-white text-slate-900 shadow-sm'
-                              : 'text-slate-600 hover:text-slate-900'
-                          }`}
-                        >
-                          <Icon className="h-3.5 w-3.5" />
-                          {m.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
+          {activeFormTab === 'HTML' && (
+            <div className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:grid-cols-12">
+              {/* Editor HTML (CodeMirror 6 + barra de herramientas HTML) */}
+              <div className="space-y-2.5 lg:col-span-8">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="w-48">
-                      <SearchableSelect
-                        value={previewDataSource}
-                        onChange={(e) =>
-                          setPreviewDataSource(e.target.value as 'SAMPLE' | 'REAL')
-                        }
-                        className={fieldInputClass(false)}
-                      >
-                        <option value="SAMPLE">Vista previa: Datos de ejemplo</option>
-                        <option value="REAL">Vista previa: Estudiante real</option>
-                      </SearchableSelect>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={loadingPreview}
-                      onClick={() => void runLiveHtmlPreview()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <RefreshCw
-                        className={`h-3.5 w-3.5 ${loadingPreview ? 'animate-spin' : ''}`}
-                      />
-                      Actualizar vista previa
-                    </button>
+                    <span className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                      <Code2 className="h-4 w-4 text-blue-700" />
+                      Editor de Código HTML
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      Escribe <code className="rounded bg-slate-100 px-1 font-semibold">{'<'}</code>{' '}
+                      para etiquetas HTML o{' '}
+                      <code className="rounded bg-slate-100 px-1 font-semibold">{'{{'}</code> para
+                      variables
+                    </span>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => openPreviewModal('HTML', null)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Vista Previa
+                  </button>
                 </div>
 
-                {/* Controles adicionales cuando se prueba con estudiante real o parámetros contextuales */}
-                {(previewDataSource === 'REAL' ||
-                  options.enableUniversityFields ||
-                  options.enableGradesData) && (
-                  <div className="mt-3 grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-4">
-                    {previewDataSource === 'REAL' && (
-                      <>
-                        <FormField label="Año Lectivo (Prueba)">
-                          <SearchableSelect
-                            value={previewYearId}
-                            onChange={(e) => setPreviewYearId(e.target.value)}
-                            className={fieldInputClass(false)}
-                          >
-                            {years.map((y) => (
-                              <option key={y.id} value={y.id}>
-                                {y.name} ({y.status})
-                              </option>
-                            ))}
-                          </SearchableSelect>
-                        </FormField>
-                        <FormField
-                          label={`Estudiante real ${loadingPreviewStudents ? '(cargando...)' : `(${previewStudents.length})`}`}
-                          icon={UserCheck}
-                        >
-                          <SearchableSelect
-                            value={previewEnrollmentId}
-                            onChange={(e) => setPreviewEnrollmentId(e.target.value)}
-                            className={fieldInputClass(false)}
-                          >
-                            {previewStudents.length === 0 && (
-                              <option value="">— Sin estudiantes —</option>
-                            )}
-                            {previewStudents.map((st) => (
-                              <option key={st.enrollmentId} value={st.enrollmentId}>
-                                {st.student.fullName} ({st.student.documentNumber}) ·{' '}
-                                {st.groupLabel}
-                              </option>
-                            ))}
-                          </SearchableSelect>
-                        </FormField>
-                      </>
-                    )}
-                    {options.enableUniversityFields && (
-                      <>
-                        <FormField label="Universidad (prueba)">
-                          <input
-                            type="text"
-                            value={previewUniversity}
-                            onChange={(e) => setPreviewUniversity(e.target.value)}
-                            className={fieldInputClass(false)}
-                          />
-                        </FormField>
-                        <FormField label="Valor matrícula prueba (0 = gratuito)">
-                          <input
-                            type="number"
-                            min={0}
-                            step={10000}
-                            value={previewTuition}
-                            onChange={(e) => setPreviewTuition(e.target.value)}
-                            className={fieldInputClass(false)}
-                          />
-                        </FormField>
-                      </>
-                    )}
-                    {options.enableGradesData && (
-                      <FormField label="Columna NOTA (prueba)">
-                        <SearchableSelect
-                          value={previewScoreMode}
-                          onChange={(e) =>
-                            setPreviewScoreMode(e.target.value as CertificateNumericScoreMode)
-                          }
-                          className={fieldInputClass(false)}
-                        >
-                          <option value="AUTO">Automático según nivel</option>
-                          <option value="ALWAYS">Mostrar siempre</option>
-                          <option value="NEVER">Solo Escala Nacional</option>
-                        </SearchableSelect>
-                      </FormField>
-                    )}
-                  </div>
-                )}
-
-                {/* Alertas de validación sintáctica / seguridad */}
                 {previewWarnings.length > 0 && (
-                  <div className="mt-3 space-y-1.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs">
+                  <div className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs">
                     {previewWarnings.map((w, idx) => (
                       <div
                         key={idx}
@@ -1378,229 +1283,153 @@ export function CertificateTemplatesEditor({
                     ))}
                   </div>
                 )}
+
+                <CertificateCodeEditor
+                  ref={htmlEditorRef}
+                  value={htmlTemplate}
+                  onChange={setHtmlTemplate}
+                  language="html"
+                  variables={workspace.variables}
+                  readOnly={!canEdit}
+                  minHeight="520px"
+                  maxHeight="680px"
+                />
+
+                {formErrors.htmlTemplate && (
+                  <p className="text-xs font-semibold text-red-600">{formErrors.htmlTemplate}</p>
+                )}
               </div>
 
-              {/* Zona principal: Editor + Variables (y Vista Previa según splitMode) */}
-              <div
-                className={`grid gap-4 ${
-                  splitMode === 'SPLIT' ? 'xl:grid-cols-12' : 'grid-cols-1'
-                }`}
-              >
-                {/* Bloque de Código + Panel de Variables */}
-                {splitMode !== 'PREVIEW' && (
-                  <div
-                    className={`grid gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm ${
-                      splitMode === 'SPLIT'
-                        ? 'xl:col-span-7 lg:grid-cols-12'
-                        : 'lg:grid-cols-12'
-                    }`}
+              {/* Panel lateral de Variables y Snippets */}
+              <div className="flex flex-col rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 lg:col-span-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex rounded-lg bg-slate-200/70 p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setSidePanelTab('VARIABLES')}
+                      className={`rounded-md px-2.5 py-1 transition ${
+                        sidePanelTab === 'VARIABLES'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Variables ({filteredVariables.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSidePanelTab('SNIPPETS')}
+                      className={`rounded-md px-2.5 py-1 transition ${
+                        sidePanelTab === 'SNIPPETS'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Bloques ({filteredSnippets.length})
+                    </button>
+                  </div>
+
+                  {lastInsertedToken && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                      <Check className="h-3 w-3" />
+                      Insertado
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-2.5 space-y-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                    <input
+                      type="text"
+                      value={varSearch}
+                      onChange={(e) => setVarSearch(e.target.value)}
+                      placeholder="Buscar variable o bloque..."
+                      className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                  <SearchableSelect
+                    value={varCategory}
+                    onChange={(e) => setVarCategory(e.target.value)}
+                    className={fieldInputClass(false)}
                   >
-                    {/* Editor CodeMirror 6 */}
-                    <div className="space-y-2 lg:col-span-7">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                          <Code2 className="h-4 w-4 text-blue-700" />
-                          Contenido HTML + Variables Mustache
-                        </span>
-                        <span className="text-[11px] text-slate-500">
-                          Escribe <code className="rounded bg-slate-100 px-1">{'{{'}</code> para
-                          autocompletar · <kbd className="rounded bg-slate-100 px-1">Ctrl+F</kbd>{' '}
-                          buscar
-                        </span>
+                    <option value="ALL">Todas las categorías</option>
+                    {Object.entries(workspace.variableCategoryLabels).map(([k, lbl]) => (
+                      <option key={k} value={k}>
+                        {lbl}
+                      </option>
+                    ))}
+                  </SearchableSelect>
+                </div>
+
+                <p className="mt-2 text-[10.5px] text-slate-500">
+                  Haz clic en cualquier variable o bloque para insertarlo en el cursor del editor
+                  HTML.
+                </p>
+
+                <div className="mt-2 max-h-[520px] flex-1 space-y-1.5 overflow-y-auto pr-1">
+                  {sidePanelTab === 'VARIABLES' ? (
+                    filteredVariables.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500">
+                        Sin variables coincidentes.
                       </div>
-
-                      <CertificateCodeEditor
-                        ref={htmlEditorRef}
-                        value={htmlTemplate}
-                        onChange={setHtmlTemplate}
-                        language="html"
-                        variables={workspace.variables}
-                        readOnly={!canEdit}
-                        minHeight="480px"
-                        maxHeight="640px"
-                      />
-
-                      {formErrors.htmlTemplate && (
-                        <p className="text-xs font-semibold text-red-600">
-                          {formErrors.htmlTemplate}
-                        </p>
-                      )}
-                    </div>
-
-                    {/* Panel lateral de Variables y Snippets */}
-                    <div className="flex flex-col rounded-xl border border-slate-200 bg-slate-50/70 p-3 lg:col-span-5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex rounded-lg bg-slate-200/70 p-0.5 text-[11px] font-semibold">
-                          <button
-                            type="button"
-                            onClick={() => setSidePanelTab('VARIABLES')}
-                            className={`rounded-md px-2.5 py-1 transition ${
-                              sidePanelTab === 'VARIABLES'
-                                ? 'bg-white text-slate-900 shadow-sm'
-                                : 'text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            Variables ({filteredVariables.length})
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setSidePanelTab('SNIPPETS')}
-                            className={`rounded-md px-2.5 py-1 transition ${
-                              sidePanelTab === 'SNIPPETS'
-                                ? 'bg-white text-slate-900 shadow-sm'
-                                : 'text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            Bloques ({filteredSnippets.length})
-                          </button>
-                        </div>
-
-                        {lastInsertedToken && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                            <Check className="h-3 w-3" />
-                            Insertado
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="mt-2.5 space-y-2">
-                        <div className="relative">
-                          <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
-                          <input
-                            type="text"
-                            value={varSearch}
-                            onChange={(e) => setVarSearch(e.target.value)}
-                            placeholder="Buscar variable o bloque..."
-                            className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
-                          />
-                        </div>
-                        <SearchableSelect
-                          value={varCategory}
-                          onChange={(e) => setVarCategory(e.target.value)}
-                          className={fieldInputClass(false)}
+                    ) : (
+                      filteredVariables.map((v) => (
+                        <button
+                          key={`${v.category}_${v.token}`}
+                          type="button"
+                          disabled={!canEdit}
+                          onClick={() => handleInsertIntoEditor(v.token, v.label)}
+                          className="group block w-full rounded-lg border border-slate-200 bg-white p-2 text-left transition hover:border-blue-400 hover:bg-blue-50/50 disabled:opacity-60"
                         >
-                          <option value="ALL">Todas las categorías</option>
-                          {Object.entries(workspace.variableCategoryLabels).map(([k, lbl]) => (
-                            <option key={k} value={k}>
-                              {lbl}
-                            </option>
-                          ))}
-                        </SearchableSelect>
-                      </div>
-
-                      <p className="mt-2 text-[10.5px] text-slate-500">
-                        Haz clic en cualquier elemento para insertarlo en la posición del cursor.
-                      </p>
-
-                      <div className="mt-2 max-h-[460px] flex-1 space-y-1.5 overflow-y-auto pr-1">
-                        {sidePanelTab === 'VARIABLES' ? (
-                          filteredVariables.length === 0 ? (
-                            <div className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500">
-                              Sin variables coincidentes.
-                            </div>
-                          ) : (
-                            filteredVariables.map((v) => (
-                              <button
-                                key={`${v.category}_${v.token}`}
-                                type="button"
-                                disabled={!canEdit}
-                                onClick={() => handleInsertIntoEditor(v.token, v.label)}
-                                className="group block w-full rounded-lg border border-slate-200 bg-white p-2 text-left transition hover:border-blue-400 hover:bg-blue-50/50 disabled:opacity-60"
-                              >
-                                <div className="flex items-center justify-between gap-1.5">
-                                  <code className="truncate font-mono text-[11px] font-bold text-blue-800 group-hover:text-blue-900">
-                                    {v.token}
-                                  </code>
-                                  <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-600">
-                                    + Insertar
-                                  </span>
-                                </div>
-                                <div className="mt-0.5 text-[11px] font-semibold text-slate-800">
-                                  {v.label}
-                                </div>
-                                <div className="text-[10.5px] leading-snug text-slate-500">
-                                  {v.description}
-                                </div>
-                                <div className="mt-0.5 truncate text-[10px] text-slate-400">
-                                  Ej: {v.example}
-                                </div>
-                              </button>
-                            ))
-                          )
-                        ) : filteredSnippets.length === 0 ? (
-                          <div className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500">
-                            Sin bloques coincidentes.
+                          <div className="flex items-center justify-between gap-1.5">
+                            <code className="truncate font-mono text-[11px] font-bold text-blue-800 group-hover:text-blue-900">
+                              {v.token}
+                            </code>
+                            <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-600">
+                              + Insertar
+                            </span>
                           </div>
-                        ) : (
-                          filteredSnippets.map((s) => (
-                            <button
-                              key={s.code}
-                              type="button"
-                              disabled={!canEdit}
-                              onClick={() => handleInsertIntoEditor(`\n${s.html}\n`, s.name)}
-                              className="group block w-full rounded-lg border border-indigo-200 bg-white p-2.5 text-left transition hover:border-indigo-400 hover:bg-indigo-50/50 disabled:opacity-60"
-                            >
-                              <div className="flex items-center justify-between gap-1.5">
-                                <span className="flex items-center gap-1.5 text-xs font-bold text-indigo-900">
-                                  <Blocks className="h-3.5 w-3.5 text-indigo-600" />
-                                  {s.name}
-                                </span>
-                                <span className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-800">
-                                  + Bloque
-                                </span>
-                              </div>
-                              <p className="mt-1 text-[11px] leading-snug text-slate-600">
-                                {s.description}
-                              </p>
-                            </button>
-                          ))
-                        )}
-                      </div>
+                          <div className="mt-0.5 text-[11px] font-semibold text-slate-800">
+                            {v.label}
+                          </div>
+                          <div className="text-[10.5px] leading-snug text-slate-500">
+                            {v.description}
+                          </div>
+                          <div className="mt-0.5 truncate text-[10px] text-slate-400">
+                            Ej: {v.example}
+                          </div>
+                        </button>
+                      ))
+                    )
+                  ) : filteredSnippets.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500">
+                      Sin bloques coincidentes.
                     </div>
-                  </div>
-                )}
-
-                {/* Panel de Vista Previa HTML en Vivo */}
-                {splitMode !== 'EDITOR' && (
-                  <div
-                    className={`flex flex-col rounded-2xl border border-slate-200 bg-slate-100 p-3 shadow-sm ${
-                      splitMode === 'SPLIT' ? 'xl:col-span-5' : 'w-full'
-                    }`}
-                  >
-                    <div className="mb-2 flex items-center justify-between gap-2 px-1">
-                      <span className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                        <Sparkles className="h-3.5 w-3.5 text-blue-700" />
-                        Vista Previa en Vivo
-                        {previewDataSource === 'REAL' && (
-                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                            Estudiante real
+                  ) : (
+                    filteredSnippets.map((s) => (
+                      <button
+                        key={s.code}
+                        type="button"
+                        disabled={!canEdit}
+                        onClick={() => handleInsertIntoEditor(`\n${s.html}\n`, s.name)}
+                        className="group block w-full rounded-lg border border-indigo-200 bg-white p-2.5 text-left transition hover:border-indigo-400 hover:bg-indigo-50/50 disabled:opacity-60"
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="flex items-center gap-1.5 text-xs font-bold text-indigo-900">
+                            <Blocks className="h-3.5 w-3.5 text-indigo-600" />
+                            {s.name}
                           </span>
-                        )}
-                      </span>
-                      {loadingPreview && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                          Actualizando...
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex-1 overflow-hidden rounded-xl border border-slate-300 bg-white shadow-inner">
-                      {previewHtml ? (
-                        <iframe
-                          title="Vista previa del certificado"
-                          sandbox=""
-                          srcDoc={previewHtml}
-                          className="h-[640px] w-full bg-white"
-                        />
-                      ) : (
-                        <div className="flex h-[500px] items-center justify-center text-xs text-slate-400">
-                          Renderizando vista previa del certificado...
+                          <span className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-[9.5px] font-bold text-indigo-800">
+                            + Bloque
+                          </span>
                         </div>
-                      )}
-                    </div>
-                  </div>
-                )}
+                        <p className="mt-1 text-[11px] leading-snug text-slate-600">
+                          {s.description}
+                        </p>
+                      </button>
+                    ))
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -1618,14 +1447,11 @@ export function CertificateTemplatesEditor({
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      setActiveFormTab('CODE_PREVIEW');
-                      void runLiveHtmlPreview();
-                    }}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
+                    onClick={() => openPreviewModal('HTML', null)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800 hover:bg-blue-100"
                   >
                     <Eye className="h-3.5 w-3.5" />
-                    Ver resultado en Vista Previa
+                    Vista Previa
                   </button>
                 </div>
                 <CertificateCodeEditor
@@ -1634,8 +1460,8 @@ export function CertificateTemplatesEditor({
                   onChange={setCssTemplate}
                   language="css"
                   readOnly={!canEdit}
-                  minHeight="420px"
-                  maxHeight="600px"
+                  minHeight="480px"
+                  maxHeight="640px"
                 />
               </div>
 
@@ -1647,6 +1473,7 @@ export function CertificateTemplatesEditor({
                   estas clases base:
                 </p>
                 <ul className="space-y-1.5 font-mono text-[11px] text-slate-700">
+                  <li><code>.cert-authority-intro</code> — Encabezado EL RECTOR DE LA ...</li>
                   <li><code>.cert-title-main</code> — Título central (CERTIFICA / HACE CONSTAR)</li>
                   <li><code>.cert-consecutive-line</code> — Línea derecha Nro: consecutivo</li>
                   <li><code>.cert-paragraph</code> — Párrafos del cuerpo justificados</li>
@@ -2203,25 +2030,63 @@ export function CertificateTemplatesEditor({
         </div>
       )}
 
-      {/* Visor PDF Real (Chromium headless) */}
-      {pdfModalOpen && (
+      {/* Ventana Modal de Vista Previa (HTML instantáneo + PDF Real Chromium) */}
+      {previewModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-3 backdrop-blur-xs sm:p-5"
           role="dialog"
           aria-modal="true"
-          aria-label={pdfTitle}
+          aria-label={`Vista Previa — ${previewTargetTemplate?.name || name || 'Certificado'}`}
         >
           <div className="flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            {/* Cabecera del modal */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3.5">
               <div className="min-w-0">
-                <h3 className="truncate text-sm font-bold text-slate-900">{pdfTitle}</h3>
+                <h3 className="truncate text-sm font-bold text-slate-900">
+                  Vista Previa — {previewTargetTemplate?.name || name || 'Nuevo Certificado'}
+                </h3>
                 <p className="truncate text-[11px] text-slate-500">
-                  Vista previa generada con Chromium headless sin consumir consecutivo ni registrar
-                  en historial.
+                  Simulación segura sin consumir consecutivo ni registrar en historial de documentos
+                  emitidos.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                {pdfBlobUrl && (
+
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Selector de modo: HTML instantáneo vs PDF Real */}
+                <div className="flex rounded-lg bg-slate-200/80 p-0.5 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewModalTab('HTML');
+                      if (!previewHtml) void fetchModalHtmlPreview();
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 transition ${
+                      previewModalTab === 'HTML'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Vista HTML
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewModalTab('PDF');
+                      if (!pdfBlobUrl && !pdfLoading) void fetchModalPdfPreview();
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 transition ${
+                      previewModalTab === 'PDF'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    PDF Real
+                  </button>
+                </div>
+
+                {previewModalTab === 'PDF' && pdfBlobUrl && (
                   <a
                     href={pdfBlobUrl}
                     download={pdfFilename}
@@ -2229,15 +2094,13 @@ export function CertificateTemplatesEditor({
                     style={{ backgroundColor: 'var(--brand-primary)' }}
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Descargar muestra PDF
+                    Descargar PDF
                   </a>
                 )}
+
                 <button
                   type="button"
-                  onClick={() => {
-                    setPdfModalOpen(false);
-                    revokePdfUrl();
-                  }}
+                  onClick={closePreviewModal}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -2245,8 +2108,172 @@ export function CertificateTemplatesEditor({
                 </button>
               </div>
             </div>
+
+            {/* Barra de fuente de datos y parámetros de prueba dentro del modal */}
+            <div className="border-b border-slate-200 bg-white px-5 py-3">
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="w-52">
+                  <FormField label="Datos de prueba">
+                    <SearchableSelect
+                      value={previewDataSource}
+                      onChange={(e) =>
+                        setPreviewDataSource(e.target.value as 'SAMPLE' | 'REAL')
+                      }
+                      className={fieldInputClass(false)}
+                    >
+                      <option value="SAMPLE">Datos de ejemplo</option>
+                      <option value="REAL">Estudiante real del colegio</option>
+                    </SearchableSelect>
+                  </FormField>
+                </div>
+
+                {previewDataSource === 'REAL' && (
+                  <>
+                    <div className="w-44">
+                      <FormField label="Año Lectivo">
+                        <SearchableSelect
+                          value={previewYearId}
+                          onChange={(e) => setPreviewYearId(e.target.value)}
+                          className={fieldInputClass(false)}
+                        >
+                          {years.map((y) => (
+                            <option key={y.id} value={y.id}>
+                              {y.name} ({y.status})
+                            </option>
+                          ))}
+                        </SearchableSelect>
+                      </FormField>
+                    </div>
+                    <div className="min-w-[240px] flex-1">
+                      <FormField
+                        label={`Estudiante ${loadingPreviewStudents ? '(cargando...)' : `(${previewStudents.length})`}`}
+                        icon={UserCheck}
+                      >
+                        <SearchableSelect
+                          value={previewEnrollmentId}
+                          onChange={(e) => setPreviewEnrollmentId(e.target.value)}
+                          className={fieldInputClass(false)}
+                        >
+                          {previewStudents.length === 0 && (
+                            <option value="">— Sin estudiantes —</option>
+                          )}
+                          {previewStudents.map((st) => (
+                            <option key={st.enrollmentId} value={st.enrollmentId}>
+                              {st.student.fullName} ({st.student.documentNumber}) · {st.groupLabel}
+                            </option>
+                          ))}
+                        </SearchableSelect>
+                      </FormField>
+                    </div>
+                  </>
+                )}
+
+                {(previewTargetTemplate?.optionsJson.enableUniversityFields ??
+                  options.enableUniversityFields) && (
+                  <>
+                    <div className="w-52">
+                      <FormField label="Universidad (prueba)">
+                        <input
+                          type="text"
+                          value={previewUniversity}
+                          onChange={(e) => setPreviewUniversity(e.target.value)}
+                          className={fieldInputClass(false)}
+                        />
+                      </FormField>
+                    </div>
+                    <div className="w-36">
+                      <FormField label="Valor (0 = gratis)">
+                        <input
+                          type="number"
+                          min={0}
+                          step={10000}
+                          value={previewTuition}
+                          onChange={(e) => setPreviewTuition(e.target.value)}
+                          className={fieldInputClass(false)}
+                        />
+                      </FormField>
+                    </div>
+                  </>
+                )}
+
+                {(previewTargetTemplate?.optionsJson.enableGradesData ??
+                  options.enableGradesData) && (
+                  <div className="w-44">
+                    <FormField label="Columna NOTA">
+                      <SearchableSelect
+                        value={previewScoreMode}
+                        onChange={(e) =>
+                          setPreviewScoreMode(e.target.value as CertificateNumericScoreMode)
+                        }
+                        className={fieldInputClass(false)}
+                      >
+                        <option value="AUTO">Automático según nivel</option>
+                        <option value="ALWAYS">Mostrar siempre</option>
+                        <option value="NEVER">Solo Escala Nacional</option>
+                      </SearchableSelect>
+                    </FormField>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={loadingPreviewHtml || pdfLoading}
+                  onClick={() => {
+                    if (previewModalTab === 'PDF') {
+                      void fetchModalPdfPreview();
+                    } else {
+                      void fetchModalHtmlPreview();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-60"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${
+                      loadingPreviewHtml || pdfLoading ? 'animate-spin' : ''
+                    }`}
+                  />
+                  Actualizar
+                </button>
+              </div>
+
+              {previewWarnings.length > 0 && (
+                <div className="mt-2.5 space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs">
+                  {previewWarnings.map((w, idx) => (
+                    <div
+                      key={idx}
+                      className={`flex items-start gap-2 ${
+                        w.severity === 'error' ? 'font-bold text-red-700' : 'text-amber-900'
+                      }`}
+                    >
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{w.message}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Área del documento renderizado */}
             <div className="flex-1 bg-slate-100">
-              {pdfLoading ? (
+              {previewModalTab === 'HTML' ? (
+                loadingPreviewHtml ? (
+                  <div className="flex h-full flex-col items-center justify-center gap-2 text-xs font-semibold text-slate-600">
+                    <Loader2 className="h-7 w-7 animate-spin text-blue-700" />
+                    Generando vista previa HTML del certificado...
+                  </div>
+                ) : previewHtml ? (
+                  <iframe
+                    srcDoc={previewHtml}
+                    sandbox=""
+                    title="Vista previa HTML del certificado"
+                    className="h-full w-full border-0 bg-white"
+                  />
+                ) : (
+                  <div className="flex h-full items-center justify-center text-xs text-slate-500">
+                    Pulsa Actualizar para visualizar el certificado.
+                  </div>
+                )
+              ) : pdfLoading ? (
                 <div className="flex h-full flex-col items-center justify-center gap-2 text-xs font-semibold text-slate-600">
                   <Loader2 className="h-7 w-7 animate-spin text-blue-700" />
                   Renderizando vista previa PDF real con Chromium...
@@ -2254,10 +2281,14 @@ export function CertificateTemplatesEditor({
               ) : pdfBlobUrl ? (
                 <iframe
                   src={pdfBlobUrl}
-                  title={pdfTitle}
+                  title="Vista previa PDF real del certificado"
                   className="h-full w-full border-0 bg-white"
                 />
-              ) : null}
+              ) : (
+                <div className="flex h-full items-center justify-center text-xs text-slate-500">
+                  Pulsa Actualizar para generar el PDF real.
+                </div>
+              )}
             </div>
           </div>
         </div>
