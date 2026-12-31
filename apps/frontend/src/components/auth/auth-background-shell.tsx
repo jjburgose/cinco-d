@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { useBrand } from '@/components/branding/brand-provider';
+import { HelpTourButton, type HelpTourMenuConfig } from '@/components/help-tour';
 
 export type LoginCardPosition = 'LEFT' | 'CENTER' | 'RIGHT';
 
@@ -53,11 +54,13 @@ export function resolveLoginAppearance(
 interface AuthBackgroundShellProps {
   children: ReactNode;
   variant?: 'light' | 'dark';
+  helpTour?: HelpTourMenuConfig;
 }
 
 export function AuthBackgroundShell({
   children,
   variant = 'light',
+  helpTour,
 }: AuthBackgroundShellProps) {
   const { bootstrap } = useBrand();
   const bgUrl = bootstrap?.schoolConfig?.loginBackgroundUrl ?? null;
@@ -96,9 +99,21 @@ export function AuthBackgroundShell({
         </>
       )}
 
+      {helpTour && (
+        <div className="fixed right-4 top-4 z-20 sm:right-6 sm:top-6">
+          <HelpTourButton
+            config={helpTour}
+            variant="floating-auth"
+            authOnDarkBackdrop={isLightText}
+          />
+        </div>
+      )}
+
       {appearance.position === 'CENTER' ? (
         <>
-          <div className="relative z-10 mx-auto w-full max-w-md">{children}</div>
+          <div data-tour="auth-card" className="relative z-10 mx-auto w-full max-w-md">
+            {children}
+          </div>
 
           {hasText && (
             <div
@@ -175,6 +190,7 @@ export function AuthBackgroundShell({
 
           {/* Tarjeta del formulario de login */}
           <div
+            data-tour="auth-card"
             className={`w-full max-w-md shrink-0 ${
               appearance.position === 'RIGHT' ? 'order-1 lg:order-2' : 'order-1'
             }`}

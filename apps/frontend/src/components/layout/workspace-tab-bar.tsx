@@ -98,6 +98,7 @@ export function WorkspaceTabBar({
   return (
     <div
       role="tablist"
+      data-tour="workspace-tabs"
       aria-label="Pestañas de navegación abiertas"
       className="flex items-end gap-1 border-b border-slate-200 bg-slate-100/95 px-3 pt-2 backdrop-blur sm:px-5"
     >

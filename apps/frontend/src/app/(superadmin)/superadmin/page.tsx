@@ -41,6 +41,11 @@ import {
   AccordionSidebarShell,
   type SidebarAccordionGroup,
 } from '@/components/layout/accordion-sidebar-shell';
+import {
+  SUPERADMIN_CATALOG_TOUR_IDS,
+  SUPERADMIN_GENERAL_TOUR,
+  getSuperAdminSectionTour,
+} from '@/components/help-tour/tours/superadmin-tours';
 import { TenantManagePanel } from '@/components/superadmin/tenant-manage-panel';
 import { GlobalReportsManager } from '@/components/superadmin/global-reports-manager';
 import { SuperAdminTemplatesManager } from '@/components/superadmin/superadmin-templates-manager';
@@ -515,6 +520,13 @@ export default function SuperAdminConsolePage() {
         setSelectedTenantId(null);
         setSection(id as SuperAdminSection);
       }}
+      helpTour={{
+        scopeKey: `superadmin:${superAdmin?.id ?? 'anon'}`,
+        primaryTour: getSuperAdminSectionTour(section, Boolean(selectedTenant)),
+        secondaryTours: [SUPERADMIN_GENERAL_TOUR],
+        catalogTourIds: SUPERADMIN_CATALOG_TOUR_IDS,
+        theme: 'dark',
+      }}
       headerActions={
         <button
           type="button"
@@ -552,7 +564,7 @@ export default function SuperAdminConsolePage() {
           </div>
 
           {/* Tarjetas KPI */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div data-tour="sa-overview-kpis" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
               <p className="text-xs text-slate-400">Colegios Activos / Total</p>
               <p className="mt-2 text-2xl font-extrabold text-white">
@@ -598,7 +610,7 @@ export default function SuperAdminConsolePage() {
           </div>
 
           {/* Distribución por Planes + Alertas de Vencimiento */}
-          <div className="grid gap-5 lg:grid-cols-2">
+          <div data-tour="sa-overview-plans" className="grid gap-5 lg:grid-cols-2">
             <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
               <h2 className="flex items-center gap-2 text-sm font-bold text-white">
                 <CreditCard className="h-4 w-4 text-blue-400" />

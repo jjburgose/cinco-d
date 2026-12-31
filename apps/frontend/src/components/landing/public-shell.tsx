@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { useBrand, type PublicBootstrapData } from '@/components/branding/brand-provider';
+import { HelpTourButton, type HelpTourMenuConfig } from '@/components/help-tour';
 
 export interface FooterLinkItem {
   label: string;
@@ -111,7 +112,13 @@ export function extractFooterConfig(
   };
 }
 
-export function PublicShell({ children }: { children: ReactNode }) {
+export function PublicShell({
+  children,
+  helpTour,
+}: {
+  children: ReactNode;
+  helpTour?: HelpTourMenuConfig;
+}) {
   const pathname = usePathname();
   const { bootstrap } = useBrand();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -159,7 +166,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
       >
         {/* Franja 1: Logo, nombre institucional y botones de acceso */}
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-3">
-          <Link href="/" className="flex min-w-0 items-center gap-3">
+          <Link href="/" data-tour="public-brand" className="flex min-w-0 items-center gap-3">
             {school?.logoUrl ? (
               <img
                 src={school.logoUrl}
@@ -184,7 +191,8 @@ export function PublicShell({ children }: { children: ReactNode }) {
             </div>
           </Link>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2" data-tour="public-auth-actions">
+            {helpTour && <HelpTourButton config={helpTour} variant="public-header" />}
             {allowRegister &&
               (bootstrap.admissionsEnabled ? (
                 <Link
@@ -226,6 +234,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
         <div className="hidden border-t border-white/10 bg-black/15 lg:block">
           <nav
             aria-label="Menú principal"
+            data-tour="public-nav"
             className="mx-auto flex max-w-6xl flex-wrap items-center gap-1 px-6 py-2"
           >
             <Link
@@ -307,10 +316,11 @@ export function PublicShell({ children }: { children: ReactNode }) {
       </header>
 
       {/* Contenido de la página */}
-      <main className="flex-1">{children}</main>
+      <main data-tour="public-main" className="flex-1">{children}</main>
 
       {/* Pie de Página Institucional de 3 Secciones Configurables desde /admin */}
       <footer
+        data-tour="public-footer"
         className="border-t border-white/10"
         style={{
           backgroundColor: 'var(--brand-header-bg)',

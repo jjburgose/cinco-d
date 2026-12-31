@@ -44,6 +44,11 @@ import {
   AccordionSidebarShell,
   type SidebarAccordionGroup,
 } from '@/components/layout/accordion-sidebar-shell';
+import {
+  TEACHER_CATALOG_TOUR_IDS,
+  TEACHER_GENERAL_TOUR,
+  getTeacherSectionTour,
+} from '@/components/help-tour/tours/teacher-tours';
 import { RoleSwitcherMenu } from '@/components/layout/role-switcher-menu';
 import { UserProfileChip } from '@/components/profile/user-profile-menu';
 import { UserProfilePanel, type ProfileTabKey } from '@/components/profile/user-profile-panel';
@@ -413,6 +418,13 @@ export default function TeacherShellPage() {
         );
       }}
       onNotificationNavigate={navigateFromTargetUrl}
+      helpTour={{
+        scopeKey: `teacher:${bootstrap?.tenant.slug ?? 'default'}:${tenantUser?.id ?? 'anon'}`,
+        primaryTour: getTeacherSectionTour(active),
+        secondaryTours: [TEACHER_GENERAL_TOUR],
+        catalogTourIds: TEACHER_CATALOG_TOUR_IDS,
+        theme: 'brand',
+      }}
       headerActions={
         <>
           <RoleSwitcherMenu />
@@ -449,7 +461,10 @@ export default function TeacherShellPage() {
       ) : active === 'groups' ? (
         <div className="space-y-6">
           {/* CABECERA EJECUTIVA + KPIs DEL AÑO LECTIVO VIGENTE */}
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div
+            data-tour="teacher-hero-kpis"
+            className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+          >
             <div className="border-b border-slate-100 bg-gradient-to-r from-slate-50 via-white to-slate-50 px-6 py-5">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -559,13 +574,15 @@ export default function TeacherShellPage() {
 
           {/* CALENDARIO DE PERIODOS Y VENTANAS DE DIGITACIÓN */}
           {calendarPeriods.length > 0 && (
-            <TeacherPeriodsCalendarWidget
-              periods={calendarPeriods}
-              academicYearLabel={calendarYearLabel}
-              enablePeriodRecovery={enablePeriodRecovery}
-              warningDaysThreshold={periodClosingAlertDays}
-              onOpenGradebook={() => setActive('grades')}
-            />
+            <div data-tour="teacher-calendar">
+              <TeacherPeriodsCalendarWidget
+                periods={calendarPeriods}
+                academicYearLabel={calendarYearLabel}
+                enablePeriodRecovery={enablePeriodRecovery}
+                warningDaysThreshold={periodClosingAlertDays}
+                onOpenGradebook={() => setActive('grades')}
+              />
+            </div>
           )}
 
           {!loadData?.hasProfile ? (
@@ -581,7 +598,10 @@ export default function TeacherShellPage() {
             <>
               {/* SECCIÓN 1: DIRECCIONES DE GRUPO EN GRID MODERNO DE TARJETAS */}
               {filteredHomerooms.length > 0 && (
-                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <section
+                  data-tour="teacher-homerooms"
+                  className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
                       <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
@@ -697,7 +717,10 @@ export default function TeacherShellPage() {
               )}
 
               {/* SECCIÓN 2: MIS GRUPOS Y ASIGNATURAS (TARJETAS POR GRUPO O TABLA EXPORTABLE) */}
-              <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <section
+                data-tour="teacher-load-section"
+                className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-bold text-slate-900">

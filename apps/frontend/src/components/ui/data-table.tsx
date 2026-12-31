@@ -215,6 +215,7 @@ export function DataTable<T>({
 
   return (
     <div
+      data-tour="datatable-container"
       className={`overflow-hidden rounded-2xl border shadow-sm ${
         dark ? 'border-slate-800 bg-slate-900 text-slate-100' : 'border-slate-200 bg-white text-slate-900'
       }`}
@@ -225,7 +226,7 @@ export function DataTable<T>({
           dark ? 'border-slate-800 bg-slate-900/80' : 'border-slate-200 bg-slate-50/70'
         }`}
       >
-        <div className="relative min-w-[220px] flex-1 max-w-md">
+        <div data-tour="datatable-search" className="relative min-w-[220px] flex-1 max-w-md">
           <Search
             className={`pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 ${
               dark ? 'text-slate-500' : 'text-slate-400'
@@ -260,7 +261,7 @@ export function DataTable<T>({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div data-tour="datatable-actions" className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={handlePrint}
@@ -344,6 +345,7 @@ export function DataTable<T>({
 
       {/* Pie de paginación */}
       <div
+        data-tour="datatable-pagination"
         className={`flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs ${
           dark
             ? 'border-slate-800 bg-slate-900/80 text-slate-400'

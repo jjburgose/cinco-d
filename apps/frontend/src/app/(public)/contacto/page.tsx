@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, Building2, Clock, Mail, MapPin, MessageSquare, Phone, Send, Star, User } from 'lucide-react';
 import { useBrand } from '@/components/branding/brand-provider';
+import { PUBLIC_CONTACT_TOUR } from '@/components/help-tour/tours/public-tours';
 import { PublicShell, extractFooterConfig } from '@/components/landing/public-shell';
 import {
   FormField,
@@ -84,7 +85,13 @@ export default function ContactPqrsPage() {
   }
 
   return (
-    <PublicShell>
+    <PublicShell
+      helpTour={{
+        scopeKey: `public:${bootstrap?.tenant.slug ?? 'default'}`,
+        primaryTour: PUBLIC_CONTACT_TOUR,
+        theme: 'brand',
+      }}
+    >
       <section
         className="py-12 text-white"
         style={{
@@ -111,7 +118,7 @@ export default function ContactPqrsPage() {
 
       <section className="mx-auto max-w-6xl space-y-10 px-6 py-12">
         <div className="grid gap-10 md:grid-cols-2">
-          <div className="space-y-6">
+          <div data-tour="contact-info" className="space-y-6">
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-bold" style={{ color: 'var(--brand-primary)' }}>
@@ -177,6 +184,7 @@ export default function ContactPqrsPage() {
 
           <form
             noValidate
+            data-tour="contact-pqrs-form"
             onSubmit={handleSubmit}
             className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
           >

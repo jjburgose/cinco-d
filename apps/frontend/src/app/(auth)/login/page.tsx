@@ -6,6 +6,7 @@ import { useState, type FormEvent } from 'react';
 import { ArrowLeft, KeyRound, LogIn, Mail, MailCheck, RefreshCw, Send, ShieldCheck } from 'lucide-react';
 import { AuthBackgroundShell } from '@/components/auth/auth-background-shell';
 import { useBrand } from '@/components/branding/brand-provider';
+import { TENANT_LOGIN_TOUR } from '@/components/help-tour/tours/auth-tours';
 import {
   FormField,
   extractFieldErrors,
@@ -144,7 +145,13 @@ export default function TenantLoginPage() {
   }
 
   return (
-    <AuthBackgroundShell>
+    <AuthBackgroundShell
+      helpTour={{
+        scopeKey: `auth:${bootstrap?.tenant.slug ?? 'default'}`,
+        primaryTour: TENANT_LOGIN_TOUR,
+        theme: 'brand',
+      }}
+    >
       <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-8 shadow-2xl backdrop-blur-md">
         <div className="flex items-center gap-3">
           {bootstrap?.schoolConfig?.logoUrl && (
@@ -292,7 +299,10 @@ export default function TenantLoginPage() {
           </form>
         )}
 
-        <div className="mt-6 flex flex-col gap-2 border-t border-slate-100 pt-4 text-center text-xs text-slate-500">
+        <div
+          data-tour="auth-footer-links"
+          className="mt-6 flex flex-col gap-2 border-t border-slate-100 pt-4 text-center text-xs text-slate-500"
+        >
           <Link href="/setup-password" className="font-medium text-blue-700 hover:underline">
             ¿Primera vez o olvidaste tu contraseña? Definir contraseña con OTP
           </Link>

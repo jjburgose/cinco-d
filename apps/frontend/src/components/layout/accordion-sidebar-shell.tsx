@@ -14,6 +14,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { NotificationBell } from '@/components/notifications/notification-bell';
+import { HelpTourButton, type HelpTourMenuConfig } from '@/components/help-tour';
 import {
   WorkspaceTabBar,
   type WorkspaceTabsConfig,
@@ -22,6 +23,15 @@ import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore, type TenantSessionUser } from '@/stores/auth.store';
 
+export interface SidebarNavTrailingAction {
+  icon: LucideIcon;
+  active?: boolean;
+  title: string;
+  ariaLabel: string;
+  activeClassName?: string;
+  onClick: () => void;
+}
+
 export interface SidebarNavItem {
   id: string;
   label: string;
@@ -29,6 +39,7 @@ export interface SidebarNavItem {
   badgeCount?: number;
   disabled?: boolean;
   disabledLabel?: string;
+  trailingAction?: SidebarNavTrailingAction;
 }
 
 export interface SidebarAccordionGroup {
@@ -56,6 +67,7 @@ interface AccordionSidebarShellProps {
   activeItemId: string;
   onSelectItem: (itemId: string) => void;
   headerActions?: ReactNode;
+  helpTour?: HelpTourMenuConfig;
   onNotificationNavigate?: (targetUrl: string) => void;
   workspaceTabs?: WorkspaceTabsConfig;
   theme?: 'brand' | 'dark';
@@ -71,6 +83,7 @@ export function AccordionSidebarShell({
   activeItemId,
   onSelectItem,
   headerActions,
+  helpTour,
   onNotificationNavigate,
   workspaceTabs,
   theme = 'brand',
@@ -181,6 +194,7 @@ export function AccordionSidebarShell({
     <div className={`flex h-full flex-col ${sidebarBgClass}`}>
       {/* Encabezado integrado al menú vertical (mismo fondo del menú + alto contraste) */}
       <div
+        data-tour="sidebar-brand"
         className={`flex h-16 shrink-0 items-center gap-3 border-b px-4 ${
           isDark ? 'border-slate-800' : 'border-slate-200'
         }`}
@@ -226,6 +240,7 @@ export function AccordionSidebarShell({
         {/* Botón ocultar menú en desktop */}
         <button
           type="button"
+          data-tour="sidebar-toggle"
           onClick={() => setDesktopOpen(false)}
           title="Ocultar menú lateral"
           aria-label="Ocultar menú lateral"
@@ -254,7 +269,11 @@ export function AccordionSidebarShell({
       </div>
 
       {/* Grupos tipo acordeón */}
-      <nav aria-label="Menú lateral de módulos" className="flex-1 space-y-2 overflow-y-auto px-3 py-4">
+      <nav
+        aria-label="Menú lateral de módulos"
+        data-tour="sidebar-nav"
+        className="flex-1 space-y-2 overflow-y-auto px-3 py-4"
+      >
         {groups.map((group) => {
           const GroupIcon = group.icon;
 
@@ -316,6 +335,89 @@ export function AccordionSidebarShell({
           const renderNavButton = (item: SidebarNavItem) => {
             const ItemIcon = item.icon;
             const isActive = item.id === activeItemId;
+            const trailing = item.trailingAction;
+            const TrailingIcon = trailing?.icon;
+
+            if (trailing && TrailingIcon) {
+              return (
+                <div
+                  key={item.id}
+                  className={`group flex w-full items-center gap-1 rounded-lg pr-1 text-xs font-medium transition ${
+                    item.disabled
+                      ? isDark
+                        ? 'text-slate-600'
+                        : 'text-slate-400'
+                      : isActive
+                        ? isDark
+                          ? 'bg-blue-600 font-semibold text-white shadow-sm'
+                          : 'font-semibold text-white shadow-sm'
+                        : isDark
+                          ? 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                          : 'text-slate-700 hover:bg-white hover:text-slate-900'
+                  }`}
+                  style={
+                    isActive && !isDark
+                      ? { backgroundColor: 'var(--brand-primary)' }
+                      : undefined
+                  }
+                >
+                  <button
+                    type="button"
+                    disabled={item.disabled}
+                    onClick={() => handleSelect(item.id)}
+                    className={`flex min-w-0 flex-1 items-center justify-between gap-2 py-2 pl-3 pr-1 text-left ${
+                      item.disabled ? 'cursor-not-allowed' : ''
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5 truncate">
+                      <ItemIcon className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                      <span
+                        className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          isActive ? 'bg-white/25 text-white' : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {item.badgeCount}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      trailing.onClick();
+                    }}
+                    title={trailing.title}
+                    aria-label={trailing.ariaLabel}
+                    aria-pressed={Boolean(trailing.active)}
+                    className={`shrink-0 rounded-md p-1.5 transition ${
+                      trailing.active
+                        ? isActive
+                          ? 'text-amber-300 hover:bg-white/15'
+                          : trailing.activeClassName || 'text-amber-500 hover:bg-amber-50'
+                        : isActive
+                          ? 'text-white/60 opacity-75 hover:bg-white/15 hover:text-amber-200 hover:opacity-100'
+                          : isDark
+                            ? 'text-slate-500 opacity-60 hover:bg-slate-700 hover:text-amber-400 group-hover:opacity-100'
+                            : 'text-slate-400 opacity-50 hover:bg-amber-50 hover:text-amber-500 group-hover:opacity-100'
+                    }`}
+                  >
+                    <TrailingIcon
+                      className={`h-3.5 w-3.5 ${
+                        trailing.active
+                          ? isActive
+                            ? 'fill-amber-300 text-amber-300'
+                            : 'fill-amber-400 text-amber-500'
+                          : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+              );
+            }
 
             return (
               <button
@@ -577,6 +679,7 @@ export function AccordionSidebarShell({
             {/* Miga de pan del módulo activo (sin duplicar nombre del colegio cuando el menú está visible) */}
             {activeBreadcrumb && (
               <div
+                data-tour="topbar-breadcrumb"
                 className={`hidden min-w-0 items-center gap-2 text-xs sm:flex ${
                   !desktopOpen
                     ? isDark
@@ -610,7 +713,17 @@ export function AccordionSidebarShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {!isDark && <NotificationBell onNavigateTarget={onNotificationNavigate} />}
+            {helpTour && (
+              <HelpTourButton
+                config={helpTour}
+                variant={isDark ? 'shell-dark' : 'shell-light'}
+              />
+            )}
+            {!isDark && (
+              <div data-tour="topbar-notifications">
+                <NotificationBell onNavigateTarget={onNotificationNavigate} />
+              </div>
+            )}
             {headerActions}
           </div>
         </header>
@@ -648,7 +761,9 @@ export function AccordionSidebarShell({
           )}
         </div>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">{children}</main>
+        <main data-tour="main-content" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+          {children}
+        </main>
       </div>
     </div>
   );

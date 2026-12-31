@@ -37,6 +37,7 @@ import {
 import { compareSimatGrades, compareSimatShifts } from '@cincod/shared-validation';
 import type { PublicOfferData } from '@/components/admin/academic/types';
 import { useBrand } from '@/components/branding/brand-provider';
+import { buildPublicRegistrationTour } from '@/components/help-tour/tours/public-tours';
 import { PublicShell } from '@/components/landing/public-shell';
 import {
   MyInscriptionsPanel,
@@ -1062,7 +1063,13 @@ export function PublicRegistrationWizard({ mode }: PublicRegistrationWizardProps
     offer?.academicYears.find((y) => y.id === offerForm.desiredAcademicYearId)?.name ?? null;
 
   return (
-    <PublicShell>
+    <PublicShell
+      helpTour={{
+        scopeKey: `public:${bootstrap?.tenant.slug ?? 'default'}`,
+        primaryTour: buildPublicRegistrationTour(mode),
+        theme: 'brand',
+      }}
+    >
       {isLoading || !offerLoaded || !sessionChecked ? (
         <div className="mx-auto flex max-w-5xl justify-center py-20">
           <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
@@ -1149,7 +1156,7 @@ export function PublicRegistrationWizard({ mode }: PublicRegistrationWizardProps
 
           {/* BARRA STEPPER HORIZONTAL (se oculta si el usuario está viendo solo su tablero Mis Inscripciones) */}
           {!showMyInscriptionsView && (
-            <div className="border-b border-slate-200 bg-white">
+            <div data-tour="wizard-stepper" className="border-b border-slate-200 bg-white">
               <div className="mx-auto max-w-5xl overflow-x-auto px-6 py-6">
                 <div className="relative flex min-w-[600px] items-start justify-between">
                   <div
@@ -1231,7 +1238,7 @@ export function PublicRegistrationWizard({ mode }: PublicRegistrationWizardProps
           )}
 
           {/* CONTENIDO PRINCIPAL */}
-          <div className="mx-auto max-w-4xl px-6 py-8">
+          <div data-tour="wizard-body" className="mx-auto max-w-4xl px-6 py-8">
             {/* VISTA DEDICADA: MIS INSCRIPCIONES */}
             {showMyInscriptionsView && isAuthenticated && tenantToken ? (
               <div className="space-y-6">

@@ -14,6 +14,11 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useBrand } from '@/components/branding/brand-provider';
+import { HelpTourButton } from '@/components/help-tour';
+import {
+  PLATFORM_ROOT_TOUR,
+  PUBLIC_HOME_TOUR,
+} from '@/components/help-tour/tours/public-tours';
 import { HeroCarousel, type HeroCarouselConfig } from '@/components/landing/hero-carousel';
 import { PublicShell } from '@/components/landing/public-shell';
 import { PublicEnrollmentLookupCard } from '@/components/public/public-enrollment-lookup-card';
@@ -77,7 +82,18 @@ export function PublicPortal() {
 
   if (isPlatformRoot) {
     return (
-      <main className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 text-white">
+      <main className="relative min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 text-white">
+        <div className="fixed right-4 top-4 z-20 sm:right-6 sm:top-6">
+          <HelpTourButton
+            variant="floating-auth"
+            authOnDarkBackdrop
+            config={{
+              scopeKey: 'platform:root',
+              primaryTour: PLATFORM_ROOT_TOUR,
+              theme: 'dark',
+            }}
+          />
+        </div>
         <div className="mx-auto flex max-w-5xl flex-col px-6 py-20">
           <div className="inline-flex w-fit items-center gap-2 rounded-full border border-blue-400/30 bg-blue-500/10 px-4 py-1.5 text-xs font-semibold tracking-wide text-blue-200">
             <ShieldCheck className="h-4 w-4" />
@@ -93,7 +109,10 @@ export function PublicPortal() {
           </p>
 
           <div className="mt-10 grid gap-6 sm:grid-cols-2">
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur">
+            <div
+              data-tour="root-superadmin-card"
+              className="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur"
+            >
               <Building2 className="h-8 w-8 text-blue-400" />
               <h2 className="mt-4 text-xl font-semibold">Consola SuperAdmin SaaS</h2>
               <p className="mt-2 text-sm text-slate-300">
@@ -109,7 +128,10 @@ export function PublicPortal() {
               </Link>
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur">
+            <div
+              data-tour="root-portals-card"
+              className="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur"
+            >
               <GraduationCap className="h-8 w-8 text-emerald-400" />
               <h2 className="mt-4 text-xl font-semibold">Portales Institucionales (5D)</h2>
               <p className="mt-2 text-sm text-slate-300">
@@ -289,14 +311,20 @@ export function PublicPortal() {
     ) : null;
 
   return (
-    <PublicShell>
+    <PublicShell
+      helpTour={{
+        scopeKey: `public:${bootstrap.tenant.slug}`,
+        primaryTour: PUBLIC_HOME_TOUR,
+        theme: 'brand',
+      }}
+    >
       {!hasHeroModule && enrollmentLookupSection}
       {bootstrap.landingModules.map((section) => {
         const cfg = section.configJson ?? {};
 
         if (section.moduleKey === 'HERO') {
           return (
-            <div key={section.id}>
+            <div key={section.id} data-tour="public-hero">
               <HeroCarousel
                 sectionTitle={section.title}
                 sectionSubtitle={section.subtitle}

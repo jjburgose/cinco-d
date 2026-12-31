@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, KeyRound, LogIn, Mail, MailCheck, Send, ShieldCheck } from 'lucide-react';
 import { AuthBackgroundShell } from '@/components/auth/auth-background-shell';
+import { SUPERADMIN_LOGIN_TOUR } from '@/components/help-tour/tours/auth-tours';
 import {
   FormField,
   extractFieldErrors,
@@ -112,7 +113,14 @@ export default function SuperAdminLoginPage() {
   }
 
   return (
-    <AuthBackgroundShell variant="dark">
+    <AuthBackgroundShell
+      variant="dark"
+      helpTour={{
+        scopeKey: 'auth:superadmin',
+        primaryTour: SUPERADMIN_LOGIN_TOUR,
+        theme: 'dark',
+      }}
+    >
       <div className="w-full rounded-2xl border border-white/15 bg-slate-900/90 p-8 shadow-2xl backdrop-blur-md">
         <div className="flex items-center gap-2 text-blue-400">
           <ShieldCheck className="h-6 w-6" />

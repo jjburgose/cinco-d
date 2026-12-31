@@ -33,6 +33,7 @@ import {
   Landmark,
   Layers,
   LayoutDashboard,
+  LayoutGrid,
   LayoutList,
   LayoutTemplate,
   Link2,
@@ -72,6 +73,12 @@ import {
   type InstitutionalSettingsTab,
 } from '@/components/admin/institutional-settings-manager';
 import { ReportWorkspaceView } from '@/components/admin/report-workspace-view';
+import { ReportsDirectoryView } from '@/components/admin/reports-directory-view';
+import {
+  readFavoriteReports,
+  saveFavoriteReports,
+  toggleFavoriteReportCode,
+} from '@/components/admin/reports-directory.utils';
 import {
   RoleDashboardDispatcher,
   getDashboardSidebarLabel,
@@ -139,6 +146,11 @@ import {
   AccordionSidebarShell,
   type SidebarAccordionGroup,
 } from '@/components/layout/accordion-sidebar-shell';
+import {
+  ADMIN_CATALOG_TOUR_IDS,
+  ADMIN_GENERAL_TOUR,
+  getAdminSectionTour,
+} from '@/components/help-tour/tours/admin-tours';
 import type { WorkspaceTabItem } from '@/components/layout/workspace-tab-bar';
 import { RoleSwitcherMenu } from '@/components/layout/role-switcher-menu';
 import { UserProfileChip } from '@/components/profile/user-profile-menu';
@@ -345,6 +357,7 @@ type AdminSection =
   | 'REPORT_DETAIL'
   | 'REPORTS_HISTORY'
   | 'REPORTS_TEMPLATES'
+  | 'REPORTS_CATALOG'
   | 'DOCUMENTS_PDF'
   | 'WEB_DESIGN'
   | 'LANDING_HERO'
@@ -413,6 +426,7 @@ export default function SchoolAdminDashboardPage() {
   const [selectedReportCode, setSelectedReportCode] = useState<string | null>(null);
   const [reportSearch, setReportSearch] = useState('');
   const [reportsPage, setReportsPage] = useState(1);
+  const [favoriteReportCodes, setFavoriteReportCodes] = useState<string[]>([]);
   const [landingModules, setLandingModules] = useState<LandingModuleItem[]>([]);
   const [posts, setPosts] = useState<PostItem[]>([]);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
@@ -622,6 +636,7 @@ export default function SchoolAdminDashboardPage() {
             'REPORT_DETAIL',
             'REPORTS_HISTORY',
             'REPORTS_TEMPLATES',
+            'REPORTS_CATALOG',
             'DOCUMENTS_PDF',
             'WEB_DESIGN',
             'LANDING_HERO',
@@ -1349,9 +1364,32 @@ export default function SchoolAdminDashboardPage() {
         : section;
 
   const tenantRolesKey = tenantUser ? [...tenantUser.roles].sort().join(',') : '';
+  const favoriteReportsScopeKey = `${bootstrap?.tenant?.slug ?? 'tenant'}:${tenantUser?.id ?? 'anon'}`;
   const tabStorageKey = tenantUser
     ? `cincod_admin_tabs:${bootstrap?.tenant?.slug ?? 'tenant'}:${tenantUser.id}:${rolePreview?.roleCode ?? 'SELF'}:${tenantRolesKey}`
     : null;
+
+  useEffect(() => {
+    setFavoriteReportCodes(readFavoriteReports(favoriteReportsScopeKey));
+  }, [favoriteReportsScopeKey]);
+
+  const handleToggleFavoriteReport = useCallback(
+    (report: TenantReportItem) => {
+      const wasFavorite = favoriteReportCodes.includes(report.code);
+      const next = toggleFavoriteReportCode(favoriteReportCodes, report.code);
+      setFavoriteReportCodes(next);
+      saveFavoriteReports(favoriteReportsScopeKey, next);
+      if (wasFavorite) {
+        toast.info('Quitado de favoritos', report.name);
+      } else {
+        toast.success(
+          'Agregado a favoritos',
+          `${report.name} ahora aparece en Todos los Informes → Favoritos.`,
+        );
+      }
+    },
+    [favoriteReportCodes, favoriteReportsScopeKey, toast],
+  );
 
   useEffect(() => {
     if (!tabStorageKey) {
@@ -1742,7 +1780,8 @@ export default function SchoolAdminDashboardPage() {
             isActiveOverride:
               section === 'REPORT_DETAIL' ||
               section === 'REPORTS_HISTORY' ||
-              section === 'REPORTS_TEMPLATES',
+              section === 'REPORTS_TEMPLATES' ||
+              section === 'REPORTS_CATALOG',
             activeItemLabelOverride:
               section === 'REPORT_DETAIL' && selectedReport ? selectedReport.name : undefined,
             badgeCountOverride: visibleReports.length,
@@ -1775,11 +1814,23 @@ export default function SchoolAdminDashboardPage() {
                 )}
               </div>
             ),
-            items: pagedVisibleReports.map((rep) => ({
-              id: `REPORT:${rep.code}`,
-              label: rep.name,
-              icon: rep.isImplemented ? FileText : Clock,
-            })),
+            items: pagedVisibleReports.map((rep) => {
+              const isFav = favoriteReportCodes.includes(rep.code);
+              return {
+                id: `REPORT:${rep.code}`,
+                label: rep.name,
+                icon: rep.isImplemented ? FileText : Clock,
+                trailingAction: {
+                  icon: Star,
+                  active: isFav,
+                  title: isFav ? 'Quitar de favoritos' : 'Marcar como favorito',
+                  ariaLabel: isFav
+                    ? `Quitar ${rep.name} de favoritos`
+                    : `Marcar ${rep.name} como favorito`,
+                  onClick: () => handleToggleFavoriteReport(rep),
+                },
+              };
+            }),
             middleContent:
               filteredVisibleReports.length === 0 ? (
                 <p className="px-3 py-1.5 text-[11px] italic text-slate-400">
@@ -1825,6 +1876,12 @@ export default function SchoolAdminDashboardPage() {
               ...(hasPerm('templates:select')
                 ? [{ id: 'REPORTS_TEMPLATES', label: 'Plantillas PDF', icon: Palette }]
                 : []),
+              {
+                id: 'REPORTS_CATALOG',
+                label: 'Todos los Informes',
+                icon: LayoutGrid,
+                badgeCount: visibleReports.length,
+              },
             ],
           },
         ]
@@ -2059,6 +2116,15 @@ export default function SchoolAdminDashboardPage() {
         onCloseAllTabs: handleCloseAllTabs,
       }}
       onNotificationNavigate={navigateFromTargetUrl}
+      helpTour={{
+        scopeKey: `admin:${bootstrap?.tenant.slug ?? 'default'}:${tenantUser?.id ?? 'anon'}:${tenantUser?.roles[0] ?? 'ADMIN'}`,
+        primaryTour: getAdminSectionTour(section, {
+          selectedReportName: selectedReport?.name ?? null,
+        }),
+        secondaryTours: [ADMIN_GENERAL_TOUR],
+        catalogTourIds: ADMIN_CATALOG_TOUR_IDS,
+        theme: 'brand',
+      }}
       headerActions={
         <>
           <RoleSwitcherMenu />
@@ -2090,7 +2156,10 @@ export default function SchoolAdminDashboardPage() {
     >
       {/* SECCIÓN 0: DASHBOARD INICIAL POR ROL (DISPATCHER — KEEP-ALIVE) */}
       {isTabMounted('DASHBOARD') && tenantToken && (
-        <div className={isTabVisible('DASHBOARD') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('DASHBOARD') ? 'true' : undefined}
+          className={isTabVisible('DASHBOARD') ? '' : 'hidden'}
+        >
           <RoleDashboardDispatcher
             key={`${tenantToken}:${tenantUser?.roles.join(',') ?? ''}`}
             token={tenantToken}
@@ -2108,6 +2177,7 @@ export default function SchoolAdminDashboardPage() {
       {section === 'INSTITUTION' && schoolConfig && (
         <form
           noValidate
+          data-tour-active-panel="true"
           onSubmit={(e) => saveSchoolConfig(e, 'INSTITUTION')}
           className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
         >
@@ -2542,7 +2612,10 @@ export default function SchoolAdminDashboardPage() {
 
       {/* SECCIÓN 1B: SEDES EDUCATIVAS (aca_sedes — KEEP-ALIVE) */}
       {isTabMounted('CAMPUSES') && tenantToken && (
-        <div className={isTabVisible('CAMPUSES') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('CAMPUSES') ? 'true' : undefined}
+          className={isTabVisible('CAMPUSES') ? '' : 'hidden'}
+        >
           <CampusesManager
             token={tenantToken}
             schoolName={schoolConfig?.officialName}
@@ -2560,6 +2633,7 @@ export default function SchoolAdminDashboardPage() {
       {section === 'WEB_DESIGN' && schoolConfig && (
         <form
           noValidate
+          data-tour-active-panel="true"
           onSubmit={(e) => saveSchoolConfig(e, 'WEB_DESIGN')}
           className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
         >
@@ -3295,7 +3369,7 @@ export default function SchoolAdminDashboardPage() {
 
       {/* SECCIÓN 2: FEATURE FLAGS */}
       {section === 'MODULES' && (
-        <div className="space-y-4">
+        <div data-tour-active-panel="true" className="space-y-4">
           <div>
             <h1 className="text-lg font-bold text-slate-900">Módulos Habilitados (Feature Flags)</h1>
             <p className="text-xs text-slate-500">
@@ -3343,7 +3417,7 @@ export default function SchoolAdminDashboardPage() {
 
       {/* SECCIÓN 3: BANNER Y SECCIONES LANDING (POR PESTAÑAS) */}
       {section === 'LANDING_HERO' && (
-        <div className="space-y-5">
+        <div data-tour-active-panel="true" className="space-y-5">
           <FormTabs
             activeTab={heroTab}
             onChange={(id) => setHeroTab(id as typeof heroTab)}
@@ -3475,7 +3549,10 @@ export default function SchoolAdminDashboardPage() {
         section === 'LANDING_MEMORIES' ||
         section === 'LANDING_DOCS' ||
         section === 'LANDING_PQRS') && (
-        <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div
+          data-tour-active-panel="true"
+          className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+        >
           <div>
             <h1 className="text-lg font-bold text-slate-900">
               {landingContentMeta[section].title}
@@ -4119,6 +4196,7 @@ export default function SchoolAdminDashboardPage() {
       {section === 'ACCESS' && accessConfig && (
         <form
           noValidate
+          data-tour-active-panel="true"
           onSubmit={saveAccessConfig}
           className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
         >
@@ -4265,7 +4343,10 @@ export default function SchoolAdminDashboardPage() {
 
       {/* SECCIÓN 6: USUARIOS Y SOLICITUDES (POR PESTAÑAS ESTILO SEDES) */}
       {section === 'USERS' && (
-        <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div
+          data-tour-active-panel="true"
+          className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+        >
           <div>
             <h1 className="text-lg font-bold text-slate-900">Usuarios y Solicitudes de Registro</h1>
             <p className="text-xs text-slate-500">
@@ -4970,7 +5051,10 @@ export default function SchoolAdminDashboardPage() {
       {/* CONFIGURACIÓN GLOBAL OPERATIVA DE LA INSTITUCIÓN */}
       {/* RESUMEN CONSOLIDADO DE CONFIGURACIÓN DEL COLEGIO (KEEP-ALIVE) */}
       {isTabMounted('CONFIG_SUMMARY') && tenantToken && (
-        <div className={isTabVisible('CONFIG_SUMMARY') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('CONFIG_SUMMARY') ? 'true' : undefined}
+          className={isTabVisible('CONFIG_SUMMARY') ? '' : 'hidden'}
+        >
           <SchoolConfigurationSummary
             token={tenantToken}
             onNavigate={(targetSection, subTab) => {
@@ -4986,7 +5070,10 @@ export default function SchoolAdminDashboardPage() {
       )}
 
       {isTabMounted('GLOBAL_SETTINGS') && tenantToken && (
-        <div className={isTabVisible('GLOBAL_SETTINGS') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('GLOBAL_SETTINGS') ? 'true' : undefined}
+          className={isTabVisible('GLOBAL_SETTINGS') ? '' : 'hidden'}
+        >
           <InstitutionalSettingsManager
             token={tenantToken}
             initialSettings={schoolConfig?.institutionalSettings}
@@ -5001,7 +5088,10 @@ export default function SchoolAdminDashboardPage() {
 
       {/* CONFIGURACIÓN SMTP DEL COLEGIO (CON RESPALDO GLOBAL DE PLATAFORMA) */}
       {isTabMounted('CONFIG_SMTP') && tenantToken && (
-        <div className={isTabVisible('CONFIG_SMTP') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('CONFIG_SMTP') ? 'true' : undefined}
+          className={isTabVisible('CONFIG_SMTP') ? '' : 'hidden'}
+        >
           <SmtpConfigManager
             mode="TENANT"
             token={tenantToken}
@@ -5015,7 +5105,11 @@ export default function SchoolAdminDashboardPage() {
       {tenantToken &&
         STRUCTURE_TAB_SLOTS.map(({ tabId, tab }) =>
           isTabMounted(tabId) ? (
-            <div key={tabId} className={isTabVisible(tabId) ? '' : 'hidden'}>
+            <div
+              key={tabId}
+              data-tour-active-panel={isTabVisible(tabId) ? 'true' : undefined}
+              className={isTabVisible(tabId) ? '' : 'hidden'}
+            >
               <AcademicStructureManager
                 token={tenantToken}
                 schoolName={schoolConfig?.officialName}
@@ -5033,7 +5127,11 @@ export default function SchoolAdminDashboardPage() {
       {tenantToken &&
         CURRICULUM_TAB_SLOTS.map(({ tabId, tab }) =>
           isTabMounted(tabId) ? (
-            <div key={tabId} className={isTabVisible(tabId) ? '' : 'hidden'}>
+            <div
+              key={tabId}
+              data-tour-active-panel={isTabVisible(tabId) ? 'true' : undefined}
+              className={isTabVisible(tabId) ? '' : 'hidden'}
+            >
               <AcademicCurriculumManager
                 token={tenantToken}
                 schoolName={schoolConfig?.officialName}
@@ -5045,7 +5143,10 @@ export default function SchoolAdminDashboardPage() {
         )}
 
       {isTabMounted('ENROLLMENT_REQUIREMENTS') && tenantToken && (
-        <div className={isTabVisible('ENROLLMENT_REQUIREMENTS') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('ENROLLMENT_REQUIREMENTS') ? 'true' : undefined}
+          className={isTabVisible('ENROLLMENT_REQUIREMENTS') ? '' : 'hidden'}
+        >
           <EnrollmentRequirementsManager
             token={tenantToken}
             schoolName={schoolConfig?.officialName}
@@ -5054,7 +5155,10 @@ export default function SchoolAdminDashboardPage() {
       )}
 
       {isTabMounted('CONFIG_SIGNATURES') && tenantToken && (
-        <div className={isTabVisible('CONFIG_SIGNATURES') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('CONFIG_SIGNATURES') ? 'true' : undefined}
+          className={isTabVisible('CONFIG_SIGNATURES') ? '' : 'hidden'}
+        >
           <SignaturesManager
             token={tenantToken}
             schoolName={schoolConfig?.officialName}
@@ -5068,7 +5172,10 @@ export default function SchoolAdminDashboardPage() {
       )}
 
       {isTabMounted('MY_PROFILE') && tenantToken && (
-        <div className={isTabVisible('MY_PROFILE') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('MY_PROFILE') ? 'true' : undefined}
+          className={isTabVisible('MY_PROFILE') ? '' : 'hidden'}
+        >
           <UserProfilePanel
             key={tenantToken}
             initialTab={section === 'MY_SIGNATURE' ? 'SIGNATURE' : profileInitialTab}
@@ -5078,7 +5185,10 @@ export default function SchoolAdminDashboardPage() {
       )}
 
       {isTabMounted('ACADEMIC_COORDINATORS') && tenantToken && (
-        <div className={isTabVisible('ACADEMIC_COORDINATORS') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('ACADEMIC_COORDINATORS') ? 'true' : undefined}
+          className={isTabVisible('ACADEMIC_COORDINATORS') ? '' : 'hidden'}
+        >
           <CoordinatorsBoard
             token={tenantToken}
             schoolName={schoolConfig?.officialName}
@@ -5088,7 +5198,10 @@ export default function SchoolAdminDashboardPage() {
       )}
 
       {isTabMounted('CONFIG_REPORTS') && tenantToken && (
-        <div className={isTabVisible('CONFIG_REPORTS') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('CONFIG_REPORTS') ? 'true' : undefined}
+          className={isTabVisible('CONFIG_REPORTS') ? '' : 'hidden'}
+        >
           <TenantReportsConfigManager
             token={tenantToken}
             schoolName={schoolConfig?.officialName}
@@ -5099,7 +5212,10 @@ export default function SchoolAdminDashboardPage() {
       )}
 
       {isTabMounted('ACADEMIC_PUBLIC_ADMISSIONS') && admissionsEnabled && tenantToken && (
-        <div className={isTabVisible('ACADEMIC_PUBLIC_ADMISSIONS') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('ACADEMIC_PUBLIC_ADMISSIONS') ? 'true' : undefined}
+          className={isTabVisible('ACADEMIC_PUBLIC_ADMISSIONS') ? '' : 'hidden'}
+        >
           <PublicAdmissionsConfigPanel
             token={tenantToken}
             onSaved={() => {
@@ -5118,7 +5234,10 @@ export default function SchoolAdminDashboardPage() {
 
       {/* INSCRIPCIÓN Y MATRÍCULA: INSCRIPCIONES (MÓDULO admissions), TRASLADOS, MATRÍCULAS, ESTUDIANTES, ACUDIENTES Y CAUSALES */}
       {isTabMounted('ENROLLMENT_INSCRIPTIONS') && admissionsEnabled && tenantToken && (
-        <div className={isTabVisible('ENROLLMENT_INSCRIPTIONS') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('ENROLLMENT_INSCRIPTIONS') ? 'true' : undefined}
+          className={isTabVisible('ENROLLMENT_INSCRIPTIONS') ? '' : 'hidden'}
+        >
           <InscriptionsManager
             token={tenantToken}
             schoolName={schoolConfig?.officialName}
@@ -5138,7 +5257,10 @@ export default function SchoolAdminDashboardPage() {
       )}
 
       {isTabMounted('ENROLLMENT_TRANSFERS') && tenantToken && (
-        <div className={isTabVisible('ENROLLMENT_TRANSFERS') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('ENROLLMENT_TRANSFERS') ? 'true' : undefined}
+          className={isTabVisible('ENROLLMENT_TRANSFERS') ? '' : 'hidden'}
+        >
           <TransferGradesManager
             token={tenantToken}
             canManage={hasPerm('enrollments:manage')}
@@ -5149,7 +5271,10 @@ export default function SchoolAdminDashboardPage() {
       )}
 
       {isTabMounted('ENROLLMENT_PROMOTION') && tenantToken && (
-        <div className={isTabVisible('ENROLLMENT_PROMOTION') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('ENROLLMENT_PROMOTION') ? 'true' : undefined}
+          className={isTabVisible('ENROLLMENT_PROMOTION') ? '' : 'hidden'}
+        >
           <PromotionManager
             token={tenantToken}
             admissionsEnabled={admissionsEnabled}
@@ -5175,7 +5300,11 @@ export default function SchoolAdminDashboardPage() {
       {tenantToken &&
         ENROLLMENT_TAB_SLOTS.map(({ tabId, tab }) =>
           isTabMounted(tabId) ? (
-            <div key={tabId} className={isTabVisible(tabId) ? '' : 'hidden'}>
+            <div
+              key={tabId}
+              data-tour-active-panel={isTabVisible(tabId) ? 'true' : undefined}
+              className={isTabVisible(tabId) ? '' : 'hidden'}
+            >
               <EnrollmentsManager
                 token={tenantToken}
                 schoolName={schoolConfig?.officialName}
@@ -5204,7 +5333,10 @@ export default function SchoolAdminDashboardPage() {
 
       {/* FASE 5: MOTOR PARAMETRIZABLE DE CALIFICACIONES 5D Y CONTROL DE ASISTENCIA */}
       {isTabMounted('GRADING_SCALE') && tenantToken && (
-        <div className={isTabVisible('GRADING_SCALE') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('GRADING_SCALE') ? 'true' : undefined}
+          className={isTabVisible('GRADING_SCALE') ? '' : 'hidden'}
+        >
           <GradingScaleManager
             token={tenantToken}
             schoolName={schoolConfig?.officialName}
@@ -5217,7 +5349,10 @@ export default function SchoolAdminDashboardPage() {
         </div>
       )}
       {isTabMounted('GRADING_PERIODS') && tenantToken && (
-        <div className={isTabVisible('GRADING_PERIODS') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('GRADING_PERIODS') ? 'true' : undefined}
+          className={isTabVisible('GRADING_PERIODS') ? '' : 'hidden'}
+        >
           <GradingPeriodsManager
             token={tenantToken}
             schoolName={schoolConfig?.officialName}
@@ -5229,7 +5364,10 @@ export default function SchoolAdminDashboardPage() {
         </div>
       )}
       {isTabMounted('GRADING_GRADEBOOK') && tenantToken && (
-        <div className={isTabVisible('GRADING_GRADEBOOK') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('GRADING_GRADEBOOK') ? 'true' : undefined}
+          className={isTabVisible('GRADING_GRADEBOOK') ? '' : 'hidden'}
+        >
           <GradebookManager
             key={tenantToken}
             token={tenantToken}
@@ -5239,17 +5377,26 @@ export default function SchoolAdminDashboardPage() {
         </div>
       )}
       {isTabMounted('LESSON_PLANS') && tenantToken && (
-        <div className={isTabVisible('LESSON_PLANS') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('LESSON_PLANS') ? 'true' : undefined}
+          className={isTabVisible('LESSON_PLANS') ? '' : 'hidden'}
+        >
           <LessonPlansManager key={tenantToken} token={tenantToken} roleMode="ADMIN" />
         </div>
       )}
       {isTabMounted('QUESTION_BANK') && tenantToken && (
-        <div className={isTabVisible('QUESTION_BANK') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('QUESTION_BANK') ? 'true' : undefined}
+          className={isTabVisible('QUESTION_BANK') ? '' : 'hidden'}
+        >
           <QuestionBankManager key={tenantToken} token={tenantToken} roleMode="ADMIN" />
         </div>
       )}
       {isTabMounted('ATTENDANCE_CONTROL') && tenantToken && (
-        <div className={isTabVisible('ATTENDANCE_CONTROL') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('ATTENDANCE_CONTROL') ? 'true' : undefined}
+          className={isTabVisible('ATTENDANCE_CONTROL') ? '' : 'hidden'}
+        >
           <AttendanceManager
             key={tenantToken}
             token={tenantToken}
@@ -5262,11 +5409,17 @@ export default function SchoolAdminDashboardPage() {
       {/* CATEGORÍA INFORMES: INFORME(S) SELECCIONADO(S), HISTORIAL Y PLANTILLAS */}
       {tenantToken &&
         mountedReportTabs.map(({ tabId, report }) => (
-          <div key={tabId} className={isTabVisible(tabId) ? '' : 'hidden'}>
+          <div
+            key={tabId}
+            data-tour-active-panel={isTabVisible(tabId) ? 'true' : undefined}
+            className={isTabVisible(tabId) ? '' : 'hidden'}
+          >
             <ReportWorkspaceView
               token={tenantToken}
               schoolName={schoolConfig?.officialName}
               report={report}
+              isFavorite={favoriteReportCodes.includes(report.code)}
+              onToggleFavorite={() => handleToggleFavoriteReport(report)}
               onNavigateToInstitution={() => {
                 setSection('INSTITUTION');
                 setInstitutionTab('LOGO');
@@ -5277,7 +5430,10 @@ export default function SchoolAdminDashboardPage() {
         ))}
 
       {isTabMounted('REPORTS_HISTORY') && tenantToken && (
-        <div className={isTabVisible('REPORTS_HISTORY') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('REPORTS_HISTORY') ? 'true' : undefined}
+          className={isTabVisible('REPORTS_HISTORY') ? '' : 'hidden'}
+        >
           <DocumentsPdfManager
             token={tenantToken}
             schoolName={schoolConfig?.officialName}
@@ -5293,7 +5449,10 @@ export default function SchoolAdminDashboardPage() {
       )}
 
       {isTabMounted('REPORTS_TEMPLATES') && tenantToken && (
-        <div className={isTabVisible('REPORTS_TEMPLATES') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('REPORTS_TEMPLATES') ? 'true' : undefined}
+          className={isTabVisible('REPORTS_TEMPLATES') ? '' : 'hidden'}
+        >
           <DocumentsPdfManager
             token={tenantToken}
             schoolName={schoolConfig?.officialName}
@@ -5309,9 +5468,35 @@ export default function SchoolAdminDashboardPage() {
         </div>
       )}
 
+      {isTabMounted('REPORTS_CATALOG') && tenantToken && (
+        <div
+          data-tour-active-panel={isTabVisible('REPORTS_CATALOG') ? 'true' : undefined}
+          className={isTabVisible('REPORTS_CATALOG') ? '' : 'hidden'}
+        >
+          <ReportsDirectoryView
+            reports={visibleReports}
+            favoriteScopeKey={favoriteReportsScopeKey}
+            favoriteCodes={favoriteReportCodes}
+            onToggleFavorite={handleToggleFavoriteReport}
+            openReportCodes={openTabIds
+              .filter((id) => id.startsWith('REPORT:'))
+              .map((id) => id.slice(7))}
+            onOpenReport={(reportCode) => activateWorkspaceTab(`REPORT:${reportCode}`)}
+            onNavigateToReportsConfig={
+              hasPerm('school_config:update', 'templates:select')
+                ? () => activateWorkspaceTab('CONFIG_REPORTS')
+                : undefined
+            }
+          />
+        </div>
+      )}
+
       {/* Compatibilidad histórica para enlaces profundos a DOCUMENTS_PDF */}
       {isTabMounted('DOCUMENTS_PDF') && tenantToken && (
-        <div className={isTabVisible('DOCUMENTS_PDF') ? '' : 'hidden'}>
+        <div
+          data-tour-active-panel={isTabVisible('DOCUMENTS_PDF') ? 'true' : undefined}
+          className={isTabVisible('DOCUMENTS_PDF') ? '' : 'hidden'}
+        >
           <DocumentsPdfManager
             token={tenantToken}
             schoolName={schoolConfig?.officialName}

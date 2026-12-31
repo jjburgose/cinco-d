@@ -383,7 +383,10 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
   return (
     <div className="space-y-6">
       {/* 1. CABECERA EJECUTIVA + FILTROS GLOBALES + ACCIONES RÁPIDAS */}
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <section
+        data-tour="dashboard-header"
+        className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+      >
         <div
           className="h-1.5 w-full"
           style={{
@@ -552,7 +555,10 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
 
       {/* 1.5 FRANJA EJECUTIVA DE INSCRIPCIONES Y CONVOCATORIA WEB (SOLO SI EL MÓDULO admissions ESTÁ ACTIVO) */}
       {admissionsEnabled && admissions && (
-        <section className="space-y-4 rounded-2xl border border-blue-200/80 bg-white p-5 shadow-sm">
+        <section
+          data-tour="dashboard-admissions"
+          className="space-y-4 rounded-2xl border border-blue-200/80 bg-white p-5 shadow-sm"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -770,7 +776,7 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
       )}
 
       {/* 2. FILA DE 6 TARJETAS KPI EJECUTIVAS (CLICKABLES A CADA MÓDULO) */}
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <section data-tour="dashboard-kpis" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {/* KPI 1: Matrícula Total Activa */}
         <button
           type="button"
@@ -1056,7 +1062,7 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
       </section>
 
       {/* 3. FILA ANALÍTICA: OCUPACIÓN POR NIVEL + RETIROS Y SEMÁFORO SIMPADE */}
-      <section className="grid gap-6 lg:grid-cols-12">
+      <section data-tour="dashboard-charts" className="grid gap-6 lg:grid-cols-12">
         {/* Gráfico A (7 cols): Matrícula vs Cupo por Nivel Educativo */}
         <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-7">
           <div>
@@ -1296,7 +1302,7 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
       </section>
 
       {/* 4. FILA DE SALUD DE DATOS SIMAT + ACTIVIDAD RECIENTE Y ALERTAS */}
-      <section className="grid gap-6 lg:grid-cols-12">
+      <section data-tour="dashboard-health" className="grid gap-6 lg:grid-cols-12">
         {/* Salud Académica y SIMAT (6 cols) */}
         <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-6">
           <div className="flex items-center justify-between gap-2">
@@ -1505,7 +1511,10 @@ export function SchoolExecutiveDashboard({ token, onNavigate }: SchoolExecutiveD
       </section>
 
       {/* 5. CONSOLIDADO EJECUTIVO POR SEDE (DATATABLE IMPRIMIBLE + EXCEL XLSX) */}
-      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <section
+        data-tour="dashboard-campuses"
+        className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-slate-900">

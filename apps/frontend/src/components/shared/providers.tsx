@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { SessionExpiryMonitor } from '@/components/auth/session-expiry-monitor';
 import { BrandProvider } from '@/components/branding/brand-provider';
+import { HelpTourProvider } from '@/components/help-tour';
 import { ToastProvider } from '@/components/ui/toast-provider';
 
 export function Providers({ children }: { children: ReactNode }) {
@@ -23,8 +24,10 @@ export function Providers({ children }: { children: ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
         <BrandProvider>
-          <SessionExpiryMonitor />
-          {children}
+          <HelpTourProvider>
+            <SessionExpiryMonitor />
+            {children}
+          </HelpTourProvider>
         </BrandProvider>
       </ToastProvider>
     </QueryClientProvider>

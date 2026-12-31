@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Download, FileText, Filter } from 'lucide-react';
 import { useBrand } from '@/components/branding/brand-provider';
+import { PUBLIC_DOCS_TOUR } from '@/components/help-tour/tours/public-tours';
 import { PublicShell } from '@/components/landing/public-shell';
 import { PublicPagination } from '@/components/ui/public-pagination';
 import { apiFetch } from '@/lib/api';
@@ -72,7 +73,13 @@ export default function InstitutionalDocsPage() {
   const categories = data ? data.availableCategories : [];
 
   return (
-    <PublicShell>
+    <PublicShell
+      helpTour={{
+        scopeKey: `public:${bootstrap?.tenant.slug ?? 'default'}`,
+        primaryTour: PUBLIC_DOCS_TOUR,
+        theme: 'brand',
+      }}
+    >
       <section
         className="py-12 text-white"
         style={{
@@ -100,7 +107,7 @@ export default function InstitutionalDocsPage() {
 
       <section className="mx-auto max-w-6xl px-6 py-12">
         {categories.length > 0 && (
-          <div className="mb-6 flex flex-wrap items-center gap-2">
+          <div data-tour="public-docs-filters" className="mb-6 flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600">
               <Filter className="h-3.5 w-3.5" />
               Categoría:
@@ -142,12 +149,15 @@ export default function InstitutionalDocsPage() {
         )}
 
         {items.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
+          <div
+            data-tour="public-docs-list"
+            className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500"
+          >
             Aún no hay documentos institucionales publicados. El administrador puede subir PEI, Manual de Convivencia y SIEE desde el panel.
           </div>
         ) : (
           <>
-            <div className="grid gap-4 md:grid-cols-2">
+            <div data-tour="public-docs-list" className="grid gap-4 md:grid-cols-2">
               {items.map((doc) => (
                 <div
                   key={doc.id}

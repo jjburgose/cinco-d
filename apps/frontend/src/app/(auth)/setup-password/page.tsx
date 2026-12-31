@@ -5,6 +5,7 @@ import { useState, type FormEvent } from 'react';
 import { ArrowLeft, KeyRound, Mail, Save, Send, ShieldCheck } from 'lucide-react';
 import { AuthBackgroundShell } from '@/components/auth/auth-background-shell';
 import { useBrand } from '@/components/branding/brand-provider';
+import { SETUP_PASSWORD_TOUR } from '@/components/help-tour/tours/auth-tours';
 import {
   FormField,
   extractFieldErrors,
@@ -85,7 +86,13 @@ export default function SetupPasswordPage() {
   }
 
   return (
-    <AuthBackgroundShell>
+    <AuthBackgroundShell
+      helpTour={{
+        scopeKey: `auth:${bootstrap?.tenant.slug ?? 'default'}`,
+        primaryTour: SETUP_PASSWORD_TOUR,
+        theme: 'brand',
+      }}
+    >
       <div className="rounded-2xl border border-slate-200/90 bg-white/95 p-8 shadow-2xl backdrop-blur-md">
         <div className="flex items-center gap-3">
           {bootstrap?.schoolConfig?.logoUrl && (
@@ -197,7 +204,7 @@ export default function SetupPasswordPage() {
           </div>
         )}
 
-        <div className="mt-6 text-center text-xs text-slate-500">
+        <div data-tour="setup-back-link" className="mt-6 text-center text-xs text-slate-500">
           <Link href="/login" className="inline-flex items-center gap-1 hover:underline">
             <ArrowLeft className="h-3.5 w-3.5" />
             Volver al login

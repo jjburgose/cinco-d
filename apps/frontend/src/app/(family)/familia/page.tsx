@@ -21,6 +21,11 @@ import {
   AccordionSidebarShell,
   type SidebarAccordionGroup,
 } from '@/components/layout/accordion-sidebar-shell';
+import {
+  buildFamilyGeneralTour,
+  getFamilyCatalogTourIds,
+  getFamilySectionTour,
+} from '@/components/help-tour/tours/family-tours';
 import { RoleSwitcherMenu } from '@/components/layout/role-switcher-menu';
 import { UserProfileChip } from '@/components/profile/user-profile-menu';
 import { UserProfilePanel, type ProfileTabKey } from '@/components/profile/user-profile-panel';
@@ -176,6 +181,13 @@ export default function FamilyShellPage() {
         }
         setActive(id as FamilySection);
       }}
+      helpTour={{
+        scopeKey: `family:${bootstrap?.tenant.slug ?? 'default'}:${tenantUser?.id ?? 'anon'}:${isStudentRole ? 'STUDENT' : 'GUARDIAN'}`,
+        primaryTour: getFamilySectionTour(active, isStudentRole),
+        secondaryTours: [buildFamilyGeneralTour(isStudentRole)],
+        catalogTourIds: getFamilyCatalogTourIds(isStudentRole),
+        theme: 'brand',
+      }}
       headerActions={
         <>
           <RoleSwitcherMenu />
@@ -224,7 +236,10 @@ export default function FamilyShellPage() {
           tabVersion={profileTabVersion}
         />
       ) : (
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div
+          data-tour="family-reports-card"
+          className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+        >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <FileText className="h-5 w-5 text-indigo-600" />

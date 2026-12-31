@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Calendar, Filter, History } from 'lucide-react';
 import { useBrand } from '@/components/branding/brand-provider';
+import { PUBLIC_MEMORIES_TOUR } from '@/components/help-tour/tours/public-tours';
 import { PublicShell } from '@/components/landing/public-shell';
 import { PublicPagination } from '@/components/ui/public-pagination';
 import { apiFetch } from '@/lib/api';
@@ -71,7 +72,13 @@ export default function MemoriesPage() {
   const years = data ? data.availableYears.map(String) : [];
 
   return (
-    <PublicShell>
+    <PublicShell
+      helpTour={{
+        scopeKey: `public:${bootstrap?.tenant.slug ?? 'default'}`,
+        primaryTour: PUBLIC_MEMORIES_TOUR,
+        theme: 'brand',
+      }}
+    >
       <section
         className="py-12 text-white"
         style={{
@@ -98,7 +105,7 @@ export default function MemoriesPage() {
 
       <section className="mx-auto max-w-6xl px-6 py-12">
         {years.length > 0 && (
-          <div className="mb-6 flex flex-wrap items-center gap-2">
+          <div data-tour="public-memories-filters" className="mb-6 flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600">
               <Filter className="h-3.5 w-3.5" />
               Filtrar por año:
@@ -140,12 +147,15 @@ export default function MemoriesPage() {
         )}
 
         {items.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
+          <div
+            data-tour="public-memories-list"
+            className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500"
+          >
             Aún no hay memorias históricas registradas. El administrador puede agregarlas desde el panel.
           </div>
         ) : (
           <>
-            <div className="grid gap-6 md:grid-cols-3">
+            <div data-tour="public-memories-list" className="grid gap-6 md:grid-cols-3">
               {items.map((mem) => (
                 <article
                   key={mem.id}

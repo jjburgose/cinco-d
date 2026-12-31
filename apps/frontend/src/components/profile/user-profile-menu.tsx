@@ -100,7 +100,7 @@ export function UserProfileChip({
   }
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} data-tour="user-profile-chip" className="relative">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}

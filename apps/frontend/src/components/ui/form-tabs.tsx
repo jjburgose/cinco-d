@@ -23,6 +23,7 @@ export function FormTabs({ tabs, activeTab, onChange, dark = false }: FormTabsPr
   return (
     <div
       role="tablist"
+      data-tour="form-tabs"
       className={`flex flex-wrap gap-1.5 border-b pb-3 ${
         dark ? 'border-slate-800' : 'border-slate-200'
       }`}

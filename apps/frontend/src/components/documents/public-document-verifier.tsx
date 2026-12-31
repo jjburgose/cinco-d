@@ -22,6 +22,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { useBrand } from '@/components/branding/brand-provider';
+import { PUBLIC_VERIFY_TOUR } from '@/components/help-tour/tours/public-tours';
 import { PublicShell } from '@/components/landing/public-shell';
 import { useToast } from '@/components/ui/toast-provider';
 import { apiFetch } from '@/lib/api';
@@ -119,7 +120,13 @@ export function PublicDocumentVerifier({ initialCode }: PublicDocumentVerifierPr
   }
 
   return (
-    <PublicShell>
+    <PublicShell
+      helpTour={{
+        scopeKey: `public:${bootstrap?.tenant.slug ?? 'default'}`,
+        primaryTour: PUBLIC_VERIFY_TOUR,
+        theme: 'brand',
+      }}
+    >
       {/* Cabecera White-Label */}
       <section
         className="py-12 text-white"
@@ -151,6 +158,7 @@ export function PublicDocumentVerifier({ initialCode }: PublicDocumentVerifierPr
       {/* Buscador de código QR */}
       <section className="mx-auto max-w-4xl px-6 py-10">
         <form
+          data-tour="verify-form"
           onSubmit={handleSubmit}
           className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
         >
@@ -207,7 +215,10 @@ export function PublicDocumentVerifier({ initialCode }: PublicDocumentVerifierPr
 
         {/* Resultado de verificación */}
         {result && !loading && (
-          <div className="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div
+            data-tour="verify-result"
+            className="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+          >
             {result.status === 'VALID' ? (
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-emerald-200 bg-emerald-50 px-6 py-5">
                 <div className="flex items-center gap-3">

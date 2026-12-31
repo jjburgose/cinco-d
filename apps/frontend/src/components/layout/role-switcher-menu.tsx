@@ -398,7 +398,7 @@ export function RoleSwitcherMenu() {
   const managementRoles = ROLE_VISUAL_CATALOG.filter((r) => r.group === 'MANAGEMENT');
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} data-tour="role-switcher" className="relative">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}

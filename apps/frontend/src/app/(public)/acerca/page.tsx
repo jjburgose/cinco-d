@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { ArrowLeft, Award, Building2, Compass, Mail, MapPin, Phone, ShieldCheck, Star, Users } from 'lucide-react';
 import { useBrand } from '@/components/branding/brand-provider';
+import { PUBLIC_ABOUT_TOUR } from '@/components/help-tour/tours/public-tours';
 import { PublicShell } from '@/components/landing/public-shell';
 
 export default function AboutSchoolPage() {
@@ -22,7 +23,13 @@ export default function AboutSchoolPage() {
   const cfg = (aboutModule?.configJson ?? {}) as Record<string, unknown>;
 
   return (
-    <PublicShell>
+    <PublicShell
+      helpTour={{
+        scopeKey: `public:${bootstrap?.tenant.slug ?? 'default'}`,
+        primaryTour: PUBLIC_ABOUT_TOUR,
+        theme: 'brand',
+      }}
+    >
       <section
         className="py-12 text-white"
         style={{
@@ -50,7 +57,7 @@ export default function AboutSchoolPage() {
       </section>
 
       <section className="mx-auto max-w-6xl space-y-8 px-6 py-12">
-        <div className="grid gap-6 md:grid-cols-3">
+        <div data-tour="about-horizon" className="grid gap-6 md:grid-cols-3">
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             <Compass className="h-6 w-6" style={{ color: 'var(--brand-primary)' }} />
             <h2 className="mt-3 text-lg font-bold text-slate-900">Misión</h2>
@@ -85,7 +92,10 @@ export default function AboutSchoolPage() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div
+          data-tour="about-leadership"
+          className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+        >
           <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
             <Users className="h-5 w-5" style={{ color: 'var(--brand-primary)' }} />
             Equipo Directivo e Identificación Institucional
@@ -125,7 +135,10 @@ export default function AboutSchoolPage() {
         </div>
 
         {campuses.length > 0 && (
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div
+            data-tour="about-campuses"
+            className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+          >
             <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
               <MapPin className="h-5 w-5" style={{ color: 'var(--brand-primary)' }} />
               Nuestras Sedes Educativas ({campuses.length})
