@@ -60,6 +60,7 @@ export interface VerificationStampContext {
   verifyUrl: string;
   qrSvg: string;
   issuedAt: Date;
+  issuedByName?: string | null;
 }
 
 export interface EnrollmentSheetTemplateData {

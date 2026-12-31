@@ -1732,6 +1732,7 @@ export class CertificateTemplatesService {
             verifyUrl: previewVerifyUrl,
             qrSvg,
             issuedAt: now,
+            issuedByName: actorName,
           },
           showDoubleBorder: options.showDoubleBorder,
           showApprovalDecreeBlock: options.showApprovalDecreeBlock,
@@ -1741,7 +1742,9 @@ export class CertificateTemplatesService {
       ],
     );
 
-    const footerText = buildModularPageFooterText(branding, spec);
+    const footerText = buildModularPageFooterText(branding, spec, {
+      issuedByName: actorName,
+    });
     return {
       html,
       warnings,
@@ -2028,6 +2031,7 @@ export class CertificateTemplatesService {
           verifyUrl,
           qrSvg,
           issuedAt: now,
+          issuedByName: actorName,
         },
         showDoubleBorder: effectiveOptions.showDoubleBorder,
         showApprovalDecreeBlock: effectiveOptions.showApprovalDecreeBlock,
@@ -2082,7 +2086,9 @@ export class CertificateTemplatesService {
     );
 
     const landscape = primarySpec.orientation === 'LANDSCAPE';
-    const footerText = buildModularPageFooterText(primaryBranding, primarySpec);
+    const footerText = buildModularPageFooterText(primaryBranding, primarySpec, {
+      issuedByName: actorName,
+    });
     const pdfBuffer = await this.pdfRenderer.renderHtmlToPdf(html, {
       format: primarySpec.pageFormat,
       landscape,
@@ -2143,6 +2149,7 @@ export class CertificateTemplatesService {
               universityName: dto.universityName ?? null,
               tuitionAmount: dto.tuitionAmount ?? null,
               purpose: dto.purpose ?? null,
+              issuedByName: actorName,
               verifyUrl: rec.verifyUrl,
             } as TenantPrisma.InputJsonValue,
           },

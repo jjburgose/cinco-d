@@ -616,9 +616,14 @@ export function renderModularSignaturesHtml(spec: ModularDocumentSpec): string {
 export function buildModularPageFooterText(
   branding: DocumentBrandingContext,
   spec: ModularDocumentSpec,
+  extra?: { issuedByName?: string | null },
 ): { line1: string | null; line2: string | null } | null {
+  const issuedByLine = extra?.issuedByName?.trim()
+    ? `Expedido por: ${extra.issuedByName.trim()}`
+    : null;
+
   if (spec.footerPreset === 'NONE' || spec.footerPreset === 'MINIMAL_NONE') {
-    return null;
+    return issuedByLine ? { line1: issuedByLine, line2: null } : null;
   }
   const fc = spec.footerConfig;
   const footerNote = (fc.footerNote ?? branding.overrides.footerNote ?? '').trim() || null;
@@ -634,11 +639,16 @@ export function buildModularPageFooterText(
         .trim() || null
     : null;
 
-  if (!contactLine && !footerNote) return null;
-  return {
-    line1: contactLine ?? footerNote,
-    line2: contactLine && footerNote ? footerNote : null,
-  };
+  if (!contactLine && !footerNote && !issuedByLine) return null;
+
+  if (contactLine) {
+    const second = [footerNote, issuedByLine].filter(Boolean).join(' · ') || null;
+    return { line1: contactLine, line2: second };
+  }
+  if (footerNote) {
+    return { line1: footerNote, line2: issuedByLine };
+  }
+  return { line1: issuedByLine, line2: null };
 }
 
 export function renderModularFooterHtml(
@@ -661,6 +671,9 @@ export function renderModularFooterHtml(
   }
 
   const isCompact = spec.footerPreset === 'COMPACT_QR';
+  const issuerPrefix = stamp.issuedByName?.trim()
+    ? `Expedido por: <strong>${escapeHtml(stamp.issuedByName.trim())}</strong> · `
+    : '';
   return `
   <section class="qr-verify-bar${isCompact ? ' compact-qr' : ''}">
     <div class="qr-svg-wrap">${stamp.qrSvg}</div>
@@ -670,8 +683,10 @@ export function renderModularFooterHtml(
       <div class="qr-url">Validar en línea: ${escapeHtml(stamp.verifyUrl)}</div>
       ${
         fc.showVerificationMetadata
-          ? `<div class="qr-note">Emitido el ${escapeHtml(formatDateTimeEs(stamp.issuedAt))} · Diseño: ${escapeHtml(spec.layoutCode)} · Integridad SHA-256 verificada en CINCO D (5D).</div>`
-          : ''
+          ? `<div class="qr-note">${issuerPrefix}Emitido el ${escapeHtml(formatDateTimeEs(stamp.issuedAt))} · Integridad SHA-256 verificada en CINCO D (5D).</div>`
+          : stamp.issuedByName?.trim()
+            ? `<div class="qr-note">Expedido por: <strong>${escapeHtml(stamp.issuedByName.trim())}</strong></div>`
+            : ''
       }
     </div>
   </section>`;
@@ -1495,6 +1510,10 @@ export function renderEditableCertificatePageHtml(
       ? `<div class="cert-decree-2150-note">${escapeHtml(item.decree2150NoteText.trim())}</div>`
       : '';
   const footerHtml = renderModularFooterHtml(branding, item.spec, item.stamp);
+  const fallbackIssuerHtml =
+    !footerHtml && item.stamp.issuedByName?.trim()
+      ? `<div style="margin-top:8px;padding-top:6px;border-top:1px solid #cbd5e1;font-size:8.5px;color:#475569;">Expedido por: <strong>${escapeHtml(item.stamp.issuedByName.trim())}</strong></div>`
+      : '';
 
   const inner = `
     ${headerHtml}
@@ -1505,7 +1524,7 @@ export function renderEditableCertificatePageHtml(
     <div class="cert-bottom-sticky">
       ${signaturesHtml}
       ${decree2150Html}
-      ${footerHtml}
+      ${footerHtml || fallbackIssuerHtml}
     </div>
   `;
 
