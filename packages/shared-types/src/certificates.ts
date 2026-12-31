@@ -359,14 +359,25 @@ export const CERTIFICATE_SNIPPET_CATALOG: readonly CertificateSnippetMeta[] = [
   },
 ] as const;
 
-export const DEFAULT_CERTIFICATE_BASE_CSS = `.cert-title-main {
+export const DEFAULT_CERTIFICATE_BASE_CSS = `.cert-authority-intro {
+  font-family: "Bookman Old Style", Georgia, serif;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  line-height: 1.45;
+  color: #0f172a;
+  margin: 10px 0 6px;
+}
+.cert-title-main {
   font-family: "Bookman Old Style", Georgia, serif;
   font-size: 22px;
   letter-spacing: 6px;
   font-weight: 700;
   text-align: center;
   color: var(--brand-primary);
-  margin: 12px 0 4px;
+  margin: 6px 0 4px;
   text-transform: uppercase;
 }
 .cert-consecutive-line {
@@ -510,7 +521,8 @@ export const DEFAULT_SYSTEM_CERTIFICATE_TEMPLATES: readonly DefaultSystemCertifi
     name: 'Certificado de Promoción',
     description:
       'Certifica el estado académico y la relación de asignaturas, intensidad horaria semanal (I.H.S), valoración numérica/Escala Nacional y recuperaciones de fin de año.',
-    htmlTemplate: `<div class="cert-title-main">CERTIFICA:</div>
+    htmlTemplate: `<div class="cert-authority-intro">EL RECTOR DE LA {{colegio}}</div>
+<div class="cert-title-main">CERTIFICA:</div>
 <div class="cert-consecutive-line"><strong>Nro:</strong> {{consecutivo}}</div>
 
 <div class="cert-paragraph">
@@ -583,7 +595,8 @@ export const DEFAULT_SYSTEM_CERTIFICATE_TEMPLATES: readonly DefaultSystemCertifi
     name: 'Constancia de Matrícula',
     description:
       'Constancia oficial del estado de matrícula, grado, nivel educativo, jornada, año lectivo y fechas de matrícula o retiro del estudiante.',
-    htmlTemplate: `<div class="cert-title-main">HACE CONSTAR:</div>
+    htmlTemplate: `<div class="cert-authority-intro">EL RECTOR DE LA {{colegio}}</div>
+<div class="cert-title-main">HACE CONSTAR:</div>
 <div class="cert-consecutive-line"><strong>Nro:</strong> {{consecutivo}}</div>
 
 <div class="cert-paragraph">
@@ -619,7 +632,8 @@ export const DEFAULT_SYSTEM_CERTIFICATE_TEMPLATES: readonly DefaultSystemCertifi
     name: 'Constancia Años Anteriores',
     description:
       'Relaciona el historial de matrículas de años lectivos anteriores cursados por el estudiante (año, fecha de matrícula, sede, jornada y grado).',
-    htmlTemplate: `<div class="cert-title-main">HACE CONSTAR:</div>
+    htmlTemplate: `<div class="cert-authority-intro">EL RECTOR DE LA {{colegio}}</div>
+<div class="cert-title-main">HACE CONSTAR:</div>
 <div class="cert-consecutive-line"><strong>Nro:</strong> {{consecutivo}}</div>
 
 <div class="cert-paragraph">
@@ -678,7 +692,8 @@ export const DEFAULT_SYSTEM_CERTIFICATE_TEMPLATES: readonly DefaultSystemCertifi
     name: 'Constancia Intensidad Horaria',
     description:
       'Acredita la matrícula del estudiante, la sede con su código DANE, la jornada y la intensidad horaria semanal del plan de estudios del grado.',
-    htmlTemplate: `<div class="cert-title-main">HACE CONSTAR:</div>
+    htmlTemplate: `<div class="cert-authority-intro">EL RECTOR DE LA {{colegio}}</div>
+<div class="cert-title-main">HACE CONSTAR:</div>
 <div class="cert-consecutive-line"><strong>Nro:</strong> {{consecutivo}}</div>
 
 <div class="cert-paragraph">
@@ -710,7 +725,8 @@ export const DEFAULT_SYSTEM_CERTIFICATE_TEMPLATES: readonly DefaultSystemCertifi
     name: 'Certificado Universidad',
     description:
       'Certificado oficial para trámites de admisión o liquidación de matrícula universitaria con código ICFES, carácter, calendario, valor pagado en letras y Decreto 4807 de 2011.',
-    htmlTemplate: `<div class="cert-title-main">CERTIFICA:</div>
+    htmlTemplate: `<div class="cert-authority-intro">EL RECTOR DE LA {{colegio}}</div>
+<div class="cert-title-main">CERTIFICA:</div>
 <div class="cert-consecutive-line"><strong>Nro:</strong> {{consecutivo}}</div>
 
 <div class="cert-paragraph">
@@ -745,7 +761,8 @@ export const DEFAULT_SYSTEM_CERTIFICATE_TEMPLATES: readonly DefaultSystemCertifi
   },
 ] as const;
 
-export const NEW_CUSTOM_CERTIFICATE_STARTER_HTML = `<div class="cert-title-main">HACE CONSTAR:</div>
+export const NEW_CUSTOM_CERTIFICATE_STARTER_HTML = `<div class="cert-authority-intro">EL RECTOR DE LA {{colegio}}</div>
+<div class="cert-title-main">HACE CONSTAR:</div>
 <div class="cert-consecutive-line"><strong>Nro:</strong> {{consecutivo}}</div>
 
 <div class="cert-paragraph">

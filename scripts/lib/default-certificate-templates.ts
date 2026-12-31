@@ -86,7 +86,13 @@ export async function syncTenantDefaultCertificateTemplates(
   for (const tpl of DEFAULT_SYSTEM_CERTIFICATE_TEMPLATES) {
     const existing = await tenantPrisma.certificateTemplate.findUnique({
       where: { code: tpl.code },
-      select: { id: true, defaultHtmlTemplate: true, defaultCssTemplate: true },
+      select: {
+        id: true,
+        htmlTemplate: true,
+        cssTemplate: true,
+        defaultHtmlTemplate: true,
+        defaultCssTemplate: true,
+      },
     });
 
     if (!existing) {
@@ -121,11 +127,20 @@ export async function syncTenantDefaultCertificateTemplates(
       existing.defaultHtmlTemplate !== tpl.htmlTemplate ||
       existing.defaultCssTemplate !== tpl.cssTemplate
     ) {
+      const htmlUntouched =
+        existing.defaultHtmlTemplate !== null &&
+        existing.htmlTemplate.trim() === existing.defaultHtmlTemplate.trim();
+      const cssUntouched =
+        existing.defaultCssTemplate !== null &&
+        existing.cssTemplate.trim() === existing.defaultCssTemplate.trim();
+
       await tenantPrisma.certificateTemplate.update({
         where: { id: existing.id },
         data: {
           systemKey: tpl.code,
           isSystem: true,
+          ...(htmlUntouched ? { htmlTemplate: tpl.htmlTemplate } : {}),
+          ...(cssUntouched ? { cssTemplate: tpl.cssTemplate } : {}),
           defaultHtmlTemplate: tpl.htmlTemplate,
           defaultCssTemplate: tpl.cssTemplate,
         },
