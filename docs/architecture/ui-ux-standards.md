@@ -59,5 +59,6 @@ Estos estándares rigen **todos los módulos actuales y futuros (Fases 3 a 9)** 
 - El motor utiliza un spotlight SVG con popover auto-posicionado, navegación por teclado (`←`, `→`, `Esc`), soporte automático de tema institucional (`--brand-primary`) y modo oscuro (`/superadmin`), y resolución de elementos visibles compatible con pestañas keep-alive (`data-tour-active-panel="true"`).
 - El botón de ayuda (`HelpTourButton`) permanece siempre accesible en la barra superior con un indicador discreto de primera visita persistido en `localStorage` por alcance (`colegio + usuario + rol + tourId`), ofreciendo el **recorrido contextual del módulo activo**, el **tour general del panel**, barra de progreso y reinicio manual.
 - Todo módulo nuevo de Fases 7–9 debe agregar su recorrido contextual en `src/components/help-tour/tours/` y marcar sus bloques principales con atributos semánticos `data-tour="..."`.
+- Adicionalmente, en `/admin` bajo **Informes → Todos los Informes** (`ReportsDirectoryView`), todos los informes autorizados se concentran por categorías con buscador general multi-término, popup de ayuda descriptiva por informe, apertura directa en pestañas principales (`WorkspaceTabBar`) y marcado de **Favoritos** sincronizado en vivo entre cada informe abierto (`ReportWorkspaceView`), el menú lateral (`Informes`) y el catálogo general.
 
 
