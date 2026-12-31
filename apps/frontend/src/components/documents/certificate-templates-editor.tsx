@@ -274,9 +274,9 @@ export function CertificateTemplatesEditor({
   const [varCategory, setVarCategory] = useState<string>('ALL');
   const [lastInsertedToken, setLastInsertedToken] = useState<string | null>(null);
 
-  // Ventana Modal de Vista Previa (HTML instantáneo + PDF Real Chromium)
+  // Ventana Modal de Vista Previa (PDF Real Chromium predeterminado + HTML)
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
-  const [previewModalTab, setPreviewModalTab] = useState<'HTML' | 'PDF'>('HTML');
+  const [previewModalTab, setPreviewModalTab] = useState<'PDF' | 'HTML'>('PDF');
   const [previewTargetTemplate, setPreviewTargetTemplate] =
     useState<CertificateTemplateItem | null>(null);
   const [previewHtml, setPreviewHtml] = useState('');
@@ -572,7 +572,7 @@ export function CertificateTemplatesEditor({
   );
 
   const openPreviewModal = useCallback(
-    (initialMode: 'HTML' | 'PDF' = 'HTML', targetTemplate: CertificateTemplateItem | null = null) => {
+    (initialMode: 'PDF' | 'HTML' = 'PDF', targetTemplate: CertificateTemplateItem | null = null) => {
       setPreviewTargetTemplate(targetTemplate);
       setPreviewModalTab(initialMode);
       setPreviewHtml('');
@@ -900,7 +900,7 @@ export function CertificateTemplatesEditor({
           </button>
           <button
             type="button"
-            onClick={() => openPreviewModal('HTML', r)}
+            onClick={() => openPreviewModal('PDF', r)}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
           >
             <Eye className="h-3.5 w-3.5" />
@@ -1159,7 +1159,7 @@ export function CertificateTemplatesEditor({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => openPreviewModal('HTML', null)}
+                  onClick={() => openPreviewModal('PDF', null)}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-blue-300 bg-blue-50 px-3.5 py-2 text-xs font-bold text-blue-800 shadow-2xs transition hover:bg-blue-100"
                 >
                   <Eye className="h-3.5 w-3.5" />
@@ -1260,7 +1260,7 @@ export function CertificateTemplatesEditor({
 
                   <button
                     type="button"
-                    onClick={() => openPreviewModal('HTML', null)}
+                    onClick={() => openPreviewModal('PDF', null)}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
                   >
                     <Eye className="h-3.5 w-3.5" />
@@ -1447,7 +1447,7 @@ export function CertificateTemplatesEditor({
                   </span>
                   <button
                     type="button"
-                    onClick={() => openPreviewModal('HTML', null)}
+                    onClick={() => openPreviewModal('PDF', null)}
                     className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800 hover:bg-blue-100"
                   >
                     <Eye className="h-3.5 w-3.5" />
@@ -2052,23 +2052,8 @@ export function CertificateTemplatesEditor({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {/* Selector de modo: HTML instantáneo vs PDF Real */}
+                {/* Selector de modo: PDF Real (predeterminado) vs HTML */}
                 <div className="flex rounded-lg bg-slate-200/80 p-0.5 text-xs font-semibold">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewModalTab('HTML');
-                      if (!previewHtml) void fetchModalHtmlPreview();
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 transition ${
-                      previewModalTab === 'HTML'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                    Vista HTML
-                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -2083,6 +2068,21 @@ export function CertificateTemplatesEditor({
                   >
                     <FileText className="h-3.5 w-3.5" />
                     PDF Real
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewModalTab('HTML');
+                      if (!previewHtml && !loadingPreviewHtml) void fetchModalHtmlPreview();
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 transition ${
+                      previewModalTab === 'HTML'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Vista HTML
                   </button>
                 </div>
 
