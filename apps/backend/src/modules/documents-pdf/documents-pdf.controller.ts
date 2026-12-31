@@ -12,7 +12,11 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { generateDocumentSchema, revokeDocumentSchema } from '@cincod/shared-validation';
+import {
+  certificateEmitSchema,
+  generateDocumentSchema,
+  revokeDocumentSchema,
+} from '@cincod/shared-validation';
 import { parseWithZod } from '../../core/pipes/zod-validation.pipe';
 import { TenantRequiredGuard } from '../../core/tenancy/tenant.decorators';
 import type { AuthenticatedTenantRequest, TenantAccessJwtPayload } from '../rbac/auth.types';
@@ -22,6 +26,7 @@ import {
   RequirePermissions,
   TenantJwtAuthGuard,
 } from '../rbac/guards';
+import { CertificateTemplatesService } from './certificate-templates.service';
 import { DocumentsPdfService } from './documents-pdf.service';
 
 @ApiTags('Documentos PDF + Verificación QR (Fase 6)')
@@ -29,7 +34,10 @@ import { DocumentsPdfService } from './documents-pdf.service';
 @Controller('documents')
 @UseGuards(TenantRequiredGuard, TenantJwtAuthGuard, PermissionsGuard)
 export class DocumentsPdfController {
-  constructor(private readonly documentsPdfService: DocumentsPdfService) {}
+  constructor(
+    private readonly documentsPdfService: DocumentsPdfService,
+    private readonly certificateTemplatesService: CertificateTemplatesService,
+  ) {}
 
   @Get('workspace')
   @RequirePermissions('documents:generate')
@@ -82,6 +90,35 @@ export class DocumentsPdfController {
       undefined;
 
     return this.documentsPdfService.generateDocument(dto, actor, {
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+      forwardedHost,
+      forwardedProto,
+    });
+  }
+
+  @Post('certificates/emit')
+  @RequirePermissions('documents:generate')
+  @ApiOperation({
+    summary:
+      'Emite certificados oficiales (individual o por lote) usando plantillas editables de cfg_certificados_plantillas con consecutivo anual, QR y SHA-256',
+  })
+  emitCertificates(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(certificateEmitSchema, body);
+    const forwardedHost =
+      (typeof req.headers['x-forwarded-host'] === 'string' && req.headers['x-forwarded-host']) ||
+      (typeof req.headers.host === 'string' && req.headers.host) ||
+      undefined;
+    const forwardedProto =
+      (typeof req.headers['x-forwarded-proto'] === 'string' && req.headers['x-forwarded-proto']) ||
+      req.protocol ||
+      undefined;
+
+    return this.certificateTemplatesService.emitCertificates(dto, actor, {
       ipAddress: req.ip,
       requestId: typeof req.id === 'string' ? req.id : undefined,
       forwardedHost,

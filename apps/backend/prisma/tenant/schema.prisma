@@ -914,6 +914,8 @@ model Campus {
   code                 String  @unique @db.VarChar(32)
   name                 String  @db.VarChar(150)
   daneCampusCode       String? @map("dane_campus_code") @db.VarChar(32)
+  icfesCode            String? @map("icfes_code") @db.VarChar(32)
+  institutionCharacter String? @map("institution_character") @db.VarChar(48)
   simatConsecutive     String? @map("simat_consecutive") @db.VarChar(20)
   address              String? @db.VarChar(255)
   cityName             String? @map("city_name") @db.VarChar(120)
@@ -2397,23 +2399,57 @@ model DocumentTemplateConfig {
   @@map("cfg_plantillas_documento")
 }
 
+model CertificateTemplate {
+  id                  String  @id @default(uuid()) @db.Char(36)
+  code                String  @unique @db.VarChar(64)
+  systemKey           String? @map("system_key") @db.VarChar(64)
+  sortOrder           Int     @default(10) @map("sort_order")
+  name                String  @db.VarChar(140)
+  description         String? @db.Text
+  htmlTemplate        String  @map("html_template") @db.LongText
+  cssTemplate         String  @default("") @map("css_template") @db.LongText
+  defaultHtmlTemplate String? @map("default_html_template") @db.LongText
+  defaultCssTemplate  String? @map("default_css_template") @db.LongText
+  headerMode          String  @default("INHERIT_DEFAULT") @map("header_mode") @db.VarChar(24)
+  headerPresetCode    String? @map("header_preset_code") @db.VarChar(48)
+  headerOverridesJson Json?   @map("header_overrides_json")
+  footerMode          String  @default("INHERIT_DEFAULT") @map("footer_mode") @db.VarChar(24)
+  footerPresetCode    String? @map("footer_preset_code") @db.VarChar(48)
+  footerOverridesJson Json?   @map("footer_overrides_json")
+  pageFormat          String  @default("LETTER") @map("page_format") @db.VarChar(24)
+  orientation         String  @default("PORTRAIT") @map("orientation") @db.VarChar(16)
+  signaturesJson      Json?   @map("signatures_json")
+  optionsJson         Json?   @map("options_json")
+  isSystem            Boolean @default(false) @map("is_system")
+  isActive            Boolean @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  @@index([isActive, sortOrder])
+  @@map("cfg_certificados_plantillas")
+}
+
 model IssuedDocument {
-  id               String    @id @default(uuid()) @db.Char(36)
-  documentKind     String    @map("document_kind") @db.VarChar(48) // BOLETIN, CERTIFICADO_ESTUDIO, CERTIFICADO_NOTAS, PLANILLA
-  verificationCode String    @unique @map("verification_code") @db.VarChar(64) // Código QR público
-  studentId        String?   @map("student_id") @db.Char(36)
-  academicYearCode Int?      @map("academic_year_code")
-  fileId           String    @map("file_id") @db.Char(36)
-  sha256Checksum   String    @map("sha256_checksum") @db.Char(64)
-  issuedById       String?   @map("issued_by_id") @db.Char(36)
-  issuedAt         DateTime  @default(now()) @map("issued_at") @db.DateTime(3)
-  revokedAt        DateTime? @map("revoked_at") @db.DateTime(3)
-  metadataJson     Json?     @map("metadata_json")
+  id                String    @id @default(uuid()) @db.Char(36)
+  documentKind      String    @map("document_kind") @db.VarChar(48) // BOLETIN, CERTIFICADO_PROMOCION, CONSTANCIA_MATRICULA, PLANILLA
+  verificationCode  String    @unique @map("verification_code") @db.VarChar(64) // Código QR público
+  consecutiveYear   Int?      @map("consecutive_year")
+  consecutiveNumber Int?      @map("consecutive_number")
+  studentId         String?   @map("student_id") @db.Char(36)
+  academicYearCode  Int?      @map("academic_year_code")
+  fileId            String    @map("file_id") @db.Char(36)
+  sha256Checksum    String    @map("sha256_checksum") @db.Char(64)
+  issuedById        String?   @map("issued_by_id") @db.Char(36)
+  issuedAt          DateTime  @default(now()) @map("issued_at") @db.DateTime(3)
+  revokedAt         DateTime? @map("revoked_at") @db.DateTime(3)
+  metadataJson      Json?     @map("metadata_json")
 
   student  Student?   @relation(fields: [studentId], references: [id], onDelete: SetNull)
   file     StoredFile @relation("IssuedDocFile", fields: [fileId], references: [id], onDelete: Restrict)
   issuedBy User?      @relation("DocumentIssuedBy", fields: [issuedById], references: [id], onDelete: SetNull)
 
+  @@unique([consecutiveYear, consecutiveNumber])
   @@index([studentId, documentKind])
   @@index([fileId])
   @@index([issuedById])

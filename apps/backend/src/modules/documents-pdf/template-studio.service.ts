@@ -2080,4 +2080,185 @@ export class TemplateStudioService {
       filename: `vista_previa_${dto.documentKind.toLowerCase()}_${spec.layoutCode}.pdf`,
     };
   }
+
+  /**
+   * Resuelve branding institucional completo + ModularDocumentSpec para un certificado
+   * editable de `cfg_certificados_plantillas`, heredando Layer 2 (encabezado/pie/logos)
+   * y Layer 3 (firmas dinámicas del Bloque 1).
+   */
+  async buildCertificateModularSpecAndBranding(params: {
+    documentKind: DocumentKindCode;
+    templateCode: string;
+    htmlTemplate: string;
+    cssTemplate: string;
+    headerMode: 'INHERIT_DEFAULT' | 'CUSTOM_PRESET' | 'NONE';
+    headerPresetCode?: HeaderPresetCode | null;
+    headerOverridesJson?: unknown;
+    footerMode: 'INHERIT_DEFAULT' | 'CUSTOM_PRESET' | 'NONE';
+    footerPresetCode?: FooterPresetCode | null;
+    footerOverridesJson?: unknown;
+    pageFormat: 'INHERIT' | PdfPageFormatCode;
+    orientation: PdfOrientationCode;
+    signaturesJson?: unknown;
+    actors: DocumentActorsInput;
+    isPreview?: boolean;
+  }): Promise<{
+    branding: DocumentBrandingContext;
+    spec: ModularDocumentSpec;
+    schoolConfig: {
+      normativeRulesJson: unknown;
+      calendarType: string;
+      countryCode: string;
+      timezone: string;
+      cityName: string | null;
+      departmentName: string | null;
+      icfesCode: string | null;
+      daneCode: string | null;
+    };
+  }> {
+    const { prisma, selection } = await this.ensureBaseAndDefaults();
+
+    const cfg = await prisma.schoolConfig.findFirst({
+      include: {
+        logoFile: { select: { storageKey: true, detectedMime: true } },
+        rectorSignature: { select: { storageKey: true, detectedMime: true } },
+        secretarySignature: { select: { storageKey: true, detectedMime: true } },
+        rectorUser: { select: { firstName: true, lastName: true } },
+        secretaryUser: { select: { firstName: true, lastName: true } },
+      },
+    });
+
+    const legacyOverrides = resolveTemplateOverrides(selection?.overridesJson);
+    const baseHeaderPreset = (selection?.defaultHeaderPreset ?? 'CLASSIC_CENTERED') as HeaderPresetCode;
+    const baseFooterPreset = (selection?.defaultFooterPreset ?? 'OFFICIAL_QR') as FooterPresetCode;
+    const baseHeaderConfig = resolveDocumentHeaderConfig(selection?.headerConfigJson);
+    const baseFooterConfig = resolveDocumentFooterConfig(selection?.footerConfigJson);
+
+    const resolvedHeaderPreset: HeaderPresetCode | 'NONE' =
+      params.headerMode === 'NONE'
+        ? 'NONE'
+        : params.headerMode === 'CUSTOM_PRESET'
+          ? ((params.headerPresetCode ?? baseHeaderPreset) as HeaderPresetCode)
+          : baseHeaderPreset;
+
+    const resolvedFooterPreset: FooterPresetCode | 'NONE' =
+      params.footerMode === 'NONE'
+        ? 'NONE'
+        : params.footerMode === 'CUSTOM_PRESET'
+          ? ((params.footerPresetCode ?? baseFooterPreset) as FooterPresetCode)
+          : baseFooterPreset;
+
+    const resolvedHeaderConfig =
+      params.headerMode === 'CUSTOM_PRESET'
+        ? resolveDocumentHeaderConfig({
+            ...baseHeaderConfig,
+            ...(params.headerOverridesJson && typeof params.headerOverridesJson === 'object'
+              ? params.headerOverridesJson
+              : {}),
+          })
+        : baseHeaderConfig;
+
+    const resolvedFooterConfig =
+      params.footerMode === 'CUSTOM_PRESET'
+        ? resolveDocumentFooterConfig({
+            ...baseFooterConfig,
+            ...(params.footerOverridesJson && typeof params.footerOverridesJson === 'object'
+              ? params.footerOverridesJson
+              : {}),
+          })
+        : baseFooterConfig;
+
+    const resolvedPageFormat: PdfPageFormatCode =
+      params.pageFormat === 'INHERIT'
+        ? ((legacyOverrides.pageFormat ?? 'LETTER') as PdfPageFormatCode)
+        : params.pageFormat;
+
+    const signaturesCfg = parseSignaturesConfig(params.signaturesJson, params.documentKind);
+
+    const [
+      logoDataUri,
+      rectorSignatureDataUri,
+      secretarySignatureDataUri,
+      secondaryLogoDataUri,
+      headerBannerDataUri,
+      signatures,
+    ] = await Promise.all([
+      this.pdfRenderer.loadStoredFileAsDataUri(cfg?.logoFile),
+      this.pdfRenderer.loadStoredFileAsDataUri(cfg?.rectorSignature),
+      this.pdfRenderer.loadStoredFileAsDataUri(cfg?.secretarySignature),
+      this.pdfRenderer.loadStoredFileAsDataUri(selection?.secondaryLogoFile),
+      this.pdfRenderer.loadStoredFileAsDataUri(selection?.headerBannerFile),
+      this.resolveSignaturesForContext(signaturesCfg, params.actors, Boolean(params.isPreview)),
+    ]);
+
+    const branding: DocumentBrandingContext = {
+      officialName: cfg?.officialName || 'Institución Educativa CINCO D',
+      shortName: cfg?.shortName || 'CINCO D',
+      slogan: cfg?.slogan ?? null,
+      daneCode: cfg?.daneCode ?? null,
+      nit: cfg?.nit ?? null,
+      approvalResolution: cfg?.approvalResolution ?? null,
+      icfesCode: cfg?.icfesCode ?? null,
+      address: cfg?.address ?? null,
+      cityName: cfg?.cityName ?? null,
+      departmentName: cfg?.departmentName ?? null,
+      phone: cfg?.phone ?? null,
+      publicEmail: cfg?.publicEmail ?? null,
+      websiteUrl: cfg?.websiteUrl ?? null,
+      rectorName: cfg?.rectorUser
+        ? `${cfg.rectorUser.firstName} ${cfg.rectorUser.lastName}`.trim()
+        : cfg?.rectorName ?? 'Rectoría Institucional',
+      secretaryName: cfg?.secretaryUser
+        ? `${cfg.secretaryUser.firstName} ${cfg.secretaryUser.lastName}`.trim()
+        : cfg?.secretaryName ?? 'Secretaría Académica',
+      brandPrimaryHex: cfg?.brandPrimaryHex || '#1E3A8A',
+      brandSecondaryHex: cfg?.brandSecondaryHex || '#0F766E',
+      brandAccentHex: cfg?.brandAccentHex || '#D97706',
+      brandHeaderBgHex: cfg?.brandHeaderBgHex || '#0F172A',
+      brandHeaderTextHex: cfg?.brandHeaderTextHex || '#FFFFFF',
+      logoDataUri,
+      rectorSignatureDataUri,
+      secretarySignatureDataUri,
+      packageCode: selection?.masterPackageCode || 'classic_institutional',
+      packageName: selection?.masterPackageCode || 'Institucional',
+      overrides: legacyOverrides,
+    };
+
+    const spec: ModularDocumentSpec = {
+      documentKind: params.documentKind,
+      educationLevel: 'ALL',
+      layoutCode: params.templateCode.toLowerCase(),
+      renderEngine: 'CUSTOM_MUSTACHE_SAFE',
+      customHtmlTemplate: params.htmlTemplate,
+      customCssTemplate: params.cssTemplate,
+      themeStyleCode: 'INHERIT',
+      headerPreset: resolvedHeaderPreset,
+      headerConfig: resolvedHeaderConfig,
+      footerPreset: resolvedFooterPreset,
+      footerConfig: resolvedFooterConfig,
+      pageFormat: resolvedPageFormat,
+      orientation: params.orientation,
+      signaturesEnabled: signaturesCfg.enabled,
+      signaturesLayout: signaturesCfg.layout,
+      signatures,
+      contentOptions: resolveDocumentContentOptions({}),
+      secondaryLogoDataUri,
+      headerBannerDataUri,
+    };
+
+    return {
+      branding,
+      spec,
+      schoolConfig: {
+        normativeRulesJson: cfg?.normativeRulesJson ?? {},
+        calendarType: cfg?.calendarType ?? 'CALENDAR_A',
+        countryCode: cfg?.countryCode ?? 'CO',
+        timezone: cfg?.timezone ?? 'America/Bogota',
+        cityName: cfg?.cityName ?? null,
+        departmentName: cfg?.departmentName ?? null,
+        icfesCode: cfg?.icfesCode ?? null,
+        daneCode: cfg?.daneCode ?? null,
+      },
+    };
+  }
 }

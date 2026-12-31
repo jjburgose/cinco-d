@@ -86,7 +86,12 @@ export async function apiFetch<T>(
 
 export async function apiDownloadBlob(
   path: string,
-  options: { token?: string | null; skipSessionExpiredHandler?: boolean } = {},
+  options: {
+    method?: string;
+    body?: unknown;
+    token?: string | null;
+    skipSessionExpiredHandler?: boolean;
+  } = {},
 ): Promise<{
   blob: Blob;
   filename: string;
@@ -97,11 +102,15 @@ export async function apiDownloadBlob(
   if (options.token) {
     headers.Authorization = `Bearer ${options.token}`;
   }
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
 
   const res = await fetch(path, {
-    method: 'GET',
+    method: options.method ?? 'GET',
     headers,
     credentials: 'include',
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     cache: 'no-store',
   });
 

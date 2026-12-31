@@ -290,6 +290,59 @@ export const MODULAR_EXTRA_CSS = `
   align-items: center;
   gap: 12px;
 }
+
+/* === CERTIFICADOS EDITABLES POR INSTITUCIÓN (cfg_certificados_plantillas) === */
+.cert-editable-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 244mm;
+  box-sizing: border-box;
+  page-break-after: always;
+  break-after: page;
+}
+.cert-editable-page:last-child {
+  page-break-after: auto;
+  break-after: auto;
+}
+.cert-double-frame {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  border: 4px double var(--brand-primary);
+  border-radius: 4px;
+  padding: 16px 22px;
+  box-sizing: border-box;
+}
+.cert-decree-bar {
+  text-align: justify;
+  font-size: 9.2px;
+  color: #475569;
+  line-height: 1.4;
+  margin: 2px 0 10px;
+}
+.cert-body-wrap {
+  flex: 1;
+}
+.cert-bottom-sticky {
+  margin-top: auto;
+  padding-top: 12px;
+  width: 100%;
+  page-break-inside: avoid;
+}
+.cert-decree-2150-note {
+  text-align: center;
+  font-size: 8.2px;
+  color: #475569;
+  font-style: italic;
+  margin: 6px auto 4px;
+  max-width: 480px;
+  line-height: 1.3;
+}
+@media print {
+  .cert-editable-page {
+    min-height: 246mm;
+  }
+}
 `;
 
 function formatDateEs(date: Date | string | null | undefined, long = false): string {
@@ -330,7 +383,7 @@ function isHexLightColor(hex: string): boolean {
   return luminance > 0.62;
 }
 
-function wrapModularHtmlDocument(
+export function wrapModularHtmlDocument(
   branding: DocumentBrandingContext,
   spec: ModularDocumentSpec,
   title: string,
@@ -1406,6 +1459,69 @@ export function buildModularCertificateHtml(
     `${titleLabel} — ${data.student.fullName}`,
     wrappedPage,
   );
+}
+
+export interface EditableCertificateRenderItem {
+  titleLabel: string;
+  badgeSub: string;
+  htmlTemplate: string;
+  context: Record<string, unknown>;
+  spec: ModularDocumentSpec;
+  stamp: VerificationStampContext;
+  showDoubleBorder: boolean;
+  showApprovalDecreeBlock: boolean;
+  showDecree2150Note: boolean;
+  decree2150NoteText: string;
+}
+
+export function renderEditableCertificatePageHtml(
+  branding: DocumentBrandingContext,
+  item: EditableCertificateRenderItem,
+): string {
+  const headerHtml = renderModularHeaderHtml(
+    branding,
+    item.spec,
+    item.titleLabel,
+    item.badgeSub,
+  );
+  const decreeHtml =
+    item.showApprovalDecreeBlock && branding.approvalResolution
+      ? `<div class="cert-decree-bar">${escapeHtml(branding.approvalResolution)}</div>`
+      : '';
+  const bodyContentHtml = renderSafeMustacheHtml(item.htmlTemplate, item.context);
+  const signaturesHtml = renderModularSignaturesHtml(item.spec);
+  const decree2150Html =
+    item.showDecree2150Note && item.spec.signaturesEnabled && item.spec.signatures.length > 0 && item.decree2150NoteText.trim()
+      ? `<div class="cert-decree-2150-note">${escapeHtml(item.decree2150NoteText.trim())}</div>`
+      : '';
+  const footerHtml = renderModularFooterHtml(branding, item.spec, item.stamp);
+
+  const inner = `
+    ${headerHtml}
+    ${decreeHtml}
+    <div class="cert-body-wrap">
+      ${bodyContentHtml}
+    </div>
+    <div class="cert-bottom-sticky">
+      ${signaturesHtml}
+      ${decree2150Html}
+      ${footerHtml}
+    </div>
+  `;
+
+  return item.showDoubleBorder
+    ? `<article class="doc-page cert-editable-page"><div class="cert-double-frame">${inner}</div></article>`
+    : `<article class="doc-page cert-editable-page">${inner}</article>`;
+}
+
+export function composeEditableCertificatesDocumentHtml(
+  branding: DocumentBrandingContext,
+  primarySpec: ModularDocumentSpec,
+  documentTitle: string,
+  items: EditableCertificateRenderItem[],
+): string {
+  const pagesHtml = items.map((item) => renderEditableCertificatePageHtml(branding, item)).join('\n');
+  return wrapModularHtmlDocument(branding, primarySpec, documentTitle, pagesHtml);
 }
 
 // =============================================================================

@@ -11,6 +11,7 @@ import { GENERIC_LATAM_PRESET } from '../apps/backend/prisma/tenant/presets/gene
 import { encryptCompactSecret } from './lib/crypto-helper';
 import { syncTenantAcademicYearStatuses } from './lib/sync-academic-year-statuses';
 import { syncTenantDefaultDocumentTemplates } from './lib/default-document-templates';
+import { syncTenantDefaultCertificateTemplates } from './lib/default-certificate-templates';
 import { syncTenantInitialSignatures } from './lib/sync-signatures';
 import { syncTenantDefaultEnrollmentRequirements } from './lib/default-enrollment-requirements';
 import { syncTenantDefaultEnrollmentStatuses } from './lib/default-enrollment-statuses';
@@ -480,6 +481,7 @@ async function main(): Promise<void> {
     await syncTenantAcademicYearStatuses(tenantPrisma);
     await syncTenantInitialSignatures(tenantPrisma);
     await syncTenantDefaultDocumentTemplates(tenantPrisma);
+    await syncTenantDefaultCertificateTemplates(tenantPrisma);
     await syncTenantGradingPhase5A(tenantPrisma);
     await syncTenantGradingPhase5B(tenantPrisma);
     await syncTenantGradingPhase5C(tenantPrisma);

@@ -11,6 +11,8 @@ import {
   ASSESSMENT_STATUSES,
   ATTENDANCE_STATUSES,
   BIOLOGICAL_SEX_VALUES,
+  CERTIFICATE_NUMERIC_SCORE_MODES,
+  CERTIFICATE_PREVIOUS_YEARS_FILTERS,
   COMPONENT_SCOPE_TYPES,
   COORDINATOR_TYPES,
   DEFAULT_EDITABLE_FORMAT_FAMILIES,
@@ -29,6 +31,8 @@ import {
   GRADING_PROFILES,
   GUARDIAN_RELATIONSHIPS,
   HEADER_PRESET_CODES,
+  INSTITUTION_CHARACTER_VALUES,
+  isCertificateDocumentKind,
   LESSON_PLAN_APPROVAL_MODES,
   LESSON_PLAN_STATUSES,
   LESSON_PLAN_TARGET_SCOPES,
@@ -505,6 +509,8 @@ export const campusCreateSchema = z.object({
     .regex(/^[A-Z0-9_-]+$/, 'Usa solo letras mayúsculas, números, guion o guion bajo'),
   name: z.string().trim().min(3, 'El nombre de la sede debe tener al menos 3 caracteres').max(150),
   daneCampusCode: z.string().trim().max(32).nullable().optional(),
+  icfesCode: z.string().trim().max(32).nullable().optional(),
+  institutionCharacter: z.enum(INSTITUTION_CHARACTER_VALUES).nullable().optional(),
   simatConsecutive: z.string().trim().max(20).nullable().optional(),
   address: z.string().trim().max(255).nullable().optional(),
   cityName: z.string().trim().max(120).nullable().optional(),
@@ -2080,6 +2086,8 @@ export const institutionalSettingsSchema = z.object({
   enableBehaviorGrading: z.boolean().default(true),
   allowEditClosedPeriodGrades: z.boolean().default(false),
   allowDirectGradeEditInTransferMatrix: z.boolean().default(false),
+  institutionCharacter: z.enum(INSTITUTION_CHARACTER_VALUES).default('OFICIAL'),
+  certificateDefaultWeeksPerYear: z.coerce.number().int().min(1).max(52).default(40),
   closedPeriodJustificationMinLength: z.coerce.number().int().min(5).max(100).default(15),
   autoSyncAttendanceToGradebook: z.boolean().default(true),
   enrollmentCodePrefix: z
@@ -2465,13 +2473,7 @@ export const generateDocumentSchema = z
         path: ['academicGroupId'],
       });
     }
-    if (
-      (d.documentKind === 'CERTIFICADO_ESTUDIO' ||
-        d.documentKind === 'CERTIFICADO_NOTAS' ||
-        d.documentKind === 'CERTIFICADO_MATRICULA') &&
-      !d.enrollmentId &&
-      !d.studentId
-    ) {
+    if (isCertificateDocumentKind(d.documentKind) && !d.enrollmentId && !d.studentId) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: 'Debe seleccionar un estudiante o matrícula para emitir el certificado.',
@@ -3899,3 +3901,151 @@ export const transferGradesSaveSchema = z.object({
   grades: z.array(transferGradeEntrySchema).optional().default([]),
 });
 export type TransferGradesSaveInput = z.infer<typeof transferGradesSaveSchema>;
+
+// =============================================================================
+// PLANTILLAS EDITABLES DE CERTIFICADOS POR INSTITUCIÓN (cfg_certificados_plantillas)
+// =============================================================================
+
+export const certificateTemplateOptionsSchema = z.object({
+  showDoubleBorder: z.boolean().default(true),
+  showApprovalDecreeBlock: z.boolean().default(true),
+  showDecree2150Note: z.boolean().default(true),
+  decree2150NoteText: z
+    .string()
+    .trim()
+    .max(400)
+    .default(
+      'De conformidad con el Decreto 2150 de 1995, la firma mecánica aquí plasmada tiene la misma validez legal.',
+    ),
+  fallbackToEnrollmentIfWithdrawn: z.boolean().default(false),
+  showNumericScoreColumnMode: z.enum(CERTIFICATE_NUMERIC_SCORE_MODES).default('AUTO'),
+  previousYearsStatusFilter: z.enum(CERTIFICATE_PREVIOUS_YEARS_FILTERS).default('PROMOTED_ONLY'),
+  weeksPerYear: z.coerce.number().int().min(1).max(52).default(40),
+  enableUniversityFields: z.boolean().default(false),
+  enableGradesData: z.boolean().default(false),
+  enablePreviousYearsData: z.boolean().default(false),
+  enableHourlyIntensityData: z.boolean().default(false),
+  showCityOnCertificates: z.boolean().default(true),
+  cityExpedition: z.string().trim().max(120).nullable().optional(),
+  defaultPurpose: z.string().trim().max(250).nullable().optional(),
+});
+export type CertificateTemplateOptions = z.infer<typeof certificateTemplateOptionsSchema>;
+export const DEFAULT_CERTIFICATE_TEMPLATE_OPTIONS: CertificateTemplateOptions =
+  certificateTemplateOptionsSchema.parse({});
+
+export function resolveCertificateTemplateOptions(raw: unknown): CertificateTemplateOptions {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const parsed = certificateTemplateOptionsSchema.safeParse(obj);
+  return parsed.success ? parsed.data : { ...DEFAULT_CERTIFICATE_TEMPLATE_OPTIONS };
+}
+
+export const certificateTemplateCreateSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .min(3, 'El código debe tener al menos 3 caracteres')
+    .max(64, 'El código no puede superar 64 caracteres')
+    .regex(/^[A-Z0-9_]+$/, 'Usa solo letras mayúsculas, números y guion bajo'),
+  name: z
+    .string()
+    .trim()
+    .min(3, 'El nombre del certificado debe tener al menos 3 caracteres')
+    .max(140, 'Máximo 140 caracteres'),
+  description: z.string().trim().max(1000).nullable().optional(),
+  htmlTemplate: z
+    .string()
+    .min(10, 'El contenido HTML debe tener al menos 10 caracteres')
+    .max(200000, 'El contenido HTML es demasiado extenso'),
+  cssTemplate: z.string().max(100000, 'El CSS es demasiado extenso').optional().default(''),
+  headerMode: z.enum(TEMPLATE_HEADER_FOOTER_MODES).optional().default('INHERIT_DEFAULT'),
+  headerPresetCode: z.enum(HEADER_PRESET_CODES).nullable().optional(),
+  headerOverridesJson: documentHeaderConfigSchema.partial().nullable().optional(),
+  footerMode: z.enum(TEMPLATE_HEADER_FOOTER_MODES).optional().default('INHERIT_DEFAULT'),
+  footerPresetCode: z.enum(FOOTER_PRESET_CODES).nullable().optional(),
+  footerOverridesJson: documentFooterConfigSchema.partial().nullable().optional(),
+  pageFormat: z.enum(['INHERIT', ...PDF_PAGE_FORMATS]).optional().default('LETTER'),
+  orientation: z.enum(PDF_ORIENTATIONS).optional().default('PORTRAIT'),
+  signaturesJson: documentSignaturesConfigSchema.optional(),
+  optionsJson: certificateTemplateOptionsSchema.partial().optional(),
+  sortOrder: z.coerce.number().int().min(1).max(999).optional(),
+  isActive: z.boolean().optional().default(true),
+});
+export type CertificateTemplateCreateInput = z.infer<typeof certificateTemplateCreateSchema>;
+
+export const certificateTemplateUpdateSchema = certificateTemplateCreateSchema
+  .omit({ code: true })
+  .partial();
+export type CertificateTemplateUpdateInput = z.infer<typeof certificateTemplateUpdateSchema>;
+
+export const certificateTemplateToggleSchema = z.object({
+  isActive: z.boolean(),
+});
+export type CertificateTemplateToggleInput = z.infer<typeof certificateTemplateToggleSchema>;
+
+export const certificateTemplatePreviewSchema = z.object({
+  certificateTemplateId: z.string().uuid().optional(),
+  certificateCode: z.string().trim().min(2).max(64).optional(),
+  name: z.string().trim().max(140).optional(),
+  htmlTemplate: z.string().max(200000).optional(),
+  cssTemplate: z.string().max(100000).optional(),
+  headerMode: z.enum(TEMPLATE_HEADER_FOOTER_MODES).optional(),
+  headerPresetCode: z.enum(HEADER_PRESET_CODES).nullable().optional(),
+  headerOverridesJson: documentHeaderConfigSchema.partial().nullable().optional(),
+  footerMode: z.enum(TEMPLATE_HEADER_FOOTER_MODES).optional(),
+  footerPresetCode: z.enum(FOOTER_PRESET_CODES).nullable().optional(),
+  footerOverridesJson: documentFooterConfigSchema.partial().nullable().optional(),
+  pageFormat: z.enum(['INHERIT', ...PDF_PAGE_FORMATS]).optional(),
+  orientation: z.enum(PDF_ORIENTATIONS).optional(),
+  signaturesJson: documentSignaturesConfigSchema.optional(),
+  optionsJson: certificateTemplateOptionsSchema.partial().optional(),
+  // Fuente de datos: si se pasa enrollmentId usa ese estudiante real; si no, datos de ejemplo
+  enrollmentId: z.string().uuid().nullable().optional(),
+  // Parámetros contextuales de vista previa
+  universityName: z.string().trim().max(220).nullable().optional(),
+  tuitionAmount: z.coerce.number().min(0).max(999999999).nullable().optional(),
+  showNumericScoreMode: z.enum(CERTIFICATE_NUMERIC_SCORE_MODES).optional(),
+  previousYearsFilter: z.enum(CERTIFICATE_PREVIOUS_YEARS_FILTERS).optional(),
+  selectedAcademicYearIds: z.array(z.string().uuid()).max(30).optional(),
+  weeksPerYear: z.coerce.number().int().min(1).max(52).optional(),
+  purpose: z.string().trim().max(300).nullable().optional(),
+  observations: z.string().trim().max(1000).nullable().optional(),
+  applyWithdrawnFallback: z.boolean().optional().default(true),
+});
+export type CertificateTemplatePreviewInput = z.infer<typeof certificateTemplatePreviewSchema>;
+
+export const certificateEmitSchema = z
+  .object({
+    certificateTemplateId: z.string().uuid().optional(),
+    certificateCode: z.string().trim().min(2).max(64).optional(),
+    enrollmentId: z.string().uuid('Matrícula inválida').optional(),
+    enrollmentIds: z.array(z.string().uuid('Matrícula inválida')).max(200).optional(),
+    academicGroupId: z.string().uuid('Grupo académico inválido').optional(),
+    universityName: z.string().trim().max(220).nullable().optional(),
+    tuitionAmount: z.coerce.number().min(0).max(999999999).nullable().optional(),
+    showNumericScoreMode: z.enum(CERTIFICATE_NUMERIC_SCORE_MODES).optional(),
+    previousYearsFilter: z.enum(CERTIFICATE_PREVIOUS_YEARS_FILTERS).optional(),
+    selectedAcademicYearIds: z.array(z.string().uuid()).max(30).optional(),
+    weeksPerYear: z.coerce.number().int().min(1).max(52).optional(),
+    purpose: z.string().trim().max(300).nullable().optional(),
+    observations: z.string().trim().max(1000).nullable().optional(),
+    applyWithdrawnFallback: z.boolean().optional().default(true),
+  })
+  .superRefine((d, ctx) => {
+    if (!d.certificateTemplateId && !d.certificateCode) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Debe seleccionar la plantilla de certificado a emitir.',
+        path: ['certificateCode'],
+      });
+    }
+    const hasIds = Array.isArray(d.enrollmentIds) && d.enrollmentIds.length > 0;
+    if (!d.enrollmentId && !hasIds && !d.academicGroupId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Debe seleccionar al menos un estudiante o un grupo académico.',
+        path: ['enrollmentId'],
+      });
+    }
+  });
+export type CertificateEmitInput = z.infer<typeof certificateEmitSchema>;

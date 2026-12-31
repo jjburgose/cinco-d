@@ -128,6 +128,7 @@ import {
   DocumentsPdfManager,
   type DocumentsTabKey,
 } from '@/components/documents/documents-pdf-manager';
+import type { DocumentTemplateStudioTabKey } from '@/components/documents/document-template-studio';
 import { applyBrandCssVariables, useBrand } from '@/components/branding/brand-provider';
 import {
   DEFAULT_LOGIN_BG_OVERLAY,
@@ -386,6 +387,9 @@ export default function SchoolAdminDashboardPage() {
   const [profileInitialTab, setProfileInitialTab] = useState<ProfileTabKey>('PROFILE');
   const [profileTabVersion, setProfileTabVersion] = useState(0);
   const [documentsTab, setDocumentsTab] = useState<DocumentsTabKey>('REPORT_CARDS');
+  const [templatesStudioTab, setTemplatesStudioTab] =
+    useState<DocumentTemplateStudioTabKey>('FORMATS');
+  const [templatesCertCode, setTemplatesCertCode] = useState<string | null>(null);
   const [inscriptionsTab, setInscriptionsTab] = useState<InscriptionsTabKey>('WIZARD');
   const [institutionTab, setInstitutionTab] = useState<'GENERAL' | 'GOVERNANCE' | 'LOGO'>('GENERAL');
   const [webDesignTab, setWebDesignTab] = useState<'COLORS' | 'FOOTER' | 'LOGIN_BG'>('COLORS');
@@ -5425,6 +5429,11 @@ export default function SchoolAdminDashboardPage() {
                 setInstitutionTab('LOGO');
               }}
               onNavigateToReportsConfig={() => setSection('CONFIG_REPORTS')}
+              onOpenCertificateEditor={(certCode) => {
+                setTemplatesStudioTab('CERTIFICATES_EDITOR');
+                setTemplatesCertCode(certCode ?? null);
+                activateWorkspaceTab('REPORTS_TEMPLATES');
+              }}
             />
           </div>
         ))}
@@ -5459,6 +5468,14 @@ export default function SchoolAdminDashboardPage() {
             roleMode="ADMIN"
             singleView
             initialTab="TEMPLATES"
+            initialStudioTab={templatesStudioTab}
+            initialCertificateCode={templatesCertCode}
+            onCertificatesChanged={() => {
+              if (!tenantToken) return;
+              apiFetch<TenantReportItem[]>('/api/admin/reports', { token: tenantToken })
+                .then((list) => setTenantReports(list))
+                .catch(() => {});
+            }}
             onNavigateToInstitution={() => {
               setSection('INSTITUTION');
               setInstitutionTab('LOGO');

@@ -2,6 +2,7 @@ import type { PrismaClient as TenantPrismaClient } from '../../apps/backend/node
 import {
   DOCUMENT_KINDS,
   getDefaultLayoutCodeForKind,
+  isCertificateDocumentKind,
   type DocumentKindCode,
 } from '../../packages/shared-types/src/index';
 
@@ -250,6 +251,11 @@ export async function syncTenantDefaultDocumentTemplates(
   }
 
   for (const kind of DOCUMENT_KINDS) {
+    // Los certificados configurables viven ahora en cfg_certificados_plantillas;
+    // conservamos solo CERTIFICADO_ESTUDIO en cfg_plantillas_documento por compatibilidad de Formatos
+    if (isCertificateDocumentKind(kind) && kind !== 'CERTIFICADO_ESTUDIO') {
+      continue;
+    }
     const existing = await tenantPrisma.documentTemplateConfig.findUnique({
       where: {
         documentKind_educationLevel: {

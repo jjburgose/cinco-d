@@ -129,6 +129,8 @@ export interface GeneratedDocumentResult {
   id: string;
   documentKind: DocumentKindCode | string;
   documentKindLabel: string;
+  consecutiveYear?: number | null;
+  consecutiveNumber?: number | null;
   verificationCode: string;
   verifyUrl: string;
   sha256Checksum: string;
@@ -139,22 +141,26 @@ export interface GeneratedDocumentResult {
   issuedAt: string;
   downloadUrl: string;
   previewUrl: string;
-  templatePackageCode: string;
-  templatePackageName: string;
-  student: {
+  templatePackageCode?: string;
+  templatePackageName?: string;
+  totalGenerated?: number;
+  redirectedCount?: number;
+  student?: {
     id: string;
     studentCode: string;
     documentType: string;
     documentNumber: string;
     fullName: string;
   } | null;
-  metadata: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface IssuedDocumentItem {
   id: string;
   documentKind: DocumentKindCode | string;
   documentKindLabel: string;
+  consecutiveYear?: number | null;
+  consecutiveNumber?: number | null;
   verificationCode: string;
   academicYearCode: number | null;
   sha256Checksum: string;
@@ -184,6 +190,8 @@ export interface PublicDocumentVerificationResponse {
   found: boolean;
   status: 'VALID' | 'REVOKED' | 'NOT_FOUND';
   verificationCode: string;
+  consecutiveYear?: number | null;
+  consecutiveNumber?: number | null;
   documentKind?: string;
   documentKindLabel?: string;
   academicYearCode?: number | null;

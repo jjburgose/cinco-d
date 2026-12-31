@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  Patch,
   Post,
   Put,
   Query,
@@ -18,6 +19,10 @@ import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagg
 import type { Response } from 'express';
 import {
   applyTemplatePackagePresetSchema,
+  certificateTemplateCreateSchema,
+  certificateTemplatePreviewSchema,
+  certificateTemplateToggleSchema,
+  certificateTemplateUpdateSchema,
   documentBaseConfigUpdateSchema,
   documentTemplateConfigUpsertSchema,
   documentTemplatePreviewSchema,
@@ -33,6 +38,7 @@ import {
   RequirePermissions,
   TenantJwtAuthGuard,
 } from '../rbac/guards';
+import { CertificateTemplatesService } from './certificate-templates.service';
 import { DocumentsPdfService } from './documents-pdf.service';
 import { TemplateStudioService } from './template-studio.service';
 
@@ -44,6 +50,7 @@ export class TemplatesController {
   constructor(
     private readonly documentsPdfService: DocumentsPdfService,
     private readonly templateStudioService: TemplateStudioService,
+    private readonly certificateTemplatesService: CertificateTemplatesService,
   ) {}
 
   @Get('selection')
@@ -217,5 +224,142 @@ export class TemplatesController {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
     res.send(buffer);
+  }
+
+  // ---------------------------------------------------------------------------
+  // EDITOR DE PLANTILLAS DE CERTIFICADOS POR INSTITUCIÓN (cfg_certificados_plantillas)
+  // ---------------------------------------------------------------------------
+
+  @Get('certificates')
+  @RequirePermissions('documents:generate')
+  @ApiOperation({
+    summary:
+      'Lista las plantillas editables de certificados del colegio (5 oficiales + personalizadas), catálogo de variables y snippets',
+  })
+  getCertificateTemplatesWorkspace() {
+    return this.certificateTemplatesService.getWorkspace();
+  }
+
+  @Post('certificates/preview-html')
+  @RequirePermissions('documents:generate')
+  @ApiOperation({
+    summary:
+      'Renderiza vista previa HTML instantánea de un borrador o plantilla de certificado (con datos de ejemplo o estudiante real)',
+  })
+  previewCertificateHtml(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+  ) {
+    const dto = parseWithZod(certificateTemplatePreviewSchema, body);
+    return this.certificateTemplatesService.previewCertificateHtml(dto, actor);
+  }
+
+  @Post('certificates/preview-pdf')
+  @RequirePermissions('documents:generate')
+  @ApiOperation({
+    summary:
+      'Renderiza vista previa PDF real (Chromium headless) de un borrador o plantilla de certificado sin crear registro ni consumir consecutivo',
+  })
+  async previewCertificatePdf(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Res() res: Response,
+  ) {
+    const dto = parseWithZod(certificateTemplatePreviewSchema, body);
+    const { buffer, filename } = await this.certificateTemplatesService.previewCertificatePdf(
+      dto,
+      actor,
+    );
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Length', String(buffer.length));
+    res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(buffer);
+  }
+
+  @Post('certificates')
+  @RequirePermissions('templates:select')
+  @ApiOperation({
+    summary: 'Crea una nueva plantilla personalizada de certificado para la institución',
+  })
+  createCertificateTemplate(
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(certificateTemplateCreateSchema, body);
+    return this.certificateTemplatesService.createCustomTemplate(dto, actor, {
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+    });
+  }
+
+  @Put('certificates/:id')
+  @RequirePermissions('templates:select')
+  @ApiOperation({
+    summary: 'Actualiza el código HTML, CSS, firmas y opciones de una plantilla de certificado',
+  })
+  updateCertificateTemplate(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(certificateTemplateUpdateSchema, body);
+    return this.certificateTemplatesService.updateTemplate(id, dto, actor, {
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+    });
+  }
+
+  @Patch('certificates/:id/toggle')
+  @RequirePermissions('templates:select')
+  @ApiOperation({
+    summary: 'Activa o desactiva una plantilla de certificado en la institución',
+  })
+  toggleCertificateTemplate(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    const dto = parseWithZod(certificateTemplateToggleSchema, body);
+    return this.certificateTemplatesService.toggleTemplate(id, dto.isActive, actor, {
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+    });
+  }
+
+  @Post('certificates/:id/restore-default')
+  @RequirePermissions('templates:select')
+  @ApiOperation({
+    summary: 'Restaura el código HTML/CSS y configuración original de una de las 5 plantillas oficiales',
+  })
+  restoreCertificateTemplateDefault(
+    @Param('id') id: string,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.certificateTemplatesService.restoreSystemDefault(id, actor, {
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+    });
+  }
+
+  @Delete('certificates/:id')
+  @RequirePermissions('templates:select')
+  @ApiOperation({
+    summary: 'Elimina una plantilla personalizada de certificado creada por la institución',
+  })
+  deleteCertificateTemplate(
+    @Param('id') id: string,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+    @Req() req: AuthenticatedTenantRequest,
+  ) {
+    return this.certificateTemplatesService.deleteCustomTemplate(id, actor, {
+      ipAddress: req.ip,
+      requestId: typeof req.id === 'string' ? req.id : undefined,
+    });
   }
 }

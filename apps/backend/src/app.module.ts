@@ -10,6 +10,7 @@ import { AcademicController } from './modules/academic/academic.controller';
 import { AcademicService } from './modules/academic/academic.service';
 import { AttendanceController } from './modules/attendance/attendance.controller';
 import { AttendanceService } from './modules/attendance/attendance.service';
+import { CertificateTemplatesService } from './modules/documents-pdf/certificate-templates.service';
 import { DocumentsPdfController } from './modules/documents-pdf/documents-pdf.controller';
 import { DocumentsPdfService } from './modules/documents-pdf/documents-pdf.service';
 import { PdfRendererService } from './modules/documents-pdf/pdf-renderer.service';
@@ -164,6 +165,7 @@ import { SuperAdminService } from './modules/superadmin/superadmin.service';
     AttendanceService,
     PdfRendererService,
     TemplateStudioService,
+    CertificateTemplatesService,
     DocumentsPdfService,
     SignaturesService,
   ],

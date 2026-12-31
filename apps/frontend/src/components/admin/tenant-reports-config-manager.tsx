@@ -35,6 +35,8 @@ export interface TenantReportItem {
   customDescription: string | null;
   documentKind: string | null;
   targetTab: 'REPORT_CARDS' | 'CERTIFICATES' | 'ROSTERS' | null;
+  certificateTemplateCode?: string | null;
+  isCustomCertificate?: boolean;
   isImplemented: boolean;
   isEnabled: boolean;
   effectivelyVisible: boolean;

@@ -3,7 +3,10 @@ import { execSync } from 'child_process';
 import mysql from 'mysql2/promise';
 import * as path from 'path';
 import { PrismaClient as MasterPrismaClient } from '../apps/backend/node_modules/@prisma/client-master';
-import { DEFAULT_GLOBAL_REPORTS } from '../packages/shared-types/src/index';
+import {
+  DEFAULT_GLOBAL_REPORTS,
+  LEGACY_CERTIFICATE_DOCUMENT_KINDS,
+} from '../packages/shared-types/src/index';
 import { hashPasswordForRuntime } from './lib/password-helper';
 import { PACKAGE_TEMPLATE_CSS_BY_CODE } from '../apps/backend/src/modules/documents-pdf/document-templates.themes';
 
@@ -114,13 +117,25 @@ async function main(): Promise<void> {
     }
     console.log(`[seed-master] ${GLOBAL_MODULES_SEED.length} módulos globales asegurados en mod_catalogo_global.`);
 
+    // Desactivar los 3 informes legados de certificados reemplazados por los 5 configurables
+    await prisma.globalReport.updateMany({
+      where: { code: { in: [...LEGACY_CERTIFICATE_DOCUMENT_KINDS] } },
+      data: { isActive: false },
+    });
+
     for (const rep of DEFAULT_GLOBAL_REPORTS) {
       await prisma.globalReport.upsert({
         where: { code: rep.code },
         update: {
+          name: rep.name,
+          category: rep.category,
+          moduleCode: rep.moduleCode,
+          systemDescription: rep.systemDescription,
           documentKind: rep.documentKind,
           targetTab: rep.targetTab,
           isImplemented: rep.isImplemented,
+          isActive: true,
+          sortOrder: rep.sortOrder,
         },
         create: {
           code: rep.code,

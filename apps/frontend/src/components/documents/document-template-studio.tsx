@@ -53,6 +53,7 @@ import type {
   TenantTemplatePolicy,
 } from '@cincod/shared-validation';
 import { DataTable } from '@/components/ui/data-table';
+import { CertificateTemplatesEditor } from './certificate-templates-editor';
 import { FormField, fieldInputClass } from '@/components/ui/form-field';
 import { FormTabs } from '@/components/ui/form-tabs';
 import { SearchableSelect } from '@/components/ui/searchable-select';
@@ -210,9 +211,19 @@ interface TemplateStudioResponse {
   };
 }
 
+export type DocumentTemplateStudioTabKey =
+  | 'FORMATS'
+  | 'CERTIFICATES_EDITOR'
+  | 'DOCUMENTS'
+  | 'BASE'
+  | 'PACKAGES';
+
 interface DocumentTemplateStudioProps {
   token: string;
   schoolName?: string;
+  initialStudioTab?: DocumentTemplateStudioTabKey;
+  initialCertificateCode?: string | null;
+  onCertificatesChanged?: () => void;
   onNavigateToSignatures?: () => void;
   onNavigateToInstitution?: () => void;
 }
@@ -236,11 +247,20 @@ const CERTIFICATE_VARIABLE_CHIPS = [
 export function DocumentTemplateStudio({
   token,
   schoolName,
+  initialStudioTab = 'FORMATS',
+  initialCertificateCode = null,
+  onCertificatesChanged,
   onNavigateToSignatures,
   onNavigateToInstitution,
 }: DocumentTemplateStudioProps) {
   const toast = useToast();
-  const [studioTab, setStudioTab] = useState<'FORMATS' | 'DOCUMENTS' | 'BASE' | 'PACKAGES'>('FORMATS');
+  const [studioTab, setStudioTab] = useState<DocumentTemplateStudioTabKey>(initialStudioTab);
+
+  useEffect(() => {
+    if (initialStudioTab) {
+      setStudioTab(initialStudioTab);
+    }
+  }, [initialStudioTab, initialCertificateCode]);
   const [loading, setLoading] = useState(true);
   const [studio, setStudio] = useState<TemplateStudioResponse | null>(null);
 
@@ -911,10 +931,17 @@ export function DocumentTemplateStudio({
                 icon: Sparkles,
               },
               {
+                id: 'CERTIFICATES_EDITOR',
+                label: 'Editor de Certificados',
+                icon: FileCode2,
+              },
+              {
                 id: 'DOCUMENTS',
                 label: 'Diseño Avanzado por Informe',
                 icon: FileText,
-                badgeCount: studio.documentConfigs.length,
+                badgeCount: studio.documentConfigs.filter(
+                  (d) => !isCertificateDocumentKind(d.documentKind),
+                ).length,
               },
               {
                 id: 'BASE',
@@ -930,7 +957,7 @@ export function DocumentTemplateStudio({
             ]}
             activeTab={studioTab}
             onChange={(id) => {
-              setStudioTab(id as 'FORMATS' | 'DOCUMENTS' | 'BASE' | 'PACKAGES');
+              setStudioTab(id as DocumentTemplateStudioTabKey);
               setDocView('LIST');
             }}
           />
@@ -1135,82 +1162,25 @@ export function DocumentTemplateStudio({
                 );
               })()}
 
-              {/* Certificados y Constancias (Modelo Unificado) */}
-              {(() => {
-                const certOptions = getOptionsForKind(
-                  'CERTIFICADO_ESTUDIO',
-                  formatsDraft.certificadoUnificado.layoutCode,
-                );
-                return (
-                  <FormField
-                    label="Certificado / Constancia (Modelo Único)"
-                    required
-                    hint={
-                      !canEditCertificados
-                        ? 'Formato fijado por el administrador de plataforma.'
-                        : 'Aplica de forma unificada a todos los certificados institucionales (estudio, notas, matrícula y constancias).'
-                    }
-                  >
-                    <div className="flex items-center gap-2">
-                      <div className="min-w-0 flex-1">
-                        <SearchableSelect
-                          disabled={!canEditCertificados}
-                          value={formatsDraft.certificadoUnificado.layoutCode}
-                          onChange={(e) => {
-                            const nextCode = e.target.value;
-                            const matched = certOptions.find((o) => o.code === nextCode);
-                            setFormatsDraft((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    certificadoUnificado: {
-                                      ...prev.certificadoUnificado,
-                                      layoutCode: nextCode,
-                                      customTemplateItemId: matched?.customTemplateItemId ?? null,
-                                    },
-                                  }
-                                : prev,
-                            );
-                          }}
-                          className={fieldInputClass(false)}
-                        >
-                          {certOptions.map((opt) => (
-                            <option key={opt.code} value={opt.code}>
-                              {opt.name}
-                            </option>
-                          ))}
-                        </SearchableSelect>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={previewLoading}
-                        onClick={() =>
-                          void runPreview({
-                            documentKind: 'CERTIFICADO_ESTUDIO',
-                            educationLevel: 'ALL',
-                            title: 'Certificado Institucional (Modelo Único)',
-                            quickOverride: {
-                              layoutCode: formatsDraft.certificadoUnificado.layoutCode,
-                              customTemplateItemId:
-                                formatsDraft.certificadoUnificado.customTemplateItemId,
-                              showCityOnCertificates:
-                                formatsDraft.certificadoUnificado.showCityOnCertificates,
-                              cityExpedition: formatsDraft.certificadoUnificado.cityExpedition,
-                              reportAccentBgHex: formatsDraft.quickOptions.reportAccentBgHex,
-                              showSecondaryLogo: formatsDraft.quickOptions.showSecondaryLogo,
-                            },
-                          })
-                        }
-                        title="Vista previa PDF — Certificado Institucional"
-                        aria-label="Vista previa PDF — Certificado Institucional"
-                        className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                      >
-                        <Eye className="h-4 w-4 text-blue-600" />
-                      </button>
-                    </div>
-                  </FormField>
-                );
-              })()}
+              {/* Certificados y Constancias (Editor HTML/CSS + Variables) */}
+              <FormField
+                label="Certificados y Constancias (5 Oficiales + Personalizados)"
+                hint="Cada institución puede modificar el código HTML/CSS, variables dinámicas, firmas y vistas previas desde el Editor de Certificados."
+              >
+                <button
+                  type="button"
+                  onClick={() => setStudioTab('CERTIFICATES_EDITOR')}
+                  className="inline-flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3.5 text-xs font-bold text-blue-900 transition hover:bg-blue-100"
+                >
+                  <span className="flex items-center gap-2">
+                    <FileCode2 className="h-4 w-4 text-blue-700" />
+                    Abrir Editor de Código de Certificados
+                  </span>
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-blue-700 shadow-xs">
+                    HTML / Variables
+                  </span>
+                </button>
+              </FormField>
 
               {/* Ficha de Matrícula */}
               {(() => {
@@ -1682,12 +1652,40 @@ export function DocumentTemplateStudio({
       )}
 
       {/* =================================================================== */}
+      {/* TAB 0.5: EDITOR DE CÓDIGO DE CERTIFICADOS (HTML/CSS + VARIABLES)    */}
+      {/* =================================================================== */}
+      {studioTab === 'CERTIFICATES_EDITOR' && (
+        <CertificateTemplatesEditor
+          token={token}
+          schoolName={schoolName}
+          initialTemplateCode={initialCertificateCode}
+          onTemplatesChanged={onCertificatesChanged}
+          onNavigateToSignatures={onNavigateToSignatures}
+        />
+      )}
+
+      {/* =================================================================== */}
       {/* TAB 1: DISEÑO Y FIRMAS INDEPENDIENTES POR INFORME Y NIVEL EDUCATIVO */}
       {/* =================================================================== */}
       {studioTab === 'DOCUMENTS' && (
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           {docView === 'LIST' ? (
             <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-blue-950">
+                <span>
+                  Los <strong>Certificados y Constancias</strong> (Promoción, Matrícula, Años
+                  Anteriores, Intensidad Horaria, Universidad y Personalizados) se administran ahora
+                  con editor HTML/CSS y variables en su pestaña dedicada.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStudioTab('CERTIFICATES_EDITOR')}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-800"
+                >
+                  <FileCode2 className="h-3.5 w-3.5" />
+                  Ir a Editor de Certificados
+                </button>
+              </div>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs text-slate-600">
                   Cada informe tiene su configuración base (<strong>Todos los niveles</strong>). Si
@@ -1710,7 +1708,9 @@ export function DocumentTemplateStudio({
                 title="Configuración Independiente por Informe"
                 exportFilename="configuracion_plantillas_informes"
                 schoolName={schoolName}
-                data={studio.documentConfigs}
+                data={studio.documentConfigs.filter(
+                  (d) => !isCertificateDocumentKind(d.documentKind),
+                )}
                 getRowKey={(d) => d.id}
                 emptyMessage="No hay configuraciones de informes."
                 columns={[

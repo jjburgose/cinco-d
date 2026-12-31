@@ -22,6 +22,7 @@ interface ReportWorkspaceViewProps {
   onToggleFavorite?: () => void;
   onNavigateToInstitution?: () => void;
   onNavigateToReportsConfig?: () => void;
+  onOpenCertificateEditor?: (code?: string) => void;
 }
 
 export function ReportWorkspaceView({
@@ -32,6 +33,7 @@ export function ReportWorkspaceView({
   onToggleFavorite,
   onNavigateToInstitution,
   onNavigateToReportsConfig,
+  onOpenCertificateEditor,
 }: ReportWorkspaceViewProps) {
   return (
     <div className="space-y-5">
@@ -141,7 +143,9 @@ export function ReportWorkspaceView({
           hideHeader
           initialTab={report.targetTab}
           initialDocumentKind={report.documentKind as DocumentKindCode}
+          initialCertificateCode={report.certificateTemplateCode ?? null}
           onNavigateToInstitution={onNavigateToInstitution}
+          onOpenCertificateEditor={onOpenCertificateEditor}
         />
       ) : (
         <div className="rounded-2xl border border-dashed border-amber-300 bg-amber-50/50 p-8 text-center">

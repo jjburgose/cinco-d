@@ -597,14 +597,15 @@ const SECTION_BLUEPRINTS: Record<string, SectionTourBlueprint> = {
     exportDesc: 'Exporta la bitácora de documentos emitidos a Excel o envíala a impresión.',
   },
   REPORTS_TEMPLATES: {
-    title: 'Guía: Estudio de Plantillas PDF',
-    subtitle: 'Personaliza encabezados, pies de página, diseños y firmas por nivel.',
+    title: 'Guía: Estudio de Plantillas PDF y Editor de Certificados',
+    subtitle: 'Personaliza formatos, código HTML/CSS de certificados, variables y firmas.',
     category: 'Informes PDF',
     intro:
-      'Configura el sistema modular de documentos en 4 capas: elige paquetes presets, personaliza el encabezado/pie compartido con doble escudo o membrete, ajusta diseños por informe o nivel educativo y ordena las firmas dinámicas.',
-    introTip: 'Usa "Vista Previa PDF" para comprobar cambios en vivo con datos de muestra sin ensuciar el historial oficial.',
+      'Configura el sistema modular de documentos en 4 capas: elige formatos de boletines, abre el Editor de Certificados para modificar los 5 certificados oficiales o crear certificados personalizados con variables dinámicas y vista previa en vivo, y personaliza encabezado, pie y firmas.',
+    introTip:
+      'En el Editor de Certificados haz clic en cualquier variable o bloque prearmado para insertarlo en el cursor y pruébalo con datos de ejemplo o con un estudiante real.',
     tabsDesc:
-      'Alterna entre Diseño y Firmas por Informe, Encabezado y Pie Compartidos, y Paquetes Presets Rápidos.',
+      'Alterna entre Formatos, Editor de Certificados (HTML/CSS + Variables), Diseño Avanzado por Informe, Encabezado y Pie Compartidos, y Paquetes.',
   },
   REPORTS_CATALOG: {
     title: 'Guía: Todos los Informes por Categorías',

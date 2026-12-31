@@ -7,6 +7,10 @@ import { PrismaClient as TenantPrismaClient } from '../apps/backend/node_modules
 import { decryptCompactSecret } from './lib/crypto-helper';
 import { syncTenantAcademicYearStatuses } from './lib/sync-academic-year-statuses';
 import { syncTenantDefaultDocumentTemplates } from './lib/default-document-templates';
+import {
+  preSyncCertificateTemplatesSchema,
+  syncTenantDefaultCertificateTemplates,
+} from './lib/default-certificate-templates';
 import { syncTenantInitialSignatures } from './lib/sync-signatures';
 import {
   backfillPublicRegistrationRadicados,
@@ -86,6 +90,7 @@ async function main(): Promise<void> {
         try {
           await preSyncPublicRegistrationIndexes(prePrisma);
           await preSyncGradingPhase5C(prePrisma);
+          await preSyncCertificateTemplatesSchema(prePrisma);
         } finally {
           await prePrisma.$disconnect();
         }
@@ -122,6 +127,7 @@ async function main(): Promise<void> {
           await syncTenantAcademicYearStatuses(tenantPrisma);
           await syncTenantInitialSignatures(tenantPrisma);
           await syncTenantDefaultDocumentTemplates(tenantPrisma);
+          await syncTenantDefaultCertificateTemplates(tenantPrisma);
           await syncTenantGradingPhase5A(tenantPrisma);
           await syncTenantGradingPhase5B(tenantPrisma);
           await syncTenantGradingPhase5C(tenantPrisma);

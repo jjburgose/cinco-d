@@ -300,6 +300,11 @@ export function PublicDocumentVerifier({ initialCode }: PublicDocumentVerifierPr
                     </span>
                     <p className="mt-1 text-sm font-bold text-slate-900">
                       {result.documentKindLabel}
+                      {result.consecutiveNumber != null && (
+                        <span className="ml-2 inline-block rounded bg-blue-100 px-2 py-0.5 font-mono text-xs font-bold text-blue-900">
+                          Nro. {result.consecutiveNumber}
+                        </span>
+                      )}
                     </p>
                   </div>
 

@@ -20,6 +20,8 @@ import { z } from 'zod';
 import {
   DEFAULT_GLOBAL_REPORTS,
   ErrorCode,
+  LEGACY_CERTIFICATE_DOCUMENT_KINDS,
+  SYSTEM_CERTIFICATE_CODES,
   getReportCategoryLabel,
 } from '@cincod/shared-types';
 import {
@@ -700,6 +702,8 @@ export class SchoolAdminController {
           code: dto.code,
           name: dto.name,
           daneCampusCode: dto.daneCampusCode || null,
+          icfesCode: dto.icfesCode || null,
+          institutionCharacter: dto.institutionCharacter || null,
           simatConsecutive: dto.simatConsecutive || null,
           address: dto.address || null,
           cityName: dto.cityName || null,
@@ -825,6 +829,10 @@ export class SchoolAdminController {
           ...(dto.code !== undefined ? { code: dto.code } : {}),
           ...(dto.name !== undefined ? { name: dto.name } : {}),
           ...(dto.daneCampusCode !== undefined ? { daneCampusCode: dto.daneCampusCode || null } : {}),
+          ...(dto.icfesCode !== undefined ? { icfesCode: dto.icfesCode || null } : {}),
+          ...(dto.institutionCharacter !== undefined
+            ? { institutionCharacter: dto.institutionCharacter || null }
+            : {}),
           ...(dto.simatConsecutive !== undefined ? { simatConsecutive: dto.simatConsecutive || null } : {}),
           ...(dto.address !== undefined ? { address: dto.address || null } : {}),
           ...(dto.cityName !== undefined ? { cityName: dto.cityName || null } : {}),
@@ -1089,11 +1097,22 @@ export class SchoolAdminController {
   // ---------------------------------------------------------------------------
 
   private async ensureMasterReportsSeeded() {
-    const count = await this.masterPrisma.globalReport.count();
-    if (count > 0) return;
+    // Asegurar nuevos certificados del catálogo global y desactivar los 3 legados si aún están activos
+    await this.masterPrisma.globalReport.updateMany({
+      where: { code: { in: [...LEGACY_CERTIFICATE_DOCUMENT_KINDS] }, isActive: true },
+      data: { isActive: false },
+    });
+
+    const existing = await this.masterPrisma.globalReport.findMany({
+      select: { code: true },
+    });
+    const existingSet = new Set(existing.map((e) => e.code));
+    const missing = DEFAULT_GLOBAL_REPORTS.filter((r) => !existingSet.has(r.code));
+    if (missing.length === 0) return;
+
     const mods = await this.masterPrisma.globalModule.findMany({ select: { code: true } });
     const modSet = new Set(mods.map((m) => m.code));
-    for (const rep of DEFAULT_GLOBAL_REPORTS) {
+    for (const rep of missing) {
       await this.masterPrisma.globalReport.upsert({
         where: { code: rep.code },
         update: {},
@@ -1118,7 +1137,7 @@ export class SchoolAdminController {
   @RequirePermissions('school_config:read')
   @ApiOperation({
     summary:
-      'Lista los informes autorizados para el colegio según sus módulos aprobados por SuperAdmin junto con estado y descripción propia (cfg_informes)',
+      'Lista los informes autorizados para el colegio según sus módulos aprobados por SuperAdmin junto con estado y descripción propia (cfg_informes) y certificados personalizados',
   })
   async listTenantReports() {
     const tenant = this.tenantContextStorage.getTenantOrThrow();
@@ -1126,7 +1145,7 @@ export class SchoolAdminController {
 
     await this.ensureMasterReportsSeeded();
 
-    const [globalReports, entitlements, tenantModules, localConfigs] = await Promise.all([
+    const [globalReports, entitlements, tenantModules, localConfigs, certTemplates] = await Promise.all([
       this.masterPrisma.globalReport.findMany({
         where: { isActive: true },
         include: {
@@ -1140,13 +1159,18 @@ export class SchoolAdminController {
       }),
       prisma.tenantModule.findMany({ select: { moduleCode: true, name: true, isEnabled: true } }),
       prisma.tenantReportConfig.findMany(),
+      prisma.certificateTemplate
+        .findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] })
+        .catch(() => []),
     ]);
 
     const entitlementByCode = new Map(entitlements.map((e) => [e.module.code, e]));
     const tenantModByCode = new Map(tenantModules.map((m) => [m.moduleCode, m]));
     const localByCode = new Map(localConfigs.map((c) => [c.reportCode, c]));
+    const certByCode = new Map(certTemplates.map((c) => [c.code, c]));
+    const systemCertSet = new Set<string>(SYSTEM_CERTIFICATE_CODES);
 
-    return globalReports
+    const mappedGlobal = globalReports
       .filter((rep) => {
         if (!rep.moduleCode) return true;
         const ent = entitlementByCode.get(rep.moduleCode);
@@ -1157,26 +1181,63 @@ export class SchoolAdminController {
         const local = localByCode.get(rep.code);
         const tm = rep.moduleCode ? tenantModByCode.get(rep.moduleCode) : null;
         const moduleEnabledInTenant = rep.moduleCode ? (tm ? tm.isEnabled : true) : true;
-        const isEnabled = local ? local.isEnabled : rep.defaultVisible;
+        const certTpl = systemCertSet.has(rep.code) ? certByCode.get(rep.code) : undefined;
+        const certTemplateActive = certTpl ? certTpl.isActive : true;
+        const isEnabled = (local ? local.isEnabled : rep.defaultVisible) && certTemplateActive;
 
         return {
           code: rep.code,
-          name: rep.name,
+          name: certTpl?.name ? `${certTpl.name} (QR)` : rep.name,
           category: rep.category,
           categoryLabel: getReportCategoryLabel(rep.category),
           moduleCode: rep.moduleCode,
           moduleName: rep.module?.name ?? (rep.moduleCode ? tm?.name ?? rep.moduleCode : 'Núcleo Institucional'),
           moduleEnabledInTenant,
           systemDescription: rep.systemDescription,
-          customDescription: local?.customDescription ?? null,
+          customDescription: local?.customDescription ?? certTpl?.description ?? null,
           documentKind: rep.documentKind,
           targetTab: rep.targetTab,
+          certificateTemplateCode: certTpl ? certTpl.code : systemCertSet.has(rep.code) ? rep.code : null,
+          isCustomCertificate: false,
           isImplemented: rep.isImplemented,
           isEnabled,
           effectivelyVisible: isEnabled && moduleEnabledInTenant,
           sortOrder: rep.sortOrder,
         };
       });
+
+    // Agregar certificados personalizados creados por el colegio en cfg_certificados_plantillas
+    const customCertReports = certTemplates
+      .filter((tpl) => !tpl.isSystem)
+      .map((tpl, idx) => {
+        const local = localByCode.get(tpl.code);
+        const isEnabled = (local ? local.isEnabled : true) && tpl.isActive;
+        return {
+          code: tpl.code,
+          name: `${tpl.name} (QR)`,
+          category: 'CERTIFICADOS',
+          categoryLabel: getReportCategoryLabel('CERTIFICADOS'),
+          moduleCode: null,
+          moduleName: 'Certificado Personalizado',
+          moduleEnabledInTenant: true,
+          systemDescription:
+            tpl.description?.trim() ||
+            'Certificado o constancia personalizada configurada por la institución en el Editor de Certificados con consecutivo anual y QR verificable.',
+          customDescription: local?.customDescription ?? null,
+          documentKind: 'CERTIFICADO_PERSONALIZADO',
+          targetTab: 'CERTIFICATES',
+          certificateTemplateCode: tpl.code,
+          isCustomCertificate: true,
+          isImplemented: true,
+          isEnabled,
+          effectivelyVisible: isEnabled,
+          sortOrder: 7.5 + idx * 0.01,
+        };
+      });
+
+    return [...mappedGlobal, ...customCertReports].sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'es'),
+    );
   }
 
   @Patch('reports/:code')
@@ -1201,7 +1262,12 @@ export class SchoolAdminController {
       where: { code },
       include: { module: { select: { code: true, name: true, isCore: true } } },
     });
-    if (!report || !report.isActive) {
+    const customCertTpl =
+      !report || !report.isActive
+        ? await prisma.certificateTemplate.findUnique({ where: { code } })
+        : null;
+
+    if ((!report || !report.isActive) && !customCertTpl) {
       throw new DomainException(
         ErrorCode.NOT_FOUND,
         'Informe no encontrado o inactivo en el catálogo global.',
@@ -1209,7 +1275,7 @@ export class SchoolAdminController {
       );
     }
 
-    if (report.moduleCode) {
+    if (report?.moduleCode) {
       const ent = await this.masterPrisma.tenantModuleEntitlement.findFirst({
         where: { tenantId: tenant.id, module: { code: report.moduleCode } },
       });
@@ -1240,12 +1306,21 @@ export class SchoolAdminController {
       where: { reportCode: code },
     });
 
+    const defaultVisible = report ? report.defaultVisible : (customCertTpl?.isActive ?? true);
     const nextEnabled =
-      dto.isEnabled !== undefined ? dto.isEnabled : (before?.isEnabled ?? report.defaultVisible);
+      dto.isEnabled !== undefined ? dto.isEnabled : (before?.isEnabled ?? defaultVisible);
     const nextCustomDescription =
       dto.customDescription !== undefined
         ? dto.customDescription?.trim() || null
         : (before?.customDescription ?? null);
+
+    // Sincronizar también el estado activo en cfg_certificados_plantillas si aplica
+    if (dto.isEnabled !== undefined) {
+      await prisma.certificateTemplate.updateMany({
+        where: { code },
+        data: { isActive: dto.isEnabled },
+      });
+    }
 
     const saved = await prisma.tenantReportConfig.upsert({
       where: { reportCode: code },
@@ -1272,27 +1347,52 @@ export class SchoolAdminController {
       after: saved,
     });
 
-    const tm = report.moduleCode
+    const tm = report?.moduleCode
       ? await prisma.tenantModule.findUnique({ where: { moduleCode: report.moduleCode } })
       : null;
-    const moduleEnabledInTenant = report.moduleCode ? (tm ? tm.isEnabled : true) : true;
+    const moduleEnabledInTenant = report?.moduleCode ? (tm ? tm.isEnabled : true) : true;
 
+    if (!report && customCertTpl) {
+      return {
+        code: customCertTpl.code,
+        name: `${customCertTpl.name} (QR)`,
+        category: 'CERTIFICADOS',
+        categoryLabel: getReportCategoryLabel('CERTIFICADOS'),
+        moduleCode: null,
+        moduleName: 'Certificado Personalizado',
+        moduleEnabledInTenant: true,
+        systemDescription:
+          customCertTpl.description?.trim() ||
+          'Certificado o constancia personalizada configurada por la institución.',
+        customDescription: saved.customDescription,
+        documentKind: 'CERTIFICADO_PERSONALIZADO',
+        targetTab: 'CERTIFICATES',
+        certificateTemplateCode: customCertTpl.code,
+        isCustomCertificate: true,
+        isImplemented: true,
+        isEnabled: saved.isEnabled,
+        effectivelyVisible: saved.isEnabled,
+        sortOrder: 7.5,
+      };
+    }
+
+    const r = report!;
     return {
-      code: report.code,
-      name: report.name,
-      category: report.category,
-      categoryLabel: getReportCategoryLabel(report.category),
-      moduleCode: report.moduleCode,
-      moduleName: report.module?.name ?? (report.moduleCode ? tm?.name ?? report.moduleCode : 'Núcleo Institucional'),
+      code: r.code,
+      name: r.name,
+      category: r.category,
+      categoryLabel: getReportCategoryLabel(r.category),
+      moduleCode: r.moduleCode,
+      moduleName: r.module?.name ?? (r.moduleCode ? tm?.name ?? r.moduleCode : 'Núcleo Institucional'),
       moduleEnabledInTenant,
-      systemDescription: report.systemDescription,
+      systemDescription: r.systemDescription,
       customDescription: saved.customDescription,
-      documentKind: report.documentKind,
-      targetTab: report.targetTab,
-      isImplemented: report.isImplemented,
+      documentKind: r.documentKind,
+      targetTab: r.targetTab,
+      isImplemented: r.isImplemented,
       isEnabled: saved.isEnabled,
       effectivelyVisible: saved.isEnabled && moduleEnabledInTenant,
-      sortOrder: report.sortOrder,
+      sortOrder: r.sortOrder,
     };
   }
 

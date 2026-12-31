@@ -1290,6 +1290,12 @@ export const DOCUMENT_KINDS = [
   'FICHA_MATRICULA',
   'BOLETIN_PERIODO',
   'BOLETIN_ANUAL',
+  'CERTIFICADO_PROMOCION',
+  'CONSTANCIA_MATRICULA',
+  'CONSTANCIA_ANIOS_ANTERIORES',
+  'CONSTANCIA_INTENSIDAD_HORARIA',
+  'CERTIFICADO_UNIVERSIDAD',
+  'CERTIFICADO_PERSONALIZADO',
   'CERTIFICADO_ESTUDIO',
   'CERTIFICADO_NOTAS',
   'CERTIFICADO_MATRICULA',
@@ -1476,6 +1482,12 @@ export interface DocumentLayoutMeta {
 }
 
 export const CERTIFICATE_DOCUMENT_KINDS = [
+  'CERTIFICADO_PROMOCION',
+  'CONSTANCIA_MATRICULA',
+  'CONSTANCIA_ANIOS_ANTERIORES',
+  'CONSTANCIA_INTENSIDAD_HORARIA',
+  'CERTIFICADO_UNIVERSIDAD',
+  'CERTIFICADO_PERSONALIZADO',
   'CERTIFICADO_ESTUDIO',
   'CERTIFICADO_NOTAS',
   'CERTIFICADO_MATRICULA',
@@ -1521,11 +1533,21 @@ export const FORMAT_FAMILY_CATALOG: readonly FormatFamilyMeta[] = [
   },
   {
     code: 'CERTIFICADOS',
-    name: 'Certificados y Constancias (Modelo Único)',
+    name: 'Certificados y Constancias (Editor de Plantillas)',
     description:
-      'Un solo formato base (Certificado 01, Certificado 02...) del que heredan todos los certificados institucionales (estudio, notas, matrícula y constancias).',
+      'Controla la edición de plantillas HTML/CSS, variables dinámicas y formatos de los certificados y constancias institucionales.',
     defaultEditable: true,
-    documentKinds: ['CERTIFICADO_ESTUDIO', 'CERTIFICADO_NOTAS', 'CERTIFICADO_MATRICULA'],
+    documentKinds: [
+      'CERTIFICADO_PROMOCION',
+      'CONSTANCIA_MATRICULA',
+      'CONSTANCIA_ANIOS_ANTERIORES',
+      'CONSTANCIA_INTENSIDAD_HORARIA',
+      'CERTIFICADO_UNIVERSIDAD',
+      'CERTIFICADO_PERSONALIZADO',
+      'CERTIFICADO_ESTUDIO',
+      'CERTIFICADO_NOTAS',
+      'CERTIFICADO_MATRICULA',
+    ],
   },
   {
     code: 'FICHA_MATRICULA',
@@ -1855,43 +1877,69 @@ export const DEFAULT_GLOBAL_REPORTS: ReadonlyArray<DefaultGlobalReportSeedItem> 
     sortOrder: 2,
   },
   {
-    code: 'CERTIFICADO_ESTUDIO',
-    name: 'Certificado de Estudio (QR)',
+    code: 'CERTIFICADO_PROMOCION',
+    name: 'Certificado de Promoción (QR)',
     category: 'CERTIFICADOS',
     moduleCode: 'grades_5d',
     systemDescription:
-      'Expide el certificado oficial que acredita la escolaridad activa o cursada del estudiante en un año y grado determinado, con firmas de Rectoría/Secretaría y código QR de verificación pública.',
-    documentKind: 'CERTIFICADO_ESTUDIO',
+      'Expide el certificado oficial de promoción y calificaciones definitivas por asignatura con intensidad horaria semanal (I.H.S), Escala Nacional, recuperaciones de fin de año, consecutivo anual y QR verificable.',
+    documentKind: 'CERTIFICADO_PROMOCION',
     targetTab: 'CERTIFICATES',
     isImplemented: true,
     defaultVisible: true,
     sortOrder: 3,
   },
   {
-    code: 'CERTIFICADO_NOTAS',
-    name: 'Certificado de Calificaciones (QR)',
+    code: 'CONSTANCIA_MATRICULA',
+    name: 'Constancia de Matrícula (QR)',
     category: 'CERTIFICADOS',
-    moduleCode: 'grades_5d',
+    moduleCode: null,
     systemDescription:
-      'Genera el certificado oficial de notas definitivas por área y asignatura con intensidad horaria, escala de desempeño 5D y validación criptográfica SHA-256 + QR.',
-    documentKind: 'CERTIFICADO_NOTAS',
+      'Constancia oficial del estado de matrícula del estudiante (grado, nivel educativo, jornada, año lectivo y fechas de matrícula o retiro) con consecutivo anual y código QR.',
+    documentKind: 'CONSTANCIA_MATRICULA',
     targetTab: 'CERTIFICATES',
     isImplemented: true,
     defaultVisible: true,
     sortOrder: 4,
   },
   {
-    code: 'CERTIFICADO_MATRICULA',
-    name: 'Constancia de Matrícula (QR)',
+    code: 'CONSTANCIA_ANIOS_ANTERIORES',
+    name: 'Constancia Años Anteriores (QR)',
     category: 'CERTIFICADOS',
     moduleCode: null,
     systemDescription:
-      'Constancia oficial que certifica que el estudiante se encuentra matriculado en la sede, jornada, grado y grupo del año lectivo seleccionado, apta para trámites de subsidios, EPS o cajas de compensación.',
-    documentKind: 'CERTIFICADO_MATRICULA',
+      'Relaciona el historial de matrículas de años lectivos anteriores cursados por el estudiante (año, fecha de matrícula, sede, jornada y grado) con consecutivo anual y verificación QR.',
+    documentKind: 'CONSTANCIA_ANIOS_ANTERIORES',
     targetTab: 'CERTIFICATES',
     isImplemented: true,
     defaultVisible: true,
     sortOrder: 5,
+  },
+  {
+    code: 'CONSTANCIA_INTENSIDAD_HORARIA',
+    name: 'Constancia Intensidad Horaria (QR)',
+    category: 'CERTIFICADOS',
+    moduleCode: null,
+    systemDescription:
+      'Acredita la matrícula activa del estudiante, código DANE de sede, jornada y la intensidad horaria semanal del plan de estudios vigente, con consecutivo anual y QR verificable.',
+    documentKind: 'CONSTANCIA_INTENSIDAD_HORARIA',
+    targetTab: 'CERTIFICATES',
+    isImplemented: true,
+    defaultVisible: true,
+    sortOrder: 6,
+  },
+  {
+    code: 'CERTIFICADO_UNIVERSIDAD',
+    name: 'Certificado Universidad (QR)',
+    category: 'CERTIFICADOS',
+    moduleCode: null,
+    systemDescription:
+      'Certificado oficial para trámites ante universidades e instituciones de educación superior con código ICFES, carácter, calendario, valor pagado en letras y cláusula Decreto 4807 de 2011.',
+    documentKind: 'CERTIFICADO_UNIVERSIDAD',
+    targetTab: 'CERTIFICATES',
+    isImplemented: true,
+    defaultVisible: true,
+    sortOrder: 7,
   },
   {
     code: 'FICHA_MATRICULA',
@@ -1904,7 +1952,7 @@ export const DEFAULT_GLOBAL_REPORTS: ReadonlyArray<DefaultGlobalReportSeedItem> 
     targetTab: 'CERTIFICATES',
     isImplemented: true,
     defaultVisible: true,
-    sortOrder: 6,
+    sortOrder: 8,
   },
   {
     code: 'PLANILLA_NOTAS',
@@ -2271,3 +2319,5 @@ export interface ResolvedTenantContext {
   allowOnlineAssessments?: boolean;
   enrollmentProfile?: EnrollmentProfileCode;
 }
+
+export * from './certificates';

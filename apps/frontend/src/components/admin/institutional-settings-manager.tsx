@@ -1185,6 +1185,51 @@ export function InstitutionalSettingsManager({
             />
           </FormField>
 
+          <FormField
+            label="Carácter Institucional (Certificados)"
+            hint="Usado en Certificado Universidad ({{caracter_institucion}})."
+          >
+            <SearchableSelect
+              value={settings.institutionCharacter ?? 'OFICIAL'}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  institutionCharacter: e.target.value as
+                    | 'OFICIAL'
+                    | 'PRIVADO'
+                    | 'OFICIAL_CONCESION',
+                })
+              }
+              className={fieldInputClass(false)}
+            >
+              <option value="OFICIAL">OFICIAL</option>
+              <option value="PRIVADO">PRIVADO</option>
+              <option value="OFICIAL_CONCESION">OFICIAL EN CONCESIÓN</option>
+            </SearchableSelect>
+          </FormField>
+
+          <FormField
+            label="Semanas Lectivas por Año (I.H.S.)"
+            hint="Predeterminado para Constancia de Intensidad Horaria (ej. 40)."
+          >
+            <input
+              type="number"
+              min={1}
+              max={52}
+              value={settings.certificateDefaultWeeksPerYear ?? 40}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  certificateDefaultWeeksPerYear: Math.max(
+                    1,
+                    Math.min(52, Number(e.target.value) || 40),
+                  ),
+                })
+              }
+              className={fieldInputClass(false)}
+            />
+          </FormField>
+
           <div className="sm:col-span-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
             <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-700">
               <input

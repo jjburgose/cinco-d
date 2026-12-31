@@ -3248,11 +3248,19 @@ export class DocumentsPdfService {
 
     return filtered.map((r) => {
       const meta = (r.metadataJson ?? {}) as Record<string, unknown>;
+      const customCertLabel =
+        typeof meta.certificateTemplateName === 'string' && meta.certificateTemplateName.trim()
+          ? meta.certificateTemplateName.trim()
+          : null;
       return {
         id: r.id,
         documentKind: r.documentKind,
         documentKindLabel:
-          DOCUMENT_KIND_LABELS[r.documentKind as DocumentKindCode] ?? r.documentKind,
+          customCertLabel ??
+          DOCUMENT_KIND_LABELS[r.documentKind as DocumentKindCode] ??
+          r.documentKind,
+        consecutiveYear: r.consecutiveYear ?? null,
+        consecutiveNumber: r.consecutiveNumber ?? null,
         verificationCode: r.verificationCode,
         academicYearCode: r.academicYearCode,
         sha256Checksum: r.sha256Checksum,
@@ -3517,14 +3525,22 @@ export class DocumentsPdfService {
 
     const meta = (doc.metadataJson ?? {}) as Record<string, unknown>;
     const revocation = (meta.revocation ?? null) as { reason?: string; revokedAt?: string } | null;
+    const customCertLabel =
+      typeof meta.certificateTemplateName === 'string' && meta.certificateTemplateName.trim()
+        ? meta.certificateTemplateName.trim()
+        : null;
 
     return {
       found: true,
       status: doc.revokedAt ? ('REVOKED' as const) : ('VALID' as const),
       verificationCode: doc.verificationCode,
+      consecutiveYear: doc.consecutiveYear ?? null,
+      consecutiveNumber: doc.consecutiveNumber ?? null,
       documentKind: doc.documentKind,
       documentKindLabel:
-        DOCUMENT_KIND_LABELS[doc.documentKind as DocumentKindCode] ?? doc.documentKind,
+        customCertLabel ??
+        DOCUMENT_KIND_LABELS[doc.documentKind as DocumentKindCode] ??
+        doc.documentKind,
       academicYearCode: doc.academicYearCode,
       issuedAt: doc.issuedAt.toISOString(),
       revokedAt: doc.revokedAt ? doc.revokedAt.toISOString() : null,
