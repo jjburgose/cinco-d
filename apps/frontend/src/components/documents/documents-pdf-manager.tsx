@@ -18,7 +18,6 @@ import {
   FileSpreadsheet,
   FileText,
   History,
-  IdCard,
   Layers,
   Loader2,
   Lock,
@@ -50,13 +49,18 @@ import {
   type FieldErrors,
 } from '@/components/ui/form-field';
 import { FormTabs } from '@/components/ui/form-tabs';
-import { SearchableSelect } from '@/components/ui/searchable-select';
+import {
+  SearchableSelect,
+  type SearchableSelectOption,
+} from '@/components/ui/searchable-select';
 import { useToast } from '@/components/ui/toast-provider';
 import { deriveAcademicCascade } from '@/lib/academic-cascade';
 import { apiDownloadBlob, apiFetch } from '@/lib/api';
 import {
   CertificateStudentCaptureModal,
-  type CapturedCertificateSelection,
+  type LiveStudentSearchItem,
+  type LookedUpCertificateEnrollment,
+  type StudentCertificateLookupResponse,
 } from './certificate-student-capture-modal';
 import type {
   CertificateTemplateItem,
@@ -182,9 +186,9 @@ export function DocumentsPdfManager({
   const [certScope, setCertScope] = useState<'SINGLE' | 'GROUP' | 'MULTI'>('SINGLE');
   const [certEnrollmentId, setCertEnrollmentId] = useState('');
   const [certCaptureModalOpen, setCertCaptureModalOpen] = useState(false);
-  const [capturedCertSelection, setCapturedCertSelection] =
-    useState<CapturedCertificateSelection | null>(null);
-  const [capturedBlockNotice, setCapturedBlockNotice] = useState<string | null>(null);
+  const [capturedStudentLookup, setCapturedStudentLookup] =
+    useState<StudentCertificateLookupResponse | null>(null);
+  const [loadingCapturedEnrollments, setLoadingCapturedEnrollments] = useState(false);
   const [certSelectedEnrollmentIds, setCertSelectedEnrollmentIds] = useState<string[]>([]);
   const [certUniversity, setCertUniversity] = useState('');
   const [certTuitionAmount, setCertTuitionAmount] = useState('0');
@@ -512,19 +516,47 @@ export function DocumentsPdfManager({
     }
   }, [visiblePickerStudents]);
 
-  // Re-evaluar elegibilidad si cambia el tipo de certificado o filtro de años tras haber capturado al estudiante
-  useEffect(() => {
-    if (!capturedCertSelection) {
-      setCapturedBlockNotice(null);
-      return;
-    }
+  const handlePickStudentFromModal = useCallback(
+    async (picked: LiveStudentSearchItem) => {
+      setCertCaptureModalOpen(false);
+      setLoadingCapturedEnrollments(true);
+      setFormErrors((prev) => ({ ...prev, enrollmentId: '' }));
+      try {
+        const qs = new URLSearchParams({
+          studentId: picked.id,
+          certificateCode: selectedCertCode,
+          previousYearsFilter: certPrevYearsFilter,
+        });
+        const res = await apiFetch<StudentCertificateLookupResponse>(
+          `/api/documents/certificates/student-lookup?${qs.toString()}`,
+          { token },
+        );
+        setCapturedStudentLookup(res);
+        const firstEligible = res.enrollments.find((e) => e.eligible);
+        setCertEnrollmentId(firstEligible?.enrollmentId ?? '');
+      } catch (err) {
+        setCapturedStudentLookup(null);
+        setCertEnrollmentId('');
+        toast.error(
+          'No se pudieron cargar las matrículas del estudiante',
+          err instanceof Error ? err.message : '',
+        );
+      } finally {
+        setLoadingCapturedEnrollments(false);
+      }
+    },
+    [certPrevYearsFilter, selectedCertCode, toast, token],
+  );
 
+  // Evaluar en vivo elegibilidad de todas las matrículas del estudiante capturado según certificado y filtro activos
+  const evaluatedCapturedEnrollments = useMemo<LookedUpCertificateEnrollment[]>(() => {
+    if (!capturedStudentLookup?.found) return [];
     const effectivePrevCount =
       certPrevYearsFilter === 'ALL_EXCEPT_CANCELLED'
-        ? capturedCertSelection.summary.formalizedYearsCount
-        : capturedCertSelection.summary.promotedOrGraduatedYearsCount;
+        ? capturedStudentLookup.summary.formalizedYearsCount
+        : capturedStudentLookup.summary.promotedOrGraduatedYearsCount;
 
-    const evaluated = capturedCertSelection.enrollments.map((enr) => {
+    return capturedStudentLookup.enrollments.map((enr) => {
       if (enr.blockReason && enr.blockReason.includes('ABAC-')) {
         return { ...enr, eligible: false };
       }
@@ -548,38 +580,38 @@ export function DocumentsPdfManager({
       });
       return { ...enr, eligible: check.eligible, blockReason: check.blockReason };
     });
+  }, [capturedStudentLookup, selectedCertCode, selectedCertTemplate, certPrevYearsFilter]);
 
-    const currentMatch = evaluated.find(
-      (e) => e.enrollmentId === capturedCertSelection.selectedEnrollment.enrollmentId,
-    );
-    if (currentMatch?.eligible) {
-      setCertEnrollmentId(currentMatch.enrollmentId);
-      setCapturedBlockNotice(null);
+  const certEnrollmentSelectOptions = useMemo<SearchableSelectOption[]>(
+    () =>
+      evaluatedCapturedEnrollments.map((e) => ({
+        value: e.enrollmentId,
+        label: `${e.academicYearCode} · ${e.gradeName} (${e.groupLabel}) — ${e.statusLabel}`,
+        disabled: !e.eligible,
+        badge: e.eligible ? 'Habilitada' : 'Bloqueada',
+        description: e.eligible
+          ? `${e.campusName} · Jornada ${e.shiftName} · Mat. ${e.enrollmentCode}`
+          : `Bloqueada: ${e.blockReason ?? 'No cumple los requisitos de este certificado.'}`,
+      })),
+    [evaluatedCapturedEnrollments],
+  );
+
+  const blockedCapturedEnrollments = useMemo(
+    () => evaluatedCapturedEnrollments.filter((e) => !e.eligible),
+    [evaluatedCapturedEnrollments],
+  );
+
+  const eligibleCapturedCount = evaluatedCapturedEnrollments.length - blockedCapturedEnrollments.length;
+
+  // Mantener matrícula seleccionada válida al cambiar de tipo de certificado o filtro
+  useEffect(() => {
+    if (!capturedStudentLookup?.found) return;
+    if (evaluatedCapturedEnrollments.some((e) => e.enrollmentId === certEnrollmentId && e.eligible)) {
       return;
     }
-
-    const firstEligible = evaluated.find((e) => e.eligible);
-    if (firstEligible) {
-      setCapturedCertSelection((prev) =>
-        prev ? { ...prev, enrollments: evaluated, selectedEnrollment: firstEligible } : prev,
-      );
-      setCertEnrollmentId(firstEligible.enrollmentId);
-      setCapturedBlockNotice(null);
-      return;
-    }
-
-    setCertEnrollmentId('');
-    setCapturedBlockNotice(
-      currentMatch?.blockReason ||
-        evaluated[0]?.blockReason ||
-        'Ninguna matrícula del estudiante cumple las condiciones de este certificado.',
-    );
-  }, [
-    capturedCertSelection,
-    selectedCertCode,
-    selectedCertTemplate,
-    certPrevYearsFilter,
-  ]);
+    const firstEligible = evaluatedCapturedEnrollments.find((e) => e.eligible);
+    setCertEnrollmentId(firstEligible?.enrollmentId ?? '');
+  }, [capturedStudentLookup, evaluatedCapturedEnrollments, certEnrollmentId]);
 
   const allowedPackages = useMemo(
     () => (workspace?.templateSelection.packages ?? []).filter((p) => p.isAllowed),
@@ -1434,129 +1466,164 @@ export function DocumentsPdfManager({
             )}
           </div>
 
-          {/* Selección de Estudiante(s) */}
+          {/* Selección de Estudiante + Select directo sin buscador de todas sus Matrículas */}
           {selectedCertCode === 'FICHA_MATRICULA' || certScope === 'SINGLE' ? (
-            <div className="grid gap-4 lg:grid-cols-12">
-              <div className="lg:col-span-7">
-                <FormField
-                  label="Estudiante y Matrícula Seleccionada"
-                  required
-                  error={formErrors.enrollmentId}
-                >
-                  {capturedCertSelection ? (
-                    <div
-                      className={`rounded-xl border p-3.5 ${
-                        capturedBlockNotice
-                          ? 'border-amber-300 bg-amber-50/80'
-                          : 'border-emerald-200 bg-emerald-50/60'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-slate-900">
-                            <UserCheck className="h-4 w-4 shrink-0 text-blue-700" />
-                            <span>{capturedCertSelection.student.fullName}</span>
+            <div className="space-y-4">
+              <div className="grid gap-4 lg:grid-cols-12">
+                {/* 1. Estudiante capturado (botón abre modal liviano de búsqueda en vivo) */}
+                <div className="lg:col-span-5">
+                  <FormField label="Estudiante" required>
+                    {capturedStudentLookup?.found && capturedStudentLookup.student ? (
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 truncate text-xs font-bold text-blue-950">
+                            <UserCheck className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                            <span className="truncate">{capturedStudentLookup.student.fullName}</span>
                           </div>
-                          <p className="font-mono text-[11px] text-slate-600">
-                            {capturedCertSelection.student.documentType}{' '}
-                            {capturedCertSelection.student.documentNumber} · Código:{' '}
-                            {capturedCertSelection.student.studentCode}
-                          </p>
-
-                          {!capturedBlockNotice && certEnrollmentId && (
-                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs text-slate-800">
-                              <span className="font-semibold">
-                                {capturedCertSelection.selectedEnrollment.academicYearCode} ·{' '}
-                                {capturedCertSelection.selectedEnrollment.gradeName} (
-                                {capturedCertSelection.selectedEnrollment.groupLabel})
-                              </span>
-                              <span className="text-slate-500">
-                                · {capturedCertSelection.selectedEnrollment.campusName} (
-                                {capturedCertSelection.selectedEnrollment.shiftName})
-                              </span>
-                              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                                {capturedCertSelection.selectedEnrollment.statusLabel}
-                              </span>
-                            </div>
-                          )}
+                          <div className="mt-0.5 truncate font-mono text-[11px] text-blue-900/80">
+                            {capturedStudentLookup.student.documentType}{' '}
+                            {capturedStudentLookup.student.documentNumber} ·{' '}
+                            {evaluatedCapturedEnrollments.length} mat.
+                          </div>
                         </div>
-
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="flex shrink-0 items-center gap-1">
                           <button
                             type="button"
                             onClick={() => setCertCaptureModalOpen(true)}
                             className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-50"
                           >
-                            <IdCard className="h-3.5 w-3.5" />
+                            <Search className="h-3 w-3" />
                             Cambiar
                           </button>
                           <button
                             type="button"
                             onClick={() => {
-                              setCapturedCertSelection(null);
+                              setCapturedStudentLookup(null);
                               setCertEnrollmentId('');
-                              setCapturedBlockNotice(null);
                             }}
-                            title="Limpiar estudiante seleccionado"
+                            title="Limpiar estudiante"
                             className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-100"
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </div>
-
-                      {capturedBlockNotice && (
-                        <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-amber-300 bg-white/90 p-2.5 text-[11px] text-amber-950">
-                          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
-                          <div>
-                            <p className="font-bold">
-                              No se puede expedir este certificado con las matrículas del estudiante
-                            </p>
-                            <p className="mt-0.5 text-amber-900">{capturedBlockNotice}</p>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4">
-                      <div className="text-xs text-slate-600">
-                        <p className="font-semibold text-slate-800">
-                          Ningún estudiante seleccionado
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-slate-500">
-                          Busca al estudiante en vivo por nombres, apellidos o identificación y
-                          selecciona una matrícula habilitada para este certificado.
-                        </p>
-                      </div>
+                    ) : (
                       <button
                         type="button"
                         onClick={() => setCertCaptureModalOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:opacity-90"
-                        style={{ backgroundColor: 'var(--brand-primary)' }}
+                        className="flex h-10 w-full items-center justify-between gap-2 rounded-xl border border-dashed border-blue-300 bg-blue-50/50 px-3.5 text-xs font-semibold text-blue-800 transition hover:border-blue-400 hover:bg-blue-50"
                       >
-                        <Search className="h-3.5 w-3.5" />
-                        Capturar estudiante
+                        <span className="flex items-center gap-2">
+                          <Search className="h-4 w-4 text-blue-700" />
+                          Buscar y capturar estudiante...
+                        </span>
+                        <span className="rounded-md bg-white px-2 py-0.5 text-[10.5px] font-bold text-blue-700 shadow-2xs">
+                          Abrir buscador
+                        </span>
                       </button>
-                    </div>
-                  )}
-                </FormField>
+                    )}
+                  </FormField>
+                </div>
+
+                {/* 2. Select SIN buscador con todas las matrículas y estados del estudiante */}
+                <div className="lg:col-span-7">
+                  <FormField
+                    label={`Matrícula y Estado ${
+                      loadingCapturedEnrollments
+                        ? '(cargando...)'
+                        : capturedStudentLookup?.found
+                          ? `(${eligibleCapturedCount} habilitada(s) de ${evaluatedCapturedEnrollments.length})`
+                          : ''
+                    }`}
+                    required
+                    error={formErrors.enrollmentId}
+                    hint={
+                      capturedStudentLookup?.found && blockedCapturedEnrollments.length > 0
+                        ? 'Las matrículas bloqueadas aparecen con candado y no se pueden seleccionar.'
+                        : undefined
+                    }
+                  >
+                    <SearchableSelect
+                      searchable={false}
+                      disabled={
+                        !capturedStudentLookup?.found ||
+                        loadingCapturedEnrollments ||
+                        evaluatedCapturedEnrollments.length === 0
+                      }
+                      value={certEnrollmentId}
+                      onValueChange={(val) => {
+                        setCertEnrollmentId(val);
+                        setFormErrors((prev) => ({ ...prev, enrollmentId: '' }));
+                      }}
+                      options={certEnrollmentSelectOptions}
+                      placeholder={
+                        !capturedStudentLookup?.found
+                          ? 'Primero captura un estudiante...'
+                          : loadingCapturedEnrollments
+                            ? 'Cargando matrículas...'
+                            : eligibleCapturedCount > 0
+                              ? 'Selecciona una matrícula...'
+                              : 'Ninguna matrícula habilitada para este certificado'
+                      }
+                      className={fieldInputClass(
+                        Boolean(formErrors.enrollmentId) ||
+                          Boolean(capturedStudentLookup?.found && eligibleCapturedCount === 0),
+                      )}
+                    />
+                  </FormField>
+                </div>
               </div>
 
-              <div className="lg:col-span-5">
-                <FormField
-                  label="Propósito / Destinatario (opcional)"
-                  error={formErrors.purpose}
-                  hint="Variable {{proposito}} si tu plantilla la utiliza."
+              {/* Motivos visibles de matrículas bloqueadas para este certificado */}
+              {capturedStudentLookup?.found && blockedCapturedEnrollments.length > 0 && (
+                <div
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                    eligibleCapturedCount === 0
+                      ? 'border-red-200 bg-red-50/80 text-red-950'
+                      : 'border-amber-200 bg-amber-50/70 text-amber-950'
+                  }`}
                 >
-                  <input
-                    type="text"
-                    value={certPurpose}
-                    onChange={(e) => setCertPurpose(e.target.value)}
-                    placeholder="Ej. para trámites de Caja de Compensación / EPS / traslado"
-                    className={fieldInputClass(Boolean(formErrors.purpose))}
-                  />
-                </FormField>
-              </div>
+                  <p className="flex items-center gap-1.5 font-bold">
+                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                    {eligibleCapturedCount === 0
+                      ? `Ninguna matrícula del estudiante es elegible para «${
+                          selectedCertCode === 'FICHA_MATRICULA'
+                            ? 'Ficha de Matrícula'
+                            : selectedCertTemplate?.name || selectedCertCode
+                        }»:`
+                      : `Matrículas bloqueadas para este certificado (${blockedCapturedEnrollments.length}):`}
+                  </p>
+                  <ul className="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
+                    {blockedCapturedEnrollments.map((b) => (
+                      <li
+                        key={b.enrollmentId}
+                        className="rounded-lg border border-amber-200/80 bg-white/90 px-2.5 py-1 text-slate-700"
+                      >
+                        <strong className="text-slate-900">
+                          {b.academicYearCode} · {b.gradeName} ({b.statusLabel}):
+                        </strong>{' '}
+                        {b.blockReason}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Propósito / Destinatario */}
+              <FormField
+                label="Propósito / Destinatario (opcional)"
+                error={formErrors.purpose}
+                hint="Variable {{proposito}} si tu plantilla la utiliza."
+              >
+                <input
+                  type="text"
+                  value={certPurpose}
+                  onChange={(e) => setCertPurpose(e.target.value)}
+                  placeholder="Ej. para trámites de Caja de Compensación / EPS / traslado"
+                  className={fieldInputClass(Boolean(formErrors.purpose))}
+                />
+              </FormField>
             </div>
           ) : certScope === 'GROUP' ? (
             <div
@@ -1815,7 +1882,7 @@ export function DocumentsPdfManager({
                 disabled={
                   generating ||
                   ((selectedCertCode === 'FICHA_MATRICULA' || certScope === 'SINGLE') &&
-                    (!certEnrollmentId || Boolean(capturedBlockNotice))) ||
+                    !certEnrollmentId) ||
                   Boolean(
                     selectedCertTemplate &&
                       certGovernance &&
@@ -2219,27 +2286,13 @@ export function DocumentsPdfManager({
         />
       )}
 
-      {/* Modal de Captura de Estudiante por Identificación y Matrículas Elegibles */}
+      {/* Modal liviano de Búsqueda en Vivo de Estudiante (Nombres o Identificación, máx. 10) */}
       <CertificateStudentCaptureModal
         open={certCaptureModalOpen}
         token={token}
-        certificateCode={selectedCertCode}
-        certificateName={
-          selectedCertCode === 'FICHA_MATRICULA'
-            ? 'Ficha de Matrícula'
-            : selectedCertTemplate?.name || selectedCertCode
-        }
-        previousYearsFilter={certPrevYearsFilter}
-        initialDocumentNumber={capturedCertSelection?.student.documentNumber ?? ''}
-        initialEnrollmentId={certEnrollmentId}
+        initialQuery={capturedStudentLookup?.student?.documentNumber ?? ''}
         onClose={() => setCertCaptureModalOpen(false)}
-        onConfirm={(selection) => {
-          setCapturedCertSelection(selection);
-          setCertEnrollmentId(selection.selectedEnrollment.enrollmentId);
-          setCapturedBlockNotice(null);
-          setFormErrors((prev) => ({ ...prev, enrollmentId: '' }));
-          setCertCaptureModalOpen(false);
-        }}
+        onSelectStudent={(picked) => void handlePickStudentFromModal(picked)}
       />
 
       {/* Modal Vista Previa PDF sin emitir (Certificados) */}
