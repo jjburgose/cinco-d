@@ -850,3 +850,177 @@ export interface EffectiveCertificateGovernance {
   planDefaults: CertificateGovernanceLimits;
   effective: CertificateGovernanceLimits;
 }
+
+// =============================================================================
+// REGLAS DE ELEGIBILIDAD ENTRE TIPO DE CERTIFICADO Y MATRÍCULA
+// =============================================================================
+
+export interface CertificateEligibilityInput {
+  certificateCode: string;
+  enrollmentStatus: string;
+  simatGradeCode: string | null | undefined;
+  gradeName: string;
+  academicYearCode: number;
+  weeklyHoursTotal?: number | null;
+  eligiblePreviousYearsCount?: number | null;
+  previousYearsFilter?: CertificatePreviousYearsFilter;
+  templateOptions?: {
+    enableUniversityFields?: boolean;
+    enableGradesData?: boolean;
+    enablePreviousYearsData?: boolean;
+    enableHourlyIntensityData?: boolean;
+  };
+}
+
+export interface CertificateEligibilityResult {
+  eligible: boolean;
+  blockReason: string | null;
+}
+
+export const ENROLLMENT_STATUS_DISPLAY_LABELS: Record<string, string> = {
+  INSCRITO: 'INSCRITO',
+  MATRICULADO: 'MATRICULADO (CURSANDO)',
+  PROMOVIDO: 'PROMOVIDO',
+  REPROBADO: 'REPROBADO',
+  RETIRADO: 'RETIRADO',
+  GRADUADO: 'GRADUADO',
+  SANCIONADO: 'SANCIONADO',
+  CANCELADO: 'CANCELADO',
+};
+
+export function isGrade11OrClei6(
+  simatGradeCode: string | null | undefined,
+  gradeName?: string | null,
+): boolean {
+  const code = String(simatGradeCode ?? '')
+    .trim()
+    .replace(/^0+/, '');
+  if (code === '11' || code === '26') return true;
+  const normalized = String(gradeName ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+  return (
+    normalized.includes('UNDECIMO') ||
+    normalized.includes('GRADO 11') ||
+    normalized === '11' ||
+    normalized.includes('CICLO 6') ||
+    normalized.includes('CLEI 6') ||
+    normalized.includes('CLEI VI')
+  );
+}
+
+/**
+ * Evalúa si una matrícula específica es elegible para expedir un tipo de certificado/documento.
+ * Fuente única de verdad compartida entre Backend (validación) y Frontend (bloqueo visual en select).
+ */
+export function evaluateCertificateEnrollmentEligibility(
+  input: CertificateEligibilityInput,
+): CertificateEligibilityResult {
+  const code = String(input.certificateCode || '').trim().toUpperCase();
+  const status = String(input.enrollmentStatus || '').trim().toUpperCase();
+  const statusLabel = ENROLLMENT_STATUS_DISPLAY_LABELS[status] ?? status;
+
+  if (status === 'CANCELADO') {
+    return {
+      eligible: false,
+      blockReason: 'Matrícula CANCELADA: no permite expedir documentos oficiales.',
+    };
+  }
+
+  // Ficha de Matrícula admite todos los estados salvo CANCELADO (incluye INSCRITO)
+  if (code === 'FICHA_MATRICULA') {
+    return { eligible: true, blockReason: null };
+  }
+
+  if (status === 'INSCRITO') {
+    return {
+      eligible: false,
+      blockReason: 'Estado INSCRITO: el estudiante aún no tiene matrícula formalizada.',
+    };
+  }
+
+  const isUniversity =
+    code === 'CERTIFICADO_UNIVERSIDAD' || Boolean(input.templateOptions?.enableUniversityFields);
+  if (isUniversity) {
+    if (!isGrade11OrClei6(input.simatGradeCode, input.gradeName)) {
+      return {
+        eligible: false,
+        blockReason: `Solo aplica para grado 11° (o Ciclo 6); esta matrícula corresponde a ${input.gradeName}.`,
+      };
+    }
+    if (status !== 'GRADUADO' && status !== 'PROMOVIDO') {
+      return {
+        eligible: false,
+        blockReason: `Solo aplica para grado 11° culminado y aprobado (GRADUADO o PROMOVIDO); estado actual: ${statusLabel}.`,
+      };
+    }
+    return { eligible: true, blockReason: null };
+  }
+
+  const isPromotion =
+    code === 'CERTIFICADO_PROMOCION' || Boolean(input.templateOptions?.enableGradesData);
+  if (isPromotion) {
+    if (status === 'MATRICULADO') {
+      return {
+        eligible: false,
+        blockReason:
+          'Año lectivo en curso (MATRICULADO): el Certificado de Promoción requiere cierre con estado Promovido, Reprobado o Graduado.',
+      };
+    }
+    if (status === 'RETIRADO') {
+      return {
+        eligible: false,
+        blockReason:
+          'Estudiante RETIRADO: no aplica Certificado de Promoción (expide Constancia de Matrícula).',
+      };
+    }
+    if (!['PROMOVIDO', 'REPROBADO', 'GRADUADO', 'SANCIONADO'].includes(status)) {
+      return {
+        eligible: false,
+        blockReason: `Estado ${statusLabel} no habilitado para Certificado de Promoción.`,
+      };
+    }
+    return { eligible: true, blockReason: null };
+  }
+
+  const isHourly =
+    code === 'CONSTANCIA_INTENSIDAD_HORARIA' ||
+    Boolean(input.templateOptions?.enableHourlyIntensityData);
+  if (isHourly) {
+    if (
+      input.weeklyHoursTotal !== undefined &&
+      input.weeklyHoursTotal !== null &&
+      input.weeklyHoursTotal <= 0
+    ) {
+      return {
+        eligible: false,
+        blockReason: `El grado ${input.gradeName} del año ${input.academicYearCode} no tiene horas semanales configuradas en la malla curricular.`,
+      };
+    }
+    return { eligible: true, blockReason: null };
+  }
+
+  const isPreviousYears =
+    code === 'CONSTANCIA_ANIOS_ANTERIORES' ||
+    Boolean(input.templateOptions?.enablePreviousYearsData);
+  if (isPreviousYears) {
+    if (
+      input.eligiblePreviousYearsCount !== undefined &&
+      input.eligiblePreviousYearsCount !== null &&
+      input.eligiblePreviousYearsCount <= 0
+    ) {
+      return {
+        eligible: false,
+        blockReason:
+          input.previousYearsFilter === 'ALL_EXCEPT_CANCELLED'
+            ? 'El estudiante no registra matrículas formalizadas en el historial.'
+            : 'El estudiante no registra años anteriores aprobados (Promovido/Graduado) para relacionar en esta constancia.',
+      };
+    }
+    return { eligible: true, blockReason: null };
+  }
+
+  // CONSTANCIA_MATRICULA y certificados personalizados estándar: cualquier matrícula formalizada
+  return { eligible: true, blockReason: null };
+}

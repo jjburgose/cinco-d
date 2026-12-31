@@ -16,13 +16,15 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { Check, ChevronDown, Lock, Search, X } from 'lucide-react';
 
 export interface SearchableSelectOption {
   value: string;
   label: string;
   disabled?: boolean;
   group?: string;
+  badge?: string;
+  description?: string;
 }
 
 export interface SearchableSelectProps {
@@ -35,6 +37,7 @@ export interface SearchableSelectProps {
   className?: string;
   disabled?: boolean;
   required?: boolean;
+  searchable?: boolean;
   id?: string;
   name?: string;
   title?: string;
@@ -119,6 +122,7 @@ export function SearchableSelect({
   className = '',
   disabled = false,
   required,
+  searchable = true,
   id,
   name,
   title,
@@ -219,13 +223,16 @@ export function SearchableSelect({
   useEffect(() => {
     if (!open) return;
     const raf = window.requestAnimationFrame(() => {
-      searchInputRef.current?.focus();
+      if (searchable) {
+        searchInputRef.current?.focus();
+      }
     });
     const idx = filteredOptions.findIndex((o) => o.value === currentValue && !o.disabled);
-    setHighlightedIndex(idx >= 0 ? idx : 0);
+    const firstEnabled = filteredOptions.findIndex((o) => !o.disabled);
+    setHighlightedIndex(idx >= 0 ? idx : firstEnabled >= 0 ? firstEnabled : 0);
     return () => window.cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, searchable]);
 
   useEffect(() => {
     if (!open) return;
@@ -261,9 +268,42 @@ export function SearchableSelect({
 
   function handleTriggerKeyDown(e: KeyboardEvent<HTMLButtonElement>) {
     if (disabled) return;
-    if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      setOpen(true);
+    if (!open) {
+      if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        setOpen(true);
+      }
+      return;
+    }
+    if (!searchable) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setHighlightedIndex((prev) =>
+          filteredOptions.length === 0 ? 0 : (prev + 1) % filteredOptions.length,
+        );
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setHighlightedIndex((prev) =>
+          filteredOptions.length === 0
+            ? 0
+            : (prev - 1 + filteredOptions.length) % filteredOptions.length,
+        );
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const target = filteredOptions[highlightedIndex];
+        if (target && !target.disabled) {
+          commitValue(target.value);
+        }
+      }
     }
   }
 
@@ -382,50 +422,52 @@ export function SearchableSelect({
                 : 'border-slate-200 bg-white ring-slate-900/5'
             }`}
           >
-            {/* Buscador interno */}
-            <div
-              className={`flex items-center gap-2 border-b px-2.5 py-2 ${
-                isDark
-                  ? 'border-slate-800 bg-slate-950/80'
-                  : 'border-slate-100 bg-slate-50/80'
-              }`}
-            >
-              <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setHighlightedIndex(0);
-                }}
-                onKeyDown={handleSearchKeyDown}
-                placeholder={searchPlaceholder}
-                className={`w-full bg-transparent text-xs focus:outline-none ${
+            {/* Buscador interno (opcional cuando searchable = true) */}
+            {searchable && (
+              <div
+                className={`flex items-center gap-2 border-b px-2.5 py-2 ${
                   isDark
-                    ? 'text-white placeholder:text-slate-500'
-                    : 'text-slate-900 placeholder:text-slate-400'
+                    ? 'border-slate-800 bg-slate-950/80'
+                    : 'border-slate-100 bg-slate-50/80'
                 }`}
-              />
-              {query && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuery('');
+              >
+                <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
                     setHighlightedIndex(0);
-                    searchInputRef.current?.focus();
                   }}
-                  aria-label="Limpiar búsqueda"
-                  className={`rounded p-0.5 ${
+                  onKeyDown={handleSearchKeyDown}
+                  placeholder={searchPlaceholder}
+                  className={`w-full bg-transparent text-xs focus:outline-none ${
                     isDark
-                      ? 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                      : 'text-slate-400 hover:bg-slate-200 hover:text-slate-700'
+                      ? 'text-white placeholder:text-slate-500'
+                      : 'text-slate-900 placeholder:text-slate-400'
                   }`}
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery('');
+                      setHighlightedIndex(0);
+                      searchInputRef.current?.focus();
+                    }}
+                    aria-label="Limpiar búsqueda"
+                    className={`rounded p-0.5 ${
+                      isDark
+                        ? 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                        : 'text-slate-400 hover:bg-slate-200 hover:text-slate-700'
+                    }`}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Lista de opciones */}
             <div
@@ -454,15 +496,20 @@ export function SearchableSelect({
                         type="button"
                         role="option"
                         aria-selected={isSelected}
+                        aria-disabled={opt.disabled}
                         disabled={opt.disabled}
                         data-option-index={idx}
-                        onMouseEnter={() => setHighlightedIndex(idx)}
+                        onMouseEnter={() => {
+                          if (!opt.disabled) setHighlightedIndex(idx);
+                        }}
                         onClick={() => {
                           if (!opt.disabled) commitValue(opt.value);
                         }}
-                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+                        className={`flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
                           opt.disabled
-                            ? 'cursor-not-allowed text-slate-400 opacity-60'
+                            ? isDark
+                              ? 'cursor-not-allowed bg-slate-950/40 text-slate-500 opacity-75'
+                              : 'cursor-not-allowed bg-slate-50 text-slate-400'
                             : isSelected
                               ? isDark
                                 ? 'bg-blue-900/60 font-semibold text-blue-200'
@@ -476,8 +523,37 @@ export function SearchableSelect({
                                   : 'text-slate-700 hover:bg-slate-50'
                         }`}
                       >
-                        <span className="truncate">{opt.label}</span>
-                        {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-blue-500" />}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {opt.disabled && (
+                              <Lock className="h-3 w-3 shrink-0 text-amber-600" />
+                            )}
+                            <span className="truncate">{opt.label}</span>
+                            {opt.badge && (
+                              <span
+                                className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${
+                                  opt.disabled
+                                    ? 'bg-slate-200 text-slate-600'
+                                    : 'bg-blue-100 text-blue-800'
+                                }`}
+                              >
+                                {opt.badge}
+                              </span>
+                            )}
+                          </div>
+                          {opt.description && (
+                            <p
+                              className={`mt-0.5 text-[10.5px] leading-snug ${
+                                opt.disabled ? 'text-amber-800' : 'text-slate-500'
+                              }`}
+                            >
+                              {opt.description}
+                            </p>
+                          )}
+                        </div>
+                        {isSelected && !opt.disabled && (
+                          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-500" />
+                        )}
                       </button>
                     </div>
                   );

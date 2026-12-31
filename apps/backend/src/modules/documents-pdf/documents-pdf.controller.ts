@@ -97,6 +97,24 @@ export class DocumentsPdfController {
     });
   }
 
+  @Get('certificates/student-lookup')
+  @RequirePermissions('documents:generate')
+  @ApiOperation({
+    summary:
+      'Busca un estudiante por número de identificación across todos los años y evalúa la elegibilidad de cada matrícula para el certificado seleccionado',
+  })
+  lookupStudentForCertificates(
+    @Query('documentNumber') documentNumber: string | undefined,
+    @Query('certificateCode') certificateCode: string | undefined,
+    @Query('previousYearsFilter') previousYearsFilter: string | undefined,
+    @CurrentUser() actor: TenantAccessJwtPayload,
+  ) {
+    return this.certificateTemplatesService.lookupStudentForCertificates(
+      { documentNumber, certificateCode, previousYearsFilter },
+      actor,
+    );
+  }
+
   @Post('certificates/emit')
   @RequirePermissions('documents:generate')
   @ApiOperation({

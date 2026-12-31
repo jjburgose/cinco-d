@@ -780,7 +780,7 @@ export class DocumentsPdfService {
         },
       },
       orderBy: [{ student: { lastName: 'asc' } }, { student: { firstName: 'asc' } }],
-      take: 250,
+      ...(query.academicGroupId ? {} : { take: 2000 }),
     });
 
     return enrollments.map((e) => ({

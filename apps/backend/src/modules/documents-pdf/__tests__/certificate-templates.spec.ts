@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   CERTIFICATE_VARIABLE_CATALOG,
   DEFAULT_SYSTEM_CERTIFICATE_TEMPLATES,
+  evaluateCertificateEnrollmentEligibility,
 } from '@cincod/shared-types';
 import { resolveEffectiveCertificateGovernance } from '@cincod/shared-validation';
 import {
@@ -216,5 +217,115 @@ describe('certificate-governance (plan defaults, overrides and invariants)', () 
     assert.equal(lockedEnterprise.effective.maxCustomCertificates, 0);
     assert.equal(lockedEnterprise.effective.allowBatchEmission, true);
     assert.equal(lockedEnterprise.effective.maxBatchSize, 500);
+  });
+});
+
+describe('certificate-enrollment eligibility rules', () => {
+  it('restricts CERTIFICADO_UNIVERSIDAD to grade 11 / CLEI 6 with GRADUADO or PROMOVIDO status', () => {
+    const okGrad = evaluateCertificateEnrollmentEligibility({
+      certificateCode: 'CERTIFICADO_UNIVERSIDAD',
+      enrollmentStatus: 'GRADUADO',
+      simatGradeCode: '11',
+      gradeName: 'UNDECIMO',
+      academicYearCode: 2026,
+    });
+    assert.equal(okGrad.eligible, true);
+
+    const okProm11 = evaluateCertificateEnrollmentEligibility({
+      certificateCode: 'CERTIFICADO_UNIVERSIDAD',
+      enrollmentStatus: 'PROMOVIDO',
+      simatGradeCode: '11',
+      gradeName: 'UNDECIMO',
+      academicYearCode: 2025,
+    });
+    assert.equal(okProm11.eligible, true);
+
+    const blockedGrade10 = evaluateCertificateEnrollmentEligibility({
+      certificateCode: 'CERTIFICADO_UNIVERSIDAD',
+      enrollmentStatus: 'PROMOVIDO',
+      simatGradeCode: '10',
+      gradeName: 'DECIMO',
+      academicYearCode: 2025,
+    });
+    assert.equal(blockedGrade10.eligible, false);
+    assert.match(blockedGrade10.blockReason || '', /grado 11/i);
+
+    const blockedActive11 = evaluateCertificateEnrollmentEligibility({
+      certificateCode: 'CERTIFICADO_UNIVERSIDAD',
+      enrollmentStatus: 'MATRICULADO',
+      simatGradeCode: '11',
+      gradeName: 'UNDECIMO',
+      academicYearCode: 2026,
+    });
+    assert.equal(blockedActive11.eligible, false);
+    assert.match(blockedActive11.blockReason || '', /GRADUADO|PROMOVIDO/i);
+  });
+
+  it('enforces promotion, enrollment, previous years and hourly intensity eligibility', () => {
+    const promoActive = evaluateCertificateEnrollmentEligibility({
+      certificateCode: 'CERTIFICADO_PROMOCION',
+      enrollmentStatus: 'MATRICULADO',
+      simatGradeCode: '08',
+      gradeName: 'OCTAVO',
+      academicYearCode: 2026,
+    });
+    assert.equal(promoActive.eligible, false);
+
+    const promoRetired = evaluateCertificateEnrollmentEligibility({
+      certificateCode: 'CERTIFICADO_PROMOCION',
+      enrollmentStatus: 'RETIRADO',
+      simatGradeCode: '08',
+      gradeName: 'OCTAVO',
+      academicYearCode: 2026,
+    });
+    assert.equal(promoRetired.eligible, false);
+
+    const matRetired = evaluateCertificateEnrollmentEligibility({
+      certificateCode: 'CONSTANCIA_MATRICULA',
+      enrollmentStatus: 'RETIRADO',
+      simatGradeCode: '08',
+      gradeName: 'OCTAVO',
+      academicYearCode: 2026,
+    });
+    assert.equal(matRetired.eligible, true);
+
+    const matInscrito = evaluateCertificateEnrollmentEligibility({
+      certificateCode: 'CONSTANCIA_MATRICULA',
+      enrollmentStatus: 'INSCRITO',
+      simatGradeCode: '08',
+      gradeName: 'OCTAVO',
+      academicYearCode: 2026,
+    });
+    assert.equal(matInscrito.eligible, false);
+
+    const ihsZero = evaluateCertificateEnrollmentEligibility({
+      certificateCode: 'CONSTANCIA_INTENSIDAD_HORARIA',
+      enrollmentStatus: 'MATRICULADO',
+      simatGradeCode: '08',
+      gradeName: 'OCTAVO',
+      academicYearCode: 2026,
+      weeklyHoursTotal: 0,
+    });
+    assert.equal(ihsZero.eligible, false);
+
+    const prevZero = evaluateCertificateEnrollmentEligibility({
+      certificateCode: 'CONSTANCIA_ANIOS_ANTERIORES',
+      enrollmentStatus: 'MATRICULADO',
+      simatGradeCode: '08',
+      gradeName: 'OCTAVO',
+      academicYearCode: 2026,
+      eligiblePreviousYearsCount: 0,
+      previousYearsFilter: 'PROMOTED_ONLY',
+    });
+    assert.equal(prevZero.eligible, false);
+
+    const fichaInscrito = evaluateCertificateEnrollmentEligibility({
+      certificateCode: 'FICHA_MATRICULA',
+      enrollmentStatus: 'INSCRITO',
+      simatGradeCode: '06',
+      gradeName: 'SEXTO',
+      academicYearCode: 2027,
+    });
+    assert.equal(fichaInscrito.eligible, true);
   });
 });

@@ -7,6 +7,7 @@ import {
   CERTIFICATE_VARIABLE_CATALOG,
   CERTIFICATE_VARIABLE_CATEGORY_LABELS,
   DEFAULT_SYSTEM_CERTIFICATE_TEMPLATES,
+  ENROLLMENT_STATUS_DISPLAY_LABELS,
   ErrorCode,
   FOOTER_PRESET_CATALOG,
   HEADER_PRESET_CATALOG,
@@ -14,6 +15,7 @@ import {
   NEW_CUSTOM_CERTIFICATE_STARTER_HTML,
   SIGNATURE_SOURCE_CATALOG,
   SYSTEM_CERTIFICATE_CODES,
+  evaluateCertificateEnrollmentEligibility,
   type CertificateNumericScoreMode,
   type CertificatePreviousYearsFilter,
   type DocumentKindCode,
@@ -1908,6 +1910,226 @@ export class CertificateTemplatesService {
   }
 
   // ===========================================================================
+  // 3B. BÚSQUEDA DE ESTUDIANTE POR IDENTIFICACIÓN Y ELEGIBILIDAD DE MATRÍCULAS
+  // ===========================================================================
+
+  async lookupStudentForCertificates(
+    query: {
+      documentNumber?: string;
+      certificateCode?: string;
+      previousYearsFilter?: string;
+    },
+    actor: TenantAccessJwtPayload,
+  ) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const rawDoc = (query.documentNumber ?? '').trim();
+    const cleanDoc = rawDoc.replace(/[\s.,-]+/g, '');
+    if (cleanDoc.length < 3) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        'Ingresa un número de identificación válido (mínimo 3 dígitos o caracteres).',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const docCandidates = Array.from(new Set([rawDoc, cleanDoc].filter(Boolean)));
+    const student = await prisma.student.findFirst({
+      where: {
+        deletedAt: null,
+        OR: docCandidates.map((d) => ({ documentNumber: d })),
+      },
+      select: {
+        id: true,
+        studentCode: true,
+        documentType: true,
+        documentNumber: true,
+        firstName: true,
+        middleName: true,
+        lastName: true,
+        secondLastName: true,
+      },
+    });
+
+    if (!student) {
+      return {
+        found: false as const,
+        student: null,
+        summary: {
+          totalEnrollments: 0,
+          eligibleCount: 0,
+          blockedCount: 0,
+          promotedOrGraduatedYearsCount: 0,
+          formalizedYearsCount: 0,
+        },
+        enrollments: [],
+      };
+    }
+
+    const [allowedCampuses, coordinatorGroupIds] = await Promise.all([
+      this.abacService.getUserAllowedCampusIds(actor.sub),
+      this.abacService.getCoordinatorScopedGroupIds(actor, undefined, 'ANY'),
+    ]);
+
+    const certificateCode = (query.certificateCode ?? 'CONSTANCIA_MATRICULA').trim().toUpperCase();
+    const templateRow =
+      certificateCode !== 'FICHA_MATRICULA'
+        ? await prisma.certificateTemplate.findUnique({ where: { code: certificateCode } })
+        : null;
+    const tplOptions = templateRow ? resolveCertificateTemplateOptions(templateRow.optionsJson) : null;
+    const effectivePrevFilter: CertificatePreviousYearsFilter =
+      query.previousYearsFilter === 'ALL_EXCEPT_CANCELLED'
+        ? 'ALL_EXCEPT_CANCELLED'
+        : query.previousYearsFilter === 'PROMOTED_ONLY'
+          ? 'PROMOTED_ONLY'
+          : (tplOptions?.previousYearsStatusFilter ?? 'PROMOTED_ONLY');
+
+    const enrollments = await prisma.enrollment.findMany({
+      where: {
+        studentId: student.id,
+        deletedAt: null,
+      },
+      include: {
+        academicYear: { select: { id: true, yearCode: true, name: true, status: true } },
+        academicGroup: {
+          include: {
+            campus: { select: { id: true, code: true, name: true } },
+            shift: { select: { id: true, code: true, name: true } },
+            gradeLevel: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                simatGradeCode: true,
+                educationLevel: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: [{ academicYear: { yearCode: 'desc' } }, { createdAt: 'desc' }],
+    });
+
+    // Cargar intensidad horaria semanal por (año, grado) en una sola consulta
+    const yearIds = Array.from(new Set(enrollments.map((e) => e.academicYearId)));
+    const gradeIds = Array.from(
+      new Set(enrollments.map((e) => e.academicGroup.gradeLevelId)),
+    );
+    const hoursByPair = new Map<string, number>();
+    if (yearIds.length > 0 && gradeIds.length > 0) {
+      const mallas = await prisma.curriculumPlan.findMany({
+        where: {
+          academicYearId: { in: yearIds },
+          gradeLevelId: { in: gradeIds },
+        },
+        select: {
+          academicYearId: true,
+          gradeLevelId: true,
+          weeklyHours: true,
+        },
+      });
+      for (const m of mallas) {
+        const key = `${m.academicYearId}::${m.gradeLevelId}`;
+        hoursByPair.set(key, (hoursByPair.get(key) ?? 0) + Number(m.weeklyHours ?? 0));
+      }
+    }
+
+    const promotedOrGraduatedYearsCount = enrollments.filter(
+      (e) => e.status === 'PROMOVIDO' || e.status === 'GRADUADO',
+    ).length;
+    const formalizedYearsCount = enrollments.filter(
+      (e) => e.status !== 'CANCELADO' && e.status !== 'INSCRITO',
+    ).length;
+    const eligiblePrevYearsCount =
+      effectivePrevFilter === 'ALL_EXCEPT_CANCELLED'
+        ? formalizedYearsCount
+        : promotedOrGraduatedYearsCount;
+
+    const evaluated = enrollments.map((e) => {
+      const weeklyHoursTotal =
+        hoursByPair.get(`${e.academicYearId}::${e.academicGroup.gradeLevelId}`) ?? 0;
+
+      let eligible = true;
+      let blockReason: string | null = null;
+
+      if (allowedCampuses !== null && !allowedCampuses.includes(e.academicGroup.campusId)) {
+        eligible = false;
+        blockReason = `Pertenece a la sede ${e.academicGroup.campus.name}, fuera de tu alcance asignado (ABAC-04).`;
+      } else if (
+        coordinatorGroupIds !== null &&
+        !coordinatorGroupIds.includes(e.academicGroupId)
+      ) {
+        eligible = false;
+        blockReason = 'Este grupo no está dentro de tu asignación de coordinación (ABAC-09).';
+      } else {
+        const check = evaluateCertificateEnrollmentEligibility({
+          certificateCode,
+          enrollmentStatus: e.status,
+          simatGradeCode: e.academicGroup.gradeLevel.simatGradeCode,
+          gradeName: e.academicGroup.gradeLevel.name,
+          academicYearCode: e.academicYear.yearCode,
+          weeklyHoursTotal,
+          eligiblePreviousYearsCount: eligiblePrevYearsCount,
+          previousYearsFilter: effectivePrevFilter,
+          templateOptions: tplOptions
+            ? {
+                enableUniversityFields: tplOptions.enableUniversityFields,
+                enableGradesData: tplOptions.enableGradesData,
+                enablePreviousYearsData: tplOptions.enablePreviousYearsData,
+                enableHourlyIntensityData: tplOptions.enableHourlyIntensityData,
+              }
+            : undefined,
+        });
+        eligible = check.eligible;
+        blockReason = check.blockReason;
+      }
+
+      return {
+        enrollmentId: e.id,
+        enrollmentCode: e.enrollmentCode,
+        status: e.status,
+        statusLabel: ENROLLMENT_STATUS_DISPLAY_LABELS[e.status] ?? e.status,
+        academicYearId: e.academicYearId,
+        academicYearCode: e.academicYear.yearCode,
+        academicYearName: e.academicYear.name,
+        campusId: e.academicGroup.campusId,
+        campusName: e.academicGroup.campus.name,
+        shiftName: e.academicGroup.shift.name,
+        gradeLevelId: e.academicGroup.gradeLevelId,
+        gradeName: e.academicGroup.gradeLevel.name,
+        simatGradeCode: e.academicGroup.gradeLevel.simatGradeCode,
+        educationLevel: e.academicGroup.gradeLevel.educationLevel,
+        groupLabel: formatAcademicGroupLabel(e.academicGroup),
+        weeklyHoursTotal,
+        enrolledAt: e.enrolledAt ? e.enrolledAt.toISOString() : null,
+        withdrawnAt: e.withdrawnAt ? e.withdrawnAt.toISOString() : null,
+        eligible,
+        blockReason,
+      };
+    });
+
+    const eligibleCount = evaluated.filter((x) => x.eligible).length;
+
+    return {
+      found: true as const,
+      student: {
+        id: student.id,
+        studentCode: student.studentCode,
+        documentType: student.documentType,
+        documentNumber: student.documentNumber,
+        fullName: buildNaturalStudentName(student),
+      },
+      summary: {
+        totalEnrollments: evaluated.length,
+        eligibleCount,
+        blockedCount: evaluated.length - eligibleCount,
+        promotedOrGraduatedYearsCount,
+        formalizedYearsCount,
+      },
+      enrollments: evaluated,
+    };
+  }
+
+  // ===========================================================================
   // 4. EMISIÓN OFICIAL INDIVIDUAL O POR LOTE (CONSECUTIVO ANUAL + QR + SHA-256)
   // ===========================================================================
 
@@ -2014,6 +2236,129 @@ export class CertificateTemplatesService {
       baseOptions.fallbackToEnrollmentIfWithdrawn && dto.applyWithdrawnFallback !== false
         ? await prisma.certificateTemplate.findUnique({ where: { code: 'CONSTANCIA_MATRICULA' } })
         : null;
+
+    // Validar elegibilidad entre el tipo de certificado y cada matrícula destino
+    const isSingleOrExplicit = !dto.academicGroupId;
+    const preCheckEnrollments = await prisma.enrollment.findMany({
+      where: { id: { in: targetEnrollmentIds }, deletedAt: null },
+      include: {
+        academicYear: { select: { id: true, yearCode: true } },
+        academicGroup: {
+          include: {
+            gradeLevel: {
+              select: { id: true, name: true, simatGradeCode: true },
+            },
+          },
+        },
+      },
+    });
+    const preCheckMap = new Map(preCheckEnrollments.map((e) => [e.id, e]));
+
+    const needsHoursCheck =
+      baseTemplate.code === 'CONSTANCIA_INTENSIDAD_HORARIA' ||
+      baseOptions.enableHourlyIntensityData;
+    const hoursMapForEmit = new Map<string, number>();
+    if (needsHoursCheck && preCheckEnrollments.length > 0) {
+      const mallas = await prisma.curriculumPlan.findMany({
+        where: {
+          academicYearId: {
+            in: Array.from(new Set(preCheckEnrollments.map((e) => e.academicYearId))),
+          },
+          gradeLevelId: {
+            in: Array.from(new Set(preCheckEnrollments.map((e) => e.academicGroup.gradeLevelId))),
+          },
+        },
+        select: { academicYearId: true, gradeLevelId: true, weeklyHours: true },
+      });
+      for (const m of mallas) {
+        const key = `${m.academicYearId}::${m.gradeLevelId}`;
+        hoursMapForEmit.set(key, (hoursMapForEmit.get(key) ?? 0) + Number(m.weeklyHours ?? 0));
+      }
+    }
+
+    const effectivePrevFilterEmit: CertificatePreviousYearsFilter =
+      dto.previousYearsFilter ?? baseOptions.previousYearsStatusFilter ?? 'PROMOTED_ONLY';
+    const needsHistoryCheck =
+      baseTemplate.code === 'CONSTANCIA_ANIOS_ANTERIORES' ||
+      baseOptions.enablePreviousYearsData;
+    const historyCountByStudent = new Map<string, number>();
+    if (needsHistoryCheck && preCheckEnrollments.length > 0) {
+      const stIds = Array.from(new Set(preCheckEnrollments.map((e) => e.studentId)));
+      const allHist = await prisma.enrollment.findMany({
+        where: {
+          studentId: { in: stIds },
+          deletedAt: null,
+          status:
+            effectivePrevFilterEmit === 'ALL_EXCEPT_CANCELLED'
+              ? { notIn: ['CANCELADO', 'INSCRITO'] }
+              : { in: ['PROMOVIDO', 'GRADUADO'] },
+        },
+        select: { studentId: true },
+      });
+      for (const h of allHist) {
+        historyCountByStudent.set(h.studentId, (historyCountByStudent.get(h.studentId) ?? 0) + 1);
+      }
+    }
+
+    const eligibleIds: string[] = [];
+    for (const eid of targetEnrollmentIds) {
+      const enr = preCheckMap.get(eid);
+      if (!enr) continue;
+      const allowRetiredFallbackHere =
+        !isSingleOrExplicit &&
+        enr.status === 'RETIRADO' &&
+        Boolean(withdrawnFallbackTemplate) &&
+        baseTemplate.code !== withdrawnFallbackTemplate?.code;
+
+      if (allowRetiredFallbackHere) {
+        eligibleIds.push(eid);
+        continue;
+      }
+
+      const check = evaluateCertificateEnrollmentEligibility({
+        certificateCode: baseTemplate.code,
+        enrollmentStatus: enr.status,
+        simatGradeCode: enr.academicGroup.gradeLevel.simatGradeCode,
+        gradeName: enr.academicGroup.gradeLevel.name,
+        academicYearCode: enr.academicYear.yearCode,
+        weeklyHoursTotal: needsHoursCheck
+          ? (hoursMapForEmit.get(`${enr.academicYearId}::${enr.academicGroup.gradeLevelId}`) ?? 0)
+          : undefined,
+        eligiblePreviousYearsCount: needsHistoryCheck
+          ? (historyCountByStudent.get(enr.studentId) ?? 0)
+          : undefined,
+        previousYearsFilter: effectivePrevFilterEmit,
+        templateOptions: {
+          enableUniversityFields: baseOptions.enableUniversityFields,
+          enableGradesData: baseOptions.enableGradesData,
+          enablePreviousYearsData: baseOptions.enablePreviousYearsData,
+          enableHourlyIntensityData: baseOptions.enableHourlyIntensityData,
+        },
+      });
+
+      if (!check.eligible) {
+        if (isSingleOrExplicit) {
+          throw new DomainException(
+            ErrorCode.VALIDATION_ERROR,
+            check.blockReason ||
+              `La matrícula seleccionada no es elegible para emitir "${baseTemplate.name}".`,
+            HttpStatus.BAD_REQUEST,
+            [{ field: 'enrollmentId', message: check.blockReason || 'Matrícula no elegible' }],
+          );
+        }
+        continue;
+      }
+      eligibleIds.push(eid);
+    }
+
+    if (eligibleIds.length === 0) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_ERROR,
+        `Ninguna matrícula del grupo cumple los requisitos para emitir "${baseTemplate.name}".`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    targetEnrollmentIds = eligibleIds;
 
     const issuerUser = await prisma.user.findUnique({
       where: { id: actor.sub },
