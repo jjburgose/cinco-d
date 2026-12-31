@@ -1,6 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -18,6 +25,15 @@ import {
   type SearchableSelectOption,
 } from '@/components/ui/searchable-select';
 import { apiFetch } from '@/lib/api';
+
+interface LiveStudentSearchItem {
+  id: string;
+  studentCode: string;
+  documentType: string;
+  documentNumber: string;
+  fullName: string;
+  enrollmentsCount: number;
+}
 
 export interface LookedUpCertificateEnrollment {
   enrollmentId: string;
@@ -109,30 +125,33 @@ export function CertificateStudentCaptureModal({
   onClose,
   onConfirm,
 }: CertificateStudentCaptureModalProps) {
-  const docInputRef = useRef<HTMLInputElement | null>(null);
-  const [docInput, setDocInput] = useState(initialDocumentNumber);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchSeqRef = useRef(0);
+
+  const [query, setQuery] = useState(initialDocumentNumber);
+  const [searchingLive, setSearchingLive] = useState(false);
+  const [liveResults, setLiveResults] = useState<LiveStudentSearchItem[]>([]);
+  const [showResultsList, setShowResultsList] = useState(false);
+  const [highlightedIdx, setHighlightedIdx] = useState(0);
+
+  const [loadingEnrollments, setLoadingEnrollments] = useState(false);
+  const [lookupError, setLookupError] = useState('');
   const [lookupResult, setLookupResult] = useState<StudentCertificateLookupResponse | null>(null);
   const [selectedEnrollmentId, setSelectedEnrollmentId] = useState('');
 
-  const runLookup = useCallback(
-    async (rawDoc: string, preferredEnrollmentId?: string) => {
-      const clean = rawDoc.trim();
-      if (clean.length < 3) {
-        setSearchError('Ingresa al menos 3 dígitos o caracteres de la identificación.');
-        return;
-      }
-      setSearching(true);
-      setSearchError('');
+  const loadStudentEnrollments = useCallback(
+    async (
+      params: { studentId?: string; documentNumber?: string },
+      preferredEnrollmentId?: string,
+    ) => {
+      setLoadingEnrollments(true);
+      setLookupError('');
       try {
-        const qs = new URLSearchParams({
-          documentNumber: clean,
-          certificateCode,
-        });
-        if (previousYearsFilter) {
-          qs.set('previousYearsFilter', previousYearsFilter);
-        }
+        const qs = new URLSearchParams({ certificateCode });
+        if (params.studentId) qs.set('studentId', params.studentId);
+        else if (params.documentNumber) qs.set('documentNumber', params.documentNumber);
+        if (previousYearsFilter) qs.set('previousYearsFilter', previousYearsFilter);
+
         const res = await apiFetch<StudentCertificateLookupResponse>(
           `/api/documents/certificates/student-lookup?${qs.toString()}`,
           { token },
@@ -150,11 +169,11 @@ export function CertificateStudentCaptureModal({
       } catch (err) {
         setLookupResult(null);
         setSelectedEnrollmentId('');
-        setSearchError(
-          err instanceof Error ? err.message : 'No fue posible consultar el estudiante.',
+        setLookupError(
+          err instanceof Error ? err.message : 'No fue posible consultar las matrículas.',
         );
       } finally {
-        setSearching(false);
+        setLoadingEnrollments(false);
       }
     },
     [certificateCode, previousYearsFilter, token],
@@ -163,20 +182,62 @@ export function CertificateStudentCaptureModal({
   // Inicializar al abrir el modal
   useEffect(() => {
     if (!open) return;
-    setSearchError('');
-    setDocInput(initialDocumentNumber);
+    setLookupError('');
+    setLiveResults([]);
+    setHighlightedIdx(0);
+    setQuery(initialDocumentNumber);
     if (initialDocumentNumber.trim().length >= 3) {
-      void runLookup(initialDocumentNumber, initialEnrollmentId);
+      setShowResultsList(false);
+      void loadStudentEnrollments({ documentNumber: initialDocumentNumber }, initialEnrollmentId);
     } else {
+      setShowResultsList(false);
       setLookupResult(null);
       setSelectedEnrollmentId('');
     }
     const timer = setTimeout(() => {
-      docInputRef.current?.focus();
+      searchInputRef.current?.focus();
     }, 60);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, certificateCode, previousYearsFilter]);
+
+  // Búsqueda en vivo debounced (nombres, apellidos o identificación, máx. 10 resultados)
+  useEffect(() => {
+    if (!open || !showResultsList) return;
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setLiveResults([]);
+      setSearchingLive(false);
+      return;
+    }
+
+    const seq = ++searchSeqRef.current;
+    setSearchingLive(true);
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const qs = new URLSearchParams({ q: trimmed, limit: '10' });
+          const items = await apiFetch<LiveStudentSearchItem[]>(
+            `/api/documents/certificates/student-search?${qs.toString()}`,
+            { token },
+          );
+          if (searchSeqRef.current !== seq) return;
+          setLiveResults(items);
+          setHighlightedIdx(0);
+        } catch {
+          if (searchSeqRef.current === seq) {
+            setLiveResults([]);
+          }
+        } finally {
+          if (searchSeqRef.current === seq) {
+            setSearchingLive(false);
+          }
+        }
+      })();
+    }, 220);
+
+    return () => clearTimeout(timer);
+  }, [open, query, showResultsList, token]);
 
   // Cerrar con Escape
   useEffect(() => {
@@ -187,6 +248,40 @@ export function CertificateStudentCaptureModal({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
+
+  const handleSelectLiveStudent = (item: LiveStudentSearchItem) => {
+    setQuery(`${item.documentNumber} — ${item.fullName}`);
+    setShowResultsList(false);
+    setLiveResults([]);
+    void loadStudentEnrollments({ studentId: item.id });
+  };
+
+  const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (showResultsList && liveResults.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setHighlightedIdx((prev) => (prev + 1) % liveResults.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setHighlightedIdx((prev) => (prev - 1 + liveResults.length) % liveResults.length);
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const picked = liveResults[highlightedIdx] ?? liveResults[0];
+        if (picked) handleSelectLiveStudent(picked);
+        return;
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (query.trim().length >= 3) {
+        setShowResultsList(false);
+        void loadStudentEnrollments({ documentNumber: query.trim() });
+      }
+    }
+  };
 
   const enrollmentOptions = useMemo<SearchableSelectOption[]>(() => {
     if (!lookupResult?.found) return [];
@@ -215,11 +310,6 @@ export function CertificateStudentCaptureModal({
   );
 
   if (!open) return null;
-
-  const handleSubmitLookup = (e: FormEvent) => {
-    e.preventDefault();
-    void runLookup(docInput);
-  };
 
   const handleConfirm = () => {
     if (!lookupResult?.found || !lookupResult.student || !selectedEnrollment) return;
@@ -263,60 +353,139 @@ export function CertificateStudentCaptureModal({
 
         {/* Contenido scrollable */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          {/* Paso 1: Campo único para Identificación del Estudiante */}
-          <form onSubmit={handleSubmitLookup} className="space-y-2">
+          {/* Paso 1: Buscador en vivo único por nombres o identificación (máx. 10 resultados) */}
+          <div className="space-y-2">
             <FormField
-              label="Identificación del Estudiante"
+              label="Buscar Estudiante (Nombres, Apellidos o Identificación)"
               required
-              error={searchError}
-              hint="Digita el número de documento (TI, CC, RC, PPT...) y pulsa Enter o Buscar. Busca en todos los años lectivos."
+              error={lookupError}
+              hint="Escribe al menos 2 caracteres para buscar en vivo en todos los años lectivos (máximo 10 resultados)."
             >
-              <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
                 <input
-                  ref={docInputRef}
+                  ref={searchInputRef}
                   type="text"
-                  value={docInput}
+                  value={query}
                   onChange={(e) => {
-                    setDocInput(e.target.value);
-                    if (searchError) setSearchError('');
+                    const nextVal = e.target.value;
+                    setQuery(nextVal);
+                    setShowResultsList(true);
+                    if (lookupError) setLookupError('');
+                    if (!nextVal.trim()) {
+                      setLookupResult(null);
+                      setSelectedEnrollmentId('');
+                      setLiveResults([]);
+                    }
                   }}
-                  placeholder="Ej. 1089456321"
-                  className={fieldInputClass(Boolean(searchError))}
+                  onKeyDown={handleSearchKeyDown}
+                  placeholder="Ej. 1089456321 o María Fernanda Gómez..."
+                  className={`${fieldInputClass(Boolean(lookupError))} pl-9 pr-9`}
                 />
-                <button
-                  type="submit"
-                  disabled={searching || docInput.trim().length < 3}
-                  className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-4 text-xs font-semibold text-white shadow-xs transition hover:opacity-90 disabled:opacity-50"
-                  style={{ backgroundColor: 'var(--brand-primary)' }}
-                >
-                  {searching ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Search className="h-4 w-4" />
-                  )}
-                  {searching ? 'Buscando...' : 'Buscar'}
-                </button>
+                {searchingLive ? (
+                  <Loader2 className="absolute right-3 top-3 h-4 w-4 animate-spin text-blue-600" />
+                ) : (
+                  query && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuery('');
+                        setLiveResults([]);
+                        setShowResultsList(false);
+                        setLookupResult(null);
+                        setSelectedEnrollmentId('');
+                        setLookupError('');
+                        searchInputRef.current?.focus();
+                      }}
+                      title="Limpiar búsqueda"
+                      className="absolute right-2.5 top-2.5 rounded-md p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )
+                )}
               </div>
             </FormField>
-          </form>
 
-          {/* Sin resultados */}
-          {lookupResult && !lookupResult.found && (
+            {/* Lista de resultados en vivo (máx. 10 estudiantes) */}
+            {showResultsList && query.trim().length >= 2 && (
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-3 py-1.5 text-[10.5px] font-semibold text-slate-500">
+                  <span>
+                    {searchingLive
+                      ? 'Buscando estudiantes...'
+                      : liveResults.length > 0
+                        ? `Coincidencias encontradas (${liveResults.length} · máx. 10)`
+                        : 'Sin estudiantes coincidentes'}
+                  </span>
+                  {liveResults.length > 0 && (
+                    <span className="text-slate-400">↑↓ navegar · Enter seleccionar</span>
+                  )}
+                </div>
+
+                {!searchingLive && liveResults.length === 0 ? (
+                  <div className="px-3.5 py-4 text-center text-xs text-slate-500">
+                    No se encontraron estudiantes para «<strong>{query.trim()}</strong>».
+                  </div>
+                ) : (
+                  <ul className="max-h-60 divide-y divide-slate-100 overflow-y-auto">
+                    {liveResults.map((item, idx) => {
+                      const active = idx === highlightedIdx;
+                      return (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            onMouseEnter={() => setHighlightedIdx(idx)}
+                            onClick={() => handleSelectLiveStudent(item)}
+                            className={`flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs transition ${
+                              active ? 'bg-blue-50 text-blue-950' : 'hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-semibold text-slate-900">
+                                {item.fullName}
+                              </div>
+                              <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                                {item.documentType} {item.documentNumber} · Cód. {item.studentCode}
+                              </div>
+                            </div>
+                            <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                              {item.enrollmentsCount} mat.
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Cargando matrículas del estudiante seleccionado */}
+          {loadingEnrollments && (
+            <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 py-6 text-xs font-semibold text-slate-600">
+              <Loader2 className="h-4 w-4 animate-spin text-blue-700" />
+              Consultando historial de matrículas y evaluando elegibilidad...
+            </div>
+          )}
+
+          {/* Sin resultados tras Enter directo */}
+          {!loadingEnrollments && lookupResult && !lookupResult.found && (
             <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
               <div>
                 <p className="font-bold">Estudiante no encontrado</p>
                 <p className="mt-0.5 text-amber-900">
-                  No existe ningún estudiante activo registrado con la identificación{' '}
-                  <strong>{docInput.trim()}</strong>. Verifica el número sin espacios ni letras
-                  adicionales.
+                  No se encontró un estudiante exacto para <strong>{query.trim()}</strong>.
+                  Selecciona una coincidencia de la lista o ajusta la búsqueda.
                 </p>
               </div>
             </div>
           )}
 
           {/* Estudiante encontrado + Select sin buscador de Matrículas */}
-          {lookupResult?.found && lookupResult.student && (
+          {!loadingEnrollments && lookupResult?.found && lookupResult.student && (
             <div className="space-y-4">
               {/* Tarjeta de datos del estudiante */}
               <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5">

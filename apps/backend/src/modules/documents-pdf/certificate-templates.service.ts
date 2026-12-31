@@ -1910,11 +1910,82 @@ export class CertificateTemplatesService {
   }
 
   // ===========================================================================
-  // 3B. BÚSQUEDA DE ESTUDIANTE POR IDENTIFICACIÓN Y ELEGIBILIDAD DE MATRÍCULAS
+  // 3B. BÚSQUEDA EN VIVO DE ESTUDIANTES (NOMBRES O ID, MÁX. 10) Y ELEGIBILIDAD
   // ===========================================================================
+
+  async searchStudentsForCertificates(rawQuery?: string, requestedLimit = 10) {
+    const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const q = (rawQuery ?? '').trim();
+    if (q.length < 2) {
+      return [];
+    }
+
+    const limit = Math.max(1, Math.min(10, Number.isFinite(requestedLimit) ? requestedLimit : 10));
+    const tokens = q
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .slice(0, 6);
+    const cleanDoc = q.replace(/[\s.,-]+/g, '');
+
+    const students = await prisma.student.findMany({
+      where: {
+        deletedAt: null,
+        AND: tokens.map((tok) => {
+          const cleanTok = tok.replace(/[.,-]+/g, '');
+          const orBranches: TenantPrisma.StudentWhereInput[] = [
+            { documentNumber: { contains: tok } },
+            { studentCode: { contains: tok } },
+            { firstName: { contains: tok } },
+            { middleName: { contains: tok } },
+            { lastName: { contains: tok } },
+            { secondLastName: { contains: tok } },
+          ];
+          if (cleanTok && cleanTok !== tok) {
+            orBranches.push({ documentNumber: { contains: cleanTok } });
+          }
+          return { OR: orBranches };
+        }),
+      },
+      select: {
+        id: true,
+        studentCode: true,
+        documentType: true,
+        documentNumber: true,
+        firstName: true,
+        middleName: true,
+        lastName: true,
+        secondLastName: true,
+        _count: {
+          select: {
+            enrollments: { where: { deletedAt: null } },
+          },
+        },
+      },
+      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
+      take: limit,
+    });
+
+    // Priorizar coincidencia exacta de identificación si existe
+    students.sort((a, b) => {
+      const aExact = a.documentNumber === q || a.documentNumber === cleanDoc ? 0 : 1;
+      const bExact = b.documentNumber === q || b.documentNumber === cleanDoc ? 0 : 1;
+      return aExact - bExact;
+    });
+
+    return students.map((s) => ({
+      id: s.id,
+      studentCode: s.studentCode,
+      documentType: s.documentType,
+      documentNumber: s.documentNumber,
+      fullName: buildNaturalStudentName(s),
+      enrollmentsCount: s._count.enrollments,
+    }));
+  }
 
   async lookupStudentForCertificates(
     query: {
+      studentId?: string;
       documentNumber?: string;
       certificateCode?: string;
       previousYearsFilter?: string;
@@ -1922,22 +1993,26 @@ export class CertificateTemplatesService {
     actor: TenantAccessJwtPayload,
   ) {
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
+    const studentId = (query.studentId ?? '').trim();
     const rawDoc = (query.documentNumber ?? '').trim();
     const cleanDoc = rawDoc.replace(/[\s.,-]+/g, '');
-    if (cleanDoc.length < 3) {
+
+    if (!studentId && cleanDoc.length < 3) {
       throw new DomainException(
         ErrorCode.VALIDATION_ERROR,
-        'Ingresa un número de identificación válido (mínimo 3 dígitos o caracteres).',
+        'Selecciona un estudiante o ingresa un número de identificación válido (mínimo 3 caracteres).',
         HttpStatus.BAD_REQUEST,
       );
     }
 
     const docCandidates = Array.from(new Set([rawDoc, cleanDoc].filter(Boolean)));
     const student = await prisma.student.findFirst({
-      where: {
-        deletedAt: null,
-        OR: docCandidates.map((d) => ({ documentNumber: d })),
-      },
+      where: studentId
+        ? { id: studentId, deletedAt: null }
+        : {
+            deletedAt: null,
+            OR: docCandidates.map((d) => ({ documentNumber: d })),
+          },
       select: {
         id: true,
         studentCode: true,

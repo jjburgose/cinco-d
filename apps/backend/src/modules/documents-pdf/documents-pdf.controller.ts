@@ -97,20 +97,35 @@ export class DocumentsPdfController {
     });
   }
 
+  @Get('certificates/student-search')
+  @RequirePermissions('documents:generate')
+  @ApiOperation({
+    summary:
+      'Búsqueda en vivo de hasta 10 estudiantes por nombres, apellidos o identificación en todos los años lectivos',
+  })
+  searchStudentsForCertificates(
+    @Query('q') q: string | undefined,
+    @Query('limit') limit: string | undefined,
+  ) {
+    const parsedLimit = limit ? Number.parseInt(limit, 10) : 10;
+    return this.certificateTemplatesService.searchStudentsForCertificates(q, parsedLimit);
+  }
+
   @Get('certificates/student-lookup')
   @RequirePermissions('documents:generate')
   @ApiOperation({
     summary:
-      'Busca un estudiante por número de identificación across todos los años y evalúa la elegibilidad de cada matrícula para el certificado seleccionado',
+      'Consulta un estudiante (por studentId o número de identificación) y evalúa la elegibilidad de cada matrícula para el certificado seleccionado',
   })
   lookupStudentForCertificates(
+    @Query('studentId') studentId: string | undefined,
     @Query('documentNumber') documentNumber: string | undefined,
     @Query('certificateCode') certificateCode: string | undefined,
     @Query('previousYearsFilter') previousYearsFilter: string | undefined,
     @CurrentUser() actor: TenantAccessJwtPayload,
   ) {
     return this.certificateTemplatesService.lookupStudentForCertificates(
-      { documentNumber, certificateCode, previousYearsFilter },
+      { studentId, documentNumber, certificateCode, previousYearsFilter },
       actor,
     );
   }

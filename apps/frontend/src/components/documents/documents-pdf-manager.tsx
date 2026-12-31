@@ -1524,8 +1524,8 @@ export function DocumentsPdfManager({
                           Ningún estudiante seleccionado
                         </p>
                         <p className="mt-0.5 text-[11px] text-slate-500">
-                          Busca al estudiante por número de identificación y selecciona una
-                          matrícula habilitada para este certificado.
+                          Busca al estudiante en vivo por nombres, apellidos o identificación y
+                          selecciona una matrícula habilitada para este certificado.
                         </p>
                       </div>
                       <button
