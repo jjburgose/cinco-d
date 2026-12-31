@@ -32,7 +32,9 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CertificateGovernanceLimits,
   CertificateNumericScoreMode,
+  CertificatePlanCode,
   CertificatePreviousYearsFilter,
   CertificateSnippetMeta,
   CertificateVariableCategory,
@@ -123,8 +125,19 @@ interface CustomSignatoryOption {
   hasSignatureImage: boolean;
 }
 
+export interface CertificateWorkspaceGovernance {
+  subscriptionPlan: CertificatePlanCode;
+  isOverridden: boolean;
+  familyEditable: boolean;
+  planDefaults: CertificateGovernanceLimits;
+  effective: CertificateGovernanceLimits;
+  customCertificatesCount: number;
+  remainingCustomSlots: number | null;
+}
+
 interface CertificateWorkspaceResponse {
   canEditCertificates: boolean;
+  governance?: CertificateWorkspaceGovernance;
   templates: CertificateTemplateItem[];
   variables: CertificateVariableMeta[];
   variableCategoryLabels: Record<CertificateVariableCategory, string>;
@@ -628,12 +641,18 @@ export function CertificateTemplatesEditor({
         ...(!editingId ? { code: code.trim().toUpperCase() } : {}),
         name: name.trim(),
         description: description.trim() || null,
-        htmlTemplate,
-        cssTemplate,
-        headerMode,
-        headerPresetCode: headerMode === 'CUSTOM_PRESET' && headerPresetCode ? headerPresetCode : null,
-        footerMode,
-        footerPresetCode: footerMode === 'CUSTOM_PRESET' && footerPresetCode ? footerPresetCode : null,
+        ...(!editingId || allowEditHtml ? { htmlTemplate } : {}),
+        ...(!editingId || allowCustomCss ? { cssTemplate } : {}),
+        ...(allowCustomHeaderFooter
+          ? {
+              headerMode,
+              headerPresetCode:
+                headerMode === 'CUSTOM_PRESET' && headerPresetCode ? headerPresetCode : null,
+              footerMode,
+              footerPresetCode:
+                footerMode === 'CUSTOM_PRESET' && footerPresetCode ? footerPresetCode : null,
+            }
+          : {}),
         pageFormat,
         orientation,
         signaturesJson: {
@@ -779,7 +798,19 @@ export function CertificateTemplatesEditor({
     });
   }, [workspace?.snippets, varSearch, varCategory]);
 
-  const canEdit = workspace?.canEditCertificates !== false;
+  const gov = workspace?.governance;
+  const allowEditHtml = gov ? gov.effective.allowEditHtml : workspace?.canEditCertificates !== false;
+  const allowCustomCss = gov ? gov.effective.allowCustomCss : allowEditHtml;
+  const maxCustomCertificates = gov ? gov.effective.maxCustomCertificates : null;
+  const customCount = gov?.customCertificatesCount ?? 0;
+  const canCreateCustom =
+    allowEditHtml && (maxCustomCertificates === null || customCount < maxCustomCertificates);
+  const allowCustomHeaderFooter = gov ? gov.effective.allowCustomHeaderFooter : true;
+  const allowCustomBankSignatories = gov ? gov.effective.allowCustomBankSignatories : true;
+  const maxSignatories = gov ? gov.effective.maxSignatories : 8;
+  const allowBatchEmission = gov ? gov.effective.allowBatchEmission : true;
+  const maxBatchSize = gov ? gov.effective.maxBatchSize : 200;
+  const canSaveExistingSettings = true;
 
   const listColumns: DataTableColumn<CertificateTemplateItem>[] = [
     {
@@ -870,9 +901,8 @@ export function CertificateTemplatesEditor({
       render: (r) => (
         <button
           type="button"
-          disabled={!canEdit}
           onClick={() => void handleToggleActive(r)}
-          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-50 ${
+          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
             r.isActive
               ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
               : 'bg-slate-200 text-slate-600 hover:bg-slate-300'
@@ -896,7 +926,7 @@ export function CertificateTemplatesEditor({
             className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-100"
           >
             <Code2 className="h-3.5 w-3.5" />
-            {canEdit ? 'Editar HTML' : 'Ver HTML'}
+            {allowEditHtml ? 'Editar HTML' : 'Ver / Configurar'}
           </button>
           <button
             type="button"
@@ -906,17 +936,22 @@ export function CertificateTemplatesEditor({
             <Eye className="h-3.5 w-3.5" />
             Vista Previa
           </button>
-          {canEdit && (
-            <button
-              type="button"
-              onClick={() => startCreateNewTemplate(r)}
-              title="Duplicar como nuevo certificado personalizado"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
-            >
-              <Copy className="h-3.5 w-3.5" />
-            </button>
-          )}
-          {canEdit && r.hasDefaultRestore && r.isModifiedFromDefault && (
+          <button
+            type="button"
+            disabled={!canCreateCustom}
+            onClick={() => startCreateNewTemplate(r)}
+            title={
+              canCreateCustom
+                ? 'Duplicar como nuevo certificado personalizado'
+                : maxCustomCertificates === 0
+                  ? `Tu plan (${gov?.subscriptionPlan ?? 'STARTER'}) no incluye certificados personalizados`
+                  : `Límite alcanzado (${customCount}/${maxCustomCertificates} personalizados)`
+            }
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Copy className="h-3.5 w-3.5" />
+          </button>
+          {r.hasDefaultRestore && r.isModifiedFromDefault && (
             <button
               type="button"
               onClick={() => setConfirmAction({ type: 'RESTORE', item: r })}
@@ -926,7 +961,7 @@ export function CertificateTemplatesEditor({
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
           )}
-          {canEdit && !r.isSystem && (
+          {!r.isSystem && (
             <button
               type="button"
               onClick={() => setConfirmAction({ type: 'DELETE', item: r })}
@@ -978,17 +1013,62 @@ export function CertificateTemplatesEditor({
 
   return (
     <div className="space-y-5" data-tour="certificates-editor-root">
-      {!canEdit && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
-          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-          <div>
-            <p className="font-bold">Edición bloqueada por política del plan (SuperAdmin)</p>
-            <p className="mt-0.5 text-amber-900">
-              Puedes inspeccionar el código y generar vistas previas, pero para editar o crear
-              plantillas de certificados el SuperAdmin debe habilitar la familia{' '}
-              <strong>Certificados</strong> en las políticas de la institución.
-            </p>
+      {/* Barra de capacidades y cuota del plan vigente (Gobernanza SuperAdmin) */}
+      {gov && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-slate-50/90 px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-[11px] font-bold text-blue-900">
+              Plan {gov.subscriptionPlan}
+            </span>
+            {gov.isOverridden && (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10.5px] font-bold text-amber-900">
+                Excepción SuperAdmin
+              </span>
+            )}
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                allowEditHtml ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+              }`}
+            >
+              HTML: {allowEditHtml ? 'Editable' : 'Solo lectura'}
+            </span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                allowCustomCss ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+              }`}
+            >
+              CSS: {allowCustomCss ? 'Personalizable' : 'Institucional'}
+            </span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                maxCustomCertificates === 0
+                  ? 'bg-slate-200 text-slate-600'
+                  : maxCustomCertificates === null || customCount < maxCustomCertificates
+                    ? 'bg-indigo-100 text-indigo-800'
+                    : 'bg-amber-100 text-amber-900'
+              }`}
+            >
+              Personalizados:{' '}
+              {maxCustomCertificates === 0
+                ? 'No incluidos'
+                : maxCustomCertificates === null
+                  ? `${customCount} (Ilimitados)`
+                  : `${customCount} / ${maxCustomCertificates}`}
+            </span>
+            <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-[10.5px] font-semibold text-slate-700">
+              Lotes: {allowBatchEmission ? `Hasta ${maxBatchSize}` : 'Solo individual'}
+            </span>
+            <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-[10.5px] font-semibold text-slate-700">
+              Firmantes: máx. {maxSignatories}
+            </span>
           </div>
+
+          {!gov.familyEditable && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800">
+              <Lock className="h-3.5 w-3.5" />
+              Edición restringida por SuperAdmin
+            </span>
+          )}
         </div>
       )}
 
@@ -1049,10 +1129,18 @@ export function CertificateTemplatesEditor({
             activeTab={activeMainTab}
             onChange={(tabId) => {
               if (tabId === 'FORM' && activeMainTab === 'LIST') {
-                if (canEdit) {
+                if (canCreateCustom) {
                   startCreateNewTemplate();
-                } else if (workspace.templates[0]) {
-                  populateFormFromTemplate(workspace.templates[0]);
+                } else {
+                  toast.warning(
+                    'Creación de certificados limitada por plan',
+                    maxCustomCertificates === 0
+                      ? `Tu plan (${gov?.subscriptionPlan ?? 'STARTER'}) incluye los 5 certificados oficiales listos para emitir. Selecciona uno en el listado para previsualizarlo o configurarlo.`
+                      : `Alcanzaste el tope de ${maxCustomCertificates} certificado(s) personalizado(s) de tu plan (${gov?.subscriptionPlan}).`,
+                  );
+                  if (workspace.templates[0]) {
+                    populateFormFromTemplate(workspace.templates[0]);
+                  }
                 }
               } else {
                 setActiveMainTab('LIST');
@@ -1094,7 +1182,7 @@ export function CertificateTemplatesEditor({
                 <FormField label="Nombre del Certificado" required error={formErrors.name}>
                   <input
                     type="text"
-                    disabled={!canEdit}
+                    disabled={!canSaveExistingSettings}
                     value={name}
                     onChange={(e) => {
                       setName(e.target.value);
@@ -1114,7 +1202,7 @@ export function CertificateTemplatesEditor({
                 >
                   <input
                     type="text"
-                    disabled={!canEdit || Boolean(editingId)}
+                    disabled={!canCreateCustom || Boolean(editingId)}
                     value={code}
                     onChange={(e) => {
                       setCode(
@@ -1134,7 +1222,7 @@ export function CertificateTemplatesEditor({
                 <FormField label="Descripción corta (visible en Informes)">
                   <input
                     type="text"
-                    disabled={!canEdit}
+                    disabled={!canSaveExistingSettings}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder="Explica brevemente cuándo y para qué se expide este certificado..."
@@ -1148,7 +1236,6 @@ export function CertificateTemplatesEditor({
               <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
                 <input
                   type="checkbox"
-                  disabled={!canEdit}
                   checked={isActive}
                   onChange={(e) => setIsActive(e.target.checked)}
                   className="h-4 w-4 rounded border-slate-300 text-blue-700"
@@ -1165,7 +1252,7 @@ export function CertificateTemplatesEditor({
                   <Eye className="h-3.5 w-3.5" />
                   Vista Previa
                 </button>
-                {canEdit && editingId && editingIsSystem && editingHasRestore && (
+                {editingId && editingIsSystem && editingHasRestore && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1189,7 +1276,7 @@ export function CertificateTemplatesEditor({
                   <X className="h-3.5 w-3.5" />
                   Volver
                 </button>
-                {canEdit && (
+                {(editingId ? canSaveExistingSettings : canCreateCustom) && (
                   <button
                     type="button"
                     disabled={saving}
@@ -1284,13 +1371,27 @@ export function CertificateTemplatesEditor({
                   </div>
                 )}
 
+                {!allowEditHtml && (
+                  <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                    <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                    <div>
+                      <p className="font-bold">Código HTML en modo solo lectura</p>
+                      <p className="mt-0.5 text-amber-900">
+                        {gov?.familyEditable === false
+                          ? 'La edición del código HTML de certificados está bloqueada por SuperAdmin.'
+                          : `Tu plan (${gov?.subscriptionPlan ?? 'STARTER'}) incluye los 5 certificados oficiales listos para emitir. Actualiza a STANDARD para personalizar el código HTML o crear certificados propios; aún puedes ajustar reglas y firmas en la pestaña de Configuración.`}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 <CertificateCodeEditor
                   ref={htmlEditorRef}
                   value={htmlTemplate}
                   onChange={setHtmlTemplate}
                   language="html"
                   variables={workspace.variables}
-                  readOnly={!canEdit}
+                  readOnly={!allowEditHtml}
                   minHeight="520px"
                   maxHeight="680px"
                 />
@@ -1377,7 +1478,7 @@ export function CertificateTemplatesEditor({
                         <button
                           key={`${v.category}_${v.token}`}
                           type="button"
-                          disabled={!canEdit}
+                          disabled={!allowEditHtml}
                           onClick={() => handleInsertIntoEditor(v.token, v.label)}
                           className="group block w-full rounded-lg border border-slate-200 bg-white p-2 text-left transition hover:border-blue-400 hover:bg-blue-50/50 disabled:opacity-60"
                         >
@@ -1410,7 +1511,7 @@ export function CertificateTemplatesEditor({
                       <button
                         key={s.code}
                         type="button"
-                        disabled={!canEdit}
+                        disabled={!allowEditHtml}
                         onClick={() => handleInsertIntoEditor(`\n${s.html}\n`, s.name)}
                         className="group block w-full rounded-lg border border-indigo-200 bg-white p-2.5 text-left transition hover:border-indigo-400 hover:bg-indigo-50/50 disabled:opacity-60"
                       >
@@ -1454,12 +1555,26 @@ export function CertificateTemplatesEditor({
                     Vista Previa
                   </button>
                 </div>
+                {!allowCustomCss && (
+                  <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                    <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                    <div>
+                      <p className="font-bold">Estilos CSS institucionales (solo lectura)</p>
+                      <p className="mt-0.5 text-amber-900">
+                        La personalización libre de CSS por certificado está disponible desde el
+                        plan <strong>PREMIUM</strong> (plan actual:{' '}
+                        <strong>{gov?.subscriptionPlan ?? 'STANDARD'}</strong>) o mediante excepción
+                        en SuperAdmin.
+                      </p>
+                    </div>
+                  </div>
+                )}
                 <CertificateCodeEditor
                   ref={cssEditorRef}
                   value={cssTemplate}
                   onChange={setCssTemplate}
                   language="css"
-                  readOnly={!canEdit}
+                  readOnly={!allowCustomCss}
                   minHeight="480px"
                   maxHeight="640px"
                 />
@@ -1504,9 +1619,16 @@ export function CertificateTemplatesEditor({
                   Hoja, Encabezado y Pie de Página
                 </h4>
                 <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                  <FormField label="Encabezado">
+                  <FormField
+                    label="Encabezado"
+                    hint={
+                      !allowCustomHeaderFooter
+                        ? 'Presets propios disponibles desde plan PREMIUM.'
+                        : undefined
+                    }
+                  >
                     <SearchableSelect
-                      disabled={!canEdit}
+                      disabled={!allowCustomHeaderFooter}
                       value={headerMode}
                       onChange={(e) =>
                         setHeaderMode(e.target.value as TemplateHeaderFooterMode)
@@ -1514,15 +1636,17 @@ export function CertificateTemplatesEditor({
                       className={fieldInputClass(false)}
                     >
                       <option value="INHERIT_DEFAULT">Heredar del colegio</option>
-                      <option value="CUSTOM_PRESET">Personalizar preset</option>
+                      {allowCustomHeaderFooter && (
+                        <option value="CUSTOM_PRESET">Personalizar preset</option>
+                      )}
                       <option value="NONE">Sin encabezado</option>
                     </SearchableSelect>
                   </FormField>
 
-                  {headerMode === 'CUSTOM_PRESET' && (
+                  {allowCustomHeaderFooter && headerMode === 'CUSTOM_PRESET' && (
                     <FormField label="Preset de Encabezado">
                       <SearchableSelect
-                        disabled={!canEdit}
+                        disabled={!allowCustomHeaderFooter}
                         value={headerPresetCode}
                         onChange={(e) =>
                           setHeaderPresetCode(e.target.value as HeaderPresetCode)
@@ -1539,9 +1663,16 @@ export function CertificateTemplatesEditor({
                     </FormField>
                   )}
 
-                  <FormField label="Pie de Página y QR">
+                  <FormField
+                    label="Pie de Página y QR"
+                    hint={
+                      !allowCustomHeaderFooter
+                        ? 'Presets propios disponibles desde plan PREMIUM.'
+                        : undefined
+                    }
+                  >
                     <SearchableSelect
-                      disabled={!canEdit}
+                      disabled={!allowCustomHeaderFooter}
                       value={footerMode}
                       onChange={(e) =>
                         setFooterMode(e.target.value as TemplateHeaderFooterMode)
@@ -1549,15 +1680,17 @@ export function CertificateTemplatesEditor({
                       className={fieldInputClass(false)}
                     >
                       <option value="INHERIT_DEFAULT">Heredar del colegio</option>
-                      <option value="CUSTOM_PRESET">Personalizar preset</option>
+                      {allowCustomHeaderFooter && (
+                        <option value="CUSTOM_PRESET">Personalizar preset</option>
+                      )}
                       <option value="NONE">Sin pie / Sin QR</option>
                     </SearchableSelect>
                   </FormField>
 
-                  {footerMode === 'CUSTOM_PRESET' && (
+                  {allowCustomHeaderFooter && footerMode === 'CUSTOM_PRESET' && (
                     <FormField label="Preset de Pie">
                       <SearchableSelect
-                        disabled={!canEdit}
+                        disabled={!allowCustomHeaderFooter}
                         value={footerPresetCode}
                         onChange={(e) =>
                           setFooterPresetCode(e.target.value as FooterPresetCode)
@@ -1576,7 +1709,6 @@ export function CertificateTemplatesEditor({
 
                   <FormField label="Tamaño de Hoja">
                     <SearchableSelect
-                      disabled={!canEdit}
                       value={pageFormat}
                       onChange={(e) =>
                         setPageFormat(e.target.value as 'INHERIT' | PdfPageFormatCode)
@@ -1592,7 +1724,6 @@ export function CertificateTemplatesEditor({
 
                   <FormField label="Orientación">
                     <SearchableSelect
-                      disabled={!canEdit}
                       value={orientation}
                       onChange={(e) =>
                         setOrientation(e.target.value as PdfOrientationCode)
@@ -1654,7 +1785,6 @@ export function CertificateTemplatesEditor({
                     >
                       <input
                         type="checkbox"
-                        disabled={!canEdit}
                         checked={Boolean(options[item.key as keyof CertificateTemplateOptionsDto])}
                         onChange={(e) =>
                           setOptions((prev) => ({
@@ -1672,7 +1802,6 @@ export function CertificateTemplatesEditor({
                 <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   <FormField label="Columna NOTA predeterminada">
                     <SearchableSelect
-                      disabled={!canEdit}
                       value={options.showNumericScoreColumnMode}
                       onChange={(e) =>
                         setOptions((prev) => ({
@@ -1690,7 +1819,6 @@ export function CertificateTemplatesEditor({
 
                   <FormField label="Filtro Años Anteriores">
                     <SearchableSelect
-                      disabled={!canEdit}
                       value={options.previousYearsStatusFilter}
                       onChange={(e) =>
                         setOptions((prev) => ({
@@ -1711,7 +1839,6 @@ export function CertificateTemplatesEditor({
                       type="number"
                       min={1}
                       max={52}
-                      disabled={!canEdit}
                       value={options.weeksPerYear}
                       onChange={(e) =>
                         setOptions((prev) => ({
@@ -1726,7 +1853,6 @@ export function CertificateTemplatesEditor({
                   <FormField label="Ciudad de expedición (opcional)">
                     <input
                       type="text"
-                      disabled={!canEdit}
                       value={options.cityExpedition ?? ''}
                       onChange={(e) =>
                         setOptions((prev) => ({
@@ -1745,7 +1871,6 @@ export function CertificateTemplatesEditor({
                     <FormField label="Texto de nota legal bajo las firmas (Decreto 2150)">
                       <input
                         type="text"
-                        disabled={!canEdit}
                         value={options.decree2150NoteText}
                         onChange={(e) =>
                           setOptions((prev) => ({ ...prev, decree2150NoteText: e.target.value }))
@@ -1762,13 +1887,12 @@ export function CertificateTemplatesEditor({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-700">
                     <PenTool className="h-4 w-4 text-blue-700" />
-                    Firmas del Certificado (Conectadas a Firmas y Autoridades)
+                    Firmas del Certificado ({signatureItems.length} / {maxSignatories} máx. del plan)
                   </h4>
                   <div className="flex flex-wrap items-center gap-3">
                     <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
                       <input
                         type="checkbox"
-                        disabled={!canEdit}
                         checked={signaturesEnabled}
                         onChange={(e) => setSignaturesEnabled(e.target.checked)}
                         className="h-4 w-4 rounded border-slate-300 text-blue-700"
@@ -1777,7 +1901,7 @@ export function CertificateTemplatesEditor({
                     </label>
                     <div className="w-40">
                       <SearchableSelect
-                        disabled={!canEdit || !signaturesEnabled}
+                        disabled={!signaturesEnabled}
                         value={signaturesLayout}
                         onChange={(e) =>
                           setSignaturesLayout(e.target.value as SignatureLayoutMode)
@@ -1790,11 +1914,17 @@ export function CertificateTemplatesEditor({
                         <option value="4">4 columnas</option>
                       </SearchableSelect>
                     </div>
-                    {canEdit && signaturesEnabled && signatureItems.length < 8 && (
+                    {signaturesEnabled && (
                       <button
                         type="button"
+                        disabled={signatureItems.length >= maxSignatories}
                         onClick={addSignatureRow}
-                        className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                        title={
+                          signatureItems.length >= maxSignatories
+                            ? `Tu plan (${gov?.subscriptionPlan ?? 'STANDARD'}) permite hasta ${maxSignatories} firmantes`
+                            : 'Agregar firmante'
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <Plus className="h-3.5 w-3.5" />
                         Agregar firmante
@@ -1802,6 +1932,14 @@ export function CertificateTemplatesEditor({
                     )}
                   </div>
                 </div>
+
+                {!allowCustomBankSignatories && (
+                  <p className="mt-2 text-[11px] text-amber-800">
+                    Tu plan (<strong>{gov?.subscriptionPlan ?? 'STARTER'}</strong>) incluye firmas
+                    de Rectoría y Secretaría. Los firmantes del banco personalizado están
+                    disponibles desde el plan <strong>STANDARD</strong>.
+                  </p>
+                )}
 
                 {signaturesEnabled && (
                   <div className="mt-4 space-y-3">
@@ -1819,7 +1957,6 @@ export function CertificateTemplatesEditor({
                           <div className="md:col-span-3">
                             <FormField label="Autoridad / Origen">
                               <SearchableSelect
-                                disabled={!canEdit}
                                 value={sig.source}
                                 onChange={(e) => {
                                   const nextSrc = e.target.value as SignatureSourceType;
@@ -1841,20 +1978,24 @@ export function CertificateTemplatesEditor({
                                 }}
                                 className={fieldInputClass(false)}
                               >
-                                {workspace.catalogs.signatureSources.map((s) => (
-                                  <option key={s.code} value={s.code}>
-                                    {s.label}
-                                  </option>
-                                ))}
+                                {workspace.catalogs.signatureSources
+                                  .filter(
+                                    (s) =>
+                                      allowCustomBankSignatories || s.code !== 'CUSTOM_SIGNATORY',
+                                  )
+                                  .map((s) => (
+                                    <option key={s.code} value={s.code}>
+                                      {s.label}
+                                    </option>
+                                  ))}
                               </SearchableSelect>
                             </FormField>
                           </div>
 
-                          {sig.source === 'CUSTOM_SIGNATORY' && (
+                          {sig.source === 'CUSTOM_SIGNATORY' && allowCustomBankSignatories && (
                             <div className="md:col-span-3">
                               <FormField label="Firmante del Banco">
                                 <SearchableSelect
-                                  disabled={!canEdit}
                                   value={sig.signatoryId ?? ''}
                                   onChange={(e) =>
                                     setSignatureItems((prev) =>
@@ -1880,7 +2021,7 @@ export function CertificateTemplatesEditor({
 
                           <div
                             className={
-                              sig.source === 'CUSTOM_SIGNATORY'
+                              sig.source === 'CUSTOM_SIGNATORY' && allowCustomBankSignatories
                                 ? 'md:col-span-2'
                                 : 'md:col-span-4'
                             }
@@ -1888,7 +2029,6 @@ export function CertificateTemplatesEditor({
                             <FormField label="Etiqueta de cargo">
                               <input
                                 type="text"
-                                disabled={!canEdit}
                                 value={sig.customRoleLabel ?? ''}
                                 onChange={(e) =>
                                   setSignatureItems((prev) =>
@@ -1907,7 +2047,6 @@ export function CertificateTemplatesEditor({
                           <div className="md:col-span-2">
                             <FormField label="Modo">
                               <SearchableSelect
-                                disabled={!canEdit}
                                 value={sig.mode}
                                 onChange={(e) =>
                                   setSignatureItems((prev) =>
@@ -1927,38 +2066,34 @@ export function CertificateTemplatesEditor({
                           </div>
 
                           <div className="flex items-center justify-end gap-1 md:col-span-2">
-                            {canEdit && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={idx === 0}
-                                  onClick={() => moveSignatureRow(idx, -1)}
-                                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
-                                  title="Subir"
-                                >
-                                  <ArrowUp className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={idx === signatureItems.length - 1}
-                                  onClick={() => moveSignatureRow(idx, 1)}
-                                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
-                                  title="Bajar"
-                                >
-                                  <ArrowDown className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setSignatureItems((prev) => prev.filter((_, i) => i !== idx))
-                                  }
-                                  className="rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-700 hover:bg-red-100"
-                                  title="Quitar firmante"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </>
-                            )}
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveSignatureRow(idx, -1)}
+                              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                              title="Subir"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === signatureItems.length - 1}
+                              onClick={() => moveSignatureRow(idx, 1)}
+                              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                              title="Bajar"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSignatureItems((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-700 hover:bg-red-100"
+                              title="Quitar firmante"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           </div>
                         </div>
                       ))

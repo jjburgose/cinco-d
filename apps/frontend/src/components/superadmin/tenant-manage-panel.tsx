@@ -157,11 +157,40 @@ export function TenantManagePanel({
       isExclusive: boolean;
     }>;
   }
+  interface CertificateGovernanceLimitsDto {
+    allowEditHtml: boolean;
+    allowCustomCss: boolean;
+    maxCustomCertificates: number | null;
+    allowBatchEmission: boolean;
+    maxBatchSize: number;
+    allowCustomHeaderFooter: boolean;
+    allowCustomBankSignatories: boolean;
+    maxSignatories: number;
+  }
   interface TenantTemplatePolicyResponse {
     tenantId: string;
+    subscriptionPlan: SubscriptionPlanCode;
     policy: {
       editableFamilies: SuperAdminFormatFamilyItem['code'][];
       allowedLayoutCodesByFamily: Record<string, string[]>;
+      certificateGovernance?: {
+        usePlanDefaults: boolean;
+        allowEditHtml?: boolean;
+        allowCustomCss?: boolean;
+        maxCustomCertificates?: number | null;
+        allowBatchEmission?: boolean;
+        maxBatchSize?: number;
+        allowCustomHeaderFooter?: boolean;
+        allowCustomBankSignatories?: boolean;
+        maxSignatories?: number;
+      };
+    };
+    certificateGovernance: {
+      subscriptionPlan: SubscriptionPlanCode;
+      isOverridden: boolean;
+      familyEditable: boolean;
+      planDefaults: CertificateGovernanceLimitsDto;
+      effective: CertificateGovernanceLimitsDto;
     };
     families: SuperAdminFormatFamilyItem[];
   }
@@ -171,6 +200,17 @@ export function TenantManagePanel({
   const [savingTemplatePolicy, setSavingTemplatePolicy] = useState(false);
   const [policyEditableDraft, setPolicyEditableDraft] = useState<Record<string, boolean>>({});
   const [policyLayoutsDraft, setPolicyLayoutsDraft] = useState<Record<string, string[]>>({});
+  const [certGovUsePlanDefaults, setCertGovUsePlanDefaults] = useState(true);
+  const [certGovDraft, setCertGovDraft] = useState<CertificateGovernanceLimitsDto>({
+    allowEditHtml: true,
+    allowCustomCss: false,
+    maxCustomCertificates: 3,
+    allowBatchEmission: true,
+    maxBatchSize: 50,
+    allowCustomHeaderFooter: false,
+    allowCustomBankSignatories: true,
+    maxSignatories: 3,
+  });
 
   // --- Estado Pestaña: Perfil de Matrícula Interna (BASIC / COMPLETE) ---
   interface TenantEnrollmentConfigResponse {
@@ -384,6 +424,15 @@ export function TenantManagePanel({
       }
       setPolicyEditableDraft(editableMap);
       setPolicyLayoutsDraft(layoutsMap);
+      if (res.certificateGovernance) {
+        const useDefaults = !res.certificateGovernance.isOverridden;
+        setCertGovUsePlanDefaults(useDefaults);
+        setCertGovDraft({
+          ...(useDefaults
+            ? res.certificateGovernance.planDefaults
+            : res.certificateGovernance.effective),
+        });
+      }
     } catch (err) {
       toast.error(
         'No se pudo consultar la política de formatos PDF',
@@ -413,13 +462,42 @@ export function TenantManagePanel({
         {
           method: 'PATCH',
           token,
-          body: { editableFamilies, allowedLayoutCodesByFamily },
+          body: {
+            editableFamilies,
+            allowedLayoutCodesByFamily,
+            certificateGovernance: certGovUsePlanDefaults
+              ? { usePlanDefaults: true }
+              : {
+                  usePlanDefaults: false,
+                  allowEditHtml: certGovDraft.allowEditHtml,
+                  allowCustomCss: certGovDraft.allowEditHtml ? certGovDraft.allowCustomCss : false,
+                  maxCustomCertificates: certGovDraft.allowEditHtml
+                    ? certGovDraft.maxCustomCertificates
+                    : 0,
+                  allowBatchEmission: certGovDraft.allowBatchEmission,
+                  maxBatchSize: certGovDraft.allowBatchEmission
+                    ? Math.max(1, Math.min(500, certGovDraft.maxBatchSize))
+                    : 1,
+                  allowCustomHeaderFooter: certGovDraft.allowCustomHeaderFooter,
+                  allowCustomBankSignatories: certGovDraft.allowCustomBankSignatories,
+                  maxSignatories: Math.max(1, Math.min(8, certGovDraft.maxSignatories)),
+                },
+          },
         },
       );
       setTemplatePolicyData(updated);
+      if (updated.certificateGovernance) {
+        const useDefaults = !updated.certificateGovernance.isOverridden;
+        setCertGovUsePlanDefaults(useDefaults);
+        setCertGovDraft({
+          ...(useDefaults
+            ? updated.certificateGovernance.planDefaults
+            : updated.certificateGovernance.effective),
+        });
+      }
       toast.success(
-        'Política de formatos actualizada',
-        'El panel de Formatos del colegio aplicará de inmediato estos permisos y plantillas.',
+        'Política de formatos y certificados actualizada',
+        'El colegio aplicará de inmediato estos límites y permisos.',
       );
     } catch (err) {
       toast.error('Error guardando política de formatos', err instanceof Error ? err.message : '');
@@ -1694,7 +1772,7 @@ export function TenantManagePanel({
                           </button>
                         </div>
 
-                        {isEditable && fam.availableLayouts.length > 0 && (
+                        {isEditable && fam.code !== 'CERTIFICADOS' && fam.availableLayouts.length > 0 && (
                           <div className="mt-3 border-t border-slate-800 pt-3">
                             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                               <span className="font-semibold text-slate-300">
@@ -1769,6 +1847,331 @@ export function TenantManagePanel({
                       </div>
                     );
                   })}
+
+                  {/* Gobernanza granular de Certificados por Plan + Excepciones */}
+                  {templatePolicyData?.certificateGovernance && (
+                    <div className="mt-4 rounded-xl border border-indigo-800/60 bg-slate-900/90 p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="text-xs font-bold text-white">
+                              Límites y Permisos de Certificados (Editor HTML y Emisión)
+                            </h4>
+                            <span className="rounded-full bg-indigo-900/80 px-2 py-0.5 text-[10px] font-bold text-indigo-200">
+                              Plan {templatePolicyData.certificateGovernance.subscriptionPlan}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                certGovUsePlanDefaults
+                                  ? 'bg-slate-800 text-slate-300'
+                                  : 'bg-amber-900/70 text-amber-200'
+                              }`}
+                            >
+                              {certGovUsePlanDefaults
+                                ? 'Heredado del Plan'
+                                : 'Excepción Personalizada'}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-400">
+                            Los 5 certificados oficiales con QR y consecutivo anual están incluidos
+                            en todos los planes. Aquí controlas edición HTML/CSS, certificados
+                            personalizados, lotes y firmas.
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 rounded-lg bg-slate-950 p-1 text-[11px] font-semibold">
+                          <button
+                            type="button"
+                            disabled={!canOperate}
+                            onClick={() => {
+                              setCertGovUsePlanDefaults(true);
+                              setCertGovDraft({
+                                ...templatePolicyData.certificateGovernance.planDefaults,
+                              });
+                            }}
+                            className={`rounded-md px-2.5 py-1 transition ${
+                              certGovUsePlanDefaults
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            Predeterminado del plan
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canOperate}
+                            onClick={() => setCertGovUsePlanDefaults(false)}
+                            className={`rounded-md px-2.5 py-1 transition ${
+                              !certGovUsePlanDefaults
+                                ? 'bg-amber-600 text-white'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            Excepción colegio
+                          </button>
+                        </div>
+                      </div>
+
+                      {!policyEditableDraft.CERTIFICADOS && (
+                        <div className="mt-3 rounded-lg border border-amber-800/70 bg-amber-950/40 px-3 py-2 text-[11px] text-amber-200">
+                          La familia <strong>Certificados</strong> arriba está en{' '}
+                          <strong>Cambio Bloqueado</strong>: la edición HTML/CSS y creación de
+                          certificados personalizados permanecerán bloqueadas aunque el plan las
+                          incluya (la emisión oficial y límite de lotes siguen vigentes).
+                        </div>
+                      )}
+
+                      <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        <label
+                          className={`flex items-start gap-2 rounded-lg border p-3 text-xs ${
+                            certGovUsePlanDefaults
+                              ? 'border-slate-800 bg-slate-950/40 text-slate-400'
+                              : 'cursor-pointer border-slate-700 bg-slate-950/80 text-slate-100'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={!canOperate || certGovUsePlanDefaults}
+                            checked={certGovDraft.allowEditHtml}
+                            onChange={(e) => {
+                              const next = e.target.checked;
+                              setCertGovDraft((prev) => ({
+                                ...prev,
+                                allowEditHtml: next,
+                                allowCustomCss: next ? prev.allowCustomCss : false,
+                                maxCustomCertificates: next ? prev.maxCustomCertificates : 0,
+                              }));
+                            }}
+                            className="mt-0.5 h-4 w-4 accent-indigo-500"
+                          />
+                          <span>
+                            <strong className="block">Editar código HTML</strong>
+                            <span className="text-[10.5px] text-slate-400">
+                              Modificar los 5 certificados oficiales (+ restaurar original).
+                            </span>
+                          </span>
+                        </label>
+
+                        <label
+                          className={`flex items-start gap-2 rounded-lg border p-3 text-xs ${
+                            certGovUsePlanDefaults || !certGovDraft.allowEditHtml
+                              ? 'border-slate-800 bg-slate-950/40 text-slate-400'
+                              : 'cursor-pointer border-slate-700 bg-slate-950/80 text-slate-100'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={
+                              !canOperate || certGovUsePlanDefaults || !certGovDraft.allowEditHtml
+                            }
+                            checked={certGovDraft.allowEditHtml && certGovDraft.allowCustomCss}
+                            onChange={(e) =>
+                              setCertGovDraft((prev) => ({
+                                ...prev,
+                                allowCustomCss: e.target.checked,
+                              }))
+                            }
+                            className="mt-0.5 h-4 w-4 accent-indigo-500"
+                          />
+                          <span>
+                            <strong className="block">Editor de CSS personalizado</strong>
+                            <span className="text-[10.5px] text-slate-400">
+                              Modificar hoja de estilos propia por certificado.
+                            </span>
+                          </span>
+                        </label>
+
+                        <label
+                          className={`flex items-start gap-2 rounded-lg border p-3 text-xs ${
+                            certGovUsePlanDefaults
+                              ? 'border-slate-800 bg-slate-950/40 text-slate-400'
+                              : 'cursor-pointer border-slate-700 bg-slate-950/80 text-slate-100'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={!canOperate || certGovUsePlanDefaults}
+                            checked={certGovDraft.allowCustomHeaderFooter}
+                            onChange={(e) =>
+                              setCertGovDraft((prev) => ({
+                                ...prev,
+                                allowCustomHeaderFooter: e.target.checked,
+                              }))
+                            }
+                            className="mt-0.5 h-4 w-4 accent-indigo-500"
+                          />
+                          <span>
+                            <strong className="block">Encabezado / Pie propio</strong>
+                            <span className="text-[10.5px] text-slate-400">
+                              Elegir preset de encabezado y pie independiente por certificado.
+                            </span>
+                          </span>
+                        </label>
+
+                        <div
+                          className={`rounded-lg border p-3 text-xs ${
+                            certGovUsePlanDefaults || !certGovDraft.allowEditHtml
+                              ? 'border-slate-800 bg-slate-950/40 text-slate-400'
+                              : 'border-slate-700 bg-slate-950/80 text-slate-100'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <strong className="text-[11.5px]">Certificados personalizados</strong>
+                            <label className="inline-flex items-center gap-1 text-[10.5px] text-indigo-300">
+                              <input
+                                type="checkbox"
+                                disabled={
+                                  !canOperate ||
+                                  certGovUsePlanDefaults ||
+                                  !certGovDraft.allowEditHtml
+                                }
+                                checked={
+                                  certGovDraft.allowEditHtml &&
+                                  certGovDraft.maxCustomCertificates === null
+                                }
+                                onChange={(e) =>
+                                  setCertGovDraft((prev) => ({
+                                    ...prev,
+                                    maxCustomCertificates: e.target.checked ? null : 3,
+                                  }))
+                                }
+                                className="h-3.5 w-3.5 accent-indigo-500"
+                              />
+                              Ilimitados
+                            </label>
+                          </div>
+                          {certGovDraft.maxCustomCertificates === null &&
+                          certGovDraft.allowEditHtml ? (
+                            <div className="mt-2 rounded bg-indigo-950/60 px-2.5 py-1.5 text-[11px] font-bold text-indigo-200">
+                              Sin límite (Ilimitados)
+                            </div>
+                          ) : (
+                            <input
+                              type="number"
+                              min={0}
+                              max={500}
+                              disabled={
+                                !canOperate ||
+                                certGovUsePlanDefaults ||
+                                !certGovDraft.allowEditHtml
+                              }
+                              value={
+                                certGovDraft.allowEditHtml
+                                  ? (certGovDraft.maxCustomCertificates ?? 0)
+                                  : 0
+                              }
+                              onChange={(e) =>
+                                setCertGovDraft((prev) => ({
+                                  ...prev,
+                                  maxCustomCertificates: Math.max(
+                                    0,
+                                    Math.min(500, Number(e.target.value) || 0),
+                                  ),
+                                }))
+                              }
+                              className="mt-1.5 w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white disabled:opacity-50"
+                            />
+                          )}
+                        </div>
+
+                        <div
+                          className={`rounded-lg border p-3 text-xs ${
+                            certGovUsePlanDefaults
+                              ? 'border-slate-800 bg-slate-950/40 text-slate-400'
+                              : 'border-slate-700 bg-slate-950/80 text-slate-100'
+                          }`}
+                        >
+                          <label className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              disabled={!canOperate || certGovUsePlanDefaults}
+                              checked={certGovDraft.allowBatchEmission}
+                              onChange={(e) => {
+                                const on = e.target.checked;
+                                setCertGovDraft((prev) => ({
+                                  ...prev,
+                                  allowBatchEmission: on,
+                                  maxBatchSize: on ? Math.max(2, prev.maxBatchSize || 50) : 1,
+                                }));
+                              }}
+                              className="h-4 w-4 accent-indigo-500"
+                            />
+                            <strong>Emisión por lote (grupo)</strong>
+                          </label>
+                          <div className="mt-1.5 flex items-center gap-2">
+                            <span className="text-[10.5px] text-slate-400">Máx. por lote:</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={500}
+                              disabled={
+                                !canOperate ||
+                                certGovUsePlanDefaults ||
+                                !certGovDraft.allowBatchEmission
+                              }
+                              value={
+                                certGovDraft.allowBatchEmission ? certGovDraft.maxBatchSize : 1
+                              }
+                              onChange={(e) =>
+                                setCertGovDraft((prev) => ({
+                                  ...prev,
+                                  maxBatchSize: Math.max(
+                                    1,
+                                    Math.min(500, Number(e.target.value) || 1),
+                                  ),
+                                }))
+                              }
+                              className="w-24 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white disabled:opacity-50"
+                            />
+                          </div>
+                        </div>
+
+                        <div
+                          className={`rounded-lg border p-3 text-xs ${
+                            certGovUsePlanDefaults
+                              ? 'border-slate-800 bg-slate-950/40 text-slate-400'
+                              : 'border-slate-700 bg-slate-950/80 text-slate-100'
+                          }`}
+                        >
+                          <label className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              disabled={!canOperate || certGovUsePlanDefaults}
+                              checked={certGovDraft.allowCustomBankSignatories}
+                              onChange={(e) =>
+                                setCertGovDraft((prev) => ({
+                                  ...prev,
+                                  allowCustomBankSignatories: e.target.checked,
+                                }))
+                              }
+                              className="h-4 w-4 accent-indigo-500"
+                            />
+                            <strong>Firmantes del banco propio</strong>
+                          </label>
+                          <div className="mt-1.5 flex items-center gap-2">
+                            <span className="text-[10.5px] text-slate-400">Máx. firmantes:</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={8}
+                              disabled={!canOperate || certGovUsePlanDefaults}
+                              value={certGovDraft.maxSignatories}
+                              onChange={(e) =>
+                                setCertGovDraft((prev) => ({
+                                  ...prev,
+                                  maxSignatories: Math.max(
+                                    1,
+                                    Math.min(8, Number(e.target.value) || 2),
+                                  ),
+                                }))
+                              }
+                              className="w-20 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white disabled:opacity-50"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

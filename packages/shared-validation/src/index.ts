@@ -12,7 +12,11 @@ import {
   ATTENDANCE_STATUSES,
   BIOLOGICAL_SEX_VALUES,
   CERTIFICATE_NUMERIC_SCORE_MODES,
+  CERTIFICATE_PLAN_DEFAULTS,
   CERTIFICATE_PREVIOUS_YEARS_FILTERS,
+  type CertificateGovernanceLimits,
+  type CertificatePlanCode,
+  type EffectiveCertificateGovernance,
   COMPONENT_SCOPE_TYPES,
   COORDINATOR_TYPES,
   DEFAULT_EDITABLE_FORMAT_FAMILIES,
@@ -2822,6 +2826,85 @@ export const applyTemplatePackagePresetSchema = z.object({
 });
 export type ApplyTemplatePackagePresetInput = z.infer<typeof applyTemplatePackagePresetSchema>;
 
+// Gobernanza de certificados por plan y excepciones SuperAdmin (dentro de template_policy_json)
+export const certificateGovernanceOverrideSchema = z.object({
+  usePlanDefaults: z.boolean().default(true),
+  allowEditHtml: z.boolean().optional(),
+  allowCustomCss: z.boolean().optional(),
+  maxCustomCertificates: z.coerce.number().int().min(0).max(500).nullable().optional(),
+  allowBatchEmission: z.boolean().optional(),
+  maxBatchSize: z.coerce.number().int().min(1).max(500).optional(),
+  allowCustomHeaderFooter: z.boolean().optional(),
+  allowCustomBankSignatories: z.boolean().optional(),
+  maxSignatories: z.coerce.number().int().min(1).max(8).optional(),
+});
+export type CertificateGovernanceOverride = z.infer<typeof certificateGovernanceOverrideSchema>;
+
+export function resolveEffectiveCertificateGovernance(
+  subscriptionPlanRaw: string | null | undefined,
+  policy: {
+    editableFamilies: readonly string[];
+    certificateGovernance?: CertificateGovernanceOverride | null;
+  },
+): EffectiveCertificateGovernance {
+  const up = String(subscriptionPlanRaw ?? 'STANDARD').toUpperCase();
+  const subscriptionPlan: CertificatePlanCode =
+    up === 'STARTER' || up === 'STANDARD' || up === 'PREMIUM' || up === 'ENTERPRISE'
+      ? up
+      : 'STANDARD';
+
+  const planDefaults: CertificateGovernanceLimits = {
+    ...CERTIFICATE_PLAN_DEFAULTS[subscriptionPlan],
+  };
+  const familyEditable = policy.editableFamilies.includes('CERTIFICADOS');
+  const ov = policy.certificateGovernance;
+  const isOverridden = Boolean(ov && ov.usePlanDefaults === false);
+
+  const merged: CertificateGovernanceLimits = isOverridden
+    ? {
+        allowEditHtml: ov?.allowEditHtml ?? planDefaults.allowEditHtml,
+        allowCustomCss: ov?.allowCustomCss ?? planDefaults.allowCustomCss,
+        maxCustomCertificates:
+          ov?.maxCustomCertificates !== undefined
+            ? ov.maxCustomCertificates
+            : planDefaults.maxCustomCertificates,
+        allowBatchEmission: ov?.allowBatchEmission ?? planDefaults.allowBatchEmission,
+        maxBatchSize: ov?.maxBatchSize ?? planDefaults.maxBatchSize,
+        allowCustomHeaderFooter:
+          ov?.allowCustomHeaderFooter ?? planDefaults.allowCustomHeaderFooter,
+        allowCustomBankSignatories:
+          ov?.allowCustomBankSignatories ?? planDefaults.allowCustomBankSignatories,
+        maxSignatories: ov?.maxSignatories ?? planDefaults.maxSignatories,
+      }
+    : { ...planDefaults };
+
+  // Invariantes de seguridad y bloqueo maestro de familia CERTIFICADOS
+  const allowEditHtml = familyEditable ? merged.allowEditHtml : false;
+  const allowCustomCss = allowEditHtml ? merged.allowCustomCss : false;
+  const maxCustomCertificates = allowEditHtml ? merged.maxCustomCertificates : 0;
+  const allowCustomHeaderFooter = familyEditable ? merged.allowCustomHeaderFooter : false;
+  const allowBatchEmission = merged.allowBatchEmission;
+  const maxBatchSize = allowBatchEmission ? Math.max(1, Math.min(500, merged.maxBatchSize)) : 1;
+  const maxSignatories = Math.max(1, Math.min(8, merged.maxSignatories));
+
+  return {
+    subscriptionPlan,
+    isOverridden,
+    familyEditable,
+    planDefaults,
+    effective: {
+      allowEditHtml,
+      allowCustomCss,
+      maxCustomCertificates,
+      allowBatchEmission,
+      maxBatchSize,
+      allowCustomHeaderFooter,
+      allowCustomBankSignatories: merged.allowCustomBankSignatories,
+      maxSignatories,
+    },
+  };
+}
+
 // Gobernanza de formatos y plantillas permitidas por colegio (SuperAdmin -> Tenant)
 export const tenantTemplatePolicySchema = z.object({
   editableFamilies: z
@@ -2830,6 +2913,7 @@ export const tenantTemplatePolicySchema = z.object({
   allowedLayoutCodesByFamily: z
     .record(z.enum(FORMAT_FAMILY_CODES), z.array(z.string().trim().min(2).max(80)))
     .default({}),
+  certificateGovernance: certificateGovernanceOverrideSchema.optional(),
 });
 export type TenantTemplatePolicy = z.infer<typeof tenantTemplatePolicySchema>;
 
@@ -2849,6 +2933,7 @@ export const superAdminTenantTemplatePolicyUpdateSchema = z.object({
     .record(z.enum(FORMAT_FAMILY_CODES), z.array(z.string().trim().min(2).max(80)))
     .optional()
     .default({}),
+  certificateGovernance: certificateGovernanceOverrideSchema.optional(),
 });
 export type SuperAdminTenantTemplatePolicyUpdateInput = z.infer<
   typeof superAdminTenantTemplatePolicyUpdateSchema
@@ -4019,7 +4104,7 @@ export const certificateEmitSchema = z
     certificateTemplateId: z.string().uuid().optional(),
     certificateCode: z.string().trim().min(2).max(64).optional(),
     enrollmentId: z.string().uuid('Matrícula inválida').optional(),
-    enrollmentIds: z.array(z.string().uuid('Matrícula inválida')).max(200).optional(),
+    enrollmentIds: z.array(z.string().uuid('Matrícula inválida')).max(500).optional(),
     academicGroupId: z.string().uuid('Grupo académico inválido').optional(),
     universityName: z.string().trim().max(220).nullable().optional(),
     tuitionAmount: z.coerce.number().min(0).max(999999999).nullable().optional(),

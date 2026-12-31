@@ -17,6 +17,7 @@ import {
   mapDocumentKindToFormatFamily,
   normalizeCertificateLayoutCode,
   type DocumentKindCode,
+  type EffectiveCertificateGovernance,
   type FooterPresetCode,
   type FormatFamilyCode,
   type HeaderPresetCode,
@@ -32,6 +33,7 @@ import {
   resolveDocumentContentOptions,
   resolveDocumentFooterConfig,
   resolveDocumentHeaderConfig,
+  resolveEffectiveCertificateGovernance,
   resolveTemplateOverrides,
   resolveTenantTemplatePolicy,
   type ApplyTemplatePackagePresetInput,
@@ -317,6 +319,31 @@ export class TemplateStudioService {
       return resolveTenantTemplatePolicy(parsed);
     } catch {
       return resolveTenantTemplatePolicy(null);
+    }
+  }
+
+  async loadTenantCertificateGovernance(tenantId: string): Promise<EffectiveCertificateGovernance> {
+    try {
+      const rows = await this.masterPrisma.$queryRaw<
+        Array<{ subscription_plan: string | null; template_policy_json: unknown }>
+      >`
+        SELECT subscription_plan, template_policy_json FROM ten_colegios WHERE id = ${tenantId} LIMIT 1
+      `;
+      const raw = rows[0]?.template_policy_json;
+      const parsed =
+        typeof raw === 'string'
+          ? (() => {
+              try {
+                return JSON.parse(raw);
+              } catch {
+                return null;
+              }
+            })()
+          : raw;
+      const policy = resolveTenantTemplatePolicy(parsed);
+      return resolveEffectiveCertificateGovernance(rows[0]?.subscription_plan, policy);
+    } catch {
+      return resolveEffectiveCertificateGovernance('STANDARD', resolveTenantTemplatePolicy(null));
     }
   }
 

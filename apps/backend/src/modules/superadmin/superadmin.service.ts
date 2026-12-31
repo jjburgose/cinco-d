@@ -19,6 +19,7 @@ import {
   type ResolvedTenantContext,
 } from '@cincod/shared-types';
 import {
+  resolveEffectiveCertificateGovernance,
   resolveTenantEnrollmentPolicy,
   resolveTenantTemplatePolicy,
   type CreateSuperAdminInput,
@@ -1017,9 +1018,16 @@ export class SuperAdminService {
       };
     });
 
+    const certificateGovernance = resolveEffectiveCertificateGovernance(
+      tenant.subscriptionPlan,
+      policy,
+    );
+
     return {
       tenantId,
+      subscriptionPlan: tenant.subscriptionPlan,
       policy,
+      certificateGovernance,
       families,
     };
   }
@@ -1051,9 +1059,16 @@ export class SuperAdminService {
       }
     }
 
+    const existingCurrent = await this.getTenantTemplatePolicy(tenantId);
+    const nextCertGov =
+      dto.certificateGovernance !== undefined
+        ? dto.certificateGovernance
+        : existingCurrent.policy.certificateGovernance;
+
     const normalizedPolicy = resolveTenantTemplatePolicy({
       editableFamilies: Array.from(new Set(dto.editableFamilies)),
       allowedLayoutCodesByFamily: cleanedAllowed,
+      ...(nextCertGov !== undefined ? { certificateGovernance: nextCertGov } : {}),
     });
 
     await this.masterPrisma.$executeRaw`

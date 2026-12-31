@@ -49,7 +49,10 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useToast } from '@/components/ui/toast-provider';
 import { deriveAcademicCascade } from '@/lib/academic-cascade';
 import { apiDownloadBlob, apiFetch } from '@/lib/api';
-import type { CertificateTemplateItem } from './certificate-templates-editor';
+import type {
+  CertificateTemplateItem,
+  CertificateWorkspaceGovernance,
+} from './certificate-templates-editor';
 import {
   DocumentTemplateStudio,
   type DocumentTemplateStudioTabKey,
@@ -161,6 +164,7 @@ export function DocumentsPdfManager({
 
   // Formulario Certificados QR / Documentos de Estudiante (5 oficiales + personalizados + Ficha)
   const [certTemplates, setCertTemplates] = useState<CertificateTemplateItem[]>([]);
+  const [certGovernance, setCertGovernance] = useState<CertificateWorkspaceGovernance | null>(null);
   const [selectedCertCode, setSelectedCertCode] = useState<string>(
     initialDocumentKind === 'FICHA_MATRICULA'
       ? 'FICHA_MATRICULA'
@@ -234,12 +238,16 @@ export function DocumentsPdfManager({
   const loadCertificateTemplates = useCallback(async () => {
     if (roleMode !== 'ADMIN') return;
     try {
-      const data = await apiFetch<{ templates: CertificateTemplateItem[] }>(
-        '/api/templates/certificates',
-        { token },
-      );
+      const data = await apiFetch<{
+        templates: CertificateTemplateItem[];
+        governance?: CertificateWorkspaceGovernance;
+      }>('/api/templates/certificates', { token });
       const activeList = (data.templates ?? []).filter((t) => t.isActive);
       setCertTemplates(activeList);
+      setCertGovernance(data.governance ?? null);
+      if (data.governance && !data.governance.effective.allowBatchEmission) {
+        setCertScope('SINGLE');
+      }
       setSelectedCertCode((prev) => {
         if (prev === 'FICHA_MATRICULA') return prev;
         if (activeList.some((t) => t.code === prev)) return prev;
@@ -1280,19 +1288,38 @@ export function DocumentsPdfManager({
                 </SearchableSelect>
               </FormField>
             ) : (
-              <FormField label="Alcance de Emisión" icon={Users}>
+              <FormField
+                label="Alcance de Emisión"
+                icon={Users}
+                hint={
+                  certGovernance
+                    ? certGovernance.effective.allowBatchEmission
+                      ? `Plan ${certGovernance.subscriptionPlan}: lotes de hasta ${certGovernance.effective.maxBatchSize} estudiantes.`
+                      : `Plan ${certGovernance.subscriptionPlan}: solo emisión individual. Emisión por lote disponible desde STANDARD.`
+                    : undefined
+                }
+              >
                 <div className="flex items-center gap-2">
                   <div className="min-w-0 flex-1">
                     <SearchableSelect
-                      value={certScope}
+                      disabled={certGovernance ? !certGovernance.effective.allowBatchEmission : false}
+                      value={
+                        certGovernance && !certGovernance.effective.allowBatchEmission
+                          ? 'SINGLE'
+                          : certScope
+                      }
                       onChange={(e) =>
                         setCertScope(e.target.value as 'SINGLE' | 'GROUP' | 'MULTI')
                       }
                       className={fieldInputClass(false)}
                     >
                       <option value="SINGLE">Individual (1 estudiante)</option>
-                      <option value="GROUP">Lote: Todo el grupo filtrado</option>
-                      <option value="MULTI">Lote: Selección manual de estudiantes</option>
+                      {(!certGovernance || certGovernance.effective.allowBatchEmission) && (
+                        <>
+                          <option value="GROUP">Lote: Todo el grupo filtrado</option>
+                          <option value="MULTI">Lote: Selección manual de estudiantes</option>
+                        </>
+                      )}
                     </SearchableSelect>
                   </div>
                   {workspace?.capabilities.canSelectTemplates && selectedCertTemplate && (
@@ -1307,11 +1334,17 @@ export function DocumentsPdfManager({
                           setActiveTab('TEMPLATES');
                         }
                       }}
-                      title="Modificar código HTML, variables y vista previa de este certificado"
+                      title={
+                        certGovernance && !certGovernance.effective.allowEditHtml
+                          ? 'Ver HTML, vista previa y configuración de este certificado'
+                          : 'Modificar código HTML, variables y vista previa de este certificado'
+                      }
                       className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-800 hover:bg-blue-100"
                     >
                       <Code2 className="h-4 w-4" />
-                      Editar plantilla
+                      {certGovernance && !certGovernance.effective.allowEditHtml
+                        ? 'Ver / Configurar'
+                        : 'Editar plantilla'}
                     </button>
                   )}
                 </div>
@@ -1359,16 +1392,37 @@ export function DocumentsPdfManager({
               </FormField>
             </div>
           ) : certScope === 'GROUP' ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs text-blue-950">
+            <div
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 text-xs ${
+                certGovernance &&
+                visiblePickerStudents.length > certGovernance.effective.maxBatchSize
+                  ? 'border-amber-300 bg-amber-50 text-amber-950'
+                  : 'border-blue-200 bg-blue-50/70 text-blue-950'
+              }`}
+            >
               <div>
                 <p className="font-bold">
                   Emisión en lote para todo el grupo seleccionado ({visiblePickerStudents.length}{' '}
-                  estudiantes visibles)
+                  estudiantes visibles
+                  {certGovernance
+                    ? ` · límite del plan: ${certGovernance.effective.maxBatchSize}`
+                    : ''}
+                  )
                 </p>
-                <p className="mt-0.5 text-blue-900">
-                  Se generará un único PDF multipágina con un consecutivo anual correlativo y código
-                  QR independiente por cada estudiante del grupo.
-                </p>
+                {certGovernance &&
+                visiblePickerStudents.length > certGovernance.effective.maxBatchSize ? (
+                  <p className="mt-0.5 text-amber-900">
+                    Este grupo supera el máximo de{' '}
+                    <strong>{certGovernance.effective.maxBatchSize}</strong> certificados por lote
+                    del plan <strong>{certGovernance.subscriptionPlan}</strong>. Usa{' '}
+                    <strong>Selección manual</strong> para emitir en bloques o amplía tu plan.
+                  </p>
+                ) : (
+                  <p className="mt-0.5 text-blue-900">
+                    Se generará un único PDF multipágina con un consecutivo anual correlativo y
+                    código QR independiente por cada estudiante del grupo.
+                  </p>
+                )}
               </div>
               {formErrors.academicGroupId && (
                 <p className="font-semibold text-red-700">{formErrors.academicGroupId}</p>
@@ -1379,14 +1433,26 @@ export function DocumentsPdfManager({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-800">
                   Estudiantes seleccionados ({certSelectedEnrollmentIds.length} de{' '}
-                  {visiblePickerStudents.length})
+                  {visiblePickerStudents.length}
+                  {certGovernance
+                    ? ` · máx. ${certGovernance.effective.maxBatchSize} por lote`
+                    : ''}
+                  )
                 </span>
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() =>
-                      setCertSelectedEnrollmentIds(visiblePickerStudents.map((s) => s.enrollmentId))
-                    }
+                    onClick={() => {
+                      const limit = certGovernance?.effective.maxBatchSize ?? 500;
+                      const ids = visiblePickerStudents.slice(0, limit).map((s) => s.enrollmentId);
+                      setCertSelectedEnrollmentIds(ids);
+                      if (visiblePickerStudents.length > limit) {
+                        toast.info(
+                          'Selección ajustada al límite del plan',
+                          `Se marcaron los primeros ${limit} estudiantes (máximo por lote en plan ${certGovernance?.subscriptionPlan}).`,
+                        );
+                      }
+                    }}
                     className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
                   >
                     Marcar todos
@@ -1406,22 +1472,29 @@ export function DocumentsPdfManager({
               <div className="grid max-h-56 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
                 {visiblePickerStudents.map((st) => {
                   const checked = certSelectedEnrollmentIds.includes(st.enrollmentId);
+                  const maxBatch = certGovernance?.effective.maxBatchSize ?? 500;
+                  const atMax = !checked && certSelectedEnrollmentIds.length >= maxBatch;
                   return (
                     <label
                       key={st.enrollmentId}
-                      className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                      className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition ${
                         checked
-                          ? 'border-blue-400 bg-blue-50 text-blue-950'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          ? 'cursor-pointer border-blue-400 bg-blue-50 text-blue-950'
+                          : atMax
+                            ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400'
+                            : 'cursor-pointer border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
                       <input
                         type="checkbox"
+                        disabled={atMax}
                         checked={checked}
                         onChange={(e) =>
                           setCertSelectedEnrollmentIds((prev) =>
                             e.target.checked
-                              ? [...prev, st.enrollmentId]
+                              ? prev.length < maxBatch
+                                ? [...prev, st.enrollmentId]
+                                : prev
                               : prev.filter((id) => id !== st.enrollmentId),
                           )
                         }
@@ -1572,7 +1645,18 @@ export function DocumentsPdfManager({
               )}
               <button
                 type="submit"
-                disabled={generating}
+                disabled={
+                  generating ||
+                  Boolean(
+                    selectedCertTemplate &&
+                      certGovernance &&
+                      ((certScope === 'GROUP' &&
+                        visiblePickerStudents.length > certGovernance.effective.maxBatchSize) ||
+                        (certScope === 'MULTI' &&
+                          certSelectedEnrollmentIds.length >
+                            certGovernance.effective.maxBatchSize)),
+                  )
+                }
                 className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-60"
                 style={{ backgroundColor: 'var(--brand-primary)' }}
               >

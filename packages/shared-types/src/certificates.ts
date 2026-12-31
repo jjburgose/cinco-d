@@ -780,3 +780,73 @@ export const NEW_CUSTOM_CERTIFICATE_STARTER_HTML = `<div class="cert-authority-i
 </div>`;
 
 export const NEW_CUSTOM_CERTIFICATE_STARTER_CSS = DEFAULT_CERTIFICATE_BASE_CSS;
+
+// =============================================================================
+// GOBERNANZA DE CERTIFICADOS POR PLAN SAAS (SuperAdmin -> Tenant)
+// =============================================================================
+
+export type CertificatePlanCode = 'STARTER' | 'STANDARD' | 'PREMIUM' | 'ENTERPRISE';
+
+export interface CertificateGovernanceLimits {
+  allowEditHtml: boolean;
+  allowCustomCss: boolean;
+  /** 0 = sin personalizados, >0 = tope exacto, null = ilimitados */
+  maxCustomCertificates: number | null;
+  allowBatchEmission: boolean;
+  /** Máximo de estudiantes por lote (1 cuando allowBatchEmission = false) */
+  maxBatchSize: number;
+  allowCustomHeaderFooter: boolean;
+  allowCustomBankSignatories: boolean;
+  maxSignatories: number;
+}
+
+export const CERTIFICATE_PLAN_DEFAULTS: Record<CertificatePlanCode, CertificateGovernanceLimits> = {
+  STARTER: {
+    allowEditHtml: false,
+    allowCustomCss: false,
+    maxCustomCertificates: 0,
+    allowBatchEmission: false,
+    maxBatchSize: 1,
+    allowCustomHeaderFooter: false,
+    allowCustomBankSignatories: false,
+    maxSignatories: 2,
+  },
+  STANDARD: {
+    allowEditHtml: true,
+    allowCustomCss: false,
+    maxCustomCertificates: 3,
+    allowBatchEmission: true,
+    maxBatchSize: 50,
+    allowCustomHeaderFooter: false,
+    allowCustomBankSignatories: true,
+    maxSignatories: 3,
+  },
+  PREMIUM: {
+    allowEditHtml: true,
+    allowCustomCss: true,
+    maxCustomCertificates: 15,
+    allowBatchEmission: true,
+    maxBatchSize: 200,
+    allowCustomHeaderFooter: true,
+    allowCustomBankSignatories: true,
+    maxSignatories: 8,
+  },
+  ENTERPRISE: {
+    allowEditHtml: true,
+    allowCustomCss: true,
+    maxCustomCertificates: null,
+    allowBatchEmission: true,
+    maxBatchSize: 500,
+    allowCustomHeaderFooter: true,
+    allowCustomBankSignatories: true,
+    maxSignatories: 8,
+  },
+};
+
+export interface EffectiveCertificateGovernance {
+  subscriptionPlan: CertificatePlanCode;
+  isOverridden: boolean;
+  familyEditable: boolean;
+  planDefaults: CertificateGovernanceLimits;
+  effective: CertificateGovernanceLimits;
+}

@@ -17,6 +17,7 @@ import {
   type CertificateNumericScoreMode,
   type CertificatePreviousYearsFilter,
   type DocumentKindCode,
+  type EffectiveCertificateGovernance,
   type FooterPresetCode,
   type HeaderPresetCode,
   type PdfOrientationCode,
@@ -319,17 +320,51 @@ export class CertificateTemplatesService {
     };
   }
 
-  private async assertCertificatesEditable() {
+  private async loadCertificateGovernance(): Promise<EffectiveCertificateGovernance> {
     const tenant = this.tenantContextStorage.getTenantOrThrow();
-    const policy = await this.templateStudio.loadTenantTemplatePolicy(tenant.id);
-    if (!policy.editableFamilies.includes('CERTIFICADOS')) {
+    return this.templateStudio.loadTenantCertificateGovernance(tenant.id);
+  }
+
+  private assertHeaderFooterAndSignaturesAgainstGovernance(
+    gov: EffectiveCertificateGovernance,
+    params: {
+      headerMode?: string;
+      footerMode?: string;
+      signaturesJson?: { items?: Array<{ source?: string }> } | null;
+    },
+  ) {
+    const { effective, subscriptionPlan } = gov;
+    if (
+      !effective.allowCustomHeaderFooter &&
+      (params.headerMode === 'CUSTOM_PRESET' || params.footerMode === 'CUSTOM_PRESET')
+    ) {
       throw new DomainException(
         ErrorCode.FORBIDDEN,
-        'La edición de plantillas de certificados está bloqueada por la política del plan (SuperAdmin).',
+        `El plan ${subscriptionPlan} hereda el encabezado y pie institucional. La personalización independiente por certificado está disponible desde el plan PREMIUM (o mediante excepción en SuperAdmin).`,
         HttpStatus.FORBIDDEN,
       );
     }
-    return policy;
+
+    const items = params.signaturesJson?.items;
+    if (Array.isArray(items)) {
+      if (items.length > effective.maxSignatories) {
+        throw new DomainException(
+          ErrorCode.FORBIDDEN,
+          `Tu plan (${subscriptionPlan}) permite hasta ${effective.maxSignatories} firmante(s) por certificado (intentaste configurar ${items.length}).`,
+          HttpStatus.FORBIDDEN,
+        );
+      }
+      if (
+        !effective.allowCustomBankSignatories &&
+        items.some((s) => s.source === 'CUSTOM_SIGNATORY')
+      ) {
+        throw new DomainException(
+          ErrorCode.FORBIDDEN,
+          `Tu plan (${subscriptionPlan}) permite firmas de Rectoría/Secretaría. Los firmantes del banco personalizado están disponibles desde el plan STANDARD.`,
+          HttpStatus.FORBIDDEN,
+        );
+      }
+    }
   }
 
   // ===========================================================================
@@ -337,15 +372,14 @@ export class CertificateTemplatesService {
   // ===========================================================================
 
   async getWorkspace() {
-    const tenant = this.tenantContextStorage.getTenantOrThrow();
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     await this.ensureSystemTemplatesSeeded();
 
-    const [rows, policy, customSignatories, schoolCfg] = await Promise.all([
+    const [rows, governance, customSignatories, schoolCfg] = await Promise.all([
       prisma.certificateTemplate.findMany({
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
       }),
-      this.templateStudio.loadTenantTemplatePolicy(tenant.id),
+      this.loadCertificateGovernance(),
       prisma.documentSignatory.findMany({
         where: { isActive: true },
         orderBy: [{ sortOrder: 'asc' }, { fullName: 'asc' }],
@@ -372,9 +406,18 @@ export class CertificateTemplatesService {
     ]);
 
     const settings = resolveInstitutionalSettings(schoolCfg?.normativeRulesJson);
+    const customCertificatesCount = rows.filter((r) => !r.isSystem).length;
+    const maxCustom = governance.effective.maxCustomCertificates;
+    const remainingCustomSlots =
+      maxCustom === null ? null : Math.max(0, maxCustom - customCertificatesCount);
 
     return {
-      canEditCertificates: policy.editableFamilies.includes('CERTIFICADOS'),
+      canEditCertificates: governance.effective.allowEditHtml,
+      governance: {
+        ...governance,
+        customCertificatesCount,
+        remainingCustomSlots,
+      },
       templates: rows.map((r) => this.serializeTemplateRow(r)),
       variables: CERTIFICATE_VARIABLE_CATALOG,
       variableCategoryLabels: CERTIFICATE_VARIABLE_CATEGORY_LABELS,
@@ -416,9 +459,33 @@ export class CertificateTemplatesService {
     actor: TenantAccessJwtPayload,
     meta: DocumentRequestMeta,
   ) {
-    await this.assertCertificatesEditable();
+    const governance = await this.loadCertificateGovernance();
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     await this.ensureSystemTemplatesSeeded();
+
+    if (!governance.effective.allowEditHtml) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        governance.familyEditable
+          ? `Tu plan (${governance.subscriptionPlan}) incluye los 5 certificados oficiales listos para emitir, sin creación de certificados personalizados. Actualiza a STANDARD o solicita una excepción a SuperAdmin.`
+          : 'La creación y edición de plantillas de certificados está bloqueada por SuperAdmin.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    const maxCustom = governance.effective.maxCustomCertificates;
+    const currentCustomCount = await prisma.certificateTemplate.count({
+      where: { isSystem: false },
+    });
+    if (maxCustom !== null && currentCustomCount >= maxCustom) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        maxCustom === 0
+          ? `Tu plan (${governance.subscriptionPlan}) no incluye creación de certificados personalizados.`
+          : `Alcanzaste el límite de ${maxCustom} certificado(s) personalizado(s) de tu plan (${governance.subscriptionPlan}). Elimina uno existente o amplía tu plan.`,
+        HttpStatus.FORBIDDEN,
+      );
+    }
 
     const exists = await prisma.certificateTemplate.findUnique({
       where: { code: dto.code },
@@ -435,6 +502,23 @@ export class CertificateTemplatesService {
 
     const sanitizedHtml = sanitizeCustomHtmlTemplate(dto.htmlTemplate);
     const sanitizedCss = sanitizeCustomCssTemplate(dto.cssTemplate ?? '');
+    if (
+      !governance.effective.allowCustomCss &&
+      sanitizedCss.trim() !== '' &&
+      sanitizedCss.trim() !== NEW_CUSTOM_CERTIFICATE_STARTER_CSS.trim()
+    ) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        `La personalización de estilos CSS está disponible desde el plan PREMIUM (plan actual: ${governance.subscriptionPlan}).`,
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    this.assertHeaderFooterAndSignaturesAgainstGovernance(governance, {
+      headerMode: dto.headerMode,
+      footerMode: dto.footerMode,
+      signaturesJson: dto.signaturesJson as { items?: Array<{ source?: string }> } | undefined,
+    });
     const syntaxIssues = validateSafeTemplateSyntax(
       sanitizedHtml,
       sanitizedCss,
@@ -504,7 +588,7 @@ export class CertificateTemplatesService {
     actor: TenantAccessJwtPayload,
     meta: DocumentRequestMeta,
   ) {
-    await this.assertCertificatesEditable();
+    const governance = await this.loadCertificateGovernance();
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     await this.ensureSystemTemplatesSeeded();
 
@@ -525,6 +609,38 @@ export class CertificateTemplatesService {
       dto.cssTemplate !== undefined
         ? sanitizeCustomCssTemplate(dto.cssTemplate)
         : existing.cssTemplate;
+
+    if (
+      dto.htmlTemplate !== undefined &&
+      nextHtml.trim() !== existing.htmlTemplate.trim() &&
+      !governance.effective.allowEditHtml
+    ) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        governance.familyEditable
+          ? `Tu plan (${governance.subscriptionPlan}) no permite editar el código HTML de los certificados. Actualiza a STANDARD o solicita una excepción a SuperAdmin.`
+          : 'La edición del código HTML de certificados está bloqueada por SuperAdmin.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    if (
+      dto.cssTemplate !== undefined &&
+      nextCss.trim() !== existing.cssTemplate.trim() &&
+      !governance.effective.allowCustomCss
+    ) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        `La edición de estilos CSS personalizados está disponible desde el plan PREMIUM (plan actual: ${governance.subscriptionPlan}).`,
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    this.assertHeaderFooterAndSignaturesAgainstGovernance(governance, {
+      headerMode: dto.headerMode !== existing.headerMode ? dto.headerMode : undefined,
+      footerMode: dto.footerMode !== existing.footerMode ? dto.footerMode : undefined,
+      signaturesJson: dto.signaturesJson as { items?: Array<{ source?: string }> } | undefined,
+    });
 
     const syntaxIssues = validateSafeTemplateSyntax(
       nextHtml,
@@ -603,7 +719,7 @@ export class CertificateTemplatesService {
     actor: TenantAccessJwtPayload,
     meta: DocumentRequestMeta,
   ) {
-    await this.assertCertificatesEditable();
+    // Activar/desactivar qué certificados usa el colegio está permitido en todos los planes
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const existing = await prisma.certificateTemplate.findUnique({ where: { id } });
     if (!existing) {
@@ -639,7 +755,7 @@ export class CertificateTemplatesService {
     actor: TenantAccessJwtPayload,
     meta: DocumentRequestMeta,
   ) {
-    await this.assertCertificatesEditable();
+    // Restaurar una plantilla oficial a su versión original siempre es una operación segura
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const existing = await prisma.certificateTemplate.findUnique({ where: { id } });
     if (!existing) {
@@ -702,7 +818,7 @@ export class CertificateTemplatesService {
     actor: TenantAccessJwtPayload,
     meta: DocumentRequestMeta,
   ) {
-    await this.assertCertificatesEditable();
+    // Eliminar certificados personalizados siempre está permitido para gestionar la cuota
     const prisma = this.tenantContextStorage.getPrismaOrThrow();
     const existing = await prisma.certificateTemplate.findUnique({ where: { id } });
     if (!existing) {
@@ -1874,6 +1990,22 @@ export class CertificateTemplatesService {
         ErrorCode.VALIDATION_ERROR,
         'No se encontraron matrículas válidas para emitir el certificado.',
         HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const governance = await this.loadCertificateGovernance();
+    if (targetEnrollmentIds.length > 1 && !governance.effective.allowBatchEmission) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        `Tu plan (${governance.subscriptionPlan}) permite únicamente emisión individual (1 estudiante a la vez). Actualiza a STANDARD o solicita una excepción en SuperAdmin para emitir por lote.`,
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    if (targetEnrollmentIds.length > governance.effective.maxBatchSize) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        `El lote seleccionado tiene ${targetEnrollmentIds.length} estudiante(s), pero el límite de tu plan (${governance.subscriptionPlan}) es de ${governance.effective.maxBatchSize} certificados por emisión.`,
+        HttpStatus.FORBIDDEN,
       );
     }
 

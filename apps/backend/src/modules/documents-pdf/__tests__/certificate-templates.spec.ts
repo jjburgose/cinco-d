@@ -4,6 +4,7 @@ import {
   CERTIFICATE_VARIABLE_CATALOG,
   DEFAULT_SYSTEM_CERTIFICATE_TEMPLATES,
 } from '@cincod/shared-types';
+import { resolveEffectiveCertificateGovernance } from '@cincod/shared-validation';
 import {
   formatCalendarCertificateLabel,
   formatSpanishDateParts,
@@ -143,5 +144,77 @@ describe('certificate-formatters (pesos, dates, statuses, labels)', () => {
 
     const graduated = resolveCertificateStatusTexts('GRADUADO');
     assert.equal(graduated.es_graduado, true);
+  });
+});
+
+describe('certificate-governance (plan defaults, overrides and invariants)', () => {
+  it('resolves canonical limits for STARTER, STANDARD, PREMIUM and ENTERPRISE', () => {
+    const starter = resolveEffectiveCertificateGovernance('STARTER', {
+      editableFamilies: ['CERTIFICADOS'],
+    });
+    assert.equal(starter.effective.allowEditHtml, false);
+    assert.equal(starter.effective.allowCustomCss, false);
+    assert.equal(starter.effective.maxCustomCertificates, 0);
+    assert.equal(starter.effective.allowBatchEmission, false);
+    assert.equal(starter.effective.maxBatchSize, 1);
+    assert.equal(starter.effective.allowCustomBankSignatories, false);
+    assert.equal(starter.effective.maxSignatories, 2);
+
+    const standard = resolveEffectiveCertificateGovernance('STANDARD', {
+      editableFamilies: ['CERTIFICADOS'],
+    });
+    assert.equal(standard.effective.allowEditHtml, true);
+    assert.equal(standard.effective.allowCustomCss, false);
+    assert.equal(standard.effective.maxCustomCertificates, 3);
+    assert.equal(standard.effective.allowBatchEmission, true);
+    assert.equal(standard.effective.maxBatchSize, 50);
+    assert.equal(standard.effective.allowCustomHeaderFooter, false);
+    assert.equal(standard.effective.allowCustomBankSignatories, true);
+    assert.equal(standard.effective.maxSignatories, 3);
+
+    const premium = resolveEffectiveCertificateGovernance('PREMIUM', {
+      editableFamilies: ['CERTIFICADOS'],
+    });
+    assert.equal(premium.effective.allowEditHtml, true);
+    assert.equal(premium.effective.allowCustomCss, true);
+    assert.equal(premium.effective.maxCustomCertificates, 15);
+    assert.equal(premium.effective.maxBatchSize, 200);
+    assert.equal(premium.effective.allowCustomHeaderFooter, true);
+    assert.equal(premium.effective.maxSignatories, 8);
+
+    const enterprise = resolveEffectiveCertificateGovernance('ENTERPRISE', {
+      editableFamilies: ['CERTIFICADOS'],
+    });
+    assert.equal(enterprise.effective.maxCustomCertificates, null);
+    assert.equal(enterprise.effective.maxBatchSize, 500);
+  });
+
+  it('applies SuperAdmin per-tenant overrides and enforces safety invariants', () => {
+    const customStarter = resolveEffectiveCertificateGovernance('STARTER', {
+      editableFamilies: ['CERTIFICADOS'],
+      certificateGovernance: {
+        usePlanDefaults: false,
+        allowEditHtml: true,
+        allowCustomCss: false,
+        maxCustomCertificates: 5,
+        allowBatchEmission: true,
+        maxBatchSize: 40,
+      },
+    });
+    assert.equal(customStarter.isOverridden, true);
+    assert.equal(customStarter.effective.allowEditHtml, true);
+    assert.equal(customStarter.effective.maxCustomCertificates, 5);
+    assert.equal(customStarter.effective.maxBatchSize, 40);
+
+    // Master lock on family CERTIFICADOS disables HTML/CSS/custom even on ENTERPRISE while keeping batch emission
+    const lockedEnterprise = resolveEffectiveCertificateGovernance('ENTERPRISE', {
+      editableFamilies: ['BOLETIN_PERIODO'],
+    });
+    assert.equal(lockedEnterprise.familyEditable, false);
+    assert.equal(lockedEnterprise.effective.allowEditHtml, false);
+    assert.equal(lockedEnterprise.effective.allowCustomCss, false);
+    assert.equal(lockedEnterprise.effective.maxCustomCertificates, 0);
+    assert.equal(lockedEnterprise.effective.allowBatchEmission, true);
+    assert.equal(lockedEnterprise.effective.maxBatchSize, 500);
   });
 });
