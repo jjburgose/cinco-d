@@ -33,7 +33,7 @@ Este documento describe la arquitectura de persistencia multi-tenant sobre **Mar
 #### Base por Colegio (`db_cincod_template` / `db_cincod_{slug}`)
 | Prefijo | Función / Dominio | Tablas |
 | :---: | --- | --- |
-| `cfg_` | Configuración White-Label, Acceso, SMTP Propio, Feature Flags, Plantillas, Firmantes e Informes | `cfg_colegio`, `cfg_acceso`, `cfg_smtp`, `cfg_modulos`, `cfg_informes`, `cfg_plantillas`, `cfg_plantillas_documento`, `cfg_firmantes_documentos` |
+| `cfg_` | Configuración White-Label, Acceso, SMTP Propio, Feature Flags, Plantillas, Certificados Editables, Firmantes e Informes | `cfg_colegio`, `cfg_acceso`, `cfg_smtp`, `cfg_modulos`, `cfg_informes`, `cfg_plantillas`, `cfg_plantillas_documento`, `cfg_certificados_plantillas`, `cfg_firmantes_documentos` |
 | `web_` | Portal Público Modular y PQRS | `web_landing_modulos`, `web_publicaciones`, `web_memorias`, `web_documentos_publicos`, `web_pqrs` |
 | `seg_` | Seguridad, Usuarios, Auth Dual, Registro Público y RBAC | `seg_usuarios`, `seg_roles`, `seg_permisos`, `seg_rol_permisos`, `seg_usuario_roles`, `seg_refresh_tokens`, `seg_codigos_otp`, `seg_solicitudes_registro` |
 | `aca_` | Estructura Académica, Carga Docente y Coordinadores Anuales | `aca_anios_lectivos`, `aca_sedes`, `aca_jornadas`, `aca_grados`, `aca_catalogo_grupos`, `aca_grupos`, `aca_asignacion_coordinadores`, `aca_areas`, `aca_asignaturas`, `aca_mallas_curriculares`, `aca_docentes`, `aca_carga_docente` |
